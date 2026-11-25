@@ -4,7 +4,6 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.util.Log
 import com.alexandr5476.lifetracing.domain.ActiveSessionKind
 import com.alexandr5476.lifetracing.domain.MonotonicClock
@@ -111,6 +110,7 @@ private class AndroidRuntimeAlarmBackend(
 ) : RuntimeAlarmBackend {
     private val applicationContext = context.applicationContext
     private val alarmManager = applicationContext.getSystemService(AlarmManager::class.java)
+    private val capabilities = AndroidRuntimeCapabilityReader(applicationContext)
 
     override fun scheduleExact(deadline: RuntimeDeadline) {
         val pendingIntent = RuntimeDeadlineIntentCodec.pendingIntent(applicationContext, deadline)
@@ -132,8 +132,7 @@ private class AndroidRuntimeAlarmBackend(
         }
     }
 
-    override fun canScheduleExactAlarms(): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+    override fun canScheduleExactAlarms(): Boolean = capabilities.readExactAlarmAuthorization().allowsOperation
 
     private companion object {
         const val TAG = "LifeTracingRuntime"

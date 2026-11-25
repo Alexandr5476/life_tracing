@@ -490,7 +490,7 @@ class RuntimeReceiverRecoveryTest {
                         local,
                         RuntimeFeedbackDispatcher(feedback::add),
                         if (capabilitiesDenied) {
-                            AndroidRuntimeNotificationPublisher(applicationContext, deniedNotifications)
+                            AndroidRuntimeNotificationPublisher(deniedNotifications)
                         } else {
                             object : RuntimeNotificationPublisher {
                                 override fun publish(

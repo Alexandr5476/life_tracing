@@ -1,19 +1,16 @@
 package com.alexandr5476.lifetracing.runtime
 
-import android.Manifest
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.core.app.NotificationCompat
-import androidx.core.content.ContextCompat
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActiveRuntime
 import com.alexandr5476.lifetracing.domain.ActiveSessionKind
 import com.alexandr5476.lifetracing.domain.ActiveSessionState
 import com.alexandr5476.lifetracing.domain.RuntimeDeadlineFeedback
+import com.alexandr5476.lifetracing.runtime.AndroidRuntimeNotificationPublisher.Companion.CHANNEL_ID
+import com.alexandr5476.lifetracing.runtime.AndroidRuntimeNotificationPublisher.Companion.NOTIFICATION_ID
 
 interface RuntimeNotificationPublisher {
     fun publish(
@@ -25,13 +22,48 @@ interface RuntimeNotificationPublisher {
 }
 
 class AndroidRuntimeNotificationPublisher internal constructor(
-    context: Context,
     private val backend: RuntimeNotificationBackend,
 ) : RuntimeNotificationPublisher {
-    constructor(context: Context) : this(context, AndroidRuntimeNotificationBackend(context))
+    constructor(context: Context) : this(AndroidRuntimeNotificationBackend(context))
 
+    override fun publish(
+        runtime: ActiveRuntime?,
+        completion: RuntimeDeadlineFeedback?,
+    ) {
+        if (!canPostRuntimeNotifications()) return
+        if (runtime == null && completion == null) {
+            backend.cancel()
+        } else {
+            backend.post(runtime, completion)
+        }
+    }
+
+    override fun canPostRuntimeNotifications(): Boolean = backend.canPost()
+
+    companion object {
+        const val CHANNEL_ID = "active_runtime"
+        const val NOTIFICATION_ID = 1001
+    }
+}
+
+/** Non-durable capability and delivery boundary, analogous to RuntimeAlarmBackend. */
+internal interface RuntimeNotificationBackend {
+    fun canPost(): Boolean
+
+    fun post(
+        runtime: ActiveRuntime?,
+        completion: RuntimeDeadlineFeedback?,
+    )
+
+    fun cancel()
+}
+
+private class AndroidRuntimeNotificationBackend(
+    context: Context,
+) : RuntimeNotificationBackend {
     private val applicationContext = context.applicationContext
     private val manager = applicationContext.getSystemService(NotificationManager::class.java)
+    private val capabilities = AndroidRuntimeCapabilityReader(applicationContext)
 
     init {
         manager.createNotificationChannel(
@@ -47,15 +79,12 @@ class AndroidRuntimeNotificationPublisher internal constructor(
         )
     }
 
-    override fun publish(
+    override fun canPost(): Boolean = capabilities.readNotifications().delivery == RuntimeAvailability.AVAILABLE
+
+    override fun post(
         runtime: ActiveRuntime?,
         completion: RuntimeDeadlineFeedback?,
     ) {
-        if (!canPostRuntimeNotifications()) return
-        if (runtime == null && completion == null) {
-            backend.cancel()
-            return
-        }
         val title =
             if (completion != null) {
                 R.string.runtime_notification_due
@@ -83,45 +112,10 @@ class AndroidRuntimeNotificationPublisher internal constructor(
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
                 .build()
-        backend.post(notification)
-    }
-
-    override fun canPostRuntimeNotifications(): Boolean = backend.canPost()
-
-    companion object {
-        const val CHANNEL_ID = "active_runtime"
-        const val NOTIFICATION_ID = 1001
-    }
-}
-
-/** Non-durable capability and delivery boundary, analogous to RuntimeAlarmBackend. */
-internal interface RuntimeNotificationBackend {
-    fun canPost(): Boolean
-
-    fun post(notification: Notification)
-
-    fun cancel()
-}
-
-private class AndroidRuntimeNotificationBackend(
-    context: Context,
-) : RuntimeNotificationBackend {
-    private val applicationContext = context.applicationContext
-    private val manager = applicationContext.getSystemService(NotificationManager::class.java)
-
-    override fun canPost(): Boolean =
-        manager.areNotificationsEnabled() &&
-            (
-                Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                    ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.POST_NOTIFICATIONS) ==
-                    PackageManager.PERMISSION_GRANTED
-            )
-
-    override fun post(notification: Notification) {
-        manager.notify(AndroidRuntimeNotificationPublisher.NOTIFICATION_ID, notification)
+        manager.notify(NOTIFICATION_ID, notification)
     }
 
     override fun cancel() {
-        manager.cancel(AndroidRuntimeNotificationPublisher.NOTIFICATION_ID)
+        manager.cancel(NOTIFICATION_ID)
     }
 }
