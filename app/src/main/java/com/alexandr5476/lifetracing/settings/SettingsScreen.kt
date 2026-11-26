@@ -68,7 +68,10 @@ internal fun SettingsRoute(
         }
     val configuration = LocalConfiguration.current
     LaunchedEffect(configuration) { controller.refreshLanguage() }
-    LaunchedEffect(runtimeAuthorization, isRouteVisible, configuration) {
+    LaunchedEffect(runtimeAuthorization, isRouteVisible) {
+        if (isRouteVisible && ownsRoute()) runtimeAuthorization?.refresh(clearFailure = true)
+    }
+    LaunchedEffect(runtimeAuthorization, configuration) {
         if (isRouteVisible) runtimeAuthorization?.refresh()
     }
     val state by controller.state.collectAsState()
@@ -102,7 +105,11 @@ internal fun SettingsScreen(
     val presentation = rememberSettingsPresentation(isRouteVisible, ownsRoute)
     val admission = presentation.rememberAdmission(state, readCurrent)
     val capabilities = rememberCapabilityPublication(runtimeAuthorization, presentation)
-    val focus = rememberSettingsFocus(state, presentation, admission, capabilities)
+    val focus = rememberSettingsFocus(state, presentation, admission, capabilities, isRouteVisible)
+    val leave = {
+        focus.leaveCapability()
+        onBack()
+    }
     val pageSemantics =
         if (isRouteVisible) {
             Modifier.semantics { isTraversalGroup = true }
@@ -116,7 +123,8 @@ internal fun SettingsScreen(
                     Modifier
                         .testTag("settings-page")
                         .then(pageSemantics)
-                        .settingsKeyboardBack(presentation, onBack)
+                        .settingsKeyboardBack(presentation, leave)
+                        .settingsFocusTraversal(presentation, focus)
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                         .padding(MaterialTheme.spacing.xLarge),
@@ -125,7 +133,7 @@ internal fun SettingsScreen(
                 SettingsHeading(focus)
                 SettingsActionButton(
                     presentation::isCurrent,
-                    onBack,
+                    leave,
                     focus.target(SETTINGS_BACK).testTag(SETTINGS_BACK),
                 ) {
                     Text(stringResource(R.string.settings_back))
@@ -244,7 +252,11 @@ private fun <T> SettingsOptions(
                 val text = label(value)
                 val description = stringResource(R.string.settings_option_description, title, text)
                 val tag = "$tagPrefix-$value"
-                val action = rememberSettingsAction(admission::isCurrent, enabled) { onSelect(value) }
+                val action =
+                    rememberSettingsAction(admission::isCurrent, enabled) {
+                        focus.userInteraction(tag)
+                        onSelect(value)
+                    }
                 FilterChip(
                     selected = value == selected,
                     onClick = { action() },

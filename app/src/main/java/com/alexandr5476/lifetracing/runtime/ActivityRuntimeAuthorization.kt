@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.provider.Settings
 import android.util.Log
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.ActivityResultRegistry
@@ -18,10 +19,13 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import com.alexandr5476.lifetracing.LifeTracingRuntimeGraph
+import kotlinx.coroutines.launch
 import java.io.File
 import java.io.IOException
 
 /** Owns capability presentation and Android result registration for exactly one Activity. */
+@Suppress("LongParameterList") // Instrumentation replaces individual Android boundaries in the real Activity adapter.
 internal class ActivityRuntimeAuthorization(
     activity: ComponentActivity,
     pendingState: RuntimeAuthorizationPending,
@@ -33,6 +37,7 @@ internal class ActivityRuntimeAuthorization(
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
     },
+    runtimeGraph: () -> LifeTracingRuntimeGraph = { LifeTracingRuntimeGraph.from(activity) },
 ) : DefaultLifecycleObserver {
     constructor(activity: ComponentActivity, savedState: Bundle?) : this(
         activity,
@@ -40,6 +45,7 @@ internal class ActivityRuntimeAuthorization(
     )
 
     private val results = RuntimeAuthorizationResults(activity, registry)
+    private val decorView = activity.window.decorView
     val controller =
         RuntimeAuthorizationController(
             object : RuntimeAuthorizationPlatform {
@@ -57,13 +63,23 @@ internal class ActivityRuntimeAuthorization(
                     interaction: RuntimeAuthorizationInteraction,
                     onReturn: () -> Unit,
                 ) = results.launch(interaction, onReturn)
+
+                override fun retire(interaction: RuntimeAuthorizationInteraction) = results.retire(interaction)
             },
             pendingState,
-        )
+        ) {
+            val graph = runtimeGraph()
+            graph.scope.launch { graph.coordinator.onAuthorizationBoundary() }
+        }
+    private val windowFocusListener =
+        ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+            if (focused) controller.windowFocusReturned()
+        }
 
     init {
         // Registry keys survive recreation. Registration reconnects a result and never submits a request.
         controller.pending?.let { interaction -> results.restore(interaction) { controller.returned(interaction) } }
+        decorView.viewTreeObserver.addOnWindowFocusChangeListener(windowFocusListener)
         activity.lifecycle.addObserver(this)
     }
 
@@ -73,6 +89,7 @@ internal class ActivityRuntimeAuthorization(
 
     override fun onDestroy(owner: LifecycleOwner) {
         controller.destroy()
+        decorView.viewTreeObserver.removeOnWindowFocusChangeListener(windowFocusListener)
         results.close()
     }
 
@@ -128,7 +145,13 @@ private class RuntimeAuthorizationResults(
     private val registry: ActivityResultRegistry,
 ) {
     private val handler = Handler(activity.mainLooper)
-    private var active: ActivityResultLauncher<*>? = null
+    private var active: Registration? = null
+
+    private class Registration(
+        val interaction: RuntimeAuthorizationInteraction,
+        var launcher: ActivityResultLauncher<*>? = null,
+        var delivered: Boolean = false,
+    )
 
     fun launch(
         interaction: RuntimeAuthorizationInteraction,
@@ -158,8 +181,12 @@ private class RuntimeAuthorizationResults(
     }
 
     fun close() {
-        active?.unregister()
+        active?.launcher?.unregister()
         active = null
+    }
+
+    fun retire(interaction: RuntimeAuthorizationInteraction) {
+        if (active?.interaction === interaction) close()
     }
 
     private fun <I, O> register(
@@ -167,18 +194,19 @@ private class RuntimeAuthorizationResults(
         contract: ActivityResultContract<I, O>,
         onReturn: () -> Unit,
     ): ActivityResultLauncher<I> {
-        var registration: ActivityResultLauncher<I>? = null
+        close()
+        val registration = Registration(interaction)
+        active = registration
         val launcher =
             registry.register("runtime.authorization:${interaction.id}", contract) {
-                onReturn()
-                // Unregister after the registry finishes dispatching or redelivering the current result.
-                handler.post {
-                    registration?.unregister()
-                    if (active === registration) active = null
+                if (active === registration && !registration.delivered) {
+                    registration.delivered = true
+                    // Registration itself can deliver a saved result before returning the launcher.
+                    handler.post { if (active === registration) close() }
+                    onReturn()
                 }
             }
-        registration = launcher
-        active = launcher
+        if (active === registration) registration.launcher = launcher else launcher.unregister()
         return launcher
     }
 
@@ -188,7 +216,7 @@ private class RuntimeAuthorizationResults(
             launch(input)
             submitted = true
         } finally {
-            if (!submitted) close()
+            if (!submitted && active?.launcher === this) close()
         }
     }
 }

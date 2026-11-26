@@ -21,6 +21,11 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
@@ -52,12 +57,18 @@ internal fun rememberSettingsFocus(
     presentation: SettingsPresentation,
     admission: SettingsActionAdmission,
     capabilities: RuntimeCapabilityPublication?,
+    isRouteVisible: Boolean,
 ): SettingsFocus {
     val preferred = rememberSaveable { mutableStateOf<String?>(null) }
+    val capabilityTarget = rememberSaveable { mutableStateOf<String?>(null) }
     val currentPresentation = rememberUpdatedState(presentation)
-    val focus = remember(preferred) { SettingsFocus(preferred, currentPresentation) }
+    val focus =
+        remember(preferred, capabilityTarget) { SettingsFocus(preferred, capabilityTarget, currentPresentation) }
     val foreground = LocalWindowInfo.current.isWindowFocused
     val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
+    LaunchedEffect(isRouteVisible) {
+        if (!isRouteVisible) focus.leaveCapability()
+    }
     LaunchedEffect(admission, capabilities, foreground, keyboard) {
         if (foreground && keyboard) {
             // Material disables a pending choice and detaches Retry before recovery can focus its replacement.
@@ -68,15 +79,31 @@ internal fun rememberSettingsFocus(
     return focus
 }
 
+internal fun Modifier.settingsFocusTraversal(
+    presentation: SettingsPresentation,
+    focus: SettingsFocus,
+): Modifier =
+    onPreviewKeyEvent {
+        if (presentation.isCurrent()) {
+            when (it.key) {
+                Key.Tab, Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight ->
+                    focus.keyboardTraversal(it.type == KeyEventType.KeyDown)
+            }
+        }
+        false
+    }
+
 internal class SettingsFocus(
     private val preferred: MutableState<String?>,
+    private val capabilityTarget: MutableState<String?>,
     private val presentation: State<SettingsPresentation>,
 ) {
     // Only composed controls register here. The saved value is a logical target, never an action.
     private val attached = mutableMapOf<String, FocusRequester>()
     private var active: String? = null
     private var restoring: String? = null
-    private var capabilityReturn: Pair<String, RuntimeCapabilityPublication>? = null
+    private var initiatingPublication: RuntimeCapabilityPublication? = null
+    private var traversalOrigin: String? = null
 
     // A recreated window can focus a visible control when it enters keyboard mode.
     private var restoringSavedFocus = preferred.value != null
@@ -115,9 +142,10 @@ internal class SettingsFocus(
             .onFocusTargetAttachmentChanged(attachment)
             .onFocusChanged {
                 if (it.isFocused) {
+                    if (traversalOrigin != null && traversalOrigin != id && restoring == null) userInteraction(id)
                     active = id
                     // Compose can land on the heading when a pending write disables its options.
-                    val restoringFocus = restoring == id || restoringSavedFocus || capabilityReturn != null
+                    val restoringFocus = restoring == id || restoringSavedFocus || capabilityTarget.value != null
                     if (id != SETTINGS_HEADING && !restoringFocus) {
                         preferred.value = id
                     }
@@ -131,16 +159,18 @@ internal class SettingsFocus(
         state: SettingsState,
         capabilities: RuntimeCapabilityPublication?,
     ) {
-        val returning = capabilityReturn
-        val previous = returning?.first ?: preferred.value ?: SETTINGS_HEADING
+        val returning = capabilityTarget.value
+        val previous = returning ?: preferred.value ?: SETTINGS_HEADING
         val section = CapabilitySection.entries.firstOrNull { previous.startsWith(it.tag) }
         val next = section?.focusAfterPublication(previous, capabilities) ?: state.focusAfterPublication(previous)
         val target = next.takeIf(attached::containsKey) ?: section?.tag ?: SETTINGS_HEADING
         restoringSavedFocus = false
-        if (!focus(target)) return
-        if (returning != null && capabilities !== returning.second && capabilities?.busy == false) {
-            preferred.value = target
-            capabilityReturn = null
+        if (returning != null && capabilities !== initiatingPublication && capabilities?.busy == false) {
+            // A missing or unfocusable target must not keep suppressing user-owned focus updates.
+            leaveCapability()
+            preferred.value = if (focus(target)) target else active
+        } else {
+            focus(target)
         }
     }
 
@@ -159,12 +189,32 @@ internal class SettingsFocus(
         publication: RuntimeCapabilityPublication,
     ) {
         // Detaching the button can transfer Compose focus before the updated status is presented.
-        if (active == id) capabilityReturn = id to publication
+        if (active == id) {
+            capabilityTarget.value = id
+            initiatingPublication = publication
+        }
     }
 
     fun preferArchive() {
-        capabilityReturn = null
+        leaveCapability()
         preferred.value = SETTINGS_ARCHIVE
+    }
+
+    fun keyboardTraversal(keyDown: Boolean) {
+        traversalOrigin = active.takeIf { keyDown && capabilityTarget.value != null }
+    }
+
+    fun userInteraction(id: String) {
+        if (capabilityTarget.value != null) {
+            leaveCapability()
+            preferred.value = id
+        }
+    }
+
+    fun leaveCapability() {
+        capabilityTarget.value = null
+        initiatingPublication = null
+        traversalOrigin = null
     }
 }
 

@@ -163,6 +163,126 @@ class RuntimeAuthorizationControllerTest {
     }
 
     @Test
+    fun `launch failure survives a fresh read that removes the action`() {
+        val platform = Platform(35)
+        val controller = platform.openSettings()
+        platform.rejectLaunch = {
+            platform.granted = true
+            SecurityException("Request rejected as platform facts changed")
+        }
+
+        controller.invokeFromSettings(controller.current, REQUEST_NOTIFICATIONS) { true }
+
+        assertEquals(RuntimeAvailability.AVAILABLE, controller.current.facts.capabilities.notifications.delivery)
+        assertNull(controller.current.facts.notificationAction)
+        assertEquals(REQUEST_NOTIFICATIONS, controller.current.failedAction)
+        assertFalse(controller.current.busy)
+        assertFalse(platform.notificationRequestSubmitted())
+
+        controller.refresh()
+        assertEquals(REQUEST_NOTIFICATIONS, controller.current.failedAction)
+        controller.retryFromSettings(controller.current) { true }
+        assertNull(controller.current.failedAction)
+        assertTrue(platform.launches.isEmpty())
+    }
+
+    @Test
+    fun `launch failure and a new recovery action remain independently current`() {
+        val platform = Platform(35)
+        val controller = platform.openSettings()
+        platform.rejectLaunch = {
+            platform.granted = true
+            platform.channel = RuntimeNotificationChannelAvailability.BLOCKED
+            SecurityException("Request rejected")
+        }
+        controller.invokeFromSettings(controller.current, REQUEST_NOTIFICATIONS) { true }
+        assertEquals(REQUEST_NOTIFICATIONS, controller.current.failedAction)
+        assertEquals(RUNTIME_CHANNEL_SETTINGS, controller.current.facts.notificationAction)
+
+        platform.rejectLaunch = null
+        controller.invokeFromSettings(controller.current, RUNTIME_CHANNEL_SETTINGS) { true }
+        assertEquals(RUNTIME_CHANNEL_SETTINGS, platform.launches.single().action)
+        assertNull(controller.current.failedAction)
+        platform.launches.single().returned()
+        assertFalse(controller.current.busy)
+        assertNull(controller.current.failedAction)
+    }
+
+    @Test
+    fun `foreground check retires only the lost interaction and permits one new deliberate action`() {
+        val platform = Platform(35)
+        val shared = RuntimeAuthorizationPending()
+        var boundaries = 0
+        val original = RuntimeAuthorizationController(platform, shared) { boundaries++ }
+        original.resume()
+        original.refresh()
+        original.invokeFromSettings(original.current, REQUEST_NOTIFICATIONS) { true }
+        val lost = requireNotNull(original.pending)
+        val late = platform.launches.single()
+
+        val replacement = RuntimeAuthorizationController(platform, shared) { boundaries++ }
+        original.destroy()
+        replacement.resume()
+        assertTrue(replacement.current.busy)
+        replacement.pause()
+        replacement.retryFromSettings(replacement.current) { true }
+        replacement.resume()
+        platform.foreground = false
+        replacement.retryFromSettings(replacement.current) { true }
+        assertEquals(lost, replacement.pending)
+        assertEquals(0, boundaries)
+
+        platform.foreground = true
+        replacement.retryFromSettings(replacement.current) { true }
+        assertFalse(replacement.current.busy)
+        assertEquals(listOf(lost), platform.retirements)
+        assertEquals(listOf(REQUEST_NOTIFICATIONS), platform.launches.map { it.action })
+        replacement.invokeFromSettings(replacement.current, APP_NOTIFICATION_SETTINGS) { true }
+        val newer = replacement.current
+        late.returned()
+        replacement.returned(lost)
+        assertSame(newer, replacement.current)
+        assertEquals(1, boundaries)
+        platform.launches.last().returned()
+        assertEquals(2, boundaries)
+        assertFalse(replacement.current.busy)
+    }
+
+    @Test
+    fun `synchronous launch result sees submitted history and enters advisory boundary once`() {
+        val platform = Platform(35)
+        var boundaries = 0
+        val controller = platform.openSettings { boundaries++ }
+        platform.synchronousResult = true
+        controller.invokeFromSettings(controller.current, REQUEST_NOTIFICATIONS) { true }
+        assertEquals(APP_NOTIFICATION_SETTINGS, controller.current.facts.notificationAction)
+        assertEquals(1, boundaries)
+        assertFalse(controller.current.busy)
+        platform.launches.single().returned()
+        assertEquals(1, boundaries)
+    }
+
+    @Test
+    fun `external return observes platform changes without consuming a legitimately pending result`() {
+        val platform = Platform(35)
+        var boundaries = 0
+        val controller = platform.openSettings { boundaries++ }
+        controller.invokeFromSettings(controller.current, EXACT_ALARM_SETTINGS) { true }
+        platform.exact = true
+        controller.refresh()
+        assertNull(controller.current.facts.exactAlarmAction)
+        assertEquals(0, boundaries)
+        controller.windowFocusReturned()
+        assertEquals(1, boundaries)
+        assertTrue(controller.current.busy)
+        controller.resume()
+        assertEquals(1, boundaries)
+        platform.launches.single().returned()
+        assertEquals(1, boundaries)
+        assertFalse(controller.current.busy)
+    }
+
+    @Test
     fun `changed platform facts and stale publications require a new deliberate action`() {
         val platform = Platform(35)
         val controller = platform.openSettings()
@@ -278,7 +398,10 @@ class RuntimeAuthorizationControllerTest {
         var failCapabilities = false
         var channel = RuntimeNotificationChannelAvailability.AVAILABLE
         var launchFailure: RuntimeException? = null
+        var rejectLaunch: (() -> RuntimeException)? = null
+        var synchronousResult = false
         val launches = mutableListOf<Launch>()
+        val retirements = mutableListOf<RuntimeAuthorizationInteraction>()
         private val reader =
             AndroidRuntimeCapabilityReader(
                 api,
@@ -293,8 +416,8 @@ class RuntimeAuthorizationControllerTest {
                 },
             )
 
-        fun openSettings() =
-            RuntimeAuthorizationController(this).also {
+        fun openSettings(onAuthorizationBoundary: () -> Unit = {}) =
+            RuntimeAuthorizationController(this, onAuthorizationBoundary = onAuthorizationBoundary).also {
                 it.resume()
                 it.refresh()
             }
@@ -319,7 +442,13 @@ class RuntimeAuthorizationControllerTest {
             onReturn: () -> Unit,
         ) {
             launchFailure?.let { throw it }
+            rejectLaunch?.let { throw it() }
             launches += Launch(interaction.action, onReturn)
+            if (synchronousResult) onReturn()
+        }
+
+        override fun retire(interaction: RuntimeAuthorizationInteraction) {
+            retirements += interaction
         }
 
         private fun <T> inspect(value: T): T {

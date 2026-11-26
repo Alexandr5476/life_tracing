@@ -19,6 +19,12 @@ interface RuntimeNotificationPublisher {
     )
 
     fun canPostRuntimeNotifications(): Boolean
+
+    fun publishWithAccess(
+        runtime: ActiveRuntime?,
+        completion: RuntimeDeadlineFeedback?,
+        deliverable: Boolean,
+    ) = publish(runtime, completion)
 }
 
 class AndroidRuntimeNotificationPublisher internal constructor(
@@ -29,8 +35,14 @@ class AndroidRuntimeNotificationPublisher internal constructor(
     override fun publish(
         runtime: ActiveRuntime?,
         completion: RuntimeDeadlineFeedback?,
+    ) = publishWithAccess(runtime, completion, canPostRuntimeNotifications())
+
+    override fun publishWithAccess(
+        runtime: ActiveRuntime?,
+        completion: RuntimeDeadlineFeedback?,
+        deliverable: Boolean,
     ) {
-        if (!canPostRuntimeNotifications()) return
+        if (!deliverable) return
         if (runtime == null && completion == null) {
             backend.cancel()
         } else {

@@ -20,6 +20,15 @@ import java.time.Instant
 interface RuntimeDeadlineScheduler {
     fun schedule(deadline: RuntimeDeadline)
 
+    /** Returns the path actually armed. Exact access may be lost during the platform call. */
+    fun scheduleWithAccess(
+        deadline: RuntimeDeadline,
+        exactAllowed: Boolean,
+    ): Boolean {
+        schedule(deadline)
+        return exactAllowed
+    }
+
     fun cancel()
 
     fun canScheduleExactRuntimeDeadlines(): Boolean
@@ -74,17 +83,26 @@ class AndroidRuntimeDeadlineScheduler private constructor(
     )
 
     override fun schedule(deadline: RuntimeDeadline) {
-        if (!backend.canScheduleExactAlarms()) {
-            backend.scheduleInexact(deadline)
-            return
-        }
-        try {
-            backend.scheduleExact(deadline)
-        } catch (error: SecurityException) {
-            exactFailureLog(error)
-            backend.scheduleInexact(deadline)
-        }
+        scheduleWithAccess(deadline, canScheduleExactRuntimeDeadlines())
     }
+
+    override fun scheduleWithAccess(
+        deadline: RuntimeDeadline,
+        exactAllowed: Boolean,
+    ): Boolean =
+        if (exactAllowed) {
+            try {
+                backend.scheduleExact(deadline)
+                true
+            } catch (error: SecurityException) {
+                exactFailureLog(error)
+                backend.scheduleInexact(deadline)
+                false
+            }
+        } else {
+            backend.scheduleInexact(deadline)
+            false
+        }
 
     override fun cancel() = backend.cancel()
 

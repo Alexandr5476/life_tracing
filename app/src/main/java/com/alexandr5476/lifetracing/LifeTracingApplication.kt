@@ -250,6 +250,11 @@ class LifeTracingRuntimeGraph internal constructor(
             val historyReadRepository = HistoryReadRepository.create(context)
             val sequenceHistoryCommandRepository = SequenceHistoryCommandRepository.create(context)
             val statisticsRepository = StatisticsRepository.create(repository)
+            // Statistics uses the runtime Room owner. Its reads must drain before that owner closes.
+            val statisticsScope =
+                kotlinx.coroutines.CoroutineScope(
+                    scope.coroutineContext + kotlinx.coroutines.Dispatchers.Main.immediate,
+                )
             val coordinator =
                 AndroidRuntimeCoordinator(
                     repository,
@@ -761,7 +766,7 @@ class LifeTracingRuntimeGraph internal constructor(
                 },
                 { initialPeriod ->
                     StatisticsController(
-                        uiScope,
+                        statisticsScope,
                         initialPeriod,
                         { period ->
                             withContext(kotlinx.coroutines.Dispatchers.IO) { statisticsRepository.overview(period) }
@@ -769,7 +774,7 @@ class LifeTracingRuntimeGraph internal constructor(
                     )
                 },
                 { seriesId, initialPeriod ->
-                    StatisticsSeriesDetailController(uiScope, seriesId, initialPeriod) { id, period ->
+                    StatisticsSeriesDetailController(statisticsScope, seriesId, initialPeriod) { id, period ->
                         withContext(kotlinx.coroutines.Dispatchers.IO) { statisticsRepository.seriesDetail(id, period) }
                     }
                 },

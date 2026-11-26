@@ -3,12 +3,15 @@ package com.alexandr5476.lifetracing.runtime
 import android.util.Log
 import com.alexandr5476.lifetracing.data.persistence.LiveSessionRepository
 import com.alexandr5476.lifetracing.domain.ActiveRuntime
+import com.alexandr5476.lifetracing.domain.ActiveSession
 import com.alexandr5476.lifetracing.domain.MonotonicClock
 import com.alexandr5476.lifetracing.domain.NextRuntimeDeadlineResolver
 import com.alexandr5476.lifetracing.domain.RuntimeDeadline
+import com.alexandr5476.lifetracing.domain.RuntimeDeadlineFeedback
 import com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline
 import com.alexandr5476.lifetracing.domain.RuntimeReconciliationResult
 import com.alexandr5476.lifetracing.domain.WallClock
+import com.alexandr5476.lifetracing.domain.WallMonotonicAnchor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,6 +35,10 @@ class AndroidRuntimeCoordinator internal constructor(
     private val mutableSemanticGeneration = MutableStateFlow(0L)
     val semanticGeneration: StateFlow<Long> = mutableSemanticGeneration.asStateFlow()
     val clockAnchor = RuntimeClockAnchor(wallClock, monotonicClock)
+
+    private var alarm: ArmedRuntimeAlarm? = null
+    private var localArm: Pair<RuntimeDeadline, WallMonotonicAnchor>? = null
+    private var notification: RuntimeNotificationProjection? = null
 
     @Volatile
     var displayBaseline: RuntimeDisplayBaseline? = null
@@ -57,13 +64,34 @@ class AndroidRuntimeCoordinator internal constructor(
         { Log.i(TAG, it) },
     )
 
-    suspend fun recoverAndSchedule() = reconcileAndSchedule(emitFeedback = false)
+    suspend fun recoverAndSchedule() {
+        mutationGate.admit().run {
+            mutex.withLock {
+                reconcileAndScheduleLocked(PlatformBoundary.AUTHORIZATION)
+                invalidateSemanticState()
+            }
+        }
+    }
+
+    /** Permission results and external returns update advisory effects from current durable state. */
+    internal suspend fun onAuthorizationBoundary() {
+        mutationGate.admit().run {
+            mutex.withLock {
+                val runtime = loadRuntime()
+                val future = runtime?.let(NextRuntimeDeadlineResolver::resolve)?.takeIf { it.at > wallClock.now() }
+                if (future != null) {
+                    bestEffort("runtime_alarm_failed") { scheduleAlarm(future, PlatformBoundary.AUTHORIZATION) }
+                }
+                if (runtime != null) publishNotification(runtime, null, PlatformBoundary.AUTHORIZATION)
+            }
+        }
+    }
 
     suspend fun onForeground() {
         mutationGate.admit().run {
             mutex.withLock {
                 clockAnchor.reset()
-                reconcileAndScheduleLocked(emitFeedback = true)
+                reconcileAndScheduleLocked(PlatformBoundary.FOREGROUND)
                 invalidateSemanticState()
             }
         }
@@ -73,9 +101,11 @@ class AndroidRuntimeCoordinator internal constructor(
         mutationGate.admit().run {
             mutex.withLock {
                 localDeadlineDriver.cancel()
+                localArm = null
                 scheduler.cancel()
+                alarm = null
                 clockAnchor.reset()
-                reconcileAndScheduleLocked(emitFeedback = false)
+                reconcileAndScheduleLocked()
                 invalidateSemanticState()
             }
         }
@@ -85,7 +115,7 @@ class AndroidRuntimeCoordinator internal constructor(
         mutationGate.admit().run {
             mutex.withLock {
                 clockAnchor.reset()
-                reconcileAndScheduleLocked(emitFeedback = false)
+                reconcileAndScheduleLocked()
                 invalidateSemanticState()
             }
         }
@@ -96,7 +126,7 @@ class AndroidRuntimeCoordinator internal constructor(
             mutex.withLock {
                 val runtime = loadRuntime()
                 schedule(runtime)
-                bestEffort("runtime_notification_failed") { notificationPublisher.publish(runtime, null) }
+                publishNotification(runtime, null)
                 invalidateSemanticState()
             }
         }
@@ -125,44 +155,94 @@ class AndroidRuntimeCoordinator internal constructor(
                 val latest = result.appliedEvents.maxByOrNull { it.deadline.at }
                 schedule(runtime)
                 latest?.let { bestEffort("runtime_feedback_failed") { feedbackDispatcher.dispatch(it) } }
-                bestEffort("runtime_notification_failed") { notificationPublisher.publish(runtime, latest) }
+                publishNotification(runtime, latest)
                 invalidateSemanticState()
             }
         }
     }
 
-    private suspend fun reconcileAndSchedule(emitFeedback: Boolean) {
-        mutationGate.admit().run {
-            mutex.withLock {
-                reconcileAndScheduleLocked(emitFeedback)
-                invalidateSemanticState()
-            }
-        }
-    }
-
-    private fun reconcileAndScheduleLocked(emitFeedback: Boolean) {
+    private fun reconcileAndScheduleLocked(boundary: PlatformBoundary = PlatformBoundary.RUNTIME) {
         log("runtime_recovery_started")
         val result = reconcile(wallClock.now())
         val runtime = loadRuntime()
         val latest = result.appliedEvents.maxByOrNull { it.deadline.at }
-        schedule(runtime)
+        val emitFeedback = boundary == PlatformBoundary.FOREGROUND
+        val reuseUnchangedLocalArm = boundary == PlatformBoundary.AUTHORIZATION && latest == null
+        schedule(runtime, boundary, reuseLocalArm = reuseUnchangedLocalArm)
         if (emitFeedback) latest?.let { bestEffort("runtime_feedback_failed") { feedbackDispatcher.dispatch(it) } }
-        bestEffort("runtime_notification_failed") {
-            notificationPublisher.publish(runtime, latest.takeIf { emitFeedback })
-        }
+        val notificationBoundary =
+            if (boundary == PlatformBoundary.AUTHORIZATION && latest != null) PlatformBoundary.RUNTIME else boundary
+        publishNotification(runtime, latest.takeIf { emitFeedback }, notificationBoundary)
     }
 
-    private fun schedule(runtime: ActiveRuntime?) {
+    private fun schedule(
+        runtime: ActiveRuntime?,
+        boundary: PlatformBoundary = PlatformBoundary.RUNTIME,
+        reuseLocalArm: Boolean = false,
+    ) {
         val anchor = clockAnchor.snapshot()
         val elapsedNow = clockAnchor.elapsedRealtimeNow()
         displayBaseline = runtime?.let { RuntimeDisplayBaseline.capture(it, anchor, elapsedNow) }
         val deadline = runtime?.let(NextRuntimeDeadlineResolver::resolve)
         if (deadline == null) {
             localDeadlineDriver.cancel()
+            localArm = null
             scheduler.cancel()
+            alarm = null
         } else {
-            localDeadlineDriver.arm(deadline, anchor, ::onDeadlineSignal)
-            scheduler.schedule(deadline)
+            val nextLocalArm = deadline to anchor
+            if (!reuseLocalArm || localArm != nextLocalArm) {
+                localArm = null
+                localDeadlineDriver.arm(deadline, anchor, ::onDeadlineSignal)
+                localArm = nextLocalArm
+            }
+            scheduleAlarm(deadline, boundary)
+        }
+    }
+
+    private fun scheduleAlarm(
+        deadline: RuntimeDeadline,
+        boundary: PlatformBoundary,
+    ) {
+        val exact = scheduler.canScheduleExactRuntimeDeadlines()
+        val previous = alarm
+        val advisory = boundary == PlatformBoundary.AUTHORIZATION
+        val canReuse = advisory || boundary == PlatformBoundary.FOREGROUND && previous?.advisory == true
+        val sameAlarm = previous?.deadline == deadline && previous.exact == exact
+        if (!canReuse || !sameAlarm) {
+            alarm = null
+            alarm = ArmedRuntimeAlarm(deadline, scheduler.scheduleWithAccess(deadline, exact), advisory)
+        } else if (boundary == PlatformBoundary.FOREGROUND) {
+            alarm = previous?.copy(advisory = false)
+        }
+    }
+
+    private fun publishNotification(
+        runtime: ActiveRuntime?,
+        completion: RuntimeDeadlineFeedback?,
+        boundary: PlatformBoundary = PlatformBoundary.RUNTIME,
+    ) {
+        bestEffort("runtime_notification_failed") {
+            val previous = notification
+            val deliverable = notificationPublisher.canPostRuntimeNotifications()
+            val advisory = boundary == PlatformBoundary.AUTHORIZATION
+            val current =
+                RuntimeNotificationProjection(
+                    runtime?.session,
+                    deliverable,
+                    completion != null && deliverable,
+                    advisory,
+                )
+            val sameDelivery = previous?.session == current.session && previous?.deliverable == current.deliverable
+            val canReuse = advisory || boundary == PlatformBoundary.FOREGROUND && previous?.advisory == true
+            val replacesCompletion = completion != null || previous?.completion == true && !advisory
+            if (!canReuse || !sameDelivery || replacesCompletion) {
+                notification = null
+                notificationPublisher.publishWithAccess(runtime, completion, deliverable)
+                notification = current
+            } else if (boundary == PlatformBoundary.FOREGROUND) {
+                notification = current
+            }
         }
     }
 
@@ -186,4 +266,23 @@ class AndroidRuntimeCoordinator internal constructor(
     private companion object {
         const val TAG = "LifeTracingRuntime"
     }
+}
+
+private data class ArmedRuntimeAlarm(
+    val deadline: RuntimeDeadline,
+    val exact: Boolean,
+    val advisory: Boolean,
+)
+
+private data class RuntimeNotificationProjection(
+    val session: ActiveSession?,
+    val deliverable: Boolean,
+    val completion: Boolean,
+    val advisory: Boolean,
+)
+
+private enum class PlatformBoundary {
+    RUNTIME,
+    FOREGROUND,
+    AUTHORIZATION,
 }

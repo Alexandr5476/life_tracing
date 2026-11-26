@@ -6,6 +6,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -29,10 +30,19 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import com.alexandr5476.lifetracing.data.persistence.RuntimeRecoveryStore
+import com.alexandr5476.lifetracing.domain.ActiveRuntime
+import com.alexandr5476.lifetracing.domain.ActivityEntrySource
+import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
+import com.alexandr5476.lifetracing.domain.NextRuntimeDeadlineResolver
+import com.alexandr5476.lifetracing.domain.RuntimeDeadlineFeedback
+import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.runtime.ActivityRuntimeAuthorization
 import com.alexandr5476.lifetracing.runtime.AndroidRuntimeCapabilityReader
+import com.alexandr5476.lifetracing.runtime.AndroidRuntimeCoordinator
 import com.alexandr5476.lifetracing.runtime.AndroidRuntimeNotificationPublisher
 import com.alexandr5476.lifetracing.runtime.NotificationRequestHistory
 import com.alexandr5476.lifetracing.runtime.RuntimeAuthorization
@@ -40,6 +50,9 @@ import com.alexandr5476.lifetracing.runtime.RuntimeAuthorizationContinuity
 import com.alexandr5476.lifetracing.runtime.RuntimeAvailability
 import com.alexandr5476.lifetracing.runtime.RuntimeCapabilities
 import com.alexandr5476.lifetracing.runtime.RuntimeCapabilityFacts
+import com.alexandr5476.lifetracing.runtime.RuntimeCoordinatorRecoveryTest
+import com.alexandr5476.lifetracing.runtime.RuntimeFeedbackDispatcher
+import com.alexandr5476.lifetracing.runtime.RuntimeNotificationBackend
 import com.alexandr5476.lifetracing.runtime.RuntimeNotificationCapability
 import com.alexandr5476.lifetracing.runtime.RuntimeNotificationChannelAvailability
 import com.alexandr5476.lifetracing.settings.CapabilitySection
@@ -48,13 +61,22 @@ import com.alexandr5476.lifetracing.settings.SETTINGS_BACK
 import com.alexandr5476.lifetracing.settings.exactAlarmStatus
 import com.alexandr5476.lifetracing.settings.notificationStatuses
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
 import java.io.File
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.UUID
 
 class RuntimeAuthorizationProductionRouteTest {
@@ -226,6 +248,205 @@ class RuntimeAuthorizationProductionRouteTest {
         }
 
     @Test
+    fun permissionResultRefreshesTheRunningTimerWithoutStartingTheActivityAgain() =
+        withSettings { scenario, fixture ->
+            withTimer(scenario, fixture) { timer ->
+                for (denied in listOf(true, false)) {
+                    touch(notifications.actionTag)
+                    scenario.onActivity {
+                        fixture.showRationale = true
+                        if (denied && usesPermissionPrompt()) {
+                            fixture.registry.deniedPermissionResult()
+                        } else {
+                            fixture.registry.negativeResult(fixture.registry.lastRequestCode)
+                        }
+                    }
+                    timer.drain()
+                    assertTrue(timer.notification.posts.isEmpty())
+                    assertEquals(timer.before, timer.store.live.getActiveRuntime())
+                }
+
+                touch(notifications.actionTag)
+                val departedAction = nativeClick(SETTINGS_BACK)
+                compose.runOnIdle { assertTrue(departedAction()) }
+                await("daily-settings")
+                scenario.onActivity {
+                    fixture.facts = fixture.facts.deliverable()
+                    timer.notification.allowed = true
+                    fixture.registry.negativeResult(fixture.registry.lastRequestCode)
+                }
+                timer.drain()
+                assertEquals(listOf(timer.before), timer.notification.posts)
+                assertEquals(timer.before, timer.store.live.getActiveRuntime())
+                assertEquals(listOf(timer.deadline), timer.scheduler.deadlines)
+                assertEquals(timer.deadline, timer.local.deadline)
+                assertEquals(1L, timer.coordinator.semanticGeneration.value)
+                compose.onNodeWithTag(notifications.tag).assertDoesNotExist()
+                scenario.onActivity {
+                    assertEquals(1, timer.starts)
+                    fixture.registry.deliver(fixture.registry.lastRequestCode)
+                }
+                timer.drain()
+                assertEquals(listOf(timer.before), timer.notification.posts)
+            }
+        }
+
+    @Test
+    fun unchangedCapabilityActionRegainsKeyboardFocusWhenItStillOwnsTheReturn() =
+        withSettings { scenario, fixture ->
+            val heading = compose.onNodeWithTag(notifications.tag).performScrollTo()
+            keyboard.enter(heading)
+            heading.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            heading.performKeyInput { pressKey(Key.Tab) }
+            val action = compose.onNodeWithTag(notifications.actionTag)
+            keyboard.awaitFocus(action)
+            action.performKeyInput { pressKey(Key.Enter) }
+            keyboard.awaitFocus(heading)
+            scenario.onActivity {
+                fixture.showRationale = true
+                fixture.registry.negativeResult()
+            }
+            keyboard.awaitFocus(action)
+            action.assertIsEnabled()
+        }
+
+    @Test
+    fun keyboardTraversalWhilePendingKeepsTheNewSettingsTargetAfterTheResult() =
+        withSettings { scenario, fixture ->
+            val heading = compose.onNodeWithTag(notifications.tag).performScrollTo()
+            keyboard.enter(heading)
+            heading.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            val action = compose.onNodeWithTag(notifications.actionTag)
+            heading.performKeyInput { pressKey(Key.Tab) }
+            keyboard.awaitFocus(action)
+            action.performKeyInput { pressKey(Key.Enter) }
+            keyboard.awaitFocus(heading)
+            heading.performKeyInput {
+                keyDown(Key.ShiftLeft)
+                pressKey(Key.Tab)
+                keyUp(Key.ShiftLeft)
+            }
+            val textScale = compose.onNodeWithTag("settings-text-130")
+            keyboard.awaitFocus(textScale)
+            scenario.onActivity {
+                fixture.facts = fixture.facts.deliverable()
+                fixture.registry.negativeResult()
+            }
+            await(notifications.tag)
+            action.assertDoesNotExist()
+            keyboard.awaitFocus(textScale)
+            textScale.performKeyInput { pressKey(Key.Tab) }
+            keyboard.awaitFocus(heading)
+        }
+
+    @Test
+    fun launchFailureStaysVisibleWithChangedFactsAndArchiveReturnClearsIt() =
+        withSettings { scenario, fixture ->
+            val heading = compose.onNodeWithTag(notifications.tag).performScrollTo()
+            keyboard.enter(heading)
+            heading.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            heading.performKeyInput { pressKey(Key.Tab) }
+            val action = compose.onNodeWithTag(notifications.actionTag)
+            keyboard.awaitFocus(action)
+            val retired = nativeClick(notifications.actionTag)
+            scenario.onActivity {
+                fixture.registry.onLaunchAction = { fixture.facts = fixture.facts.deliverable() }
+                fixture.registry.reject = true
+            }
+            action.performKeyInput { pressKey(Key.Enter) }
+            keyboard.awaitFocus(heading)
+            assertText(
+                scenario,
+                if (usesPermissionPrompt()) {
+                    R.string.settings_notification_request_failed
+                } else {
+                    R.string.settings_notification_settings_failed
+                },
+            )
+            assertText(scenario, R.string.settings_notification_delivery_available)
+            action.assertDoesNotExist()
+            compose.runOnIdle { assertFalse(retired()) }
+            heading.performKeyInput { pressKey(Key.Tab) }
+            keyboard.awaitFocus(compose.onNodeWithTag(notifications.retryTag))
+            touch(SETTINGS_ARCHIVE)
+            await("archived-back")
+            touch("archived-back", scroll = false)
+            await(notifications.tag)
+            assertText(scenario, R.string.settings_notification_delivery_available)
+            compose.onNodeWithTag(notifications.retryTag).assertDoesNotExist()
+        }
+
+    @Test
+    fun checkAgainRetiresLostLaunchAndItsLateResultCannotSettleTheNextLaunch() =
+        withSettings { scenario, fixture ->
+            touch(notifications.actionTag)
+            val first = fixture.registry.lastRequestCode
+            touch(notifications.retryTag)
+            scenario.onActivity {
+                assertNull(fixture.authorization.controller.pending)
+                assertEquals(1, fixture.registry.launches.size)
+            }
+            touch(notifications.actionTag)
+            scenario.onActivity {
+                val newer = fixture.authorization.controller.pending
+                assertEquals(2, fixture.registry.launches.size)
+                fixture.registry.deliver(first)
+                assertSame(newer, fixture.authorization.controller.pending)
+                fixture.registry.negativeResult(fixture.registry.lastRequestCode)
+                assertNull(fixture.authorization.controller.pending)
+            }
+        }
+
+    @Test
+    fun aRestoredRegistryCanDeliverDuringRegistrationOrHaveNoResultToDeliver() =
+        withSettings { scenario, fixture ->
+            touch(notifications.actionTag)
+            val saved = Bundle()
+            val registryState = Bundle()
+            val previousRegistry = fixture.registry
+            val oldAuthorization = fixture.authorization
+            scenario.onActivity {
+                oldAuthorization.saveState(saved)
+                previousRegistry.onSaveInstanceState(registryState)
+            }
+            scenario.recreate()
+            keyboard.awaitWindowFocus(compose.onNodeWithTag(notifications.tag))
+            scenario.onActivity {
+                assertNull(oldAuthorization.controller.pending)
+                fixture.registry = RecordingRegistry(it)
+                val withoutResult = fixture.attach(it, saved, RuntimeAuthorizationContinuity())
+                val state = requireNotNull(withoutResult.controller.state.value)
+                assertTrue(state.busy)
+                withoutResult.controller.retryFromSettings(state) { true }
+                assertNull(withoutResult.controller.pending)
+                assertTrue(fixture.registry.launches.isEmpty())
+
+                fixture.registry =
+                    RecordingRegistry(it).apply {
+                        onRestoreInstanceState(registryState)
+                        negativeResult(previousRegistry.lastRequestCode)
+                    }
+                val withBufferedResult = fixture.attach(it, saved, RuntimeAuthorizationContinuity())
+                assertNull(withBufferedResult.controller.pending)
+                assertTrue(fixture.registry.launches.isEmpty())
+            }
+        }
+
+    @Test
+    fun registryLaunchCanDeliverSynchronouslyWithoutSubmittingAgain() =
+        withSettings { scenario, fixture ->
+            scenario.onActivity {
+                fixture.registry.onLaunchAction = { fixture.registry.negativeResult() }
+            }
+            touch(notifications.actionTag)
+            scenario.onActivity {
+                assertNull(fixture.authorization.controller.pending)
+                assertEquals(1, fixture.registry.launches.size)
+                assertEquals(usesPermissionPrompt(), NotificationRequestHistory(fixture.marker).wasSubmitted())
+            }
+        }
+
+    @Test
     fun savedInteractionReconnectsAfterActivityRecreationAndHistoryRemainsInstallationLocal() =
         withSettings { scenario, fixture ->
             touch(notifications.actionTag)
@@ -288,6 +509,37 @@ class RuntimeAuthorizationProductionRouteTest {
         return requireNotNull(facts)
     }
 
+    private fun withTimer(
+        scenario: ActivityScenario<MainActivity>,
+        fixture: Fixture,
+        block: (TimerRuntime) -> Unit,
+    ) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "authorization-result-" + UUID.randomUUID()
+        try {
+            RuntimeRecoveryStore(context, name).use { store ->
+                val timer = TimerRuntime(store)
+                try {
+                    scenario.onActivity {
+                        fixture.graph = timer.graph
+                        it.lifecycle.addObserver(
+                            LifecycleEventObserver { _, event ->
+                                if (event == Lifecycle.Event.ON_START) timer.starts++
+                            },
+                        )
+                    }
+                    runBlocking { timer.coordinator.onForeground() }
+                    block(timer)
+                } finally {
+                    timer.scope.cancel()
+                    timer.drain()
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
     private fun withSettings(block: (ActivityScenario<MainActivity>, Fixture) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val marker = File(context.noBackupFilesDir, "settings-authorization-test-${UUID.randomUUID()}")
@@ -346,6 +598,8 @@ class RuntimeAuthorizationProductionRouteTest {
         private val retainedInteraction = RuntimeAuthorizationContinuity()
         lateinit var registry: RecordingRegistry
         lateinit var authorization: ActivityRuntimeAuthorization
+        var graph: LifeTracingRuntimeGraph? = null
+        var showRationale = false
         var facts =
             RuntimeCapabilities(
                 RuntimeNotificationCapability(
@@ -375,7 +629,8 @@ class RuntimeAuthorizationProductionRouteTest {
                 registry = registry,
                 readCapabilities = { facts },
                 requestHistory = NotificationRequestHistory(marker),
-                rationale = { false },
+                rationale = { showRationale },
+                runtimeGraph = { graph ?: LifeTracingRuntimeGraph.from(activity) },
             ).also { authorization = it }
 
         fun assertNotificationLaunch() {
@@ -408,7 +663,9 @@ class RuntimeAuthorizationProductionRouteTest {
     ) : ActivityResultRegistry() {
         val launches = mutableListOf<RecordedLaunch>()
         val lastIntent: Intent get() = launches.last().intent
+        val lastRequestCode: Int get() = launches.last().requestCode
         var reject = false
+        var onLaunchAction: () -> Unit = {}
 
         override fun <I, O> onLaunch(
             requestCode: Int,
@@ -417,13 +674,89 @@ class RuntimeAuthorizationProductionRouteTest {
             options: ActivityOptionsCompat?,
         ) {
             launches += RecordedLaunch(requestCode, contract.createIntent(activity, input))
+            onLaunchAction()
             if (reject) throw ActivityNotFoundException("Controlled unavailable Android Settings activity")
         }
 
         fun negativeResult(requestCode: Int = launches.single().requestCode) {
             // Empty/canceled data also represents a dismissed permission prompt.
-            assertTrue(dispatchResult(requestCode, Activity.RESULT_CANCELED, null))
+            assertTrue(deliver(requestCode))
         }
+
+        fun deniedPermissionResult() {
+            val intent =
+                Intent().putExtra(
+                    ActivityResultContracts.RequestMultiplePermissions.EXTRA_PERMISSION_GRANT_RESULTS,
+                    intArrayOf(PackageManager.PERMISSION_DENIED),
+                )
+            assertTrue(dispatchResult(lastRequestCode, Activity.RESULT_OK, intent))
+        }
+
+        fun deliver(requestCode: Int): Boolean = dispatchResult(requestCode, Activity.RESULT_CANCELED, null)
+    }
+
+    private class TimerRuntime(
+        val store: RuntimeRecoveryStore,
+    ) {
+        private val dispatcher = StandardTestDispatcher()
+        val scope = CoroutineScope(dispatcher)
+        val scheduler = RuntimeCoordinatorRecoveryTest.RecordingScheduler()
+        val local = RuntimeCoordinatorRecoveryTest.RecordingLocalDriver()
+        val notification = RecordingNotificationBackend()
+        val before = startTimer()
+        val deadline = requireNotNull(NextRuntimeDeadlineResolver.resolve(before))
+        val coordinator =
+            AndroidRuntimeCoordinator(
+                store.live,
+                { Instant.EPOCH.plusSeconds(5) },
+                { 5_000 },
+                scheduler,
+                local,
+                RuntimeFeedbackDispatcher { error("Authorization must not emit deadline feedback") },
+                AndroidRuntimeNotificationPublisher(notification),
+            )
+        val graph =
+            LifeTracingRuntimeGraph(
+                scope,
+                coordinator,
+                DailyControllerOwner { error("Authorization must not read UI state") },
+                { _ -> error("Unused") },
+                { error("Unused") },
+                { _ -> error("Unused") },
+            )
+        var starts = 0
+
+        fun drain() = dispatcher.scheduler.runCurrent()
+
+        private fun startTimer(): ActiveRuntime {
+            val draft =
+                ActivityTemplateDraft("Authorization Timer", null, TimeTrackingMode.TIMER, Duration.ofMinutes(1))
+            val template = store.authoring.createActivityTemplate(draft, createdAt = Instant.EPOCH)
+            store.activityCommands.startLive(
+                ActivityEntrySource.Template(template.id),
+                Instant.EPOCH,
+                Instant.EPOCH,
+                ZoneOffset.UTC,
+            )
+            return requireNotNull(store.live.getActiveRuntime())
+        }
+    }
+
+    private class RecordingNotificationBackend : RuntimeNotificationBackend {
+        val posts = mutableListOf<ActiveRuntime>()
+        var allowed = false
+
+        override fun canPost() = allowed
+
+        override fun post(
+            runtime: ActiveRuntime?,
+            completion: RuntimeDeadlineFeedback?,
+        ) {
+            assertNull(completion)
+            posts += requireNotNull(runtime)
+        }
+
+        override fun cancel() = Unit
     }
 }
 

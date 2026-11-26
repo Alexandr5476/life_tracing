@@ -67,6 +67,14 @@ internal enum class CapabilitySection(
             EXACT_ALARMS -> facts.capabilities.exactAlarmAuthorization == RuntimeAuthorization.UNKNOWN
         }
 
+    fun owns(action: RuntimeAuthorizationAction): Boolean =
+        (this == EXACT_ALARMS) == (action == RuntimeAuthorizationAction.EXACT_ALARM_SETTINGS)
+
+    fun offersRetry(publication: RuntimeCapabilityPublication): Boolean =
+        needsRetry(publication.facts) ||
+            publication.failedAction?.let(::owns) == true ||
+            publication.pendingAction?.let(::owns) == true
+
     fun focusAfterPublication(
         previous: String,
         publication: RuntimeCapabilityPublication?,
@@ -74,7 +82,7 @@ internal enum class CapabilitySection(
         when {
             publication == null || publication.busy -> tag
             previous == actionTag && action(publication.facts) != null -> previous
-            previous == retryTag && needsRetry(publication.facts) -> previous
+            previous == retryTag && offersRetry(publication) -> previous
             else -> tag
         }
 }
@@ -137,9 +145,10 @@ private fun CapabilityFacts(
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
     ) {
         statuses.forEach { Text(stringResource(it), style = MaterialTheme.typography.bodyMedium) }
-        if (action != null && action == publication.failedAction) {
+        val failure = publication.failedAction?.takeIf(section::owns)
+        if (failure != null) {
             Text(
-                stringResource(action.failureLabel()),
+                stringResource(failure.failureLabel()),
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -147,15 +156,15 @@ private fun CapabilityFacts(
     }
     val readCurrent = remember(controller) { { controller.state.value ?: controller } }
     val admission = presentation.rememberAdmission(publication, readCurrent)
-    val ownsAction =
+    val canInteract =
         remember(admission, controller, publication) {
-            { admission.isCurrent() && controller.canInvoke(publication) }
+            { admission.isCurrent() && controller.canRetry(publication) }
         }
     // Retire the Material nodes too, so an in-flight press cannot adopt a new callback.
     key(admission) {
         if (action != null) {
             SettingsActionButton(
-                ownsAction,
+                canInteract,
                 {
                     focus.retainCapabilityFocus(section.actionTag, publication)
                     controller.invokeFromSettings(publication, action, presentation::isCurrent)
@@ -166,15 +175,16 @@ private fun CapabilityFacts(
                 Text(stringResource(action.label()))
             }
         }
-        if (section.needsRetry(facts)) {
+        if (section.offersRetry(publication)) {
+            val retryEnabled = !publication.busy || publication.pendingAction?.let(section::owns) == true
             SettingsActionButton(
-                ownsAction,
+                canInteract,
                 {
                     focus.retainCapabilityFocus(section.retryTag, publication)
-                    controller.refresh()
+                    controller.retryFromSettings(publication, presentation::isCurrent)
                 },
-                focus.target(section.retryTag, !publication.busy, admission).testTag(section.retryTag),
-                enabled = !publication.busy,
+                focus.target(section.retryTag, retryEnabled, admission).testTag(section.retryTag),
+                enabled = retryEnabled,
             ) {
                 Text(stringResource(section.retryLabel))
             }

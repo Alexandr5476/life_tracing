@@ -58,9 +58,11 @@ internal data class RuntimeCapabilityFacts(
 // An action captures this specific publication, even if a later platform read reports equal facts.
 internal class RuntimeCapabilityPublication(
     val facts: RuntimeCapabilityFacts,
-    val busy: Boolean,
+    val pendingAction: RuntimeAuthorizationAction?,
     val failedAction: RuntimeAuthorizationAction?,
-)
+) {
+    val busy: Boolean get() = pendingAction != null
+}
 
 internal data class RuntimeAuthorizationInteraction(
     val id: String,
@@ -69,7 +71,10 @@ internal data class RuntimeAuthorizationInteraction(
 
 internal class RuntimeAuthorizationPending(
     var interaction: RuntimeAuthorizationInteraction? = null,
-)
+) {
+    // The retained state can move to a replacement without retaining the previous controller.
+    var owner: Any? = null
+}
 
 internal interface RuntimeAuthorizationPlatform {
     fun readCapabilities(): RuntimeCapabilities
@@ -86,23 +91,30 @@ internal interface RuntimeAuthorizationPlatform {
         interaction: RuntimeAuthorizationInteraction,
         onReturn: () -> Unit,
     )
+
+    fun retire(interaction: RuntimeAuthorizationInteraction)
 }
 
-/** Activity-owned and main-thread confined. Platform results mark a read boundary only. */
+/** Activity-owned and main-thread confined. Results admit advisory synchronization only. */
+@Suppress("TooManyFunctions") // One owner handles lifecycle, Settings admission, and results.
 internal class RuntimeAuthorizationController(
     private val platform: RuntimeAuthorizationPlatform,
     private val pendingState: RuntimeAuthorizationPending = RuntimeAuthorizationPending(),
+    private val onAuthorizationBoundary: () -> Unit = {},
 ) {
+    private val owner = Any().also { pendingState.owner = it }
     private val publication = MutableStateFlow<RuntimeCapabilityPublication?>(null)
     val state = publication.asStateFlow()
 
-    val pending: RuntimeAuthorizationInteraction? get() = pendingState.interaction
+    val pending: RuntimeAuthorizationInteraction? get() = pendingState.interaction.takeIf { isOwner() }
     private var resumed = false
     private var destroyed = false
+    private var boundaryCapabilities: RuntimeCapabilities? = null
+    private var synchronizedInteraction: RuntimeAuthorizationInteraction? = null
 
     fun resume() {
         resumed = true
-        if (publication.value != null || pending != null) refresh()
+        refreshAfterForeground(forcePublication = true)
     }
 
     fun pause() {
@@ -112,14 +124,37 @@ internal class RuntimeAuthorizationController(
     fun destroy() {
         pause()
         destroyed = true
+        if (pendingState.owner === owner) pendingState.owner = null
     }
 
-    fun refresh() {
-        if (!destroyed) publish(readFacts(), publication.value?.failedAction)
+    fun refresh(clearFailure: Boolean = false) {
+        if (isOwner()) publish(readFacts(), publication.value?.failedAction.takeUnless { clearFailure })
     }
 
-    fun canInvoke(expected: RuntimeCapabilityPublication): Boolean =
-        resumed && !destroyed && pending == null && publication.value === expected && platform.canLaunch()
+    fun windowFocusReturned() {
+        if (resumed) refreshAfterForeground(forcePublication = false)
+    }
+
+    private fun canInvoke(expected: RuntimeCapabilityPublication): Boolean = pending == null && canRetry(expected)
+
+    fun canRetry(expected: RuntimeCapabilityPublication): Boolean =
+        isOwner() && resumed && publication.value === expected && platform.canLaunch()
+
+    fun retryFromSettings(
+        expected: RuntimeCapabilityPublication,
+        ownsRoute: () -> Boolean,
+    ) {
+        if (!ownsRoute() || !canRetry(expected)) return
+        val retired = pending
+        if (retired != null) {
+            // A foreground user can recover a launch whose result Android may never deliver.
+            pendingState.interaction = null
+            platform.retire(retired)
+        }
+        val facts = readFacts()
+        publish(facts)
+        if (retired != null) synchronizeReturn(retired, facts.capabilities)
+    }
 
     fun invokeFromSettings(
         expected: RuntimeCapabilityPublication,
@@ -129,7 +164,7 @@ internal class RuntimeAuthorizationController(
         if (!ownsRoute() || !canInvoke(expected) || !expected.facts.offers(action)) return
         val actual = readFacts()
         if (!ownsRoute() || !canInvoke(expected)) return
-        if (actual == expected.facts) start(action, actual) else publish(actual)
+        if (actual == expected.facts) start(action, actual) else publish(actual, expected.failedAction)
     }
 
     @Suppress("TooGenericExceptionCaught", "SwallowedException") // Surface platform launch rejection in Settings.
@@ -137,30 +172,78 @@ internal class RuntimeAuthorizationController(
         val interaction = RuntimeAuthorizationInteraction(UUID.randomUUID().toString(), action)
         pendingState.interaction = interaction
         publish(actual)
+        var launching = true
+        var synchronousResult = false
         try {
-            platform.launch(interaction) { returned(interaction) }
+            platform.launch(interaction) {
+                if (launching) synchronousResult = true else returned(interaction)
+            }
         } catch (_: RuntimeException) {
+            if (pending !== interaction) return
             pendingState.interaction = null
-            publish(readFacts(), action)
+            val facts = readFacts()
+            publish(facts, action)
+            synchronizeChangedCapabilities(facts.capabilities)
             return
+        } finally {
+            launching = false
         }
         if (action == RuntimeAuthorizationAction.REQUEST_NOTIFICATIONS) {
             platform.recordNotificationRequest()
-            if (pending == null) refresh() // Also tolerate a launcher delivering a synchronous result.
         }
+        if (synchronousResult) returned(interaction)
     }
 
     fun returned(interaction: RuntimeAuthorizationInteraction) {
-        if (destroyed || pending !== interaction) return
+        if (pending !== interaction) return
         pendingState.interaction = null
-        publish(readFacts())
+        val facts = readFacts()
+        publish(facts)
+        synchronizeReturn(interaction, facts.capabilities)
+    }
+
+    private fun isOwner(): Boolean = !destroyed && pendingState.owner === owner
+
+    private fun refreshAfterForeground(forcePublication: Boolean) {
+        if (!isOwner()) return
+        val previous = publication.value
+        if (previous == null && pending == null) {
+            // Foreground can return from an external change even before Settings has been visited.
+            synchronizeChangedCapabilities(platform.readCapabilities())
+        } else {
+            val facts = readFacts()
+            if (forcePublication || previous?.facts != facts) publish(facts, previous?.failedAction)
+            synchronizeChangedCapabilities(facts.capabilities)
+        }
+    }
+
+    private fun synchronizeChangedCapabilities(capabilities: RuntimeCapabilities) {
+        val previous = boundaryCapabilities
+        if (previous != capabilities) {
+            boundaryCapabilities = capabilities
+            if (previous != null) {
+                synchronizedInteraction = pending
+                onAuthorizationBoundary()
+            }
+        }
+    }
+
+    private fun synchronizeReturn(
+        interaction: RuntimeAuthorizationInteraction,
+        capabilities: RuntimeCapabilities,
+    ) {
+        val alreadySynchronized = synchronizedInteraction === interaction && boundaryCapabilities == capabilities
+        synchronizedInteraction = null
+        boundaryCapabilities = capabilities
+        if (!alreadySynchronized) onAuthorizationBoundary()
     }
 
     private fun publish(
         facts: RuntimeCapabilityFacts,
         failure: RuntimeAuthorizationAction? = null,
     ) {
-        publication.value = RuntimeCapabilityPublication(facts, pending != null, failure?.takeIf(facts::offers))
+        if (boundaryCapabilities == null) boundaryCapabilities = facts.capabilities
+        publication.value = RuntimeCapabilityPublication(facts, pending?.action, failure)
     }
 
     private fun readFacts(): RuntimeCapabilityFacts {

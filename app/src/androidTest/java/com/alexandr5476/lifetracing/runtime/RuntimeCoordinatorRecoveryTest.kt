@@ -3,6 +3,7 @@ package com.alexandr5476.lifetracing.runtime
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.alexandr5476.lifetracing.data.persistence.RuntimeRecoveryStore
+import com.alexandr5476.lifetracing.data.persistence.StatisticsRepository
 import com.alexandr5476.lifetracing.domain.ActiveRuntime
 import com.alexandr5476.lifetracing.domain.ActiveSequenceRuntime
 import com.alexandr5476.lifetracing.domain.ActiveSequenceState
@@ -26,10 +27,13 @@ import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
 import com.alexandr5476.lifetracing.domain.SequenceStepOverrides
 import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
 import com.alexandr5476.lifetracing.domain.SequenceTemplateSettings
+import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.WallClock
 import com.alexandr5476.lifetracing.domain.WallMonotonicAnchor
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -158,6 +162,73 @@ class RuntimeCoordinatorRecoveryTest(
                 discard()
             }
         }
+
+    @Test
+    fun authorizationAtLogicalZeroLeavesTheTransitionToForegroundAndCannotReplayIt() =
+        runBlocking {
+            val execution = startActivity()
+            val deadline = nextDeadline()
+            createProcess(30, 30_000).coordinator.onRuntimeStateChanged()
+            process.wall.value = deadline.at
+            process.monotonic.value = 60_000
+
+            process.coordinator.onAuthorizationBoundary()
+            assertEquals(execution, store.activity(execution.id))
+            assertEquals(deadline, process.local.deadline)
+            assertEquals(listOf(deadline), process.scheduler.deadlines)
+            assertEquals(1L, process.coordinator.semanticGeneration.value)
+            process.assertNoFeedback()
+
+            val barrier = process.coordinator.mutationGate.admit()
+            val foreground = launch(start = CoroutineStart.UNDISPATCHED) { process.coordinator.onForeground() }
+            val authorization =
+                launch(start = CoroutineStart.UNDISPATCHED) { process.coordinator.onAuthorizationBoundary() }
+            barrier.run { assertEquals(execution, store.activity(execution.id)) }
+            foreground.join()
+            authorization.join()
+            val completed = store.activity(execution.id)
+            assertEquals(deadline.at, completed.completedAt)
+            assertEquals(Duration.ofSeconds(60), completed.activeDuration)
+            process.coordinator.onAuthorizationBoundary()
+            process.coordinator.onDeadlineSignal(deadline)
+
+            assertNull(store.live.getActiveRuntime())
+            assertNull(process.local.deadline)
+            assertEquals(listOf(deadline), process.scheduler.deadlines)
+            assertEquals(listOf(deadline), process.effects.map { it.deadline })
+            assertEquals(process.effects, process.notifications.completions)
+            assertEquals(1, process.soundAttempts)
+            assertEquals(1, process.vibrationAttempts)
+            discard()
+            open()
+            assertEquals(completed, store.activity(execution.id))
+        }
+
+    @Test
+    fun statisticsSharingTheRuntimeOwnerReadCommittedHistoryBeforeAndAfterReopen() {
+        val execution = startActivity()
+        val statistics = StatisticsRepository.create(store.live)
+        val period = StatisticsPeriod.AllTime
+        assertEquals(0L, statistics.overview(period).global.topLevelExecutionCount)
+        assertEquals(execution.id, store.live.getActiveSession()?.activityExecutionId)
+
+        store.live.completeActiveActivity(at(35))
+        val committed = statistics.overview(period)
+        assertEquals(1L, committed.global.topLevelExecutionCount)
+        assertEquals(Duration.ofSeconds(35), committed.global.totalTrackedDuration)
+        val entry = committed.series.single { it.executionCount == 1L }
+        val detail = statistics.seriesDetail(entry.series.id, period)
+        discard()
+        open()
+
+        val reopened = StatisticsRepository.create(store.live)
+        assertEquals(committed, reopened.overview(period))
+        assertEquals(detail, reopened.seriesDetail(entry.series.id, period))
+        assertNull(store.live.getActiveSession())
+        val another = startActivity()
+        assertEquals(another.id, store.live.getActiveSession()?.activityExecutionId)
+        assertEquals(committed.global, reopened.global(period))
+    }
 
     @Test
     fun multiBoundarySequenceForegroundAndLateSignalEmitOnlyTheLatestCompletion() =
