@@ -76,6 +76,8 @@ import com.alexandr5476.lifetracing.plan.PlanExecutionRoute
 import com.alexandr5476.lifetracing.plan.PlanExecutionRouteSession
 import com.alexandr5476.lifetracing.plan.PlanExecutionRouteSessionOwner
 import com.alexandr5476.lifetracing.plan.PlanRoute
+import com.alexandr5476.lifetracing.runtime.ActivityRuntimeAuthorization
+import com.alexandr5476.lifetracing.runtime.RuntimeAuthorizationController
 import com.alexandr5476.lifetracing.settings.ArchivedTemplatesRoute
 import com.alexandr5476.lifetracing.settings.SettingsRoute
 import com.alexandr5476.lifetracing.settings.rememberSettingsBackGesture
@@ -129,13 +131,21 @@ class MainActivity : AppCompatActivity() {
         ViewModelProvider(this)[SequenceHistoryMutationRouteSessionOwner::class.java]
     }
 
+    private lateinit var runtimeAuthorization: ActivityRuntimeAuthorization
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        runtimeAuthorization = ActivityRuntimeAuthorization(this, savedInstanceState)
+        showContent(runtimeAuthorization.controller)
+    }
+
+    internal fun showContent(authorization: RuntimeAuthorizationController) {
         setContent {
             val appearance by appearancePreferences.preferences.collectAsState(initial = AppearancePreferences())
             LifeTracingApp(
                 appearance,
                 appearanceRepository = appearancePreferences,
+                runtimeAuthorization = authorization,
                 startActivityRouteSessions = startActivityRouteSessions,
                 activityTemplateEditorRouteSessions = activityTemplateEditorRouteSessions,
                 sequenceTemplateEditorRouteSessions = sequenceTemplateEditorRouteSessions,
@@ -151,6 +161,11 @@ class MainActivity : AppCompatActivity() {
                 sequenceHistoryMutationRouteSessions = sequenceHistoryMutationRouteSessions,
             )
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        runtimeAuthorization.saveState(outState)
     }
 }
 
@@ -238,6 +253,7 @@ internal fun LifeTracingApp(
     manualActivityEntryRouteSessions: ManualActivityEntryRouteSessionOwner? = null,
     activityHistoryMutationRouteSessions: ActivityHistoryMutationRouteSessionOwner? = null,
     sequenceHistoryMutationRouteSessions: SequenceHistoryMutationRouteSessionOwner? = null,
+    runtimeAuthorization: RuntimeAuthorizationController? = null,
 ) {
     LifeTracingAppearance(
         appearance = appearance,
@@ -538,6 +554,7 @@ internal fun LifeTracingApp(
                                     appearanceMutations = runtimeGraph.appearanceMutations,
                                     isRouteVisible = displayedRoute === SettingsRoot,
                                     ownsRoute = settingsPresentation::isCurrent,
+                                    runtimeAuthorization = runtimeAuthorization,
                                     onBack = settingsBack,
                                     onArchivedTemplates = {
                                         settingsPresentation.leave {

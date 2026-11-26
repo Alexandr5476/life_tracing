@@ -3,9 +3,6 @@
 
 package com.alexandr5476.lifetracing.settings
 
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.indication
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -18,7 +15,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -38,6 +34,7 @@ import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.runtime.RuntimeAuthorizationController
 import com.alexandr5476.lifetracing.ui.appearance.AppLanguage
 import com.alexandr5476.lifetracing.ui.appearance.AppLanguageController
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferencesRepository
@@ -55,6 +52,7 @@ internal fun SettingsRoute(
     ownsRoute: () -> Boolean,
     onBack: () -> Unit,
     onArchivedTemplates: () -> Unit,
+    runtimeAuthorization: RuntimeAuthorizationController? = null,
 ) {
     val scope = rememberCoroutineScope()
     val controller =
@@ -70,6 +68,9 @@ internal fun SettingsRoute(
         }
     val configuration = LocalConfiguration.current
     LaunchedEffect(configuration) { controller.refreshLanguage() }
+    LaunchedEffect(runtimeAuthorization, isRouteVisible, configuration) {
+        if (isRouteVisible) runtimeAuthorization?.refresh()
+    }
     val state by controller.state.collectAsState()
     SettingsScreen(
         state,
@@ -80,6 +81,7 @@ internal fun SettingsRoute(
         onArchivedTemplates,
         isRouteVisible,
         ownsRoute,
+        runtimeAuthorization = runtimeAuthorization,
         readCurrent = { controller.state.value },
     )
 }
@@ -94,11 +96,13 @@ internal fun SettingsScreen(
     onArchivedTemplates: () -> Unit = {},
     isRouteVisible: Boolean = true,
     ownsRoute: () -> Boolean = { true },
+    runtimeAuthorization: RuntimeAuthorizationController? = null,
     readCurrent: () -> SettingsState,
 ) {
     val presentation = rememberSettingsPresentation(isRouteVisible, ownsRoute)
     val admission = presentation.rememberAdmission(state, readCurrent)
-    val focus = rememberSettingsFocus(state, presentation, admission)
+    val capabilities = rememberCapabilityPublication(runtimeAuthorization, presentation)
+    val focus = rememberSettingsFocus(state, presentation, admission, capabilities)
     val pageSemantics =
         if (isRouteVisible) {
             Modifier.semantics { isTraversalGroup = true }
@@ -138,6 +142,9 @@ internal fun SettingsScreen(
                 }
                 SettingsFeedback(state, admission, focus, onRetryMutation, onRetryRead)
                 SettingsPreferenceGroups(state, admission, focus, onChange)
+                if (runtimeAuthorization != null) {
+                    RuntimeCapabilitySettings(runtimeAuthorization, capabilities, presentation, focus)
+                }
             }
         }
     }
@@ -145,16 +152,9 @@ internal fun SettingsScreen(
 
 @Composable
 private fun SettingsHeading(focus: SettingsFocus) {
-    val interactions = remember { MutableInteractionSource() }
     Text(
         stringResource(R.string.settings_title),
-        modifier =
-            focus
-                .target(SETTINGS_HEADING)
-                .testTag(SETTINGS_HEADING)
-                .semantics { heading() }
-                .indication(interactions, ripple())
-                .focusable(interactionSource = interactions),
+        modifier = focus.headingTarget(SETTINGS_HEADING),
         style = MaterialTheme.typography.headlineSmall,
     )
 }

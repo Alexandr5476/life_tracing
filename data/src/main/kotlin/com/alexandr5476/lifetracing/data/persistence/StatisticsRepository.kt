@@ -914,6 +914,10 @@ class StatisticsRepository internal constructor(
                 LifeTracingDatabase.builder(context.applicationContext, "lifetracing.db").build(),
                 { StatisticsSeriesId(UUID.randomUUID().toString()) },
             )
+
+        /** Share the active Room owner when both repositories belong to the same runtime graph. */
+        fun create(live: LiveSessionRepository): StatisticsRepository =
+            StatisticsRepository(live.database) { StatisticsSeriesId(UUID.randomUUID().toString()) }
     }
 }
 

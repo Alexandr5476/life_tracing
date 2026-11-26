@@ -249,7 +249,7 @@ class LifeTracingRuntimeGraph internal constructor(
             val planRepository = PlanRepository.create(context)
             val historyReadRepository = HistoryReadRepository.create(context)
             val sequenceHistoryCommandRepository = SequenceHistoryCommandRepository.create(context)
-            val statisticsRepository = StatisticsRepository.create(context)
+            val statisticsRepository = StatisticsRepository.create(repository)
             val coordinator =
                 AndroidRuntimeCoordinator(
                     repository,

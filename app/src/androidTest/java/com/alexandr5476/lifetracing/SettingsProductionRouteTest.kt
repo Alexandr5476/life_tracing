@@ -52,6 +52,7 @@ import com.alexandr5476.lifetracing.ui.appearance.AppLanguageController
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferencesRepository
 import com.alexandr5476.lifetracing.ui.appearance.ThemeMode
+import com.alexandr5476.lifetracing.ui.assertTextFitsLayout
 import com.alexandr5476.lifetracing.ui.renderedTextLayout
 import com.alexandr5476.lifetracing.ui.theme.AccentPaletteId
 import kotlinx.coroutines.flow.first
@@ -135,6 +136,7 @@ class SettingsProductionRouteTest {
                         expected = expected.copy(textScalePercent = 90)
                         selectAppearance(repository, "settings-text-90", expected)
                         assertRootDensity(scenario, "settings-heading", expected)
+                        assertCapabilityTextFits(scenario)
                         expected = expected.copy(interfaceScalePercent = 120)
                         selectAppearance(repository, "settings-interface-120", expected)
                         expected = expected.copy(textScalePercent = 130)
@@ -156,6 +158,7 @@ class SettingsProductionRouteTest {
                             awaitSelected(languageTag)
                             keyboard.awaitFocus(compose.onNodeWithTag(languageTag))
                             assertPlatformLocales(scenario, language)
+                            assertCapabilityTextFits(scenario)
                             scenario.recreate()
                             awaitSelected(languageTag)
                             keyboard.awaitFocus(compose.onNodeWithTag(languageTag))
@@ -386,6 +389,27 @@ class SettingsProductionRouteTest {
                     .onNodeWithTag(tag)
                     .assertIsSelected()
             }
+    }
+
+    private fun assertCapabilityTextFits(scenario: ActivityScenario<MainActivity>) {
+        val resources =
+            listOf(
+                R.string.settings_runtime_notifications,
+                R.string.settings_notification_explanation,
+                R.string.settings_exact_alarms,
+                R.string.settings_exact_alarm_explanation,
+            )
+        val labels = AtomicReference<List<String>>()
+        scenario.onActivity { activity -> labels.set(resources.map(activity::getString)) }
+        labels.get().forEach { label ->
+            val layout =
+                compose
+                    .onNodeWithText(label)
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                    .renderedTextLayout()
+            layout.assertTextFitsLayout()
+        }
     }
 
     private fun click(tag: String) {

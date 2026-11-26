@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.alexandr5476.lifetracing.R
@@ -223,6 +224,50 @@ class RuntimeCapabilityAndroidTest {
         assertEquals(canPost, publisher.canPostRuntimeNotifications())
         assertNull(channel.sound)
         assertFalse(channel.shouldVibrate())
+    }
+
+    @Test
+    fun productionAuthorizationIntentsResolveOnThePlatformWithoutOpeningSettings() {
+        val app =
+            requireNotNull(
+                runtimeAuthorizationSettingsIntent(
+                    RuntimeAuthorizationAction.APP_NOTIFICATION_SETTINGS,
+                    context.packageName,
+                ),
+            )
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, app.action)
+        assertEquals(context.packageName, app.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+
+        val channel =
+            requireNotNull(
+                runtimeAuthorizationSettingsIntent(
+                    RuntimeAuthorizationAction.RUNTIME_CHANNEL_SETTINGS,
+                    context.packageName,
+                ),
+            )
+        assertEquals(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, channel.action)
+        assertEquals(context.packageName, channel.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+        assertEquals(AndroidRuntimeNotificationPublisher.CHANNEL_ID, channel.getStringExtra(Settings.EXTRA_CHANNEL_ID))
+
+        val exact =
+            runtimeAuthorizationSettingsIntent(RuntimeAuthorizationAction.EXACT_ALARM_SETTINGS, context.packageName)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            assertEquals(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, exact?.action)
+            assertEquals("package:${context.packageName}", exact?.dataString)
+        } else {
+            assertNull(exact)
+        }
+
+        // Shell resolution observes Android's installed handlers without opening UI or mutating grants.
+        for (intent in listOfNotNull(app, channel, exact)) {
+            // Explicit arguments preserve the action and data through UiAutomation's command runner.
+            val command = "cmd package resolve-activity --brief -a ${intent.action}"
+            val destination = runtimeShell(intent.dataString?.let { "$command -d $it" } ?: command)
+            assertTrue(
+                "${intent.action} did not resolve on API ${Build.VERSION.SDK_INT}: $destination",
+                destination.lineSequence().any { Regex("[\\w.]+/[\\w.\\$]+").matches(it.trim()) },
+            )
+        }
     }
 
     @Test
