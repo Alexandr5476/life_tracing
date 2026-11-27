@@ -253,34 +253,48 @@ class RuntimeReceiverRecoveryTest {
         }
 
     @Test
-    fun bothReceiversFinishAfterDispatchFailureWithoutUndoingDurableCompletion() =
-        runBlocking {
-            for (deadlineSignal in listOf(true, false)) {
-                val seed = seed()
-                val original = (seed.runtime as ActiveActivityRuntime).execution
-                ColdProcess(context, seed.name, at(100)).use { process ->
-                    process.scheduler.fail = true
-                    deliver(process, seed.deadline.takeIf { deadlineSignal }) { attempt ->
-                        assertPending(attempt)
-                        assertEquals(seed.runtime, process.store!!.live.getActiveRuntime())
-                        process.dispatcher.runNext()
+    fun bothReceiversFinishAfterAlarmCancellationFailureAndKeepTheirFeedbackPolicies() =
+        runBlocking { assertReceiversFinishAfterCancellationFailure(alarmFailure = true) }
+
+    @Test
+    fun bothReceiversFinishAfterLocalDispatchFailureWithoutUndoingDurableCompletion() =
+        runBlocking { assertReceiversFinishAfterCancellationFailure(alarmFailure = false) }
+
+    private suspend fun assertReceiversFinishAfterCancellationFailure(alarmFailure: Boolean) {
+        for (deadlineSignal in listOf(true, false)) {
+            val seed = seed()
+            val original = (seed.runtime as ActiveActivityRuntime).execution
+            ColdProcess(context, seed.name, at(100)).use { process ->
+                process.scheduler.fail = alarmFailure
+                process.local.failCancellation = !alarmFailure
+                deliver(process, seed.deadline.takeIf { deadlineSignal }) { attempt ->
+                    assertPending(attempt)
+                    assertEquals(seed.runtime, process.store!!.live.getActiveRuntime())
+                    process.dispatcher.runNext()
+                    if (alarmFailure) {
+                        assertTrue(process.errors.tryReceive().isFailure)
+                    } else {
                         val failure = withTimeout(TIMEOUT_MS) { process.errors.receive() }
                         assertTrue(failure is IllegalStateException)
-                        assertEquals("alarm cancellation failed", failure.message)
-                        assertFalse(attempt.launchFailure.isCompleted)
+                        assertEquals("local cancellation failed", failure.message)
                     }
-                    assertEquals(at(60), process.store!!.activity(original.id).completedAt)
-                    assertNull(process.store!!.live.getActiveSession())
-                    assertTrue(process.feedback.isEmpty())
-                    assertTrue(process.notifications.isEmpty())
+                    assertFalse(attempt.launchFailure.isCompleted)
                 }
-                RuntimeRecoveryStore(context, seed.name).use { reopened ->
-                    assertEquals(at(60), reopened.activity(original.id).completedAt)
-                    assertEquals(1L to 0L, reopened.executionCounts())
-                    assertNull(reopened.live.getActiveSession())
-                }
+                assertEquals(at(60), process.store!!.activity(original.id).completedAt)
+                assertNull(process.store!!.live.getActiveSession())
+                val expectedFeedback = if (alarmFailure && deadlineSignal) listOf(seed.deadline) else emptyList()
+                assertEquals(expectedFeedback, process.feedback.map { it.deadline })
+                assertEquals(process.feedback, process.notifications)
+                val coordinator = process.graph(context).coordinator
+                assertEquals(if (alarmFailure) 1L else 0L, coordinator.semanticGeneration.value)
+            }
+            RuntimeRecoveryStore(context, seed.name).use { reopened ->
+                assertEquals(at(60), reopened.activity(original.id).completedAt)
+                assertEquals(1L to 0L, reopened.executionCounts())
+                assertNull(reopened.live.getActiveSession())
             }
         }
+    }
 
     private fun assertPending(attempt: BroadcastAttempt) {
         // onReceive has returned and Android must wait for the queued asynchronous dispatch.
@@ -545,6 +559,7 @@ class RuntimeReceiverRecoveryTest {
     private class RecordingLocalDriver : InProcessRuntimeDeadlineDriver {
         var deadline: RuntimeDeadline? = null
         var anchor: WallMonotonicAnchor? = null
+        var failCancellation = false
 
         override fun arm(
             deadline: RuntimeDeadline,
@@ -556,6 +571,7 @@ class RuntimeReceiverRecoveryTest {
         }
 
         override fun cancel() {
+            check(!failCancellation) { "local cancellation failed" }
             deadline = null
             anchor = null
         }

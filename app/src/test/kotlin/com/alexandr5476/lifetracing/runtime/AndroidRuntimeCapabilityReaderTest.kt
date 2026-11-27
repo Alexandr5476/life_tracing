@@ -213,5 +213,7 @@ class AndroidRuntimeCapabilityReaderTest {
         override fun cancel() {
             cancellations++
         }
+
+        override fun cancelOngoing() = Unit
     }
 }

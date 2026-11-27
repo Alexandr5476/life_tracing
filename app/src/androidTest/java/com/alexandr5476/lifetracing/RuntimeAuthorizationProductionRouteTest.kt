@@ -278,7 +278,7 @@ class RuntimeAuthorizationProductionRouteTest {
                 timer.drain()
                 assertEquals(listOf(timer.before), timer.notification.posts)
                 assertEquals(timer.before, timer.store.live.getActiveRuntime())
-                assertEquals(listOf(timer.deadline), timer.scheduler.deadlines)
+                assertEquals(List(4) { timer.deadline }, timer.scheduler.deadlines)
                 assertEquals(timer.deadline, timer.local.deadline)
                 assertEquals(1L, timer.coordinator.semanticGeneration.value)
                 compose.onNodeWithTag(notifications.tag).assertDoesNotExist()
@@ -288,6 +288,7 @@ class RuntimeAuthorizationProductionRouteTest {
                 }
                 timer.drain()
                 assertEquals(listOf(timer.before), timer.notification.posts)
+                assertEquals(List(4) { timer.deadline }, timer.scheduler.deadlines)
             }
         }
 
@@ -757,6 +758,8 @@ class RuntimeAuthorizationProductionRouteTest {
         }
 
         override fun cancel() = Unit
+
+        override fun cancelOngoing() = Unit
     }
 }
 

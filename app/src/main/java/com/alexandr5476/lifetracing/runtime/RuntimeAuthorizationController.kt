@@ -153,7 +153,11 @@ internal class RuntimeAuthorizationController(
         }
         val facts = readFacts()
         publish(facts)
-        if (retired != null) synchronizeReturn(retired, facts.capabilities)
+        if (retired != null) {
+            // An explicit check can recover an advisory effect from an earlier observation.
+            synchronizedInteraction = null
+            synchronizeReturn(retired, facts.capabilities)
+        }
     }
 
     fun invokeFromSettings(

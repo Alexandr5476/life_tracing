@@ -36,6 +36,8 @@ import com.alexandr5476.lifetracing.domain.SequenceSnapshotSettings
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.WallClock
 import com.alexandr5476.lifetracing.domain.nextRemainingOccurrence
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -515,13 +517,16 @@ class AndroidRuntimeCoordinatorTest {
 
             coordinator.onBootCompleted()
             assertEquals(listOf(deadline), alarms.inexact)
+            assertEquals(deadline to false, alarms.registration)
+            alarms.registration = null
             coordinator.onForeground()
             assertEquals(listOf(deadline, deadline), alarms.inexact)
+            assertEquals(deadline to false, alarms.registration)
             assertEquals(listOf(deadline, deadline), local.armed.map { it.deadline })
         }
 
     @Test
-    fun authorizationConvergesPlatformEffectsWithoutRearmingLocalOrRepeatingForegroundWork() =
+    fun authorizationConvergesTheSameSlotsWithoutChangingLocalDriverOwnership() =
         runBlocking {
             val current = runningTimer()
             val deadline = requireNotNull(NextRuntimeDeadlineResolver.resolve(current))
@@ -550,19 +555,263 @@ class AndroidRuntimeCoordinatorTest {
             assertSame(originalArm, local.armed.single())
             assertEquals(1L, coordinator.semanticGeneration.value)
             assertEquals(listOf(current.session), notifications.posted)
+            assertEquals(deadline to true, alarms.registration)
 
             coordinator.onForeground()
             RuntimeBroadcastOperation.Reschedule.dispatch(coordinator)
             coordinator.onAuthorizationBoundary()
-            assertEquals(listOf(deadline), alarms.exact)
+            assertEquals(List(4) { deadline }, alarms.exact)
             assertEquals(listOf(deadline), alarms.inexact)
-            assertEquals(2, local.armed.size)
-            assertEquals(listOf(current.session), notifications.posted)
+            assertEquals(3, local.armed.size)
+            assertEquals(List(4) { current.session }, notifications.posted)
 
             alarms.exactAllowed = false
+            alarms.registration = null // Revocation can invalidate the external registration.
             coordinator.onAuthorizationBoundary()
             assertEquals(listOf(deadline, deadline), alarms.inexact)
-            assertEquals(2, local.armed.size)
+            assertEquals(deadline to false, alarms.registration)
+            assertEquals(3, local.armed.size)
+        }
+
+    @Test
+    fun foregroundRestoresSlotsLostAfterAuthorization() =
+        runBlocking {
+            val current = runningTimer()
+            val deadline = requireNotNull(NextRuntimeDeadlineResolver.resolve(current))
+            val alarms = FakeAlarmBackend(true)
+            val notifications = CapabilityNotifications().apply { allowed = true }
+            val coordinator =
+                coordinator(
+                    load = { current },
+                    reconcile = { RuntimeReconciliationResult(current.session, emptyList()) },
+                    scheduler = AndroidRuntimeDeadlineScheduler(alarms),
+                    notifications = AndroidRuntimeNotificationPublisher(notifications),
+                    wallSeconds = 10,
+                )
+
+            coordinator.onAuthorizationBoundary()
+            assertEquals(deadline to true, alarms.registration)
+            assertEquals(current.session, notifications.slot?.session)
+            alarms.registration = null
+            notifications.slot = null
+
+            coordinator.onForeground()
+            assertEquals(deadline to true, alarms.registration)
+            assertEquals(current.session, notifications.slot?.session)
+        }
+
+    @Test
+    fun overlappingAuthorizationAndForegroundEachUseTheCurrentSlots() =
+        runBlocking {
+            val current = runningTimer()
+            val deadline = requireNotNull(NextRuntimeDeadlineResolver.resolve(current))
+            val alarms = FakeAlarmBackend(true)
+            val local = FakeLocalDriver()
+            val coordinator =
+                coordinator(
+                    load = { current },
+                    reconcile = { RuntimeReconciliationResult(current.session, emptyList()) },
+                    scheduler = AndroidRuntimeDeadlineScheduler(alarms),
+                    local = local,
+                    wallSeconds = 10,
+                )
+            val barrier = coordinator.mutationGate.admit()
+            val authorization = launch(start = CoroutineStart.UNDISPATCHED) { coordinator.onAuthorizationBoundary() }
+            val foreground = launch(start = CoroutineStart.UNDISPATCHED) { coordinator.onForeground() }
+            barrier.run { assertNull(alarms.registration) }
+            authorization.join()
+            foreground.join()
+            assertEquals(listOf(deadline, deadline), alarms.exact)
+            assertEquals(deadline to true, alarms.registration)
+            assertEquals(listOf(deadline), local.armed.map { it.deadline })
+            assertEquals(1L, coordinator.semanticGeneration.value)
+        }
+
+    @Test
+    fun broadcastForegroundAndStaleDeliveryCanEachRestoreTheSingleCanonicalAlarm() =
+        runBlocking {
+            val current = runningTimer()
+            val deadline = requireNotNull(NextRuntimeDeadlineResolver.resolve(current))
+            val oldDeadline = deadline.copy(executionId = "old-execution")
+            val alarms = FakeAlarmBackend(true)
+            val coordinator =
+                coordinator(
+                    load = { current },
+                    reconcile = { RuntimeReconciliationResult(current.session, emptyList()) },
+                    scheduler = AndroidRuntimeDeadlineScheduler(alarms),
+                    wallSeconds = 10,
+                )
+            val recoveries: List<suspend () -> Unit> =
+                listOf(
+                    { coordinator.onAuthorizationBoundary() },
+                    { coordinator.onAuthorizationBoundary() },
+                    { RuntimeBroadcastOperation.Reschedule.dispatch(coordinator) },
+                    { coordinator.onForeground() },
+                    { RuntimeBroadcastOperation.Reschedule.dispatch(coordinator) },
+                    { coordinator.onDeadlineSignal(oldDeadline) },
+                    { coordinator.onDeadlineSignal(oldDeadline) },
+                )
+            recoveries.forEach { recover ->
+                alarms.registration = null
+                recover()
+                assertEquals(deadline to true, alarms.registration)
+            }
+            assertEquals(3L, coordinator.semanticGeneration.value)
+        }
+
+    @Test
+    fun notificationAuthorizationAfterUnavailableCompletionClearsTheObsoleteOngoingSlot() =
+        runBlocking {
+            val timer = runningTimer()
+            val deadline = requireNotNull(NextRuntimeDeadlineResolver.resolve(timer))
+            val feedback = RuntimeDeadlineFeedback(deadline, soundEnabled = true, vibrationEnabled = true)
+            var current: ActiveRuntime? = timer
+            val notifications = CapabilityNotifications().apply { allowed = true }
+            val effects = mutableListOf<RuntimeDeadlineFeedback>()
+            val coordinator =
+                coordinator(
+                    load = { current },
+                    reconcile = {
+                        current = null
+                        RuntimeReconciliationResult(null, listOf(feedback))
+                    },
+                    notifications = AndroidRuntimeNotificationPublisher(notifications),
+                    feedback = { effects += it },
+                    wallSeconds = 60,
+                )
+            coordinator.onRuntimeStateChanged()
+            assertEquals(timer.session, notifications.slot?.session)
+            notifications.allowed = false
+            coordinator.onDeadlineSignal(deadline)
+            assertNull(current)
+            assertEquals(listOf(feedback), effects)
+            assertEquals(emptyList<RuntimeDeadlineFeedback>(), notifications.completions)
+
+            notifications.allowed = true
+            coordinator.onAuthorizationBoundary()
+            assertNull(notifications.slot)
+            assertEquals(emptyList<RuntimeDeadlineFeedback>(), notifications.completions)
+            assertEquals(2L, coordinator.semanticGeneration.value)
+        }
+
+    @Test
+    fun authorizationPreservesAnExistingCompletionSlotAndNeverReplaysADismissedCompletion() =
+        runBlocking {
+            val timer = runningTimer()
+            val deadline = requireNotNull(NextRuntimeDeadlineResolver.resolve(timer))
+            val feedback = RuntimeDeadlineFeedback(deadline, soundEnabled = false, vibrationEnabled = false)
+            var current: ActiveRuntime? = timer
+            val notifications = CapabilityNotifications().apply { allowed = true }
+            val coordinator =
+                coordinator(
+                    load = { current },
+                    reconcile = {
+                        current = null
+                        RuntimeReconciliationResult(null, listOf(feedback))
+                    },
+                    notifications = AndroidRuntimeNotificationPublisher(notifications),
+                    wallSeconds = 60,
+                )
+            coordinator.onDeadlineSignal(deadline)
+            val legitimateCompletion = requireNotNull(notifications.slot)
+            assertEquals(feedback, legitimateCompletion.completion)
+            coordinator.onDeadlineSignal(deadline)
+            coordinator.onAuthorizationBoundary()
+            assertSame(legitimateCompletion, notifications.slot)
+            notifications.slot = null // Android or the user can remove this notification.
+            coordinator.onAuthorizationBoundary()
+            assertNull(notifications.slot)
+            assertEquals(listOf(feedback), notifications.completions)
+            assertEquals(1L, coordinator.semanticGeneration.value)
+        }
+
+    @Test
+    fun failedCapabilityReadsAndFailedNotificationReplacementCanRecoverIndependently() =
+        runBlocking {
+            val timer = runningTimer()
+            val deadline = requireNotNull(NextRuntimeDeadlineResolver.resolve(timer))
+            val local = FakeLocalDriver()
+            val alarms = FakeAlarmBackend(true).apply { failInspection = true }
+            val notifications = CapabilityNotifications().apply { failInspection = true }
+            val coordinator =
+                coordinator(
+                    load = { timer },
+                    reconcile = { RuntimeReconciliationResult(timer.session, emptyList()) },
+                    scheduler = AndroidRuntimeDeadlineScheduler(alarms),
+                    local = local,
+                    notifications = AndroidRuntimeNotificationPublisher(notifications),
+                    wallSeconds = 10,
+                )
+            coordinator.onRuntimeStateChanged()
+            assertNull(alarms.registration)
+            assertNull(notifications.slot)
+            assertEquals(deadline, local.armed.single().deadline)
+            assertEquals(1L, coordinator.semanticGeneration.value)
+
+            alarms.failInspection = false
+            notifications.failInspection = false
+            notifications.allowed = true
+            notifications.channelEnabled = false
+            coordinator.onAuthorizationBoundary()
+            assertEquals(deadline to true, alarms.registration)
+            assertNull(notifications.slot)
+
+            notifications.channelEnabled = true
+            notifications.failPublication = true
+            coordinator.onAuthorizationBoundary()
+            assertNull(notifications.slot)
+            notifications.failPublication = false
+            coordinator.onForeground()
+            assertEquals(timer.session, notifications.slot?.session)
+            assertEquals(2L, coordinator.semanticGeneration.value)
+        }
+
+    @Test
+    fun alarmFailureAfterCommittedDeadlineStillPublishesGenerationAndFeedback() =
+        runBlocking {
+            val first = runningTimer()
+            val next = runningTimer("next", 120)
+            val deadline = requireNotNull(NextRuntimeDeadlineResolver.resolve(first))
+            val nextDeadline = requireNotNull(NextRuntimeDeadlineResolver.resolve(next))
+            val feedback = RuntimeDeadlineFeedback(deadline, soundEnabled = true, vibrationEnabled = true)
+            var current = first
+            val alarms = FakeAlarmBackend(true, throwOnExact = true)
+            val local = FakeLocalDriver()
+            val notifications = FakeNotifications()
+            val effects = mutableListOf<RuntimeDeadlineFeedback>()
+            val coordinator =
+                coordinator(
+                    load = { current },
+                    reconcile = {
+                        if (current == first) {
+                            current = next
+                            RuntimeReconciliationResult(next.session, listOf(feedback))
+                        } else {
+                            RuntimeReconciliationResult(next.session, emptyList())
+                        }
+                    },
+                    scheduler = AndroidRuntimeDeadlineScheduler(alarms),
+                    local = local,
+                    notifications = notifications,
+                    feedback = { effects += it },
+                    wallSeconds = 60,
+                )
+
+            coordinator.onRuntimeStateChanged()
+            alarms.failInexact = true
+            coordinator.onDeadlineSignal(deadline)
+            assertSame(next, current)
+            assertEquals(nextDeadline, local.armed.last().deadline)
+            assertNull(alarms.registration)
+            assertEquals(listOf(feedback), effects)
+            assertEquals(listOf(feedback), notifications.completions)
+            assertEquals(2L, coordinator.semanticGeneration.value)
+
+            alarms.failInexact = false
+            coordinator.onForeground()
+            assertEquals(nextDeadline to false, alarms.registration)
+            assertEquals(listOf(feedback), effects)
+            assertEquals(3L, coordinator.semanticGeneration.value)
         }
 
     @Test
@@ -595,7 +844,7 @@ class AndroidRuntimeCoordinatorTest {
 
                 coordinator.onAuthorizationBoundary()
                 assertEquals(emptyList<RuntimeDeadline>(), scheduler.scheduled)
-                assertEquals(0, scheduler.cancellations)
+                assertEquals(1, scheduler.cancellations)
                 assertEquals(0, local.armed.size)
                 assertEquals(listOfNotNull(runtime?.session), notifications.posted)
                 assertEquals(0L, coordinator.semanticGeneration.value)
@@ -1274,36 +1523,71 @@ class AndroidRuntimeCoordinatorTest {
         val exact = mutableListOf<RuntimeDeadline>()
         val inexact = mutableListOf<RuntimeDeadline>()
 
-        override fun canScheduleExactAlarms(): Boolean = exactAllowed
+        var registration: Pair<RuntimeDeadline, Boolean>? = null
+        var failInexact = false
+        var failInspection = false
+
+        override fun canScheduleExactAlarms(): Boolean {
+            check(!failInspection) { "exact capability read failed" }
+            return exactAllowed
+        }
 
         override fun scheduleExact(deadline: RuntimeDeadline) {
             if (throwOnExact) throw SecurityException("revoked")
             exact += deadline
+            registration = deadline to true
         }
 
         override fun scheduleInexact(deadline: RuntimeDeadline) {
+            registration = null
+            check(!failInexact) { "inexact replacement failed" }
             inexact += deadline
+            registration = deadline to false
         }
 
-        override fun cancel() = Unit
+        override fun cancel() {
+            registration = null
+        }
     }
 
     private class CapabilityNotifications : RuntimeNotificationBackend {
         var allowed = false
+        var channelEnabled = true
+        var failInspection = false
+        var failPublication = false
         val posted = mutableListOf<ActiveSession>()
+        val completions = mutableListOf<RuntimeDeadlineFeedback>()
+        var slot: NotificationSlot? = null
 
-        override fun canPost(): Boolean = allowed
+        override fun canPost(): Boolean {
+            check(!failInspection) { "notification capability read failed" }
+            return allowed && channelEnabled
+        }
 
         override fun post(
             runtime: ActiveRuntime?,
             completion: RuntimeDeadlineFeedback?,
         ) {
-            assertNull(completion)
-            posted += requireNotNull(runtime).session
+            check(!failPublication) { "notification publication failed" }
+            val session = runtime?.session
+            session?.let(posted::add)
+            completion?.let(completions::add)
+            slot = NotificationSlot(session, completion)
         }
 
-        override fun cancel() = Unit
+        override fun cancel() {
+            slot = null
+        }
+
+        override fun cancelOngoing() {
+            if (slot?.session != null) cancel()
+        }
     }
+
+    private data class NotificationSlot(
+        val session: ActiveSession?,
+        val completion: RuntimeDeadlineFeedback?,
+    )
 
     private class FakeNotifications(
         private val throwOnPublish: Boolean = false,

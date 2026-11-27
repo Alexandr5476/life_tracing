@@ -283,6 +283,25 @@ class RuntimeAuthorizationControllerTest {
     }
 
     @Test
+    fun `explicit check retries synchronization after a previous observation of the pending interaction`() {
+        val platform = Platform(35)
+        var boundaries = 0
+        val controller = platform.openSettings { boundaries++ }
+        controller.invokeFromSettings(controller.current, EXACT_ALARM_SETTINGS) { true }
+        val interaction = requireNotNull(controller.pending)
+        platform.exact = true
+        controller.windowFocusReturned()
+        assertEquals(1, boundaries)
+
+        controller.retryFromSettings(controller.current) { true }
+        assertEquals(2, boundaries)
+        assertEquals(listOf(interaction), platform.retirements)
+        assertNull(controller.pending)
+        platform.launches.single().returned()
+        assertEquals(2, boundaries)
+    }
+
+    @Test
     fun `changed platform facts and stale publications require a new deliberate action`() {
         val platform = Platform(35)
         val controller = platform.openSettings()

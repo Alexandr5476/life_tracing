@@ -20,11 +20,10 @@ interface RuntimeNotificationPublisher {
 
     fun canPostRuntimeNotifications(): Boolean
 
-    fun publishWithAccess(
-        runtime: ActiveRuntime?,
-        completion: RuntimeDeadlineFeedback?,
-        deliverable: Boolean,
-    ) = publish(runtime, completion)
+    /** Refresh current runtime without replaying completion feedback. */
+    fun synchronize(runtime: ActiveRuntime?) {
+        if (runtime != null) publish(runtime, null)
+    }
 }
 
 class AndroidRuntimeNotificationPublisher internal constructor(
@@ -35,18 +34,20 @@ class AndroidRuntimeNotificationPublisher internal constructor(
     override fun publish(
         runtime: ActiveRuntime?,
         completion: RuntimeDeadlineFeedback?,
-    ) = publishWithAccess(runtime, completion, canPostRuntimeNotifications())
-
-    override fun publishWithAccess(
-        runtime: ActiveRuntime?,
-        completion: RuntimeDeadlineFeedback?,
-        deliverable: Boolean,
     ) {
-        if (!deliverable) return
+        if (!canPostRuntimeNotifications()) return
         if (runtime == null && completion == null) {
             backend.cancel()
         } else {
             backend.post(runtime, completion)
+        }
+    }
+
+    override fun synchronize(runtime: ActiveRuntime?) {
+        if (runtime == null) {
+            backend.cancelOngoing()
+        } else {
+            publish(runtime, null)
         }
     }
 
@@ -68,6 +69,8 @@ internal interface RuntimeNotificationBackend {
     )
 
     fun cancel()
+
+    fun cancelOngoing()
 }
 
 private class AndroidRuntimeNotificationBackend(
@@ -129,5 +132,14 @@ private class AndroidRuntimeNotificationBackend(
 
     override fun cancel() {
         manager.cancel(NOTIFICATION_ID)
+    }
+
+    override fun cancelOngoing() {
+        // The existing terminal completion is the only non-ongoing projection in this slot.
+        val hasOngoing =
+            manager.activeNotifications.any {
+                it.id == NOTIFICATION_ID && it.tag == null && it.notification.channelId == CHANNEL_ID && it.isOngoing
+            }
+        if (hasOngoing) cancel()
     }
 }

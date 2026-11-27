@@ -39,6 +39,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -178,6 +179,13 @@ class RuntimeCoordinatorRecoveryTest(
             assertEquals(listOf(deadline), process.scheduler.deadlines)
             assertEquals(1L, process.coordinator.semanticGeneration.value)
             process.assertNoFeedback()
+
+            process.wall.value = deadline.at.plusMillis(1)
+            process.monotonic.value++
+            process.coordinator.onAuthorizationBoundary()
+            assertEquals(execution, store.activity(execution.id))
+            assertEquals(listOf(deadline), process.scheduler.deadlines)
+            assertEquals(1L, process.coordinator.semanticGeneration.value)
 
             val barrier = process.coordinator.mutationGate.admit()
             val foreground = launch(start = CoroutineStart.UNDISPATCHED) { process.coordinator.onForeground() }
@@ -432,8 +440,22 @@ class RuntimeCoordinatorRecoveryTest(
                     createProcess(if (terminal) 100 else 20, 1_000)
                     if (localFailure) process.local.fail = true else process.scheduler.fail = true
 
-                    assertThrows(IllegalStateException::class.java) {
-                        runBlocking { process.coordinator.onForeground() }
+                    if (localFailure) {
+                        assertThrows(IllegalStateException::class.java) {
+                            runBlocking { process.coordinator.onForeground() }
+                        }
+                    } else {
+                        process.coordinator.onForeground()
+                        assertEquals(1L, process.coordinator.semanticGeneration.value)
+                        assertEquals(1, process.effects.size)
+                        assertEquals(process.effects, process.notifications.completions)
+                        val next = store.live.getActiveRuntime()?.let(NextRuntimeDeadlineResolver::resolve)
+                        assertEquals(next, process.local.deadline)
+                        assertTrue(process.scheduler.deadlines.isEmpty())
+                        process.scheduler.fail = false
+                        process.coordinator.onForeground()
+                        assertEquals(listOfNotNull(process.local.deadline), process.scheduler.deadlines)
+                        assertEquals(1, process.effects.size)
                     }
                     val committed = store.sequence(id)
                     val children = store.children(id)
@@ -595,7 +617,7 @@ class RuntimeCoordinatorRecoveryTest(
                     ),
                 )
             createProcess(100, 500)
-            process.scheduler.fail = true
+            process.local.fail = true
             assertThrows(IllegalStateException::class.java) {
                 runBlocking { finishBroadcast({ finished++ }) { failingOperation.dispatch(process.coordinator) } }
             }
@@ -650,6 +672,24 @@ class RuntimeCoordinatorRecoveryTest(
             assertNull(NextRuntimeDeadlineResolver.resolve(requireNotNull(store.live.getActiveRuntime())))
             assertEquals(Duration.ofSeconds(100), process.coordinator.displayBaseline!!.activeElapsed(900_000))
             assertEquals(Duration.ofSeconds(101), process.coordinator.displayBaseline!!.activeElapsed(901_000))
+        }
+
+    @Test
+    fun standaloneStopwatchAuthorizationAfterReopenDoesNotAcquireADeadline() =
+        runBlocking {
+            val execution = startActivity(TimeTrackingMode.STOPWATCH)
+            val runtime = store.live.getActiveRuntime()
+            discard()
+            open()
+            createProcess(100, 900_000).coordinator.onAuthorizationBoundary()
+            assertEquals(execution, store.activity(execution.id))
+            assertEquals(runtime, store.live.getActiveRuntime())
+            assertEquals(runtime, process.notifications.lastRuntime)
+            assertNull(process.local.deadline)
+            assertTrue(process.scheduler.deadlines.isEmpty())
+            assertNull(process.coordinator.displayBaseline)
+            assertEquals(0L, process.coordinator.semanticGeneration.value)
+            process.assertNoFeedback()
         }
 
     @Test
@@ -719,11 +759,19 @@ class RuntimeCoordinatorRecoveryTest(
             val countdownCallback = requireNotNull(process.local.callback)
             val target = (store.live.getActiveRuntime() as ActiveSequenceRuntime).transitionCountdownTargetId
             process.wall.value = at(8).minusMillis(1)
+            process.coordinator.onAuthorizationBoundary()
+            assertSame(countdownCallback, process.local.callback)
+            assertEquals(deadline, process.scheduler.deadlines.last())
             process.coordinator.onDeadlineSignal(deadline)
             assertNull(store.sequence(id).currentOccurrenceId)
             assertEquals(1, store.children(id).size)
             process.assertNoFeedback()
             process.wall.value = at(8)
+            val beforeDue = store.live.getActiveRuntime()
+            val generation = process.coordinator.semanticGeneration.value
+            process.coordinator.onAuthorizationBoundary()
+            assertEquals(beforeDue, store.live.getActiveRuntime())
+            assertEquals(generation, process.coordinator.semanticGeneration.value)
             process.coordinator.onDeadlineSignal(deadline)
             countdownCallback(deadline)
             assertEquals(target, store.sequence(id).currentOccurrenceId)
@@ -1009,7 +1057,14 @@ class RuntimeCoordinatorRecoveryTest(
         TimeZone.setDefault(TimeZone.getTimeZone("Pacific/Auckland"))
         open()
         assertEquals(before, store.live.getActiveRuntime())
-        createProcess(recoverySeconds, 900_000).coordinator.onForeground()
+        createProcess(recoverySeconds, 900_000).coordinator.onAuthorizationBoundary()
+        assertEquals(before, store.live.getActiveRuntime())
+        assertEquals(listOfNotNull(deadline), process.scheduler.deadlines)
+        assertEquals(before, process.notifications.lastRuntime)
+        assertNull(process.local.deadline)
+        assertNull(process.coordinator.displayBaseline)
+        assertEquals(0L, process.coordinator.semanticGeneration.value)
+        process.coordinator.onForeground()
         repeat(2) {
             requireNotNull(RuntimeBroadcastOperation.recovery(android.content.Intent.ACTION_TIMEZONE_CHANGED))
                 .dispatch(process.coordinator)
@@ -1053,12 +1108,17 @@ class RuntimeCoordinatorRecoveryTest(
     private fun nextDeadline(): RuntimeDeadline =
         requireNotNull(NextRuntimeDeadlineResolver.resolve(requireNotNull(store.live.getActiveRuntime())))
 
-    private fun startActivity() =
+    private fun startActivity(mode: TimeTrackingMode = TimeTrackingMode.TIMER) =
         store.activityCommands.startLive(
             ActivityEntrySource.Template(
                 store.authoring
                     .createActivityTemplate(
-                        ActivityTemplateDraft("Timer", null, TimeTrackingMode.TIMER, Duration.ofSeconds(60)),
+                        ActivityTemplateDraft(
+                            if (mode == TimeTrackingMode.TIMER) "Timer" else "Stopwatch",
+                            null,
+                            mode,
+                            Duration.ofSeconds(60).takeIf { mode == TimeTrackingMode.TIMER },
+                        ),
                         createdAt = at(0),
                     ).id,
             ),

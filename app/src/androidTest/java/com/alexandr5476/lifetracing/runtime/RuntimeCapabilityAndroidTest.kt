@@ -98,6 +98,10 @@ class RuntimeCapabilityAndroidTest {
         assertRuntimeAlarmAllowsIdle(record, exact)
         assertTrue(record, record.contains("repeatInterval=0"))
         println("LifeTracing AlarmManager api=${Build.VERSION.SDK_INT} exact=$exact pending=$record")
+        val replacement = deadline.copy(at = deadline.at.plusSeconds(5))
+        scheduler.schedule(replacement)
+        val replaced = records().single()
+        assertTrue(replaced, Regex("(?:origWhen|when) ${replacement.at.toEpochMilli()}\\b").containsMatchIn(replaced))
         scheduler.cancel()
         assertTrue("Cancellation must remove the system alarm", records().isEmpty())
     }
@@ -144,6 +148,13 @@ class RuntimeCapabilityAndroidTest {
                     assertEquals(Notification.VISIBILITY_PRIVATE, running.notification.visibility)
                     assertEquals(Notification.CATEGORY_STOPWATCH, running.notification.category)
 
+                    publisher.synchronize(null)
+                    awaitRuntimeSystemState("obsolete ongoing notification removed") { notification() == null }
+                    publisher.synchronize(runtime)
+                    awaitRuntimeSystemState("current runtime notification restored") {
+                        notification()?.isOngoing == true
+                    }
+
                     publisher.publish(null, RuntimeDeadlineFeedback(deadline, false, false))
                     awaitRuntimeSystemState("completion replacing runtime notification") {
                         notification()?.notification?.extras?.getString(Notification.EXTRA_TITLE) ==
@@ -159,6 +170,13 @@ class RuntimeCapabilityAndroidTest {
                     assertEquals(0, completed.flags and Notification.FLAG_ONLY_ALERT_ONCE)
                     assertEquals(Notification.VISIBILITY_PRIVATE, completed.visibility)
                     assertEquals(Notification.CATEGORY_STOPWATCH, completed.category)
+                    publisher.synchronize(null)
+                    val retained = requireNotNull(notification()).notification
+                    assertEquals(
+                        context.getString(R.string.runtime_notification_due),
+                        retained.extras.getString(Notification.EXTRA_TITLE),
+                    )
+                    assertEquals(0, retained.flags and Notification.FLAG_ONGOING_EVENT)
                     publisher.publish(null, null)
                     awaitRuntimeSystemState("cancelled system notification") { notification() == null }
                     assertEquals(facts, store.durableFacts())
@@ -393,4 +411,6 @@ internal class DeniedCapabilityNotificationBackend : RuntimeNotificationBackend 
     }
 
     override fun cancel() = error("Denied publication must return before delivery work")
+
+    override fun cancelOngoing() = Unit
 }
