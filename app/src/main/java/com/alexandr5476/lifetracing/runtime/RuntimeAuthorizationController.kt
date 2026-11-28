@@ -17,6 +17,13 @@ internal enum class NotificationRequestRoute {
     UNKNOWN,
 }
 
+internal enum class ContextualNotificationResult {
+    SUBMITTED,
+    INAPPLICABLE,
+    RETIRED,
+    FAILED,
+}
+
 internal data class RuntimeCapabilityFacts(
     val capabilities: RuntimeCapabilities,
     val notificationRequestRoute: NotificationRequestRoute? = null,
@@ -105,20 +112,35 @@ internal class RuntimeAuthorizationController(
     private val owner = Any().also { pendingState.owner = it }
     private val publication = MutableStateFlow<RuntimeCapabilityPublication?>(null)
     val state = publication.asStateFlow()
+    private val windowReady = MutableStateFlow(false)
+    val contextualWindowReady = windowReady.asStateFlow()
 
     val pending: RuntimeAuthorizationInteraction? get() = pendingState.interaction.takeIf { isOwner() }
-    private var resumed = false
-    private var destroyed = false
+
+    @Volatile private var resumed = false
+
+    @Volatile private var destroyed = false
+
     private var boundaryCapabilities: RuntimeCapabilities? = null
     private var synchronizedInteraction: RuntimeAuthorizationInteraction? = null
+
+    @Volatile var timerJourney: String? = null
+
+    val timerAccess =
+        TimerNotificationOpportunity.ActivityAccess(
+            { if (destroyed) null else platform.notificationRationale() },
+            { timerJourney.takeIf { ownsContextualInteraction() } },
+        )
 
     fun resume() {
         resumed = true
         refreshAfterForeground(forcePublication = true)
+        windowReady.value = hasForegroundWindow()
     }
 
     fun pause() {
         resumed = false
+        windowReady.value = false
     }
 
     fun destroy() {
@@ -132,13 +154,57 @@ internal class RuntimeAuthorizationController(
     }
 
     fun windowFocusReturned() {
-        if (resumed) refreshAfterForeground(forcePublication = false)
+        if (resumed) {
+            refreshAfterForeground(forcePublication = false)
+            windowReady.value = hasForegroundWindow()
+        }
+    }
+
+    fun windowFocusLost() {
+        windowReady.value = false
     }
 
     private fun canInvoke(expected: RuntimeCapabilityPublication): Boolean = pending == null && canRetry(expected)
 
     fun canRetry(expected: RuntimeCapabilityPublication): Boolean =
-        isOwner() && resumed && publication.value === expected && platform.canLaunch()
+        publication.value === expected && hasForegroundWindow()
+
+    fun ownsContextualInteraction(): Boolean = isOwner() && resumed
+
+    private fun hasForegroundWindow(): Boolean = ownsContextualInteraction() && platform.canLaunch()
+
+    fun prepareContextualNotification(): RuntimeCapabilityPublication? {
+        if (pending != null || !hasForegroundWindow()) return null
+        val facts = readFacts()
+        if (publication.value?.facts != facts) publish(facts, publication.value?.failedAction)
+        return publication.value
+    }
+
+    fun invokeContextualNotification(
+        expected: RuntimeCapabilityPublication,
+        ownsPresentation: () -> Boolean,
+    ): ContextualNotificationResult {
+        if (!ownsPresentation() ||
+            !canInvoke(expected) ||
+            expected.facts.notificationRequestRoute != NotificationRequestRoute.REQUEST
+        ) {
+            return ContextualNotificationResult.RETIRED
+        }
+        val actual = readFacts()
+        return when {
+            !ownsPresentation() || !canInvoke(expected) -> ContextualNotificationResult.RETIRED
+            actual.notificationRequestRoute != NotificationRequestRoute.REQUEST -> {
+                publish(actual, expected.failedAction)
+                if (actual.contextualInspectionUnknown) {
+                    ContextualNotificationResult.RETIRED
+                } else {
+                    ContextualNotificationResult.INAPPLICABLE
+                }
+            }
+            start(RuntimeAuthorizationAction.REQUEST_NOTIFICATIONS, actual) -> ContextualNotificationResult.SUBMITTED
+            else -> ContextualNotificationResult.FAILED
+        }
+    }
 
     fun retryFromSettings(
         expected: RuntimeCapabilityPublication,
@@ -172,7 +238,10 @@ internal class RuntimeAuthorizationController(
     }
 
     @Suppress("TooGenericExceptionCaught", "SwallowedException") // Surface platform launch rejection in Settings.
-    private fun start(action: RuntimeAuthorizationAction, actual: RuntimeCapabilityFacts) {
+    private fun start(
+        action: RuntimeAuthorizationAction,
+        actual: RuntimeCapabilityFacts,
+    ): Boolean {
         val interaction = RuntimeAuthorizationInteraction(UUID.randomUUID().toString(), action)
         pendingState.interaction = interaction
         publish(actual)
@@ -183,12 +252,13 @@ internal class RuntimeAuthorizationController(
                 if (launching) synchronousResult = true else returned(interaction)
             }
         } catch (_: RuntimeException) {
-            if (pending !== interaction) return
-            pendingState.interaction = null
-            val facts = readFacts()
-            publish(facts, action)
-            synchronizeChangedCapabilities(facts.capabilities)
-            return
+            if (pending === interaction) {
+                pendingState.interaction = null
+                val facts = readFacts()
+                publish(facts, action)
+                synchronizeChangedCapabilities(facts.capabilities)
+            }
+            return false
         } finally {
             launching = false
         }
@@ -196,6 +266,7 @@ internal class RuntimeAuthorizationController(
             platform.recordNotificationRequest()
         }
         if (synchronousResult) returned(interaction)
+        return true
     }
 
     fun returned(interaction: RuntimeAuthorizationInteraction) {
@@ -261,6 +332,11 @@ internal class RuntimeAuthorizationController(
         return RuntimeCapabilityFacts(capabilities, requestRoute)
     }
 }
+
+internal val RuntimeCapabilityFacts.contextualInspectionUnknown: Boolean
+    get() =
+        capabilities.notifications.permission == RuntimeAuthorization.UNKNOWN ||
+            notificationRequestRoute == NotificationRequestRoute.UNKNOWN
 
 @Suppress("TooGenericExceptionCaught", "SwallowedException") // Rationale inspection is advisory.
 private fun RuntimeAuthorizationPlatform.notificationRoute(): NotificationRequestRoute =

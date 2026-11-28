@@ -12,6 +12,7 @@
 package com.alexandr5476.lifetracing.data.persistence
 
 import android.content.Context
+import android.util.Log
 import com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
 import com.alexandr5476.lifetracing.domain.ActiveRuntime
 import com.alexandr5476.lifetracing.domain.ActiveSequenceRuntime
@@ -96,7 +97,13 @@ class LiveSessionRepository internal constructor(
             { ActivitySnapshotFieldId(UUID.randomUUID().toString()) },
             { ActivitySnapshotCategoryOptionId(UUID.randomUUID().toString()) },
         ),
+    private val onTimerStarted: ((CommittedLiveTimerStart) -> Unit)? = null,
 ) {
+    private class TimerWrite(
+        var start: CommittedLiveTimerStart? = null,
+    )
+
+    private val timerWrite = ThreadLocal<TimerWrite>()
     private val activityFactory = ActivityExecutionFactory(nextActivityExecutionId)
     private val sequenceEngine =
         SequenceRuntimeEngine(
@@ -210,6 +217,7 @@ class LiveSessionRepository internal constructor(
                     execution.updatedAt,
                 ),
             )
+            recordTimerStart(snapshot, execution)
             execution
         }
 
@@ -275,6 +283,7 @@ class LiveSessionRepository internal constructor(
                     "Plan Activity source Recent update failed"
                 }
             }
+            recordTimerStart(snapshot, execution)
             execution
         }
 
@@ -398,6 +407,7 @@ class LiveSessionRepository internal constructor(
             database.sequenceExecutionDao().insertAggregate(state.execution.toEntityAggregate())
             state.children.values.forEach { database.activityExecutionDao().insertAggregate(it.toEntityAggregate()) }
             database.activeSessionDao().insert(sequenceSession(state.execution))
+            recordSequenceTimerStart(emptyMap(), state, activities)
             state
         }
 
@@ -437,6 +447,7 @@ class LiveSessionRepository internal constructor(
                     "Plan Sequence source Recent update failed"
                 }
             }
+            recordSequenceTimerStart(emptyMap(), state, activities)
             state
         }
 
@@ -454,10 +465,16 @@ class LiveSessionRepository internal constructor(
         }
 
     companion object {
-        fun create(context: Context): LiveSessionRepository =
-            create(LifeTracingDatabase.builder(context.applicationContext, DATABASE_NAME).build())
+        fun create(
+            context: Context,
+            onTimerStarted: ((CommittedLiveTimerStart) -> Unit)? = null,
+        ): LiveSessionRepository =
+            create(LifeTracingDatabase.builder(context.applicationContext, DATABASE_NAME).build(), onTimerStarted)
 
-        internal fun create(database: LifeTracingDatabase): LiveSessionRepository =
+        internal fun create(
+            database: LifeTracingDatabase,
+            onTimerStarted: ((CommittedLiveTimerStart) -> Unit)? = null,
+        ): LiveSessionRepository =
             LiveSessionRepository(
                 database,
                 { ActivityExecutionId(UUID.randomUUID().toString()) },
@@ -465,6 +482,7 @@ class LiveSessionRepository internal constructor(
                 { SequenceExecutionId(UUID.randomUUID().toString()) },
                 { SequenceOccurrenceId(UUID.randomUUID().toString()) },
                 { SequenceIntervalId(UUID.randomUUID().toString()) },
+                onTimerStarted = onTimerStarted,
             )
 
         private const val DATABASE_NAME = "lifetracing.db"
@@ -671,20 +689,24 @@ class LiveSessionRepository internal constructor(
             val prepared = preparedResult.getOrElse { return@transaction Result.failure(it) }
             val sql = database.openHelper.writableDatabase
             sql.execSQL("SAVEPOINT runtime_add")
-            try {
-                database.activitySnapshotDao().insertAggregate(prepared.source.snapshot.toEntityAggregate())
-                persistSequenceRuntime(prepared.loaded, prepared.updated)
-                prepared.source.templateId?.let { templateId ->
-                    check(database.libraryDao().touchActivity(templateId, commandAt.toEpochMilli()) == 1) {
-                        "ActivityTemplate is missing user state"
+            val result =
+                try {
+                    database.activitySnapshotDao().insertAggregate(prepared.source.snapshot.toEntityAggregate())
+                    persistSequenceRuntime(prepared.loaded, prepared.updated, recordTimer = false)
+                    prepared.source.templateId?.let { templateId ->
+                        check(database.libraryDao().touchActivity(templateId, commandAt.toEpochMilli()) == 1) {
+                            "ActivityTemplate is missing user state"
+                        }
                     }
+                    sql.execSQL("RELEASE SAVEPOINT runtime_add")
+                    Result.success(prepared.updated)
+                } catch (failure: RuntimeException) {
+                    sql.execSQL("ROLLBACK TO SAVEPOINT runtime_add")
+                    sql.execSQL("RELEASE SAVEPOINT runtime_add")
+                    Result.failure(failure)
                 }
-                sql.execSQL("RELEASE SAVEPOINT runtime_add")
-                Result.success(prepared.updated)
-            } catch (failure: RuntimeException) {
-                sql.execSQL("ROLLBACK TO SAVEPOINT runtime_add")
-                sql.execSQL("RELEASE SAVEPOINT runtime_add")
-                Result.failure(failure)
+            result.onSuccess {
+                recordSequenceTimerStart(prepared.loaded.state.children, it, prepared.loaded.activities)
             }
         }.getOrThrow()
 
@@ -908,6 +930,7 @@ class LiveSessionRepository internal constructor(
     private fun persistSequenceRuntime(
         loaded: LoadedSequenceRuntime,
         after: SequenceRuntimeState,
+        recordTimer: Boolean = true,
     ) {
         val before = loaded.state
         val snapshot = loaded.snapshot
@@ -971,6 +994,7 @@ class LiveSessionRepository internal constructor(
                     )
                 }
         }
+        if (recordTimer) recordSequenceTimerStart(before.children, after, activities)
     }
 
     private fun runSequenceCommand(
@@ -1328,7 +1352,61 @@ class LiveSessionRepository internal constructor(
             }
     }
 
-    private fun <T> transaction(block: () -> T): T = database.runInTransaction(Callable(block))
+    private fun recordTimerStart(
+        snapshot: ActivityConfigSnapshot,
+        execution: ActivityExecution,
+    ) {
+        if (snapshot.timeTrackingMode == TimeTrackingMode.TIMER) {
+            timerWrite.get()?.record(execution)
+        }
+    }
+
+    private fun recordSequenceTimerStart(
+        previousChildren: Map<SequenceOccurrenceId, ActivityExecution>,
+        state: SequenceRuntimeState,
+        activities: Map<ActivitySnapshotId, ActivityConfigSnapshot>,
+    ) {
+        val write = timerWrite.get() ?: return
+        if (write.start != null) return
+        // The canonical engine creates a child only when a timed occurrence actually enters.
+        // Children created and completed inside reconciliation are also present in this delta.
+        val timer =
+            state.children.entries.firstOrNull { (occurrence, child) ->
+                occurrence !in previousChildren &&
+                    activities.getValue(child.snapshotId).timeTrackingMode == TimeTrackingMode.TIMER
+            }
+        timer?.let { write.record(it.value) }
+    }
+
+    private fun TimerWrite.record(execution: ActivityExecution) {
+        if (start == null) start = CommittedLiveTimerStart(execution.id, execution.sequenceExecutionId)
+    }
+
+    private fun <T> transaction(block: () -> T): T = transactionWithTimerStarts(block)
+
+    @Suppress("TooGenericExceptionCaught") // A post-commit observer must never fail the accepted writer.
+    internal fun <T> transactionWithTimerStarts(block: () -> T): T {
+        val observer = onTimerStarted
+        if (observer == null || timerWrite.get() != null || database.inTransaction()) {
+            return database.runInTransaction(Callable(block))
+        }
+        val write = TimerWrite()
+        timerWrite.set(write)
+        val result =
+            try {
+                database.runInTransaction(Callable(block))
+            } finally {
+                timerWrite.remove()
+            }
+        write.start?.let {
+            try {
+                observer(it)
+            } catch (failure: RuntimeException) {
+                Log.w("LiveSessionRepository", "Committed Timer observation failed", failure)
+            }
+        }
+        return result
+    }
 
     private data class LoadedSequenceRuntime(
         val state: SequenceRuntimeState,

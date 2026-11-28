@@ -7,6 +7,7 @@ import android.app.Application
 import android.content.Context
 import android.os.Bundle
 import android.util.Log
+import androidx.activity.ComponentActivity
 import com.alexandr5476.lifetracing.daily.CoroutineLocalDateBoundaryScheduler
 import com.alexandr5476.lifetracing.daily.DailyController
 import com.alexandr5476.lifetracing.daily.DailyRuntimeCommand
@@ -20,12 +21,15 @@ import com.alexandr5476.lifetracing.data.persistence.PlanRepository
 import com.alexandr5476.lifetracing.data.persistence.SequenceHistoryCommandRepository
 import com.alexandr5476.lifetracing.data.persistence.StatisticsRepository
 import com.alexandr5476.lifetracing.data.persistence.TemplateAuthoringRepository
+import com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
+import com.alexandr5476.lifetracing.domain.ActiveSequenceRuntime
 import com.alexandr5476.lifetracing.domain.ActivityEntryFieldReference
 import com.alexandr5476.lifetracing.domain.ActivityEntrySource
 import com.alexandr5476.lifetracing.domain.ActivityEntryValueOverride
 import com.alexandr5476.lifetracing.domain.ActivityExecution
 import com.alexandr5476.lifetracing.domain.ActivityExecutionPauseId
 import com.alexandr5476.lifetracing.domain.PlanActionIdentity
+import com.alexandr5476.lifetracing.domain.SequenceExecutionId
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
@@ -53,6 +57,7 @@ import com.alexandr5476.lifetracing.plan.PlanExecutionCommit
 import com.alexandr5476.lifetracing.plan.PlanExecutionController
 import com.alexandr5476.lifetracing.plan.PlanExecutionDurableCommand
 import com.alexandr5476.lifetracing.plan.PlanMutation
+import com.alexandr5476.lifetracing.runtime.ActivityRuntimeAuthorization
 import com.alexandr5476.lifetracing.runtime.AndroidMonotonicClock
 import com.alexandr5476.lifetracing.runtime.AndroidRuntimeCoordinator
 import com.alexandr5476.lifetracing.runtime.AndroidRuntimeDeadlineScheduler
@@ -60,7 +65,9 @@ import com.alexandr5476.lifetracing.runtime.AndroidRuntimeFeedbackDispatcher
 import com.alexandr5476.lifetracing.runtime.AndroidRuntimeNotificationPublisher
 import com.alexandr5476.lifetracing.runtime.AndroidWallClock
 import com.alexandr5476.lifetracing.runtime.CoroutineInProcessRuntimeDeadlineDriver
+import com.alexandr5476.lifetracing.runtime.NotificationRequestHistory
 import com.alexandr5476.lifetracing.runtime.RuntimeNotificationCue
+import com.alexandr5476.lifetracing.runtime.TimerNotificationOpportunity
 import com.alexandr5476.lifetracing.settings.ArchivedRestoreCoordinator
 import com.alexandr5476.lifetracing.settings.SettingsAppearanceMutations
 import com.alexandr5476.lifetracing.statistics.StatisticsController
@@ -71,6 +78,19 @@ import java.time.ZoneId
 import java.util.UUID
 
 open class LifeTracingApplication : Application() {
+    internal val notificationRequestHistory by lazy { NotificationRequestHistory.create(this) }
+
+    @Volatile internal var timerAuthorizationAccess: TimerNotificationOpportunity.ActivityAccess? = null
+        private set
+
+    internal open fun createTimerNotificationOpportunity(): TimerNotificationOpportunity? =
+        TimerNotificationOpportunity.create(this)
+
+    internal open fun createRuntimeAuthorization(
+        activity: ComponentActivity,
+        savedState: Bundle?,
+    ): ActivityRuntimeAuthorization = ActivityRuntimeAuthorization(activity, savedState)
+
     /** Instrumentation may scope acquisition; normal application/process ownership remains shared. */
     internal open val runtimeGraphOwner: RuntimeGraphOwner
         get() = LifeTracingRuntimeGraph.processOwner
@@ -80,6 +100,7 @@ open class LifeTracingApplication : Application() {
         registerActivityLifecycleCallbacks(
             object : ActivityLifecycleCallbacks {
                 override fun onActivityStarted(activity: Activity) {
+                    if (activity is MainActivity) timerAuthorizationAccess = activity.timerAuthorizationAccess
                     // Capture the current owner once; isolated instrumentation environments can replace it.
                     val graph = LifeTracingRuntimeGraph.from(activity)
                     graph.scope.launch { graph.coordinator.onForeground() }
@@ -101,7 +122,11 @@ open class LifeTracingApplication : Application() {
                     state: Bundle,
                 ) = Unit
 
-                override fun onActivityDestroyed(activity: Activity) = Unit
+                override fun onActivityDestroyed(activity: Activity) {
+                    if (activity is MainActivity && timerAuthorizationAccess === activity.timerAuthorizationAccess) {
+                        timerAuthorizationAccess = null
+                    }
+                }
             },
         )
     }
@@ -151,6 +176,8 @@ class LifeTracingRuntimeGraph internal constructor(
         StatisticsSeriesId,
         StatisticsPeriod,
     ) -> StatisticsSeriesDetailController = { _, _ -> error("Statistics detail is unavailable") },
+    internal val timerNotificationOpportunity: TimerNotificationOpportunity? = null,
+    internal val hasCurrentTimer: suspend (SequenceExecutionId?) -> Boolean = { false },
 ) {
     internal val appearanceMutations by lazy { SettingsAppearanceMutations(scope) }
     internal val archivedRestores = ArchivedRestoreCoordinator()
@@ -240,11 +267,18 @@ class LifeTracingRuntimeGraph internal constructor(
                         exceptionHandler,
                 )
             val wallClock = AndroidWallClock()
-            val repository = LiveSessionRepository.create(context)
+            val timerOpportunity =
+                if (context is LifeTracingApplication) {
+                    context.createTimerNotificationOpportunity()
+                } else {
+                    TimerNotificationOpportunity.create(context)
+                }
+            val timerObserver = timerOpportunity?.let { it::accepted }
+            val repository = LiveSessionRepository.create(context, timerObserver)
             observeRuntimeRepository(repository)
-            val libraryRepository = LibraryRepository.create(context)
+            val libraryRepository = LibraryRepository.create(context, timerObserver)
             val templateAuthoringRepository = TemplateAuthoringRepository.create(context)
-            val activityCommandRepository = ActivityCommandRepository.create(context)
+            val activityCommandRepository = ActivityCommandRepository.create(context, timerObserver)
             val planReadRepository = PlanReadRepository.create(context)
             val planRepository = PlanRepository.create(context)
             val historyReadRepository = HistoryReadRepository.create(context)
@@ -778,10 +812,32 @@ class LifeTracingRuntimeGraph internal constructor(
                         withContext(kotlinx.coroutines.Dispatchers.IO) { statisticsRepository.seriesDetail(id, period) }
                     }
                 },
+                timerOpportunity,
+                { sequenceId ->
+                    withContext(kotlinx.coroutines.Dispatchers.IO) { repository.hasCurrentTimer(sequenceId) }
+                },
             )
         }
     }
 }
+
+@Suppress("TooGenericExceptionCaught") // The presentation probe is independent of canonical writes.
+private fun LiveSessionRepository.hasCurrentTimer(expectedSequence: SequenceExecutionId?): Boolean =
+    try {
+        when (val runtime = getActiveRuntime()) {
+            is ActiveActivityRuntime ->
+                expectedSequence == null && runtime.snapshot.timeTrackingMode == TimeTrackingMode.TIMER
+            is ActiveSequenceRuntime -> {
+                val activity = runtime.currentChild?.let { runtime.activitySnapshots.getValue(it.snapshotId) }
+                val matches = expectedSequence == null || runtime.execution.id == expectedSequence
+                matches && activity?.timeTrackingMode == TimeTrackingMode.TIMER
+            }
+            null -> false
+        }
+    } catch (failure: RuntimeException) {
+        Log.w("LifeTracingRuntime", "Could not inspect the foreground Timer", failure)
+        false
+    }
 
 private fun SequenceEditorActivityChoice.toCatalogItem() =
     com.alexandr5476.lifetracing.domain.ReusableActivityCatalogItem(

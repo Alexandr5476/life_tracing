@@ -72,7 +72,7 @@ class AndroidRuntimeCapabilityReader internal constructor(
 
     internal fun readNotifications(): RuntimeNotificationCapability =
         RuntimeNotificationCapability(
-            permission = readAuthorization(Build.VERSION_CODES.TIRAMISU, platform::notificationPermissionGranted),
+            permission = readNotificationAuthorization(),
             appNotifications =
                 inspect(RuntimeAvailability.UNKNOWN) {
                     if (platform.appNotificationsEnabled()) {
@@ -83,6 +83,9 @@ class AndroidRuntimeCapabilityReader internal constructor(
                 },
             channel = inspect(RuntimeNotificationChannelAvailability.UNKNOWN, platform::runtimeNotificationChannel),
         )
+
+    internal fun readNotificationAuthorization(): RuntimeAuthorization =
+        readAuthorization(Build.VERSION_CODES.TIRAMISU, platform::notificationPermissionGranted)
 
     internal fun readExactAlarmAuthorization(): RuntimeAuthorization =
         readAuthorization(Build.VERSION_CODES.S, platform::exactAlarmSchedulingAllowed)

@@ -395,6 +395,62 @@ class RuntimeAuthorizationControllerTest {
     private val RuntimeAuthorizationController.current: RuntimeCapabilityPublication
         get() = requireNotNull(state.value)
 
+    @Test
+    fun `native window admission updates independently of the capability publication`() {
+        val platform = Platform(33).apply { foreground = false }
+        val controller = RuntimeAuthorizationController(platform)
+        controller.resume()
+        assertFalse(controller.contextualWindowReady.value)
+        assertNull(controller.prepareContextualNotification())
+        assertNull(controller.state.value)
+
+        platform.foreground = true
+        controller.windowFocusReturned()
+        assertTrue(controller.contextualWindowReady.value)
+        assertNull(controller.state.value)
+        assertEquals(REQUEST_NOTIFICATIONS, controller.prepareContextualNotification()?.facts?.notificationAction)
+
+        controller.windowFocusLost()
+        assertFalse(controller.contextualWindowReady.value)
+        controller.windowFocusReturned()
+        assertTrue(controller.contextualWindowReady.value)
+        controller.pause()
+        controller.windowFocusReturned()
+        assertFalse(controller.contextualWindowReady.value)
+    }
+
+    @Test
+    fun `contextual action shares pending owner and never follows changed routing to Settings`() {
+        val platform = Platform(35)
+        val controller = platform.openSettings()
+        val first = requireNotNull(controller.prepareContextualNotification())
+        assertEquals(ContextualNotificationResult.RETIRED, controller.invokeContextualNotification(first) { false })
+        platform.granted = true
+        val inapplicable = controller.invokeContextualNotification(first) { true }
+        assertEquals(ContextualNotificationResult.INAPPLICABLE, inapplicable)
+        assertTrue(platform.launches.isEmpty())
+
+        platform.granted = false
+        val second = requireNotNull(controller.prepareContextualNotification())
+        controller.invokeFromSettings(second, EXACT_ALARM_SETTINGS) { true }
+        assertNull(controller.prepareContextualNotification())
+        val blocked = controller.invokeContextualNotification(second) { true }
+        assertEquals(ContextualNotificationResult.RETIRED, blocked)
+        platform.launches.single().returned()
+
+        val request = requireNotNull(controller.prepareContextualNotification())
+        assertEquals(ContextualNotificationResult.SUBMITTED, controller.invokeContextualNotification(request) { true })
+        assertEquals(listOf(EXACT_ALARM_SETTINGS, REQUEST_NOTIFICATIONS), platform.launches.map { it.action })
+        platform.launches.last().returned()
+        val settingsOnly = requireNotNull(controller.prepareContextualNotification())
+        val retired = controller.invokeContextualNotification(settingsOnly) { true }
+        assertEquals(ContextualNotificationResult.RETIRED, retired)
+        assertEquals(APP_NOTIFICATION_SETTINGS, settingsOnly.facts.notificationAction)
+        assertEquals(2, platform.launches.size)
+        controller.invokeFromSettings(settingsOnly, APP_NOTIFICATION_SETTINGS) { true }
+        assertEquals(APP_NOTIFICATION_SETTINGS, platform.launches.last().action)
+    }
+
     private class RequestHistory(
         var submitted: Boolean = false,
     )

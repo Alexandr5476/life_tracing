@@ -80,7 +80,7 @@ import java.time.ZoneOffset
 import java.util.UUID
 
 class RuntimeAuthorizationProductionRouteTest {
-    private val compose = createEmptyComposeRule()
+    private val compose = createEmptyComposeRule(effectContext = StandardTestDispatcher())
     private val keyboard = KeyboardInputFixture(compose)
     private val notifications = CapabilitySection.NOTIFICATIONS
     private val exactAlarms = CapabilitySection.EXACT_ALARMS

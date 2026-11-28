@@ -626,6 +626,10 @@
     <string name="settings_open_runtime_channel_settings">Открыть настройки канала отслеживания</string>
     <string name="settings_open_exact_alarm_settings">Открыть настройки точных сигналов Android</string>
     <string name="settings_notification_request_failed">Не удалось открыть запрос разрешения Android на уведомления.</string>
+    <string name="timer_notification_title">Уведомления таймера</string>
+    <string name="timer_notification_body">Уведомления о состоянии и завершении таймера необязательны. Учёт времени продолжится, если вы откажетесь. Управлять уведомлениями можно позже в настройках LifeTracing.</string>
+    <string name="timer_notification_allow">Разрешить уведомления</string>
+    <string name="timer_notification_decline">Нет, спасибо</string>
     <string name="settings_notification_settings_failed">Не удалось открыть настройки уведомлений Android.</string>
     <string name="settings_exact_alarm_settings_failed">Не удалось открыть настройки точных сигналов Android.</string>
     <string name="settings_saving">Сохраняем настройку «%1$s»…</string>

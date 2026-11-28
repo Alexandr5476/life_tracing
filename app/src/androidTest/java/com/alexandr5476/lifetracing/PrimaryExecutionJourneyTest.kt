@@ -2,7 +2,10 @@
 
 package com.alexandr5476.lifetracing
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -26,6 +29,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setText
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -37,7 +41,9 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -53,6 +59,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.espresso.Espresso.pressBack
 import com.alexandr5476.lifetracing.data.persistence.RuntimeRecoveryStore
 import com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
 import com.alexandr5476.lifetracing.domain.ActiveSequenceRuntime
@@ -69,6 +76,7 @@ import com.alexandr5476.lifetracing.domain.ActivityHistoryCorrection
 import com.alexandr5476.lifetracing.domain.ActivityHistoryTimeCorrection
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
+import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateSettings
 import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.CompletedHistoryQuery
@@ -77,6 +85,7 @@ import com.alexandr5476.lifetracing.domain.DailyQuery
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.HistoryDateRange
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
+import com.alexandr5476.lifetracing.domain.NextRuntimeDeadlineResolver
 import com.alexandr5476.lifetracing.domain.NumberExecutionValue
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanSchedule
@@ -115,7 +124,12 @@ import com.alexandr5476.lifetracing.launcher.StartActivityController
 import com.alexandr5476.lifetracing.plan.PlanExecutionCommandState
 import com.alexandr5476.lifetracing.plan.PlanExecutionController
 import com.alexandr5476.lifetracing.plan.PlanExecutionOrigin
+import com.alexandr5476.lifetracing.runtime.ManifestRuntimeEnvironment
+import com.alexandr5476.lifetracing.runtime.RuntimeAuthorizationController
 import com.alexandr5476.lifetracing.runtime.RuntimeIsolationApplication
+import com.alexandr5476.lifetracing.runtime.TimerOfferFixture
+import com.alexandr5476.lifetracing.runtime.TimerOpportunityStatus
+import com.alexandr5476.lifetracing.settings.CapabilitySection
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.PrimaryWorkflowAppearance
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
@@ -1089,6 +1103,230 @@ class PrimaryExecutionJourneyTest {
             compose.onNodeWithTag("daily-settings").performScrollTo().assertIsDisplayed()
             assertEquals(1L to 0L, f.store.executionCounts())
         }
+
+    @Test
+    fun firstStandaloneTimerOffersOnlyAfterPreflightAndSurvivesActivityRecreation() =
+        timerJourney { fixture, platform, _ ->
+            fixture.useProductionAppearance(90, 90)
+            val cancelled = fixture.timerTemplate("Cancelled Timer", Duration.ofHours(1))
+            val accepted = fixture.timerTemplate("Accepted Timer", Duration.ofSeconds(1))
+            fixture.store.library.pin(LibraryTemplateId.Activity(cancelled.id))
+            fixture.store.library.pin(LibraryTemplateId.Activity(accepted.id))
+            fixture.launch()
+            fixture.selectPinned(cancelled.name)
+            fixture.await {
+                val session = fixture.host().startActivityRouteSessions.activeSession
+                val state = session?.controller?.state?.value
+                state?.command is LauncherCommandState.Preflight
+            }
+            compose.onNodeWithTag("timer_notification_explanation").assertDoesNotExist()
+            assertEquals(TimerOpportunityStatus.UNSEEN, platform.status())
+            fixture.invoke(R.string.launcher_cancel)
+            fixture.systemBack()
+            fixture.dailyLanding()
+            assertEquals(0L to 0L, fixture.store.executionCounts())
+            fixture.selectPinned(accepted.name)
+            fixture.awaitDailyRuntime()
+            val before = fixture.store.live.getActiveRuntime() as ActiveActivityRuntime
+            assertEquals(accepted.id, before.snapshot.sourceTemplateId)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                fixture.awaitTimerExplanation()
+                compose.onAllNodes(isRoot()).assertCountEquals(1)
+                var obsolete: (() -> Boolean)? = null
+                val allow = compose.onNodeWithTag("timer_notification_allow")
+                allow.performSemanticsAction(SemanticsActions.OnClick) { obsolete = it }
+                val admission = compose.runOnIdle { platform.deferNextWindowAdmission() }
+                fixture.recreate()
+                keyboard.awaitWindowFocus(compose.onNodeWithTag("daily-settings"))
+                fixture.await { admission.observed }
+                compose.onNodeWithTag("timer_notification_explanation").assertDoesNotExist()
+                assertEquals(TimerOpportunityStatus.PENDING, platform.status())
+                compose.runOnIdle {
+                    admission.release()
+                    platform.controller.windowFocusReturned()
+                }
+                fixture.awaitTimerExplanation()
+                compose.onAllNodes(isRoot()).assertCountEquals(1)
+                compose.runOnIdle {
+                    checkNotNull(obsolete).invoke()
+                    assertNull(platform.registry.launch)
+                }
+                val decline = compose.onNodeWithTag("timer_notification_decline")
+                keyboard.enter(decline)
+                decline.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+                decline.performKeyInput { pressKey(Key.Enter) }
+            }
+            fixture.await { platform.status() == TimerOpportunityStatus.HANDLED }
+            compose.onNodeWithTag("timer_notification_explanation").assertDoesNotExist()
+            assertFalse(platform.submitted())
+            assertEquals(before, fixture.store.live.getActiveRuntime())
+            fixture.invoke(R.string.daily_pause)
+            fixture.await { fixture.activeSessionState() == ActiveSessionState.PAUSED }
+            fixture.invoke(R.string.daily_resume)
+            fixture.await { fixture.activeSessionState() == ActiveSessionState.RUNNING }
+            compose.onNodeWithTag("timer_notification_explanation").assertDoesNotExist()
+        }
+
+    @Test
+    fun timerFromAPlanUsesThePermissionRegistryWithoutChangingFrozenRuntimeFacts() =
+        timerJourney { fixture, platform, environment ->
+            val source = fixture.timerTemplate("Planned Timer")
+            val plan = fixture.planFor(source.id)
+            fixture.launch()
+            fixture.openPlan(source.name, noLive = false, origin = PlanExecutionOrigin.DAILY)
+            compose.onNodeWithTag("timer_notification_explanation").assertDoesNotExist()
+            fixture.invoke(R.string.plan_start_action)
+            fixture.awaitDailyRuntime()
+            val before = fixture.store.live.getActiveRuntime() as ActiveActivityRuntime
+            val deadline = checkNotNull(NextRuntimeDeadlineResolver.resolve(before))
+            assertEquals(plan.id, before.execution.planEntryId)
+            assertEquals(plan.activitySnapshotId, before.snapshot.id)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                fixture.awaitTimerExplanation()
+                compose.onNodeWithTag("timer_notification_allow").performSemanticsAction(SemanticsActions.OnClick)
+                fixture.await { platform.submitted() }
+                compose.runOnIdle {
+                    val intent = checkNotNull(platform.registry.launch).second
+                    val contract = ActivityResultContracts.RequestPermission()
+                    val expected = contract.createIntent(fixture.host(), Manifest.permission.POST_NOTIFICATIONS)
+                    assertEquals(expected.action, intent.action)
+                }
+                assertEquals(before, fixture.store.live.getActiveRuntime())
+                val duringPermission = checkNotNull(fixture.store.live.getActiveRuntime())
+                assertEquals(deadline, NextRuntimeDeadlineResolver.resolve(duringPermission))
+                val reconciled = environment.repository.reconcileActiveSession(deadline.at)
+                assertEquals(listOf(deadline), reconciled.appliedEvents.map { it.deadline })
+                compose.runOnIdle {
+                    assertTrue(platform.registry.dismiss())
+                    platform.registry.dismiss()
+                }
+                assertNull(fixture.store.live.getActiveRuntime())
+                assertEquals(1L to 0L, fixture.store.executionCounts())
+                val saved = fixture.store.activity(before.execution.id)
+                assertEquals(deadline.at, saved.completedAt)
+                assertEquals(before.snapshot.id, saved.snapshotId)
+            }
+            fixture.await { platform.status() == TimerOpportunityStatus.HANDLED }
+        }
+
+    @Test
+    fun expandedSequenceOffersWhenTheFutureTimerActuallyStarts() =
+        timerJourney { fixture, platform, _ ->
+            val stopwatch = fixture.activityTemplate()
+            val timer = fixture.timerTemplate("Future Timer")
+            val sequence =
+                fixture.store.authoring.createSequenceTemplate(
+                    SequenceTemplateDraft(
+                        "Sequence with a future Timer",
+                        null,
+                        settings = SequenceTemplateSettings(autoAdvance = false),
+                        nodes =
+                            listOf(stopwatch, timer).mapIndexed { index, activity ->
+                                SequenceNodeDraft.Step(
+                                    ActivityStepDraft(
+                                        DraftIdentity.New("timer-offer-$index"),
+                                        index,
+                                        StepActivityDraft.FromTemplate(activity.id),
+                                    ),
+                                )
+                            },
+                    ),
+                    createdAt = fixture.seedTime,
+                )
+            fixture.store.library.pin(LibraryTemplateId.Sequence(sequence.id))
+            fixture.launch()
+            fixture.applyAppearance(PrimaryWorkflowAppearance.RussianMaximum, platform.controller)
+            fixture.selectPinned(sequence.name)
+            fixture.awaitDailyRuntime()
+            assertEquals(TimerOpportunityStatus.UNSEEN, platform.status())
+            compose.onNodeWithTag("timer_notification_explanation").assertDoesNotExist()
+            fixture.invoke(R.string.daily_complete_step)
+            fixture.await {
+                val runtime = fixture.store.live.getActiveRuntime() as? ActiveSequenceRuntime
+                runtime?.execution?.currentOccurrenceId == null
+            }
+            fixture.expand()
+            fixture.await {
+                val session = fixture.host().expandedLiveSequenceRouteSessions.activeSession
+                val state = session?.controller?.state?.value
+                state != null &&
+                    !state.commandInFlight &&
+                    state.confirmedSequence?.state == ActiveSequenceState.WAITING_NEXT
+            }
+            val startNext = fixture.text(R.string.expanded_sequence_start_next)
+            compose.onLazyNode(hasText(startNext) and hasClickAction()).assertIsDisplayed()
+            fixture.invoke(R.string.expanded_sequence_start_next)
+            fixture.await { platform.status() != TimerOpportunityStatus.UNSEEN }
+            val runtime = fixture.store.live.getActiveRuntime() as ActiveSequenceRuntime
+            val child = checkNotNull(runtime.currentChild)
+            assertEquals(runtime.execution.id, child.sequenceExecutionId)
+            assertEquals(runtime.execution.currentOccurrenceId, child.sequenceOccurrenceId)
+            assertEquals(timer.id, runtime.activitySnapshots.getValue(child.snapshotId).sourceTemplateId)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                fixture.awaitTimerExplanation()
+                compose.onNodeWithText(fixture.text(R.string.timer_notification_title)).assertIsDisplayed()
+                pressBack()
+            }
+            fixture.await { platform.status() == TimerOpportunityStatus.HANDLED }
+            compose.onNodeWithTag("timer_notification_explanation").assertDoesNotExist()
+            assertFalse(platform.submitted())
+        }
+
+    @Test
+    fun coldCommittedTimerWaitsForForegroundAndRestoresFromTheInstallationMarker() =
+        timerJourney { fixture, platform, environment ->
+            val source = fixture.timerTemplate("Background Timer")
+            val app = ApplicationProvider.getApplicationContext<RuntimeIsolationApplication>()
+            LifeTracingRuntimeGraph.from(app)
+            // The production repository is invoked below while there is no Activity to own authorization.
+            val plan = fixture.planFor(source.id)
+            val action = fixture.store.planReads.getFocusedAction(plan.id)
+            val now = Instant.now()
+            val repository = environment.repository
+            val execution = repository.startActivityFromPlan(action.identity, now, now, ZoneId.systemDefault())
+            assertEquals(execution.id, fixture.activeActivityId())
+            val expected =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    TimerOpportunityStatus.PENDING
+                } else {
+                    TimerOpportunityStatus.HANDLED
+                }
+            assertEquals(expected, platform.status())
+            runBlocking { environment.discardGraph() }
+            fixture.launch(keyboardNavigation = false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                fixture.awaitTimerExplanation()
+                compose.onNodeWithTag("timer_notification_decline").performSemanticsAction(SemanticsActions.OnClick)
+            }
+            fixture.await { platform.status() == TimerOpportunityStatus.HANDLED }
+            compose.onNodeWithTag("timer_notification_explanation").assertDoesNotExist()
+            assertFalse(platform.submitted())
+            assertEquals(execution.id, fixture.activeActivityId())
+        }
+
+    @Test
+    fun pendingSettingsInteractionDefersAnOtherwiseEligibleTimerExplanation() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        timerJourney { fixture, platform, environment ->
+            val source = fixture.timerTemplate("Timer")
+            val plan = fixture.planFor(source.id)
+            val action = fixture.store.planReads.getFocusedAction(plan.id)
+            fixture.launch()
+            compose.onNodeWithTag("daily-settings").performSemanticsAction(SemanticsActions.OnClick)
+            val exact = compose.onNodeWithTag(CapabilitySection.EXACT_ALARMS.actionTag)
+            exact.performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            val now = Instant.now()
+            environment.repository.startActivityFromPlan(action.identity, now, now, ZoneId.systemDefault())
+            assertEquals(TimerOpportunityStatus.PENDING, platform.status())
+            fixture.systemBack()
+            compose.onNodeWithTag("timer_notification_explanation").assertDoesNotExist()
+            compose.runOnIdle { assertTrue(platform.registry.dismiss()) }
+            fixture.awaitTimerExplanation()
+            compose.onNodeWithTag("timer_notification_decline").performSemanticsAction(SemanticsActions.OnClick)
+            fixture.await { platform.status() == TimerOpportunityStatus.HANDLED }
+            assertFalse(platform.submitted())
+        }
+    }
 
     private fun assertRussianPreflightReachable(f: Fixture) {
         val text = f.text(R.string.launcher_preflight)
@@ -4970,6 +5208,16 @@ class PrimaryExecutionJourneyTest {
             }
         }
 
+    private fun timerJourney(body: (Fixture, TimerOfferFixture, ManifestRuntimeEnvironment) -> Unit) =
+        runBlocking {
+            val app = ApplicationProvider.getApplicationContext<RuntimeIsolationApplication>()
+            TimerOfferFixture(app).use { timerOffer ->
+                app.withDisposableRuntime(timerOffer = timerOffer) { environment ->
+                    Fixture(app) { runBlocking { environment.close() } }.use { body(it, timerOffer, environment) }
+                }
+            }
+        }
+
     private inner class Fixture(
         private val app: RuntimeIsolationApplication,
         private val closeGraph: () -> Unit,
@@ -5029,17 +5277,21 @@ class PrimaryExecutionJourneyTest {
             )
         }
 
-        fun applyAppearance(configuration: PrimaryWorkflowAppearance) =
-            mountAppearance(
-                configuration.configuration(host().resources.configuration),
-                configuration.inheritedDensity(host().resources.displayMetrics.density),
-                configuration.preferences,
-            )
+        fun applyAppearance(
+            configuration: PrimaryWorkflowAppearance,
+            runtimeAuthorization: RuntimeAuthorizationController? = null,
+        ) = mountAppearance(
+            configuration.configuration(host().resources.configuration),
+            configuration.inheritedDensity(host().resources.displayMetrics.density),
+            configuration.preferences,
+            runtimeAuthorization,
+        )
 
         private fun mountAppearance(
             configuration: android.content.res.Configuration,
             inheritedDensity: Density,
             appearance: AppearancePreferences,
+            runtimeAuthorization: RuntimeAuthorizationController? = null,
         ) {
             val localized = host().createConfigurationContext(configuration)
             resourceContext = localized
@@ -5052,6 +5304,7 @@ class PrimaryExecutionJourneyTest {
                     ) {
                         LifeTracingApp(
                             appearance = appearance,
+                            runtimeAuthorization = runtimeAuthorization,
                             startActivityRouteSessions = activity.startActivityRouteSessions,
                             activityTemplateEditorRouteSessions = activity.activityTemplateEditorRouteSessions,
                             sequenceTemplateEditorRouteSessions = activity.sequenceTemplateEditorRouteSessions,
@@ -5075,6 +5328,19 @@ class PrimaryExecutionJourneyTest {
         fun schedule() = PlanSchedule.FloatingDay(day)
 
         fun await(condition: () -> Boolean) = compose.waitUntil(10_000, condition)
+
+        fun activeSessionState() = store.live.getActiveSession()?.state
+
+        fun activeActivityId() = store.live.getActiveSession()?.activityExecutionId
+
+        fun planFor(id: ActivityTemplateId) = store.plans.createActivityPlanFromTemplate(id, schedule(), seedTime)
+
+        fun awaitTimerExplanation() {
+            await { compose.onAllNodesWithTag("timer_notification_explanation").fetchSemanticsNodes().size == 1 }
+            compose.onNodeWithTag("timer_notification_explanation").assertIsDisplayed()
+            // The dialog has its own window. Its semantics may exist before the window can receive input.
+            keyboard.awaitWindowFocus(compose.onNodeWithTag("timer_notification_decline"))
+        }
 
         fun action(label: String) = compose.onNode(hasText(label) and hasClickAction())
 
@@ -5120,13 +5386,15 @@ class PrimaryExecutionJourneyTest {
             compose.onNodeWithContentDescription(text(R.string.daily_previous_day)).assertIsFocused()
         }
 
-        fun launch() {
+        fun launch(keyboardNavigation: Boolean = true) {
             scenario = ActivityScenario.launch(MainActivity::class.java)
             scenario!!.onActivity { activity = it }
-            keyboard.enter()
-            compose
-                .onNodeWithContentDescription(text(R.string.daily_previous_day))
-                .performSemanticsAction(SemanticsActions.RequestFocus)
+            if (keyboardNavigation) {
+                keyboard.enter()
+                compose
+                    .onNodeWithContentDescription(text(R.string.daily_previous_day))
+                    .performSemanticsAction(SemanticsActions.RequestFocus)
+            }
         }
 
         fun recreate() {
@@ -5280,6 +5548,20 @@ class PrimaryExecutionJourneyTest {
                 ),
                 createdAt = seedTime,
             )
+
+        fun timerTemplate(
+            name: String,
+            countdown: Duration = Duration.ZERO,
+        ) = store.authoring.createActivityTemplate(
+            ActivityTemplateDraft(
+                name,
+                null,
+                TimeTrackingMode.TIMER,
+                Duration.ofHours(1),
+                settings = ActivityTemplateSettings(startCountdown = countdown),
+            ),
+            createdAt = seedTime,
+        )
 
         fun sequenceTemplate(): com.alexandr5476.lifetracing.domain.SequenceTemplate {
             val activity = activityTemplate()

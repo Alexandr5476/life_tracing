@@ -57,6 +57,7 @@ import com.alexandr5476.lifetracing.ui.renderedTextLayout
 import com.alexandr5476.lifetracing.ui.theme.AccentPaletteId
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.withTimeout
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
@@ -76,7 +77,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 @Suppress("TooManyFunctions")
 class SettingsProductionRouteTest {
-    val compose = createEmptyComposeRule()
+    val compose = createEmptyComposeRule(effectContext = StandardTestDispatcher())
     private val keyboard = KeyboardInputFixture(compose)
 
     @get:Rule

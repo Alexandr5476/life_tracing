@@ -1,6 +1,7 @@
 package com.alexandr5476.lifetracing.runtime
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -19,6 +20,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import com.alexandr5476.lifetracing.LifeTracingApplication
 import com.alexandr5476.lifetracing.LifeTracingRuntimeGraph
 import kotlinx.coroutines.launch
 import java.io.File
@@ -31,12 +33,12 @@ internal class ActivityRuntimeAuthorization(
     pendingState: RuntimeAuthorizationPending,
     registry: ActivityResultRegistry = activity.activityResultRegistry,
     readCapabilities: () -> RuntimeCapabilities = AndroidRuntimeCapabilityReader(activity)::read,
-    requestHistory: NotificationRequestHistory =
-        NotificationRequestHistory(File(activity.noBackupFilesDir, "runtime_notification_request_submitted")),
+    requestHistory: NotificationRequestHistory = NotificationRequestHistory.from(activity),
     rationale: () -> Boolean = {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
     },
+    allowsWindowAdmission: () -> Boolean = { true },
     runtimeGraph: () -> LifeTracingRuntimeGraph = { LifeTracingRuntimeGraph.from(activity) },
 ) : DefaultLifecycleObserver {
     constructor(activity: ComponentActivity, savedState: Bundle?) : this(
@@ -57,7 +59,10 @@ internal class ActivityRuntimeAuthorization(
 
                 override fun recordNotificationRequest() = requestHistory.record()
 
-                override fun canLaunch() = !activity.isFinishing && !activity.isDestroyed && activity.hasWindowFocus()
+                override fun canLaunch(): Boolean {
+                    val active = !activity.isFinishing && !activity.isDestroyed
+                    return active && activity.hasWindowFocus() && allowsWindowAdmission()
+                }
 
                 override fun launch(
                     interaction: RuntimeAuthorizationInteraction,
@@ -73,7 +78,7 @@ internal class ActivityRuntimeAuthorization(
         }
     private val windowFocusListener =
         ViewTreeObserver.OnWindowFocusChangeListener { focused ->
-            if (focused) controller.windowFocusReturned()
+            if (focused) controller.windowFocusReturned() else controller.windowFocusLost()
         }
 
     init {
@@ -123,7 +128,7 @@ private fun Bundle.restoredAuthorizationInteraction(): RuntimeAuthorizationInter
 internal class NotificationRequestHistory(
     private val marker: File,
 ) {
-    private var submitted = false
+    @Volatile private var submitted = false
 
     fun wasSubmitted(): Boolean = submitted || marker.exists()
 
@@ -136,6 +141,14 @@ internal class NotificationRequestHistory(
         } catch (exception: SecurityException) {
             Log.w("RuntimeAuthorization", "Could not persist notification request submission", exception)
         }
+    }
+
+    companion object {
+        fun from(context: Context): NotificationRequestHistory =
+            (context.applicationContext as? LifeTracingApplication)?.notificationRequestHistory ?: create(context)
+
+        fun create(context: Context): NotificationRequestHistory =
+            NotificationRequestHistory(File(context.noBackupFilesDir, "runtime_notification_request_submitted"))
     }
 }
 

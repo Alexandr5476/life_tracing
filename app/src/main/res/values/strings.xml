@@ -626,6 +626,10 @@
     <string name="settings_open_runtime_channel_settings">Open runtime notification channel settings</string>
     <string name="settings_open_exact_alarm_settings">Open Android exact alarm settings</string>
     <string name="settings_notification_request_failed">Could not open the Android notification permission prompt.</string>
+    <string name="timer_notification_title">Timer notifications</string>
+    <string name="timer_notification_body">Allow optional notifications for timer status and deadlines. Tracking continues if you decline. You can manage notifications later in LifeTracing Settings.</string>
+    <string name="timer_notification_allow">Allow notifications</string>
+    <string name="timer_notification_decline">No thanks</string>
     <string name="settings_notification_settings_failed">Could not open Android notification settings.</string>
     <string name="settings_exact_alarm_settings_failed">Could not open Android exact alarm settings.</string>
     <string name="settings_saving">Saving %1$s…</string>

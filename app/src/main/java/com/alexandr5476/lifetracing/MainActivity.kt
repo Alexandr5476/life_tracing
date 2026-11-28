@@ -31,6 +31,8 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -43,6 +45,7 @@ import com.alexandr5476.lifetracing.daily.DailyRoute
 import com.alexandr5476.lifetracing.domain.ActivityExecutionStatistics
 import com.alexandr5476.lifetracing.domain.PlanActionIdentity
 import com.alexandr5476.lifetracing.domain.PlanTarget
+import com.alexandr5476.lifetracing.domain.SequenceExecutionId
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
 import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorRoute
@@ -78,6 +81,7 @@ import com.alexandr5476.lifetracing.plan.PlanExecutionRouteSessionOwner
 import com.alexandr5476.lifetracing.plan.PlanRoute
 import com.alexandr5476.lifetracing.runtime.ActivityRuntimeAuthorization
 import com.alexandr5476.lifetracing.runtime.RuntimeAuthorizationController
+import com.alexandr5476.lifetracing.runtime.TimerNotificationOfferHost
 import com.alexandr5476.lifetracing.settings.ArchivedTemplatesRoute
 import com.alexandr5476.lifetracing.settings.SettingsRoute
 import com.alexandr5476.lifetracing.settings.rememberSettingsBackGesture
@@ -133,9 +137,14 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var runtimeAuthorization: ActivityRuntimeAuthorization
 
+    internal val timerAuthorizationAccess
+        get() = runtimeAuthorization.controller.timerAccess
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        runtimeAuthorization = ActivityRuntimeAuthorization(this, savedInstanceState)
+        runtimeAuthorization =
+            (application as? LifeTracingApplication)?.createRuntimeAuthorization(this, savedInstanceState)
+                ?: ActivityRuntimeAuthorization(this, savedInstanceState)
         showContent(runtimeAuthorization.controller)
     }
 
@@ -172,6 +181,16 @@ class MainActivity : AppCompatActivity() {
 /** Navigation identity only: Daily has no domain identifier. */
 @Serializable
 data object DailyRoot : NavKey
+
+internal sealed interface TimerOfferRoute {
+    data object Setup : TimerOfferRoute
+
+    data object Daily : TimerOfferRoute
+
+    data class Expanded(
+        val id: SequenceExecutionId,
+    ) : TimerOfferRoute
+}
 
 /** Navigation identity only: one launcher exists for one entry on the Daily-owned stack. */
 @Serializable
@@ -357,6 +376,13 @@ internal fun LifeTracingApp(
             }
             val navigationLifecycle = LocalLifecycleOwner.current.lifecycle
             val displayedRoute = backStack.lastOrNull()
+            var timerExplanationVisible by remember { mutableStateOf(false) }
+            val updateTimerExplanationVisibility =
+                remember {
+                    { visible: Boolean ->
+                        timerExplanationVisible = visible
+                    }
+                }
             val displayingSettings = displayedRoute.isSettingsRoute()
             val ownsSettingsRoute = remember(displayedRoute) { { backStack.lastOrNull() === displayedRoute } }
             val settingsPresentation = rememberSettingsPresentation(displayingSettings, ownsSettingsRoute)
@@ -376,6 +402,12 @@ internal fun LifeTracingApp(
             val displayedStatisticsSession = statisticsDetailSessions.activeSession
             NavDisplay(
                 backStack = backStack,
+                modifier =
+                    if (timerExplanationVisible) {
+                        Modifier.clearAndSetSemantics { hideFromAccessibility() }
+                    } else {
+                        Modifier
+                    },
                 onBack = back@{
                     val currentRoute = backStack.lastOrNull()
                     if (displayingSettings || currentRoute.isSettingsRoute()) {
@@ -1007,6 +1039,22 @@ internal fun LifeTracingApp(
                 popTransitionSpec = { lifeTracingNavigationTransition() },
                 predictivePopTransitionSpec = { _ -> lifeTracingNavigationTransition() },
             )
+            if (runtimeAuthorization != null) {
+                val timerRoute =
+                    when (displayedRoute) {
+                        DailyRoot -> TimerOfferRoute.Daily
+                        is ExpandedLiveSequenceRoot ->
+                            TimerOfferRoute.Expanded(SequenceExecutionId(displayedRoute.executionId))
+                        StartActivityRoot, is PlanExecutionRoot -> TimerOfferRoute.Setup
+                        else -> null
+                    }
+                TimerNotificationOfferHost(
+                    runtimeGraph,
+                    runtimeAuthorization,
+                    timerRoute,
+                    updateTimerExplanationVisibility,
+                ) { backStack.lastOrNull() === displayedRoute }
+            }
         }
     }
 }

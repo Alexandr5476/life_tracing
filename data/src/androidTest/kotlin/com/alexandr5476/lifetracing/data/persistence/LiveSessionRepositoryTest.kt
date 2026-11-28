@@ -159,6 +159,70 @@ class LiveSessionRepositoryTest {
     }
 
     @Test
+    fun timerStartObservationSurvivesFileReopenAndIntermediateCountdownCatchUp() =
+        withFileRuntime { name ->
+            val starts = mutableListOf<CommittedLiveTimerStart>()
+            val fixtures = LiveRuntimeTestFixtures(database)
+            fixtures.sequence("countdown-to-timer", listOf("stopwatch", "timer"), countdownMs = 10_000)
+            repository = repository(database, onTimerStarted = starts::add)
+            val sequence =
+                repository.startSequenceFromSnapshot(
+                    SequenceSnapshotId("countdown-to-timer"),
+                    instant(0),
+                    instant(0),
+                    ZoneOffset.UTC,
+                )
+            repository.completeCurrentSequenceStep(checkNotNull(sequence.execution.currentOccurrenceId), instant(1))
+            val target = sequence.execution.occurrences.last()
+            assertNull(repositorySequence(sequence.execution.id.value).occurrences.last().enteredAt)
+            assertTrue(starts.isEmpty())
+
+            reopenRuntime(name)
+            val observedInTransaction = mutableListOf<Boolean>()
+            repository =
+                repository(database, 100, onTimerStarted = {
+                    observedInTransaction.add(database.inTransaction())
+                    starts.add(it)
+                })
+            repository.reconcileActiveSession(instant(100))
+            assertNull(repository.getActiveRuntime())
+            val stored = database.activityExecutionDao().getAggregateByOccurrence(target.id.value)
+            val child = checkNotNull(stored).toDomain()
+            assertEquals(instant(11), child.startedAt)
+            assertEquals(instant(71), child.completedAt)
+            assertEquals(sequence.execution.id, child.sequenceExecutionId)
+            assertEquals(listOf(CommittedLiveTimerStart(child.id, sequence.execution.id)), starts)
+            assertEquals(listOf(false), observedInTransaction)
+            reopenRuntime(name, 200)
+            assertNull(repository.getActiveRuntime())
+            assertEquals(child, repositoryExecution(child.id.value))
+        }
+
+    @Test
+    fun aJumpStartsTheFrozenTimerAndPauseResumeDoesNotCreateAnotherStart() {
+        val starts = mutableListOf<CommittedLiveTimerStart>()
+        repository = repository(database, onTimerStarted = starts::add)
+        val state =
+            repository.startSequenceFromSnapshot(
+                SequenceSnapshotId("sequence-navigation"),
+                instant(0),
+                instant(0),
+                ZoneOffset.UTC,
+            )
+        assertTrue(starts.isEmpty())
+        val timer = state.execution.occurrences.last()
+        val jumped = repository.goNow(timer.id, instant(5))
+        val child = checkNotNull(jumped.currentChild)
+        assertEquals(timer.activitySnapshotId, child.snapshotId)
+        assertEquals(timer.id, child.sequenceOccurrenceId)
+        assertEquals(listOf(CommittedLiveTimerStart(child.id, state.execution.id)), starts)
+        repository.pauseActiveSequence(instant(6))
+        repository.resumeActiveSequence(instant(7))
+        assertEquals(1, starts.size)
+        assertEquals(child.id, activeSequence().currentChild?.id)
+    }
+
+    @Test
     fun standaloneTimerPauseOvertimeAndStopwatchPoliciesAreDeterministic() {
         val pausedTimer =
             repository.startStandaloneTimedActivityFromSnapshot(
@@ -893,6 +957,8 @@ class LiveSessionRepositoryTest {
 
     @Test
     fun doAgainPreservesRepeatProvenanceAcrossRoomReload() {
+        val starts = mutableListOf<CommittedLiveTimerStart>()
+        repository = repository(database, onTimerStarted = starts::add)
         val started =
             repository.startSequenceFromSnapshot(
                 SequenceSnapshotId("sequence-repeat-overtime"),
@@ -910,6 +976,10 @@ class LiveSessionRepositoryTest {
                     it.status == RuntimeOccurrenceStatus.CURRENT
             }
 
+        assertEquals(
+            listOf(started.children.getValue(original.id).id, replayed.children.getValue(replay.id).id),
+            starts.map { it.activityExecutionId },
+        )
         assertEquals(original.sourceSequenceSnapshotNodeId, replay.sourceSequenceSnapshotNodeId)
         assertEquals(original.repeatSourceSnapshotNodeId, replay.repeatSourceSnapshotNodeId)
         assertEquals(original.repeatIteration, replay.repeatIteration)
@@ -1125,6 +1195,8 @@ class LiveSessionRepositoryTest {
 
     @Test
     fun lateRuntimeAddFailureRollsBackSnapshotTopologyChildSessionAndRecent() {
+        val starts = mutableListOf<CommittedLiveTimerStart>()
+        repository = repository(database, onTimerStarted = starts::add)
         runtimeTemplate("runtime-template", TimeTrackingMode.TIMER, 60_000)
         database.libraryDao().touchActivity("runtime-template", 15_000)
         val started =
@@ -1159,6 +1231,21 @@ class LiveSessionRepositoryTest {
         assertEquals(childCount, count("activity_executions"))
         assertNull(database.activitySnapshotDao().getAggregate("runtime-snapshot-1"))
         assertEquals(15_000L, database.activityTemplateDao().getUserState("runtime-template")?.lastUsedAtMs)
+        val original = started.children.values.single()
+        assertEquals(listOf(original.id), starts.map { it.activityExecutionId })
+        val sql = database.openHelper.writableDatabase
+        sql.execSQL("DROP TRIGGER fail_runtime_add_recent")
+        val accepted =
+            repository.runtimeAdd(
+                ActivityEntrySource.Template(ActivityTemplateId("runtime-template")),
+                RuntimeInsertionPlacement.START_NOW,
+                instant(21),
+            )
+        assertEquals(
+            CommittedLiveTimerStart(checkNotNull(accepted.currentChild).id, started.execution.id),
+            starts.last(),
+        )
+        assertEquals(2, starts.size)
     }
 
     @Test
@@ -2882,6 +2969,7 @@ class LiveSessionRepositoryTest {
         childIds: (() -> ActivityExecutionId)? = null,
         pauseIds: (() -> ActivityExecutionPauseId)? = null,
         intervalIds: (() -> SequenceIntervalId)? = null,
+        onTimerStarted: ((CommittedLiveTimerStart) -> Unit)? = null,
     ): LiveSessionRepository {
         var activity = offset
         var pause = offset
@@ -2903,6 +2991,7 @@ class LiveSessionRepositoryTest {
                 { ActivitySnapshotFieldId("runtime-field-${++field}") },
                 { ActivitySnapshotCategoryOptionId("runtime-option-${++option}") },
             ),
+            onTimerStarted,
         )
     }
 

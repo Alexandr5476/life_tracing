@@ -514,7 +514,8 @@ class ActivityCommandRepositoryTest {
                 PlanTarget.FloatingDay(LocalDate.of(2026, 8, 21)),
                 instant(100),
             )
-        val writer = repository("plan-timers")
+        val starts = mutableListOf<CommittedLiveTimerStart>()
+        val writer = repository("plan-timers", onTimerStarted = starts::add)
         val before = count("activity_executions")
         for (commandAt in listOf(instant(1_600), instant(1_601))) {
             assertThrows(ExpiredFinishTimerStartException::class.java) {
@@ -524,6 +525,7 @@ class ActivityCommandRepositoryTest {
             assertNull(liveRepository("inspect-timer").getActiveSession())
             assertNull(database.activityTemplateDao().getUserState("plan-finish")?.lastUsedAtMs)
         }
+        assertTrue(starts.isEmpty())
         val nonExpired =
             writer.startLiveFromPlan(
                 finish.actionIdentity(),
@@ -563,6 +565,38 @@ class ActivityCommandRepositoryTest {
             )
         assertEquals(Duration.ofSeconds(840), history.activeDuration)
         assertEquals(execution.id, live.getActiveSession()?.activityExecutionId)
+        assertEquals(listOf(nonExpired.id, execution.id), starts.map { it.activityExecutionId })
+    }
+
+    @Test
+    fun firstStandaloneTimerEvidenceWaitsForTheOuterLibraryMetadataCommit() {
+        template("timer", TimeTrackingMode.TIMER, 600_000)
+        val starts = mutableListOf<CommittedLiveTimerStart>()
+        val writer =
+            repository("outer-commit", onTimerStarted = {
+                starts.add(it)
+                assertFalse(database.inTransaction())
+                error("Advisory observer failure after committing")
+            })
+        val source = ActivityEntrySource.Template(ActivityTemplateId("timer"))
+        database.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_timer_recent BEFORE UPDATE ON activity_template_user_state " +
+                "BEGIN SELECT RAISE(ABORT, 'induced Recent failure'); END",
+        )
+        assertThrows(RuntimeException::class.java) {
+            writer.startLive(source, instant(0), instant(10), ZoneOffset.UTC)
+        }
+        assertTrue(starts.isEmpty())
+        assertEquals(0, count("activity_executions"))
+        database.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_timer_recent")
+
+        val accepted = writer.startLive(source, instant(0), instant(10), ZoneOffset.UTC)
+        val live = liveRepository("outer-commit-reader")
+        val active = requireNotNull(live.getActiveRuntime())
+        assertEquals(listOf(CommittedLiveTimerStart(accepted.id)), starts)
+        assertEquals(accepted.id, active.session.activityExecutionId)
+        assertEquals(instant(0), accepted.startedAt)
+        assertEquals(instant(600), NextRuntimeDeadlineResolver.resolve(active)?.at)
     }
 
     @Test
@@ -2328,6 +2362,7 @@ class ActivityCommandRepositoryTest {
         nextFieldId: (() -> ActivitySnapshotFieldId)? = null,
         nextOptionId: (() -> ActivitySnapshotCategoryOptionId)? = null,
         nextExecutionId: (() -> ActivityExecutionId)? = null,
+        onTimerStarted: ((CommittedLiveTimerStart) -> Unit)? = null,
     ): ActivityCommandRepository {
         var id = 0
 
@@ -2340,6 +2375,7 @@ class ActivityCommandRepositoryTest {
                 { SequenceExecutionId(next("sequence")) },
                 { SequenceOccurrenceId(next("occurrence")) },
                 { SequenceIntervalId(next("interval")) },
+                onTimerStarted = onTimerStarted,
             )
         return ActivityCommandRepository(
             database,

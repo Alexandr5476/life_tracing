@@ -13,7 +13,6 @@ import com.alexandr5476.lifetracing.domain.ActivityExecution
 import com.alexandr5476.lifetracing.domain.ActivityExecutionFactory
 import com.alexandr5476.lifetracing.domain.ActivityExecutionFieldValue
 import com.alexandr5476.lifetracing.domain.ActivityExecutionId
-import com.alexandr5476.lifetracing.domain.ActivityExecutionPauseId
 import com.alexandr5476.lifetracing.domain.ActivityExecutionValidator
 import com.alexandr5476.lifetracing.domain.ActivityExecutionValueOverride
 import com.alexandr5476.lifetracing.domain.ActivityExecutionValuePolicy
@@ -35,9 +34,6 @@ import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanHistoricalOverlapException
 import com.alexandr5476.lifetracing.domain.PlanTrackableKind
 import com.alexandr5476.lifetracing.domain.PlanningPrecision
-import com.alexandr5476.lifetracing.domain.SequenceExecutionId
-import com.alexandr5476.lifetracing.domain.SequenceIntervalId
-import com.alexandr5476.lifetracing.domain.SequenceOccurrenceId
 import com.alexandr5476.lifetracing.domain.StaleLauncherTargetException
 import com.alexandr5476.lifetracing.domain.StalePlanActionException
 import com.alexandr5476.lifetracing.domain.TextExecutionValue
@@ -66,7 +62,7 @@ class ActivityCommandRepository internal constructor(
         valueOverrides: List<ActivityEntryValueOverride> = emptyList(),
         expectedTemplateRevision: Long? = null,
     ): ActivityExecution =
-        transaction {
+        liveSessions.transactionWithTimerStarts {
             val prepared =
                 prepare(
                     source,
@@ -603,17 +599,12 @@ class ActivityCommandRepository internal constructor(
     )
 
     companion object {
-        fun create(context: Context): ActivityCommandRepository {
+        fun create(
+            context: Context,
+            onTimerStarted: ((CommittedLiveTimerStart) -> Unit)? = null,
+        ): ActivityCommandRepository {
             val database = LifeTracingDatabase.builder(context.applicationContext, "lifetracing.db").build()
-            val live =
-                LiveSessionRepository(
-                    database,
-                    { ActivityExecutionId(uuid()) },
-                    { ActivityExecutionPauseId(uuid()) },
-                    { SequenceExecutionId(uuid()) },
-                    { SequenceOccurrenceId(uuid()) },
-                    { SequenceIntervalId(uuid()) },
-                )
+            val live = LiveSessionRepository.create(database, onTimerStarted)
             return ActivityCommandRepository(
                 database,
                 live,
