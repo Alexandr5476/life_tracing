@@ -1803,3 +1803,40 @@ Controller cleanup reports no owned processes remaining. App ktlint, Detekt and
 AndroidTest APK assembly pass. A forced focused JVM rerun passes all 39 History
 navigation-admission and manual-entry controller cases. This validates the input-state/evidence repair;
 the original unfiltered stability obligation and independent CI gates remain open.
+
+## First-use Timer notification authorization (S3C1)
+
+The pinned inventory includes the original Timer journeys and the corrected
+presentation regressions. The existing API 33 Activity recreation journey
+still requires one Compose root and native focus in the replacement Activity.
+The English reduced-scale and Russian maximum-scale fixtures exercise the same
+in-window explanation. Keyboard and Compose semantics tests exercise focus,
+Back, Escape, retained actions, and input ownership.
+
+Controller device reports must identify the selected `ActivityCommandRepositoryTest`
+and `LiveSessionRepositoryTest` cases by classname and method. The relevant
+data cases include
+`firstStandaloneTimerEvidenceWaitsForTheOuterLibraryMetadataCommit`,
+`timerStartObservationSurvivesFileReopenAndIntermediateCountdownCatchUp`,
+`aJumpStartsTheFrozenTimerAndPauseResumeDoesNotCreateAnotherStart`,
+`deferredRuntimeAddAndDoAgainAdvanceInCommittedOrder`,
+`doAgainPreservesFrozenTimerStepOverrideAcrossRoomReload`,
+`lateRuntimeAddFailureRollsBackSnapshotTopologyChildSessionAndRecent`, and
+`selectedPlanBackdatedLiveUsesFrozenSnapshotAndNormalCompletionFulfillsIt`.
+The Controller's S3C1 attempt 1 data XML reports execute and pass all seven
+methods on API 33 and API 36. Each data report records 637 cases, with zero
+failures or errors and five skipped cases outside the selected methods.
+
+The same attempt reported 13 app failures on API 26 and 31 and 15 on API 33
+and 36. Replacing the authorization controller in the Settings fixture left
+the replacement navigation wrapper unattached because the back stacks
+compared equal. The attachment effect now follows the controller identity.
+The two additional Timer journeys encountered ambiguous selectors. They use
+the Library heading and the launcher's Pinned section to identify the
+intended controls. The original app results remain open for Controller
+verification.
+
+Real Android permission-dialog submission and return, physical-device
+behavior, TalkBack, and Switch Access remain outstanding. The full
+API 26/31/33/35/36 matrix and GitHub CI on the final commit remain Parent
+closure gates.

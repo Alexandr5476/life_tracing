@@ -128,7 +128,11 @@ internal class ManifestRuntimeEnvironment(
             check(platformOwned) { "Database-only fixture cannot acquire Android runtime resources" }
             acquisitions++
             LifeTracingRuntimeGraph
-                .create(context, notificationCue) { repository ->
+                .create(
+                    context,
+                    notificationCue,
+                    inspectTimer = { read -> timerOffer?.inspectTimer(read) ?: read() },
+                ) { repository ->
                     this.repository = repository
                     closeRuntimeDatabase = { RuntimeRecoveryStore.closeProductionRuntimeRepository(repository) }
                 }.also { graph = it }

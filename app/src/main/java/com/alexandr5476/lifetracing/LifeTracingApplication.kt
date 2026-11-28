@@ -21,8 +21,6 @@ import com.alexandr5476.lifetracing.data.persistence.PlanRepository
 import com.alexandr5476.lifetracing.data.persistence.SequenceHistoryCommandRepository
 import com.alexandr5476.lifetracing.data.persistence.StatisticsRepository
 import com.alexandr5476.lifetracing.data.persistence.TemplateAuthoringRepository
-import com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
-import com.alexandr5476.lifetracing.domain.ActiveSequenceRuntime
 import com.alexandr5476.lifetracing.domain.ActivityEntryFieldReference
 import com.alexandr5476.lifetracing.domain.ActivityEntrySource
 import com.alexandr5476.lifetracing.domain.ActivityEntryValueOverride
@@ -66,12 +64,14 @@ import com.alexandr5476.lifetracing.runtime.AndroidRuntimeNotificationPublisher
 import com.alexandr5476.lifetracing.runtime.AndroidWallClock
 import com.alexandr5476.lifetracing.runtime.CoroutineInProcessRuntimeDeadlineDriver
 import com.alexandr5476.lifetracing.runtime.NotificationRequestHistory
+import com.alexandr5476.lifetracing.runtime.RuntimeAuthorizationController
 import com.alexandr5476.lifetracing.runtime.RuntimeNotificationCue
 import com.alexandr5476.lifetracing.runtime.TimerNotificationOpportunity
 import com.alexandr5476.lifetracing.settings.ArchivedRestoreCoordinator
 import com.alexandr5476.lifetracing.settings.SettingsAppearanceMutations
 import com.alexandr5476.lifetracing.statistics.StatisticsController
 import com.alexandr5476.lifetracing.statistics.StatisticsSeriesDetailController
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
@@ -80,8 +80,13 @@ import java.util.UUID
 open class LifeTracingApplication : Application() {
     internal val notificationRequestHistory by lazy { NotificationRequestHistory.create(this) }
 
-    @Volatile internal var timerAuthorizationAccess: TimerNotificationOpportunity.ActivityAccess? = null
-        private set
+    @Volatile private var timerAuthorizationOwner: StateFlow<TimerNotificationOpportunity.ActivityAccess?>? = null
+
+    internal val timerAuthorizationAccess: TimerNotificationOpportunity.ActivityAccess?
+        get() = timerAuthorizationOwner?.value
+
+    internal fun ownsTimerAuthorization(controller: RuntimeAuthorizationController): Boolean =
+        timerAuthorizationOwner === controller.timerAccess
 
     internal open fun createTimerNotificationOpportunity(): TimerNotificationOpportunity? =
         TimerNotificationOpportunity.create(this)
@@ -100,7 +105,7 @@ open class LifeTracingApplication : Application() {
         registerActivityLifecycleCallbacks(
             object : ActivityLifecycleCallbacks {
                 override fun onActivityStarted(activity: Activity) {
-                    if (activity is MainActivity) timerAuthorizationAccess = activity.timerAuthorizationAccess
+                    if (activity is MainActivity) timerAuthorizationOwner = activity.timerAuthorizationAccess
                     // Capture the current owner once; isolated instrumentation environments can replace it.
                     val graph = LifeTracingRuntimeGraph.from(activity)
                     graph.scope.launch { graph.coordinator.onForeground() }
@@ -115,16 +120,18 @@ open class LifeTracingApplication : Application() {
 
                 override fun onActivityPaused(activity: Activity) = Unit
 
-                override fun onActivityStopped(activity: Activity) = Unit
+                override fun onActivityStopped(activity: Activity) = releaseTimerAuthorizationOwner(activity)
 
                 override fun onActivitySaveInstanceState(
                     activity: Activity,
                     state: Bundle,
                 ) = Unit
 
-                override fun onActivityDestroyed(activity: Activity) {
-                    if (activity is MainActivity && timerAuthorizationAccess === activity.timerAuthorizationAccess) {
-                        timerAuthorizationAccess = null
+                override fun onActivityDestroyed(activity: Activity) = releaseTimerAuthorizationOwner(activity)
+
+                private fun releaseTimerAuthorizationOwner(activity: Activity) {
+                    if (activity is MainActivity && timerAuthorizationOwner === activity.timerAuthorizationAccess) {
+                        timerAuthorizationOwner = null
                     }
                 }
             },
@@ -243,11 +250,12 @@ class LifeTracingRuntimeGraph internal constructor(
 
         private fun create(context: Context): LifeTracingRuntimeGraph = create(context) {}
 
-        /** Instrumentation can observe the real repository owner and isolate cue resolution. */
+        /** Instrumentation can observe the real repository owner and control advisory platform boundaries. */
         @Suppress("CyclomaticComplexMethod", "LongMethod") // Runtime graph wiring stays at one composition root.
         internal fun create(
             context: Context,
             notificationCue: RuntimeNotificationCue? = null,
+            inspectTimer: suspend (() -> Boolean) -> Boolean = { read -> read() },
             observeRuntimeRepository: (LiveSessionRepository) -> Unit,
         ): LifeTracingRuntimeGraph {
             val exceptionHandler =
@@ -814,7 +822,9 @@ class LifeTracingRuntimeGraph internal constructor(
                 },
                 timerOpportunity,
                 { sequenceId ->
-                    withContext(kotlinx.coroutines.Dispatchers.IO) { repository.hasCurrentTimer(sequenceId) }
+                    withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        inspectTimer { repository.inspectCurrentTimer(sequenceId) }
+                    }
                 },
             )
         }
@@ -822,18 +832,9 @@ class LifeTracingRuntimeGraph internal constructor(
 }
 
 @Suppress("TooGenericExceptionCaught") // The presentation probe is independent of canonical writes.
-private fun LiveSessionRepository.hasCurrentTimer(expectedSequence: SequenceExecutionId?): Boolean =
+private fun LiveSessionRepository.inspectCurrentTimer(expectedSequence: SequenceExecutionId?): Boolean =
     try {
-        when (val runtime = getActiveRuntime()) {
-            is ActiveActivityRuntime ->
-                expectedSequence == null && runtime.snapshot.timeTrackingMode == TimeTrackingMode.TIMER
-            is ActiveSequenceRuntime -> {
-                val activity = runtime.currentChild?.let { runtime.activitySnapshots.getValue(it.snapshotId) }
-                val matches = expectedSequence == null || runtime.execution.id == expectedSequence
-                matches && activity?.timeTrackingMode == TimeTrackingMode.TIMER
-            }
-            null -> false
-        }
+        hasCurrentTimer(expectedSequence)
     } catch (failure: RuntimeException) {
         Log.w("LifeTracingRuntime", "Could not inspect the foreground Timer", failure)
         false

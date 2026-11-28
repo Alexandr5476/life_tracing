@@ -40,6 +40,7 @@
       "expiredFinishIsSurfacedWithoutResidueWhileOvertimeRemainsLive",
       "finishDeadlineAfterCommandAllowsBackdatedLiveStart",
       "finishDeadlineExactlyAtCommandIsRejectedWithoutDurableResidue",
+      "firstStandaloneTimerEvidenceWaitsForTheOuterLibraryMetadataCommit",
       "idCollisionsRollBackOneOffExecutionAndCommentReplacement",
       "liveTemplateMissingOrArchivedAfterReviewIsStaleWithoutResidue",
       "manualHistoryLeavesNoActivityRunningSequenceAndPausedSequenceRuntimeExactlyUnchanged",
@@ -268,6 +269,7 @@
       "updatingFolderNameAndParentPreservesIdentity"
     ],
     "com.alexandr5476.lifetracing.data.persistence.LiveSessionRepositoryTest": [
+      "aJumpStartsTheFrozenTimerAndPauseResumeDoesNotCreateAnotherStart",
       "activeLoaderChunksDistinctDerivedSnapshotsAndNeverScansUnfinishedHistory",
       "authoredRuntimeAddSnapshotsAndCurrentChildRecoverAndReconcileAfterFileReopen",
       "childExecutionIdCollisionRollsBackWithoutConvertingStandaloneHistory",
@@ -319,6 +321,7 @@
       "staleGoNowCommitsEarlierAutomaticTimerTransitionWithoutRewritingIt",
       "standaloneStartPauseResumeCompleteIsOneCoordinatedState",
       "standaloneTimerPauseOvertimeAndStopwatchPoliciesAreDeterministic",
+      "timerStartObservationSurvivesFileReopenAndIntermediateCountdownCatchUp",
       "startNowAtCountdownBoundaryCommitsOnlyOriginalTargetTransition",
       "startNowInterruptsPersistedTransitionCountdownAndInvalidatesItsOldDeadline",
       "timerReconcilesAtExactDeadlineAndSecondStartCreatesNothing"
@@ -1492,6 +1495,20 @@
       "zeroPeriodCoveragePreservesHistoricalOptionsAndUnavailableNumberTotals"
     ],
     "com.alexandr5476.lifetracing.PrimaryExecutionJourneyTest": [
+      "firstStandaloneTimerOffersOnlyAfterPreflightAndSurvivesActivityRecreation",
+      "timerFromAPlanUsesThePermissionRegistryWithoutChangingFrozenRuntimeFacts",
+      "expandedSequenceOffersWhenTheFutureTimerActuallyStarts",
+      "coldCommittedTimerWaitsForForegroundAndRestoresFromTheInstallationMarker",
+      "pendingSettingsInteractionDefersAnOtherwiseEligibleTimerExplanation",
+      "timerExplanationRevalidatesUnknownAndExternalGrantWithoutReusingRetiredActions",
+      "visibleTimerExplanationClosesWhenOrdinaryRequestBecomesSettingsOnly",
+      "failedContextualLaunchKeepsRetryAndFocusLossRetiresAnAdmittedConfirmation",
+      "timerExplanationOwnsKeyboardAndInvalidatesPreviouslyObtainedRuntimeActions",
+      "heldRuntimeTapCannotCrossTimerExplanationAdmission",
+      "unrelatedRouteAndLaterDailyVisitCannotReuseAnEarlierBackgroundTimer",
+      "suspendedCanonicalTimerProbeCannotAdmitAfterLeavingAndReenteringDaily",
+      "completedForegroundTimerLeavesAnUnansweredOfferForTheNextTimerInteraction",
+      "committedPlanTimerCanOfferAfterItFinishesBeforeDailyAndCoordinationFails",
       "accessibleLastRootDeletionReturnsCanonicalEmptyHistoryAfterPhysicalReopen",
       "committedDeletionHistoryReadFailureRetriesOnlyCanonicalRead",
       "accessibleArchivedSourceDeletionLeavesTemplateUnchangedAfterPhysicalReopen",

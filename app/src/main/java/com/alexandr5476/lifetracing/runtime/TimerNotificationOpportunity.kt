@@ -5,11 +5,16 @@ import android.util.AtomicFile
 import android.util.Log
 import com.alexandr5476.lifetracing.LifeTracingApplication
 import com.alexandr5476.lifetracing.data.persistence.CommittedLiveTimerStart
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.util.UUID
 
 internal enum class TimerOpportunityStatus {
     UNSEEN,
@@ -26,6 +31,7 @@ internal interface TimerOpportunityStore {
 internal data class TimerOffer(
     val start: CommittedLiveTimerStart? = null,
     val foregroundJourney: String? = null,
+    val id: String = UUID.randomUUID().toString(),
 )
 
 /** Serialized at the post-commit boundary and accessible only via a foreground runtime journey. */
@@ -38,13 +44,15 @@ internal class TimerNotificationOpportunity(
         Log.w("RuntimeAuthorization", "Could not access the Timer notification opportunity", it)
     },
 ) {
-    internal class ActivityAccess(
-        val rationale: () -> Boolean?,
-        val foregroundJourney: () -> String? = { null },
+    internal data class ActivityAccess(
+        val rationale: Boolean?,
+        val foregroundJourney: String? = null,
     )
 
     private val offer = MutableStateFlow<TimerOffer?>(null)
     val state = offer.asStateFlow()
+    private val settling = MutableStateFlow(false)
+    val settlementInProgress = settling.asStateFlow()
     private var status: TimerOpportunityStatus? = null
     private var dirty = false
     private var unrecorded: Pair<TimerOffer, Boolean>? = null
@@ -70,7 +78,7 @@ internal class TimerNotificationOpportunity(
             return
         }
         val owner = activityAccess()
-        val candidate = TimerOffer(start, owner?.foregroundJourney?.invoke())
+        val candidate = TimerOffer(start, owner?.foregroundJourney)
         if (readStatus() == null) {
             if (unrecorded == null) unrecorded = candidate to canOffer(owner)
             return
@@ -80,17 +88,32 @@ internal class TimerNotificationOpportunity(
             if (deferred == null) admit(candidate, canOffer(owner)) else admit(deferred.first, deferred.second)
         }
         unrecorded = null
-        if (status == TimerOpportunityStatus.PENDING) offer.value = candidate
+        if (status == TimerOpportunityStatus.PENDING && !settling.value) {
+            offer.value = offer.value?.let { candidate.copy(id = it.id) } ?: candidate
+        }
         persist()
+    }
+
+    /** Claim on the UI thread. The process graph owns the single write across route and Activity disposal. */
+    fun settle(scope: CoroutineScope): Job? {
+        if (offer.value == null || !settling.compareAndSet(expect = false, update = true)) return null
+        return scope.launch(Dispatchers.IO) {
+            try {
+                handled()
+            } finally {
+                settling.value = false
+            }
+        }
     }
 
     @Synchronized
     fun handled() {
         if (status == TimerOpportunityStatus.PENDING) {
             status = TimerOpportunityStatus.HANDLED
-            offer.value = null
             dirty = true
         }
+        persist()
+        offer.value = null
     }
 
     private fun admit(
@@ -107,7 +130,7 @@ internal class TimerNotificationOpportunity(
         try {
             when (permission()) {
                 RuntimeAuthorization.AUTHORIZED, RuntimeAuthorization.NOT_REQUIRED -> false
-                RuntimeAuthorization.UNAUTHORIZED -> !requestSubmitted() || owner?.rationale?.invoke() == true
+                RuntimeAuthorization.UNAUTHORIZED -> !requestSubmitted() || (owner != null && owner.rationale != false)
                 RuntimeAuthorization.UNKNOWN -> true
             }
         } catch (_: RuntimeException) {

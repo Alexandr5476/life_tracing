@@ -10,6 +10,9 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.ViewModelProvider
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
@@ -29,6 +32,26 @@ internal class TimerOfferFixture(
 
     @Volatile var permission =
         if (Build.VERSION.SDK_INT >= 33) RuntimeAuthorization.UNAUTHORIZED else RuntimeAuthorization.NOT_REQUIRED
+    var rationale: Boolean? = false
+
+    @Volatile private var delayedProbe: TimerProbe? = null
+
+    fun holdCurrentTimerProbe(): TimerProbe = TimerProbe().also { delayedProbe = it }
+
+    suspend fun inspectTimer(read: () -> Boolean): Boolean {
+        val hasTimer = read()
+        val probe = delayedProbe
+        if (hasTimer && probe != null) {
+            probe.read.complete(Unit)
+            withContext(NonCancellable) { probe.release.await() }
+        }
+        return hasTimer
+    }
+
+    class TimerProbe {
+        val read = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+    }
 
     fun createOpportunity(activityAccess: () -> TimerNotificationOpportunity.ActivityAccess?) =
         TimerNotificationOpportunity(store, { permission }, requestHistory::wasSubmitted, activityAccess)
@@ -56,7 +79,7 @@ internal class TimerOfferFixture(
                 )
             },
             requestHistory = requestHistory,
-            rationale = { false },
+            rationale = { checkNotNull(rationale) { "Rationale inspection is unavailable" } },
             allowsWindowAdmission = { admission?.allowsLaunch() ?: true },
         ).also { controller = it.controller }
     }
@@ -80,9 +103,18 @@ internal class TimerOfferFixture(
 
     fun submitted() = requestHistory.wasSubmitted()
 
+    fun recordRequest() = requestHistory.record()
+
     fun status() = store.read()
 
+    fun restoredOffer(): TimerOffer? =
+        TimerNotificationOpportunity(FileTimerOpportunityStore(marker), { permission }, ::submitted).run {
+            restore()
+            state.value
+        }
+
     override fun close() {
+        delayedProbe?.release?.complete(Unit)
         for (file in listOf(marker, File(marker.path + ".new"), File(marker.path + ".bak"), submittedMarker)) {
             if (file.exists()) check(file.delete())
         }
@@ -93,6 +125,9 @@ internal class TimerOfferFixture(
     ) : ActivityResultRegistry() {
         var launch: Pair<Int, Intent>? = null
             private set
+        var attempts = 0
+            private set
+        var rejectNext = false
 
         override fun <I, O> onLaunch(
             requestCode: Int,
@@ -100,6 +135,11 @@ internal class TimerOfferFixture(
             input: I,
             options: ActivityOptionsCompat?,
         ) {
+            attempts++
+            if (rejectNext) {
+                rejectNext = false
+                error("Registry rejected permission launch")
+            }
             check(launch == null) { "A second authorization launch was submitted" }
             launch = requestCode to contract.createIntent(activity, input)
         }

@@ -8,14 +8,35 @@ import com.alexandr5476.lifetracing.runtime.RuntimeAuthorization.UNAUTHORIZED
 import com.alexandr5476.lifetracing.runtime.TimerOpportunityStatus.HANDLED
 import com.alexandr5476.lifetracing.runtime.TimerOpportunityStatus.PENDING
 import com.alexandr5476.lifetracing.runtime.TimerOpportunityStatus.UNSEEN
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class TimerNotificationOpportunityTest {
+    @Test
+    fun `explicit handling settles before a replacement reads the installation marker`() {
+        val fixture = Fixture()
+        val opportunity = fixture.newProcess()
+        opportunity.accepted(first)
+
+        opportunity.handled()
+
+        val replacement = fixture.newProcess()
+        replacement.restore()
+        assertEquals(HANDLED, fixture.store.status)
+        assertNull(replacement.state.value)
+    }
+
     @Test
     fun `cold first use with no prior request persists an unanswered offer across process loss`() {
         val fixture = Fixture()
@@ -65,25 +86,33 @@ class TimerNotificationOpportunityTest {
         val cold = Fixture(submitted = true)
         cold.newProcess().accepted(first)
         val fresh = cold.newProcess()
-        cold.activity = TimerNotificationOpportunity.ActivityAccess({ true })
+        cold.activity = TimerNotificationOpportunity.ActivityAccess(true)
         fresh.accepted(second)
         assertEquals(HANDLED, cold.store.status)
         assertNull(fresh.state.value)
 
         val eligible = Fixture(submitted = true)
-        eligible.activity = TimerNotificationOpportunity.ActivityAccess({ true }, { "journey" })
+        eligible.activity = TimerNotificationOpportunity.ActivityAccess(true, "journey")
         eligible.newProcess().run {
             accepted(first)
             assertEquals("journey", state.value?.foregroundJourney)
         }
         val ineligible = Fixture(submitted = true)
-        ineligible.activity = TimerNotificationOpportunity.ActivityAccess({ false })
+        ineligible.activity = TimerNotificationOpportunity.ActivityAccess(false)
         ineligible.newProcess().run {
             accepted(first)
             assertNull(state.value)
         }
         assertEquals(PENDING, eligible.store.status)
         assertEquals(HANDLED, ineligible.store.status)
+    }
+
+    @Test
+    fun `started Activity with temporarily unknown rationale leaves prior request pending`() {
+        val fixture = Fixture(submitted = true)
+        fixture.activity = TimerNotificationOpportunity.ActivityAccess(null)
+        fixture.newProcess().accepted(first)
+        assertEquals(PENDING, fixture.store.status)
     }
 
     @Test
@@ -103,9 +132,12 @@ class TimerNotificationOpportunityTest {
         fixture.store.failingWrite = false
         opportunity.restore()
         assertEquals(PENDING, fixture.store.status)
-        opportunity.handled()
         fixture.store.failingWrite = true
-        opportunity.restore()
+        opportunity.handled()
+        assertEquals(PENDING, fixture.store.status)
+        val replacement = fixture.newProcess()
+        replacement.restore()
+        assertNotNull(replacement.state.value)
         opportunity.accepted(second)
         assertNull(opportunity.state.value)
         fixture.store.failingWrite = false
@@ -113,10 +145,59 @@ class TimerNotificationOpportunityTest {
         assertEquals(HANDLED, fixture.store.status)
     }
 
+    @Test
+    fun `settlement owns the write across duplicate acceptance and concurrent restoration`() =
+        runBlocking {
+            val fixture = Fixture()
+            val opportunity = fixture.newProcess()
+            opportunity.accepted(first)
+            val writing = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val racing = CountDownLatch(2)
+            fixture.store.beforeWrite = { status ->
+                if (status == HANDLED) {
+                    writing.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                }
+            }
+            val settlement = checkNotNull(opportunity.settle(this))
+            val attempts = mutableListOf<Job>()
+            try {
+                check(writing.await(5, TimeUnit.SECONDS))
+                assertEquals(PENDING, fixture.store.status)
+                assertEquals(first, opportunity.state.value?.start)
+                assertTrue(opportunity.settlementInProgress.value)
+                assertNull(opportunity.settle(this))
+                attempts +=
+                    launch(Dispatchers.IO) {
+                        racing.countDown()
+                        opportunity.accepted(second)
+                    }
+                attempts +=
+                    launch(Dispatchers.IO) {
+                        racing.countDown()
+                        opportunity.restore()
+                    }
+                check(racing.await(5, TimeUnit.SECONDS))
+                assertTrue(attempts.none { it.isCompleted })
+            } finally {
+                release.countDown()
+            }
+            settlement.join()
+            attempts.forEach { it.join() }
+            assertEquals(listOf(PENDING, HANDLED), fixture.store.writes)
+            assertNull(opportunity.state.value)
+            assertFalse(opportunity.settlementInProgress.value)
+            val replacement = fixture.newProcess()
+            replacement.restore()
+            assertNull(replacement.state.value)
+        }
+
     private class Store : TimerOpportunityStore {
         var status = UNSEEN
         var failingRead = false
         var failingWrite = false
+        var beforeWrite: (TimerOpportunityStatus) -> Unit = {}
         val writes = mutableListOf<TimerOpportunityStatus>()
 
         override fun read(): TimerOpportunityStatus {
@@ -126,6 +207,7 @@ class TimerNotificationOpportunityTest {
 
         override fun write(status: TimerOpportunityStatus) {
             if (failingWrite) throw IOException("write unavailable")
+            beforeWrite(status)
             this.status = status
             writes.add(status)
         }

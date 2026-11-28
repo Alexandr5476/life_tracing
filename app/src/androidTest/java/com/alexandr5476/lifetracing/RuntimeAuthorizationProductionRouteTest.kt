@@ -554,6 +554,7 @@ class RuntimeAuthorizationProductionRouteTest {
                 await("daily-settings")
                 keyboard.awaitWindowFocus(compose.onNodeWithTag("daily-settings"))
                 touch("daily-settings")
+                await("settings-page")
                 await(notifications.actionTag)
                 block(scenario, fixture)
             }

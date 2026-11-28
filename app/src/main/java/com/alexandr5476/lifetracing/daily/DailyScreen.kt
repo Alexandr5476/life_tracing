@@ -92,6 +92,9 @@ fun DailyRoute(
     onExecutePlan: (PlanActionIdentity) -> Unit = {},
     isRouteVisible: Boolean = true,
     settingsModifier: Modifier = Modifier,
+    inputAllowed: () -> Boolean = { true },
+    inputCovered: Boolean = false,
+    onDateInteraction: () -> Unit = {},
 ) {
     var entered by remember(controller) { mutableStateOf(false) }
     DisposableEffect(controller) {
@@ -102,16 +105,22 @@ fun DailyRoute(
     val state by controller.state.collectAsState()
     DailyScreen(
         state = if (entered) state else state.copy(load = DailyLoadState.Loading),
-        onAction = controller::dispatch,
-        onStartActivity = onStartActivity,
-        onLibrary = onLibrary,
-        onPlan = onPlan,
-        onHistory = onHistory,
-        onStatistics = onStatistics,
-        onSettings = onSettings,
-        onExpandSequence = onExpandSequence,
-        onExecutePlan = onExecutePlan,
-        isRouteVisible = isRouteVisible,
+        onAction = { action ->
+            if (inputAllowed()) {
+                val previousDate = controller.state.value.selectedDate
+                controller.dispatch(action)
+                if (controller.state.value.selectedDate != previousDate) onDateInteraction()
+            }
+        },
+        onStartActivity = { if (inputAllowed()) onStartActivity() },
+        onLibrary = { if (inputAllowed()) onLibrary() },
+        onPlan = { if (inputAllowed()) onPlan() },
+        onHistory = { if (inputAllowed()) onHistory() },
+        onStatistics = { if (inputAllowed()) onStatistics() },
+        onSettings = { if (inputAllowed()) onSettings() },
+        onExpandSequence = { if (inputAllowed()) onExpandSequence(it) },
+        onExecutePlan = { if (inputAllowed()) onExecutePlan(it) },
+        isRouteVisible = isRouteVisible && !inputCovered,
         settingsModifier = settingsModifier,
     )
 }

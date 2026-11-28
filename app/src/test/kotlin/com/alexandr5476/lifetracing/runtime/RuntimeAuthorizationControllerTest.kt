@@ -400,23 +400,71 @@ class RuntimeAuthorizationControllerTest {
         val platform = Platform(33).apply { foreground = false }
         val controller = RuntimeAuthorizationController(platform)
         controller.resume()
-        assertFalse(controller.contextualWindowReady.value)
+        assertNull(controller.contextualWindowReady.value)
         assertNull(controller.prepareContextualNotification())
         assertNull(controller.state.value)
 
         platform.foreground = true
         controller.windowFocusReturned()
-        assertTrue(controller.contextualWindowReady.value)
+        val firstWindow = requireNotNull(controller.contextualWindowReady.value)
         assertNull(controller.state.value)
         assertEquals(REQUEST_NOTIFICATIONS, controller.prepareContextualNotification()?.facts?.notificationAction)
 
         controller.windowFocusLost()
-        assertFalse(controller.contextualWindowReady.value)
+        assertNull(controller.contextualWindowReady.value)
         controller.windowFocusReturned()
-        assertTrue(controller.contextualWindowReady.value)
+        assertFalse(controller.ownsContextualWindow(firstWindow))
+        assertTrue(controller.ownsContextualWindow(requireNotNull(controller.contextualWindowReady.value)))
         controller.pause()
         controller.windowFocusReturned()
-        assertFalse(controller.contextualWindowReady.value)
+        assertNull(controller.contextualWindowReady.value)
+    }
+
+    @Test
+    fun `equivalent refresh preserves contextual ownership and a transient unknown retires it`() {
+        val platform = Platform(35)
+        val controller = platform.openSettings()
+        val expected = requireNotNull(controller.prepareContextualNotification())
+        val window = requireNotNull(controller.contextualWindowReady.value)
+        controller.refresh()
+        assertTrue(controller.current !== expected)
+        assertTrue(controller.ownsContextualRequest(expected, window))
+
+        platform.failRationale = true
+        controller.refresh()
+        assertTrue(controller.current.facts.contextualInspectionUnknown)
+        assertFalse(controller.ownsContextualRequest(expected, window))
+        platform.failRationale = false
+        controller.refresh()
+        assertEquals(ContextualNotificationResult.RETIRED, controller.invokeContextualNotification(expected) { true })
+        assertNull(controller.pending)
+        assertTrue(platform.launches.isEmpty())
+
+        val current = requireNotNull(controller.prepareContextualNotification())
+        assertTrue(controller.ownsContextualRequest(current, window))
+        assertEquals(ContextualNotificationResult.SUBMITTED, controller.invokeContextualNotification(current) { true })
+        assertEquals(REQUEST_NOTIFICATIONS, controller.pending?.action)
+    }
+
+    @Test
+    fun `only the current Activity publishes foreground evidence and focus loss removes its route`() {
+        val platform = Platform(35)
+        val continuity = RuntimeAuthorizationPending()
+        val first = RuntimeAuthorizationController(platform, continuity)
+        first.resume()
+        first.updateTimerJourney("old")
+        assertEquals("old", first.timerAccess.value?.foregroundJourney)
+        first.windowFocusLost()
+        assertNull(first.timerAccess.value?.foregroundJourney)
+
+        val second = RuntimeAuthorizationController(platform, continuity)
+        second.resume()
+        second.updateTimerJourney("new")
+        first.updateTimerJourney("obsolete")
+        first.windowFocusReturned()
+        first.destroy()
+        assertNull(first.timerAccess.value)
+        assertEquals("new", second.timerAccess.value?.foregroundJourney)
     }
 
     @Test

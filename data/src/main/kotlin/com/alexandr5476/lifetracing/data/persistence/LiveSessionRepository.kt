@@ -122,6 +122,10 @@ class LiveSessionRepository internal constructor(
 
     fun getActiveRuntime(): ActiveRuntime? = transaction(::getActiveRuntimeLocked)
 
+    /** Advisory projection for foreground presentation. Never qualifies a committed Timer start. */
+    fun hasCurrentTimer(expectedSequence: SequenceExecutionId?): Boolean =
+        database.activeSessionDao().hasCurrentTimer(expectedSequence?.value)
+
     internal fun getActivePlanIdentityLocked(): LivePlanLink? {
         val session = database.activeSessionDao().get() ?: return null
         return when (session.kind) {

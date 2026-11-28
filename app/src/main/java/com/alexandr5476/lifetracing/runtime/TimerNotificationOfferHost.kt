@@ -24,229 +24,267 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.currentStateAsState
 import com.alexandr5476.lifetracing.LifeTracingRuntimeGraph
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.TimerOfferNavigation
 import com.alexandr5476.lifetracing.TimerOfferRoute
-import com.alexandr5476.lifetracing.domain.SequenceExecutionId
+import com.alexandr5476.lifetracing.TimerOfferVisit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.util.UUID
 
 @Composable
 internal fun TimerNotificationOfferHost(
     graph: LifeTracingRuntimeGraph,
     authorization: RuntimeAuthorizationController,
-    route: TimerOfferRoute?,
-    onExplanationVisibilityChanged: (Boolean) -> Unit,
-    ownsRoute: () -> Boolean,
+    navigation: TimerOfferNavigation,
+    visit: TimerOfferVisit,
+    onCurrentDay: Boolean,
 ) {
     val opportunity = graph.timerNotificationOpportunity ?: return
-    DisposableEffect(authorization) {
-        onDispose { authorization.timerJourney = null }
+    val window by authorization.contextualWindowReady.collectAsState()
+    LaunchedEffect(authorization, window) {
+        if (window != null) graph.scope.launch(Dispatchers.IO) { opportunity.restore() }
     }
-    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
-    val foreground by authorization.contextualWindowReady.collectAsState()
-    val journey = if (route != null) rememberSaveable { UUID.randomUUID().toString() } else null
-    SideEffect { authorization.timerJourney = journey.takeIf { foreground } }
-    LaunchedEffect(authorization, foreground) {
-        if (foreground) graph.scope.launch { opportunity.restore() }
-    }
-    if (journey != null && route != TimerOfferRoute.Setup) {
-        RuntimeTimerOffer(
-            graph,
-            authorization,
-            opportunity,
-            journey,
-            (route as? TimerOfferRoute.Expanded)?.id,
-            resumed = resumed,
-            foreground = foreground,
-            ownsRoute = ownsRoute,
-            onExplanationVisibilityChanged = onExplanationVisibilityChanged,
-        )
+    if (visit.route is TimerOfferRoute.Expanded || (visit.route == TimerOfferRoute.Daily && onCurrentDay)) {
+        RuntimeTimerOffer(graph, authorization, opportunity, navigation, visit, window)
     }
 }
 
 private class TimerExplanation(
     val publication: RuntimeCapabilityPublication,
+    val window: Any,
+    val offerId: String,
 )
 
 private class TimerOfferPresentation(
     private val graph: LifeTracingRuntimeGraph,
+    private val authorization: RuntimeAuthorizationController,
     private val opportunity: TimerNotificationOpportunity,
+    private val navigation: TimerOfferNavigation,
+    private val visit: TimerOfferVisit,
 ) {
-    var active = true
+    private var active = true
     var explanation by mutableStateOf<TimerExplanation?>(null)
+        private set
     var confirming by mutableStateOf<TimerExplanation?>(null)
         private set
     var launchFailed by mutableStateOf(false)
         private set
-    var settled by mutableStateOf(false)
-        private set
 
-    fun finish() {
-        settled = true
-        explanation = null
-        opportunity.handled()
-        graph.scope.launch { opportunity.restore() }
+    fun dispose() {
+        active = false
+        retire()
     }
 
-    fun confirm(presented: TimerExplanation) {
-        confirming = presented
-        explanation = null
-    }
-
-    fun leaveForeground() {
-        explanation = null
-        confirming = null
-    }
-
-    fun canAct(
-        presented: TimerExplanation,
-        authorization: RuntimeAuthorizationController,
-        ownsPresentation: () -> Boolean,
-    ): Boolean = explanation === presented && ownsPresentation() && authorization.ownsContextualInteraction()
-
-    fun attemptLaunch(
-        authorization: RuntimeAuthorizationController,
-        ownsPresentation: () -> Boolean,
-        confirmed: TimerExplanation,
+    suspend fun admit(
+        candidate: TimerOffer,
+        window: Any?,
+        semantic: Long,
     ) {
-        // Revalidate foreground admission after closing the explanation and before handing the action to Android.
-        when (authorization.invokeContextualNotification(confirmed.publication, ownsPresentation)) {
-            ContextualNotificationResult.SUBMITTED, ContextualNotificationResult.INAPPLICABLE -> finish()
-            ContextualNotificationResult.RETIRED -> Unit
-            ContextualNotificationResult.FAILED -> launchFailed = true
-        }
-        confirming = null
-    }
-
-    suspend fun presentWhenEligible(
-        authorization: RuntimeAuthorizationController,
-        ownsPresentation: () -> Boolean,
-        matchesRuntime: suspend () -> Boolean,
-    ) {
-        if (explanation == null && matchesRuntime() && ownsPresentation()) {
-            val expected = authorization.prepareContextualNotification() ?: return
-            when {
-                expected.facts.notificationRequestRoute == NotificationRequestRoute.REQUEST ->
-                    explanation = TimerExplanation(expected)
-                !expected.facts.contextualInspectionUnknown -> finish()
+        if (!ownsForeground(window) || opportunity.settlementInProgress.value || navigation.admitted(candidate)) return
+        val acceptedHere = candidate.matchesRuntimeJourney(visit)
+        val sequence = (visit.route as? TimerOfferRoute.Expanded)?.id
+        if (acceptedHere || graph.hasCurrentTimer(sequence)) {
+            val ownsRuntimeRead = acceptedHere || graph.coordinator.semanticGeneration.value == semantic
+            if (ownsRuntimeRead && ownsForeground(window) && opportunity.state.value === candidate) {
+                navigation.rememberAdmission(visit, candidate)
             }
         }
     }
-}
 
-private suspend fun TimerOffer.matchesRuntimeJourney(
-    graph: LifeTracingRuntimeGraph,
-    journey: String,
-    expandedSequence: SequenceExecutionId?,
-): Boolean {
-    val acceptedHere =
-        foregroundJourney == journey && (expandedSequence == null || start?.sequenceExecutionId == expandedSequence)
-    return acceptedHere || graph.hasCurrentTimer(expandedSequence)
-}
-
-@Composable
-@Suppress("LongParameterList") // The foreground route and the Activity each supply ownership.
-private fun RuntimeTimerOffer(
-    graph: LifeTracingRuntimeGraph,
-    authorization: RuntimeAuthorizationController,
-    opportunity: TimerNotificationOpportunity,
-    journey: String,
-    expandedSequence: SequenceExecutionId?,
-    resumed: Boolean,
-    foreground: Boolean,
-    ownsRoute: () -> Boolean,
-    onExplanationVisibilityChanged: (Boolean) -> Unit,
-) {
-    val offer by opportunity.state.collectAsState()
-    val publication by authorization.state.collectAsState()
-    val presentation = remember(expandedSequence, authorization) { TimerOfferPresentation(graph, opportunity) }
-    DisposableEffect(presentation) {
-        onDispose { presentation.active = false }
-    }
-    val ownsPresentation = { presentation.active && ownsRoute() }
-
-    LaunchedEffect(presentation, resumed) {
-        if (!resumed) presentation.leaveForeground()
-    }
-
-    LaunchedEffect(presentation, offer, foreground, publication?.busy, presentation.confirming) {
-        val candidate = offer ?: return@LaunchedEffect
-        if (!foreground || presentation.settled || !ownsPresentation()) return@LaunchedEffect
-        // The canonical lookup may suspend on IO. Authorization and presentation belong to the Activity's main thread.
-        withContext(Dispatchers.Main.immediate) {
-            val confirmed = presentation.confirming
-            if (confirmed != null) {
-                presentation.attemptLaunch(authorization, ownsPresentation, confirmed)
-            } else if (publication?.busy != true) {
-                presentation.presentWhenEligible(authorization, ownsPresentation) {
-                    candidate.matchesRuntimeJourney(graph, journey, expandedSequence)
+    fun revalidate(window: Any?) {
+        val candidate = opportunity.state.value
+        if (window == null || candidate == null || !ownsForeground(window)) {
+            retire()
+            return
+        }
+        if (!navigation.admitted(candidate)) {
+            retire()
+            return
+        }
+        if (!opportunity.settlementInProgress.value && confirming == null) {
+            val expected = authorization.prepareContextualNotification()
+            val current =
+                explanation?.let {
+                    authorization.ownsContextualRequest(it.publication, it.window)
+                } == true
+            when {
+                expected == null || expected.facts.contextualInspectionUnknown -> retire()
+                expected.facts.notificationRequestRoute != NotificationRequestRoute.REQUEST -> {
+                    opportunity.settle(graph.scope)
+                }
+                !current -> {
+                    visit.blockInput(true)
+                    explanation = TimerExplanation(expected, window, candidate.id)
                 }
             }
         }
     }
 
-    if (offer != null && publication?.busy != true) {
-        RenderTimerExplanation(presentation, authorization, ownsPresentation, onExplanationVisibilityChanged)
+    fun dismiss(presented: TimerExplanation) {
+        if (canAct(presented)) opportunity.settle(graph.scope)
+    }
+
+    fun confirm(presented: TimerExplanation) {
+        if (canAct(presented)) confirming = presented
+    }
+
+    fun submit(confirmed: TimerExplanation) {
+        val result =
+            authorization.invokeContextualNotification(confirmed.publication) {
+                confirming === confirmed && ownsUnsettledOffer(confirmed)
+            }
+        if (result == ContextualNotificationResult.SUBMITTED || result == ContextualNotificationResult.INAPPLICABLE) {
+            opportunity.settle(graph.scope)
+        }
+        if (result == ContextualNotificationResult.FAILED) launchFailed = true
+        confirming = null
+    }
+
+    private fun retire() {
+        explanation = null
+        confirming = null
+        visit.blockInput(false)
+    }
+
+    private fun canAct(presented: TimerExplanation): Boolean {
+        val idleExplanation = explanation === presented && confirming == null
+        return idleExplanation &&
+            ownsUnsettledOffer(presented) &&
+            authorization.ownsContextualRequest(presented.publication, presented.window)
+    }
+
+    private fun ownsUnsettledOffer(presented: TimerExplanation): Boolean =
+        ownsForeground(presented.window) &&
+            !opportunity.settlementInProgress.value &&
+            opportunity.state.value?.id == presented.offerId
+
+    private fun ownsForeground(window: Any?): Boolean =
+        window?.let { active && navigation.ownsRuntime(visit) && authorization.ownsContextualWindow(it) } == true
+}
+
+private fun TimerOffer.matchesRuntimeJourney(visit: TimerOfferVisit): Boolean =
+    id == visit.acceptedOfferId ||
+        (
+            foregroundJourney == visit.journey &&
+                (visit.route as? TimerOfferRoute.Expanded)?.let { it.id == start?.sequenceExecutionId } != false
+        )
+
+@Composable
+@Suppress("LongParameterList") // Eligibility, capability and confirmation have separate effect lifetimes.
+private fun RuntimeTimerOffer(
+    graph: LifeTracingRuntimeGraph,
+    authorization: RuntimeAuthorizationController,
+    opportunity: TimerNotificationOpportunity,
+    navigation: TimerOfferNavigation,
+    visit: TimerOfferVisit,
+    window: Any?,
+) {
+    val offer by opportunity.state.collectAsState()
+    val settling by opportunity.settlementInProgress.collectAsState()
+    val publication by authorization.state.collectAsState()
+    val semantic by graph.coordinator.semanticGeneration.collectAsState()
+    val presentation =
+        remember(visit, authorization) { TimerOfferPresentation(graph, authorization, opportunity, navigation, visit) }
+    DisposableEffect(presentation) { onDispose(presentation::dispose) }
+
+    val bridged = visit.acceptedOfferId
+    LaunchedEffect(presentation, offer, window, semantic, bridged) {
+        offer?.let { presentation.admit(it, window, semantic) }
+    }
+
+    val eligible = offer?.let(navigation::admitted) == true
+    val confirmed = presentation.confirming
+    LaunchedEffect(
+        presentation,
+        eligible,
+        window,
+        publication?.busy,
+        publication?.contextualRequestOwner,
+        publication?.facts,
+        confirmed,
+        settling,
+    ) {
+        presentation.revalidate(window)
+    }
+
+    LaunchedEffect(presentation, confirmed) {
+        if (confirmed != null) {
+            withFrameNanos { }
+            presentation.submit(confirmed)
+        }
+    }
+
+    val presented = presentation.explanation ?: return
+    val requestOwner = presented.publication.contextualRequestOwner
+    val offersRequest = settling || publication?.contextualRequestOwner === requestOwner
+    if (eligible && offersRequest && window === presented.window) {
+        key(presented) {
+            TimerNotificationExplanation(
+                launchFailed = presentation.launchFailed,
+                actionsEnabled = !settling && confirmed == null,
+                onDismiss = { presentation.dismiss(presented) },
+                onConfirm = { presentation.confirm(presented) },
+            )
+        }
     }
 }
 
-@Composable
-private fun RenderTimerExplanation(
-    presentation: TimerOfferPresentation,
-    authorization: RuntimeAuthorizationController,
-    ownsPresentation: () -> Boolean,
-    onExplanationVisibilityChanged: (Boolean) -> Unit,
-) {
-    val presented = presentation.explanation ?: return
-    val window = LocalWindowInfo.current
-
-    fun canAct() = window.isWindowFocused && presentation.canAct(presented, authorization, ownsPresentation)
-
-    DisposableEffect(onExplanationVisibilityChanged) {
-        onExplanationVisibilityChanged(true)
-        onDispose { onExplanationVisibilityChanged(false) }
-    }
-
-    TimerNotificationExplanation(
-        launchFailed = presentation.launchFailed,
-        onDismiss = { if (canAct()) presentation.finish() },
-        onConfirm = { if (canAct()) presentation.confirm(presented) },
-    )
+/** Also sees pointer streams whose initial hit was before the modal became visible. */
+internal fun Modifier.timerOfferInputBoundary(
+    covered: Boolean,
+    blocksInput: () -> Boolean,
+): Modifier {
+    val input =
+        pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (blocksInput()) event.changes.forEach { it.consume() }
+                }
+            }
+        }.onPreviewKeyEvent { blocksInput() }
+            .focusProperties { onEnter = { if (blocksInput()) cancelFocusChange() } }
+            .focusGroup()
+    return if (covered) input.clearAndSetSemantics { hideFromAccessibility() } else input
 }
 
 @Composable
 private fun TimerNotificationExplanation(
     launchFailed: Boolean,
+    actionsEnabled: Boolean,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
@@ -269,7 +307,14 @@ private fun TimerNotificationExplanation(
                     .widthIn(min = 280.dp, max = 560.dp)
                     .testTag("timer_notification_explanation")
                     .semantics { paneTitle = title }
-                    .focusProperties { onExit = { cancelFocusChange() } }
+                    .onPreviewKeyEvent {
+                        if (it.key != Key.Escape) {
+                            false
+                        } else {
+                            if (it.type == KeyEventType.KeyUp) dismiss.value()
+                            true
+                        }
+                    }.focusProperties { onExit = { cancelFocusChange() } }
                     .focusGroup(),
             shape = MaterialTheme.shapes.extraLarge,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -280,7 +325,7 @@ private fun TimerNotificationExplanation(
                     launchFailed,
                     Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 )
-                TimerExplanationActions(onDismiss, onConfirm)
+                TimerExplanationActions(actionsEnabled, onDismiss, onConfirm)
             }
         }
     }
@@ -301,23 +346,47 @@ private fun TimerExplanationText(
 
 @Composable
 private fun TimerExplanationActions(
+    enabled: Boolean,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
     val declineFocus = remember { FocusRequester() }
+    val allowFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
     val focused = LocalWindowInfo.current.isWindowFocused
-    LaunchedEffect(keyboard, focused) {
-        if (keyboard && focused) declineFocus.requestFocus()
+    LaunchedEffect(keyboard, focused, enabled) {
+        if (focused && enabled) {
+            if (keyboard) declineFocus.requestFocus() else focusManager.clearFocus(force = true)
+        }
     }
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
         TextButton(
             onClick = onDismiss,
-            modifier = Modifier.testTag("timer_notification_decline").focusRequester(declineFocus),
+            enabled = enabled,
+            modifier =
+                Modifier
+                    .testTag("timer_notification_decline")
+                    .focusRequester(declineFocus)
+                    .focusProperties {
+                        next = allowFocus
+                        previous = allowFocus
+                    },
         ) {
             Text(stringResource(R.string.timer_notification_decline))
         }
-        TextButton(onClick = onConfirm, modifier = Modifier.testTag("timer_notification_allow")) {
+        TextButton(
+            onClick = onConfirm,
+            enabled = enabled,
+            modifier =
+                Modifier
+                    .testTag("timer_notification_allow")
+                    .focusRequester(allowFocus)
+                    .focusProperties {
+                        next = declineFocus
+                        previous = declineFocus
+                    },
+        ) {
             Text(stringResource(R.string.timer_notification_allow))
         }
     }
