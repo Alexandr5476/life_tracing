@@ -699,7 +699,7 @@ private fun PinnedSection(
     var dragStartOrder by remember { mutableStateOf<List<LibraryTrackable>?>(null) }
     LaunchedEffect(canonical) { order = canonical }
     LaunchedEffect(organizationFailure) { if (organizationFailure != null) order = canonical }
-    LauncherCard {
+    LauncherCard(modifier = Modifier.testTag("launcher-pinned")) {
         SectionTitle(R.string.launcher_pinned)
         if (order.isEmpty()) {
             Text(
@@ -958,10 +958,11 @@ private fun SectionTitle(id: Int) =
 
 @Composable
 private fun LauncherCard(
+    modifier: Modifier = Modifier,
     container: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surfaceContainerLow,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) = Card(
-    modifier = Modifier.fillMaxWidth(),
+    modifier = modifier.fillMaxWidth(),
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     colors = CardDefaults.cardColors(containerColor = container),
     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),

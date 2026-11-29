@@ -98,6 +98,19 @@ class KeyboardInputFixture(
         keyboardView(target)
     }
 
+    /** Diagnose a publication timeout even when the expected Compose node never exists. */
+    internal fun withWindowDiagnosticsOnTimeout(
+        message: String,
+        view: () -> View,
+        wait: () -> Unit,
+    ) {
+        try {
+            wait()
+        } catch (failure: ComposeTimeoutException) {
+            throw windowFailure(message, view, failure)
+        }
+    }
+
     private fun keyboardView(target: SemanticsNodeInteraction): View {
         val view = attachedView(target)
         try {
@@ -106,10 +119,7 @@ class KeyboardInputFixture(
                 assertTrue("The intended native root must own window focus", root?.hasWindowFocus() == true)
             }
         } catch (failure: RuntimeException) {
-            val diagnostics = runCatching { windowDiagnostics(view) }.getOrElse { it.toString() }
-            val focusDiagnostics = nativeFocusDiagnostics.capture()
-            val report = nativeFailureReport("$diagnostics$focusDiagnostics")
-            throw AssertionError("Native keyboard window admission failed. $report", failure)
+            throw windowFailure("Native keyboard window admission failed.", { view }, failure)
         }
         if (previousTouchMode != null && compose.runOnIdle { view.isInTouchMode }) {
             compose.runOnIdle {
@@ -118,6 +128,16 @@ class KeyboardInputFixture(
             compose.waitUntil(timeoutMillis = 5_000) { compose.runOnIdle { !view.isInTouchMode } }
         }
         return view
+    }
+
+    private fun windowFailure(
+        message: String,
+        view: () -> View,
+        failure: Throwable,
+    ): AssertionError {
+        val diagnostics = runCatching { windowDiagnostics(view()) }.getOrElse { it.toString() }
+        val report = nativeFailureReport(diagnostics + nativeFocusDiagnostics.capture())
+        return AssertionError("$message $report", failure)
     }
 
     internal fun windowDiagnostics(view: View): String {

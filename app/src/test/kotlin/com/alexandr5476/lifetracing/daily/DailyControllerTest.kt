@@ -2,6 +2,10 @@
 
 package com.alexandr5476.lifetracing.daily
 
+import androidx.navigation3.runtime.NavKey
+import com.alexandr5476.lifetracing.DailyRoot
+import com.alexandr5476.lifetracing.TimerOfferContinuity
+import com.alexandr5476.lifetracing.TimerOfferNavigation
 import com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
 import com.alexandr5476.lifetracing.domain.ActiveSequenceRuntime
 import com.alexandr5476.lifetracing.domain.ActiveSession
@@ -45,6 +49,7 @@ import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.TimerZeroBehavior
 import com.alexandr5476.lifetracing.domain.WallClock
 import com.alexandr5476.lifetracing.domain.WallMonotonicAnchor
+import com.alexandr5476.lifetracing.runtime.TimerOffer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -360,6 +365,12 @@ class DailyControllerTest {
             val start = Instant.parse("2026-03-08T05:00:00Z")
             val harness = Harness(start, zone)
             val controller = harness.controller(this)
+            val navigation = timerNavigation(controller)
+            val stopObserving = controller.observeDateContext(navigation::dailyDateChanged)
+            val visit = navigation.visit
+            val offer = TimerOffer(foregroundJourney = visit.journey)
+            navigation.rememberPresentation(visit, offer.id)
+            val retainedAction = visit.inputAdmission { navigation.owns(visit) }
             harness.awaitReadCount(1)
             assertEquals(Instant.parse("2026-03-09T04:00:00Z"), nextLocalDateBoundary(start, zone))
             assertEquals(Duration.ofHours(23), Duration.between(start, nextLocalDateBoundary(start, zone)))
@@ -371,8 +382,57 @@ class DailyControllerTest {
             assertEquals(LocalDate.parse("2026-03-08"), controller.state.value.selectedDate)
             assertEquals(DailyDateRelation.PAST, controller.state.value.dateRelation)
             assertTrue(harness.boundary.arms.size >= 2)
+            assertEquals(DailyRoot, navigation.last())
+            assertFalse(retainedAction())
+            assertFalse(navigation.ownsRuntime(navigation.visit))
+
+            controller.dispatch(DailyAction.Today)
+            assertTrue(navigation.ownsRuntime(navigation.visit))
+            assertFalse(navigation.wasPresented(navigation.visit, offer))
+            assertFalse(retainedAction())
+            stopObserving()
             controller.close()
         }
+
+    @Test
+    fun explicitSelectionAndTimezonePublicationEachRetireTodayWithoutChangingTheRoute() =
+        runBlocking {
+            val harness = Harness(Instant.parse("2026-03-09T00:30:00Z"))
+            val controller = harness.controller(this)
+            val navigation = timerNavigation(controller)
+            val stopObserving = controller.observeDateContext(navigation::dailyDateChanged)
+            val before = navigation.visit
+            harness.awaitReadCount(1)
+
+            controller.dispatch(DailyAction.PreviousDay)
+            assertFalse(navigation.ownsRuntime(before))
+            assertFalse(navigation.ownsRuntime(navigation.visit))
+            controller.dispatch(DailyAction.NextDay)
+            val returned = navigation.visit
+            assertTrue(navigation.ownsRuntime(returned))
+            assertFalse(navigation.owns(before))
+            harness.awaitReadCount(3)
+
+            harness.zone = ZoneOffset.ofHours(-2)
+            harness.semantic.value++
+            harness.awaitReadCount(4)
+            assertEquals(DailyDateRelation.FUTURE, controller.state.value.dateRelation)
+            assertEquals(DailyRoot, navigation.last())
+            assertFalse(navigation.owns(returned))
+            assertFalse(navigation.ownsRuntime(navigation.visit))
+            stopObserving()
+            controller.close()
+        }
+
+    private fun timerNavigation(controller: DailyController) =
+        TimerOfferNavigation(
+            mutableListOf<NavKey>(DailyRoot),
+            null,
+            TimerOfferContinuity(),
+            { controller.dateContext },
+            ownsActivity = { true },
+            refreshDailyDateContext = controller::refreshDateContext,
+        ).apply { attach() }
 
     @Test
     fun displayTickUsesMatchedBaselineWithoutReading() =
@@ -707,7 +767,7 @@ class DailyControllerTest {
 
     private class Harness(
         initialInstant: Instant = harnessInstant,
-        val zone: ZoneId = ZoneOffset.UTC,
+        var zone: ZoneId = ZoneOffset.UTC,
         val boundary: FakeBoundary = FakeBoundary(),
     ) {
         val wall = MutableWallClock(initialInstant)

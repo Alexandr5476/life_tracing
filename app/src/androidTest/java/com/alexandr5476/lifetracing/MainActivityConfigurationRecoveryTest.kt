@@ -44,6 +44,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -59,8 +60,9 @@ import java.util.concurrent.atomic.AtomicReference
 
 @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
 class MainActivityConfigurationRecoveryTest {
+    // Archive IO must resume composition through the UI-driven test clock.
     @get:Rule
-    val compose = createEmptyComposeRule()
+    val compose = createEmptyComposeRule(effectContext = StandardTestDispatcher())
 
     @Test
     fun preference_recovery_preserves_canonical_facts_after_physical_reopen() =

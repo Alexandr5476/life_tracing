@@ -7,11 +7,12 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import androidx.core.content.ContextCompat
+import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.data.persistence.RuntimeRecoveryStore
+import com.alexandr5476.lifetracing.domain.ActiveRuntime
 import com.alexandr5476.lifetracing.domain.ActiveSessionKind
 import com.alexandr5476.lifetracing.domain.ActivityEntrySource
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
@@ -28,6 +29,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestRule
 import org.junit.runner.RunWith
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 
@@ -49,13 +51,19 @@ class RuntimeCapabilityAndroidTest {
     @Test
     fun realSchedulerInspectsSupportedCapabilityAndReplacesAndCancelsOneAlarm() {
         val scheduler = AndroidRuntimeDeadlineScheduler(context)
+        val authorization = AndroidRuntimeCapabilityReader(context).read().exactAlarmAuthorization
         val expected =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+                if (context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()) {
+                    RuntimeAuthorization.AUTHORIZED
+                } else {
+                    RuntimeAuthorization.UNAUTHORIZED
+                }
             } else {
-                true // This path must never invoke the API-31 framework method.
+                RuntimeAuthorization.NOT_REQUIRED
             }
-        assertEquals(expected, scheduler.canScheduleExactRuntimeDeadlines())
+        assertEquals(expected, authorization)
+        assertEquals(expected != RuntimeAuthorization.UNAUTHORIZED, scheduler.canScheduleExactRuntimeDeadlines())
         scheduler.schedule(deadline)
         val token = RuntimeDeadlineIntentCodec.existingPendingIntent(context)
         assertNotNull(token)
@@ -90,6 +98,10 @@ class RuntimeCapabilityAndroidTest {
         assertRuntimeAlarmAllowsIdle(record, exact)
         assertTrue(record, record.contains("repeatInterval=0"))
         println("LifeTracing AlarmManager api=${Build.VERSION.SDK_INT} exact=$exact pending=$record")
+        val replacement = deadline.copy(at = deadline.at.plusSeconds(5))
+        scheduler.schedule(replacement)
+        val replaced = records().single()
+        assertTrue(replaced, Regex("(?:origWhen|when) ${replacement.at.toEpochMilli()}\\b").containsMatchIn(replaced))
         scheduler.cancel()
         assertTrue("Cancellation must remove the system alarm", records().isEmpty())
     }
@@ -136,6 +148,13 @@ class RuntimeCapabilityAndroidTest {
                     assertEquals(Notification.VISIBILITY_PRIVATE, running.notification.visibility)
                     assertEquals(Notification.CATEGORY_STOPWATCH, running.notification.category)
 
+                    publisher.synchronize(null)
+                    awaitRuntimeSystemState("obsolete ongoing notification removed") { notification() == null }
+                    publisher.synchronize(runtime)
+                    awaitRuntimeSystemState("current runtime notification restored") {
+                        notification()?.isOngoing == true
+                    }
+
                     publisher.publish(null, RuntimeDeadlineFeedback(deadline, false, false))
                     awaitRuntimeSystemState("completion replacing runtime notification") {
                         notification()?.notification?.extras?.getString(Notification.EXTRA_TITLE) ==
@@ -151,6 +170,13 @@ class RuntimeCapabilityAndroidTest {
                     assertEquals(0, completed.flags and Notification.FLAG_ONLY_ALERT_ONCE)
                     assertEquals(Notification.VISIBILITY_PRIVATE, completed.visibility)
                     assertEquals(Notification.CATEGORY_STOPWATCH, completed.category)
+                    publisher.synchronize(null)
+                    val retained = requireNotNull(notification()).notification
+                    assertEquals(
+                        context.getString(R.string.runtime_notification_due),
+                        retained.extras.getString(Notification.EXTRA_TITLE),
+                    )
+                    assertEquals(0, retained.flags and Notification.FLAG_ONGOING_EVENT)
                     publisher.publish(null, null)
                     awaitRuntimeSystemState("cancelled system notification") { notification() == null }
                     assertEquals(facts, store.durableFacts())
@@ -183,21 +209,126 @@ class RuntimeCapabilityAndroidTest {
     fun realNotificationCapabilityUsesOnlyTheSupportedPermissionBoundary() {
         val manager = context.getSystemService(NotificationManager::class.java)
         val publisher = AndroidRuntimeNotificationPublisher(context)
-        val permissionAllows =
+        val permission =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-                    PackageManager.PERMISSION_GRANTED
+                val status = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                if (status == PackageManager.PERMISSION_GRANTED) {
+                    RuntimeAuthorization.AUTHORIZED
+                } else {
+                    RuntimeAuthorization.UNAUTHORIZED
+                }
             } else {
-                true // POST_NOTIFICATIONS is not a runtime permission before API 33.
+                RuntimeAuthorization.NOT_REQUIRED
             }
-        assertEquals(manager.areNotificationsEnabled() && permissionAllows, publisher.canPostRuntimeNotifications())
-        assertNotNull(manager.getNotificationChannel(AndroidRuntimeNotificationPublisher.CHANNEL_ID))
+        val appEnabled = manager.areNotificationsEnabled()
+        val channel = requireNotNull(manager.getNotificationChannel(AndroidRuntimeNotificationPublisher.CHANNEL_ID))
+        val channelEnabled = channel.importance != NotificationManager.IMPORTANCE_NONE
+        val report = AndroidRuntimeCapabilityReader(context).read().notifications
+        assertEquals(permission, report.permission)
+        assertEquals(
+            if (appEnabled) RuntimeAvailability.AVAILABLE else RuntimeAvailability.UNAVAILABLE,
+            report.appNotifications,
+        )
+        assertEquals(
+            if (channelEnabled) {
+                RuntimeNotificationChannelAvailability.AVAILABLE
+            } else {
+                RuntimeNotificationChannelAvailability.BLOCKED
+            },
+            report.channel,
+        )
+        val canPost = permission != RuntimeAuthorization.UNAUTHORIZED && appEnabled && channelEnabled
+        assertEquals(if (canPost) RuntimeAvailability.AVAILABLE else RuntimeAvailability.UNAVAILABLE, report.delivery)
+        assertEquals(canPost, publisher.canPostRuntimeNotifications())
+        assertNull(channel.sound)
+        assertFalse(channel.shouldVibrate())
+    }
+
+    @Test
+    fun productionAuthorizationIntentsResolveOnThePlatformWithoutOpeningSettings() {
+        val app =
+            requireNotNull(
+                runtimeAuthorizationSettingsIntent(
+                    RuntimeAuthorizationAction.APP_NOTIFICATION_SETTINGS,
+                    context.packageName,
+                ),
+            )
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, app.action)
+        assertEquals(context.packageName, app.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+
+        val channel =
+            requireNotNull(
+                runtimeAuthorizationSettingsIntent(
+                    RuntimeAuthorizationAction.RUNTIME_CHANNEL_SETTINGS,
+                    context.packageName,
+                ),
+            )
+        assertEquals(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, channel.action)
+        assertEquals(context.packageName, channel.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+        assertEquals(AndroidRuntimeNotificationPublisher.CHANNEL_ID, channel.getStringExtra(Settings.EXTRA_CHANNEL_ID))
+
+        val exact =
+            runtimeAuthorizationSettingsIntent(RuntimeAuthorizationAction.EXACT_ALARM_SETTINGS, context.packageName)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            assertEquals(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, exact?.action)
+            assertEquals("package:${context.packageName}", exact?.dataString)
+        } else {
+            assertNull(exact)
+        }
+
+        // Shell resolution observes Android's installed handlers without opening UI or mutating grants.
+        for (intent in listOfNotNull(app, channel, exact)) {
+            // Explicit arguments preserve the action and data through UiAutomation's command runner.
+            val command = "cmd package resolve-activity --brief -a ${intent.action}"
+            val destination = runtimeShell(intent.dataString?.let { "$command -d $it" } ?: command)
+            assertTrue(
+                "${intent.action} did not resolve on API ${Build.VERSION.SDK_INT}: $destination",
+                destination.lineSequence().any { Regex("[\\w.]+/[\\w.\\$]+").matches(it.trim()) },
+            )
+        }
+    }
+
+    @Test
+    fun realCapabilityReadLeavesAnOverdueTimerAndPlatformSlotsUntouched() {
+        val name = "capability-read-${System.nanoTime()}"
+        try {
+            RuntimeRecoveryStore(context, name).use { store ->
+                val startedAt = Instant.now().minusSeconds(120)
+                val template =
+                    store.authoring.createActivityTemplate(
+                        ActivityTemplateDraft("Capability read", null, TimeTrackingMode.TIMER, Duration.ofSeconds(30)),
+                        createdAt = startedAt,
+                    )
+                store.activityCommands.startLive(
+                    ActivityEntrySource.Template(template.id),
+                    startedAt,
+                    startedAt,
+                    ZoneOffset.UTC,
+                )
+                val facts = store.durableFacts()
+                assertNotNull(store.live.getActiveRuntime())
+                RuntimePlatformFixture.requireVacant(context)
+                val manager = context.getSystemService(NotificationManager::class.java)
+                val channelId = AndroidRuntimeNotificationPublisher.CHANNEL_ID
+                val channelBeforeRead = manager.getNotificationChannel(channelId)
+
+                val reader = AndroidRuntimeCapabilityReader(context)
+                reader.read()
+                reader.read()
+
+                assertEquals(facts, store.durableFacts())
+                assertEquals(channelBeforeRead, manager.getNotificationChannel(channelId))
+                RuntimePlatformFixture.requireVacant(context)
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
     }
 
     @Test
     fun deniedNotificationsNeverReachPublicationEvenForCompletion() {
         val backend = DeniedCapabilityNotificationBackend()
-        val publisher = AndroidRuntimeNotificationPublisher(context, backend)
+        val publisher = AndroidRuntimeNotificationPublisher(backend)
         assertFalse(publisher.canPostRuntimeNotifications())
         publisher.publish(null, RuntimeDeadlineFeedback(deadline, true, true))
         publisher.publish(null, null)
@@ -271,10 +402,15 @@ internal class DeniedCapabilityNotificationBackend : RuntimeNotificationBackend 
         return false
     }
 
-    override fun post(notification: Notification) {
+    override fun post(
+        runtime: ActiveRuntime?,
+        completion: RuntimeDeadlineFeedback?,
+    ) {
         posts++
         error("Denied notification must never be posted")
     }
 
     override fun cancel() = error("Denied publication must return before delivery work")
+
+    override fun cancelOngoing() = Unit
 }

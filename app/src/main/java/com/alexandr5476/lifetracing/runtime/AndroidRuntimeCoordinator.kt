@@ -6,6 +6,7 @@ import com.alexandr5476.lifetracing.domain.ActiveRuntime
 import com.alexandr5476.lifetracing.domain.MonotonicClock
 import com.alexandr5476.lifetracing.domain.NextRuntimeDeadlineResolver
 import com.alexandr5476.lifetracing.domain.RuntimeDeadline
+import com.alexandr5476.lifetracing.domain.RuntimeDeadlineFeedback
 import com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline
 import com.alexandr5476.lifetracing.domain.RuntimeReconciliationResult
 import com.alexandr5476.lifetracing.domain.WallClock
@@ -57,7 +58,29 @@ class AndroidRuntimeCoordinator internal constructor(
         { Log.i(TAG, it) },
     )
 
-    suspend fun recoverAndSchedule() = reconcileAndSchedule(emitFeedback = false)
+    suspend fun recoverAndSchedule() {
+        mutationGate.admit().run {
+            mutex.withLock {
+                reconcileAndScheduleLocked(emitFeedback = false)
+                invalidateSemanticState()
+            }
+        }
+    }
+
+    /** Permission results and external returns update advisory effects from current durable state. */
+    internal suspend fun onAuthorizationBoundary() {
+        mutationGate.admit().run {
+            mutex.withLock {
+                val runtime = loadRuntime()
+                val deadline = runtime?.let(NextRuntimeDeadlineResolver::resolve)
+                when {
+                    deadline == null -> cancelAlarm()
+                    deadline.at > wallClock.now() -> scheduleAlarm(deadline)
+                }
+                bestEffort("runtime_notification_failed") { notificationPublisher.synchronize(runtime) }
+            }
+        }
+    }
 
     suspend fun onForeground() {
         mutationGate.admit().run {
@@ -73,7 +96,7 @@ class AndroidRuntimeCoordinator internal constructor(
         mutationGate.admit().run {
             mutex.withLock {
                 localDeadlineDriver.cancel()
-                scheduler.cancel()
+                cancelAlarm()
                 clockAnchor.reset()
                 reconcileAndScheduleLocked(emitFeedback = false)
                 invalidateSemanticState()
@@ -96,7 +119,7 @@ class AndroidRuntimeCoordinator internal constructor(
             mutex.withLock {
                 val runtime = loadRuntime()
                 schedule(runtime)
-                bestEffort("runtime_notification_failed") { notificationPublisher.publish(runtime, null) }
+                publishNotification(runtime, null)
                 invalidateSemanticState()
             }
         }
@@ -125,16 +148,7 @@ class AndroidRuntimeCoordinator internal constructor(
                 val latest = result.appliedEvents.maxByOrNull { it.deadline.at }
                 schedule(runtime)
                 latest?.let { bestEffort("runtime_feedback_failed") { feedbackDispatcher.dispatch(it) } }
-                bestEffort("runtime_notification_failed") { notificationPublisher.publish(runtime, latest) }
-                invalidateSemanticState()
-            }
-        }
-    }
-
-    private suspend fun reconcileAndSchedule(emitFeedback: Boolean) {
-        mutationGate.admit().run {
-            mutex.withLock {
-                reconcileAndScheduleLocked(emitFeedback)
+                publishNotification(runtime, latest)
                 invalidateSemanticState()
             }
         }
@@ -147,9 +161,7 @@ class AndroidRuntimeCoordinator internal constructor(
         val latest = result.appliedEvents.maxByOrNull { it.deadline.at }
         schedule(runtime)
         if (emitFeedback) latest?.let { bestEffort("runtime_feedback_failed") { feedbackDispatcher.dispatch(it) } }
-        bestEffort("runtime_notification_failed") {
-            notificationPublisher.publish(runtime, latest.takeIf { emitFeedback })
-        }
+        publishNotification(runtime, latest.takeIf { emitFeedback })
     }
 
     private fun schedule(runtime: ActiveRuntime?) {
@@ -159,12 +171,23 @@ class AndroidRuntimeCoordinator internal constructor(
         val deadline = runtime?.let(NextRuntimeDeadlineResolver::resolve)
         if (deadline == null) {
             localDeadlineDriver.cancel()
-            scheduler.cancel()
+            cancelAlarm()
         } else {
             localDeadlineDriver.arm(deadline, anchor, ::onDeadlineSignal)
-            scheduler.schedule(deadline)
+            scheduleAlarm(deadline)
         }
     }
+
+    // Every boundary can replace the same slot. A past request cannot establish that it still exists.
+    private fun scheduleAlarm(deadline: RuntimeDeadline) =
+        bestEffort("runtime_alarm_schedule_failed") { scheduler.schedule(deadline) }
+
+    private fun cancelAlarm() = bestEffort("runtime_alarm_cancel_failed") { scheduler.cancel() }
+
+    private fun publishNotification(
+        runtime: ActiveRuntime?,
+        completion: RuntimeDeadlineFeedback?,
+    ) = bestEffort("runtime_notification_failed") { notificationPublisher.publish(runtime, completion) }
 
     private fun invalidateSemanticState() {
         mutableSemanticGeneration.value = Math.incrementExact(mutableSemanticGeneration.value)

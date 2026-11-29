@@ -82,6 +82,34 @@ class MainActivityStatisticsJourneyTest {
         }
 
     @Test
+    fun closingTheRuntimeOwnerDrainsBothStatisticsReadersBeforeClosingRoom() =
+        runBlocking {
+            val app = ApplicationProvider.getApplicationContext<RuntimeIsolationApplication>()
+            app.withDisposableRuntime { environment ->
+                val history = RuntimeRecoveryStore(app, DATABASE).use(StatisticsJourneyHistory::seed)
+                val graph = LifeTracingRuntimeGraph.from(app)
+                val owner = graph.scope.coroutineContext.job
+                val (overview, detail, readers) =
+                    withContext(Dispatchers.Main.immediate) {
+                        // The reads can run on IO, but neither can publish while this Main turn is held.
+                        val existingJobs = owner.children.toSet()
+                        val overview = graph.createStatisticsController(StatisticsPeriod.AllTime)
+                        val overviewReader = (owner.children.toSet() - existingJobs).single()
+                        val detail =
+                            graph.createStatisticsSeriesDetailController(history.activityId, StatisticsPeriod.AllTime)
+                        val detailReader = (owner.children.toSet() - existingJobs - overviewReader).single()
+                        owner.cancel()
+                        Triple(overview, detail, listOf(overviewReader, detailReader))
+                    }
+                environment.discardGraph()
+                assertTrue(owner.isCompleted)
+                assertTrue(readers.all { it.isCancelled && it.isCompleted })
+                assertEquals(StatisticsLoadState.Loading, overview.state.value.load)
+                assertEquals(StatisticsSeriesDetailLoadState.Loading, detail.state.value.load)
+            }
+        }
+
+    @Test
     fun retryAndSupersededReadsHonorTheCurrentProductionEntry() =
         withReopenedHistory { journey ->
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
