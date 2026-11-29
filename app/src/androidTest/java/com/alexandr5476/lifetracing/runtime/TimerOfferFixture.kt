@@ -44,6 +44,7 @@ internal class TimerOfferFixture(
         if (hasTimer && probe != null) {
             probe.read.complete(Unit)
             withContext(NonCancellable) { probe.release.await() }
+            probe.returned.complete(Unit)
         }
         return hasTimer
     }
@@ -51,6 +52,7 @@ internal class TimerOfferFixture(
     class TimerProbe {
         val read = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
+        val returned = CompletableDeferred<Unit>()
     }
 
     fun createOpportunity(activityAccess: () -> TimerNotificationOpportunity.ActivityAccess?) =

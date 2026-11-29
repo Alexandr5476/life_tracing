@@ -3,6 +3,7 @@
 package com.alexandr5476.lifetracing
 
 import android.os.Bundle
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.animation.ContentTransform
@@ -40,7 +41,7 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
-import com.alexandr5476.lifetracing.daily.DailyDateRelation
+import com.alexandr5476.lifetracing.daily.DailyAction
 import com.alexandr5476.lifetracing.daily.DailyRoute
 import com.alexandr5476.lifetracing.domain.ActivityExecutionStatistics
 import com.alexandr5476.lifetracing.domain.PlanActionIdentity
@@ -138,6 +139,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var runtimeAuthorization: ActivityRuntimeAuthorization
+    private val timerOfferContinuity by lazy { ViewModelProvider(this)[TimerOfferContinuity::class.java] }
 
     internal val timerAuthorizationAccess
         get() = runtimeAuthorization.controller.timerAccess
@@ -170,6 +172,7 @@ class MainActivity : AppCompatActivity() {
                 manualActivityEntryRouteSessions = manualActivityEntryRouteSessions,
                 activityHistoryMutationRouteSessions = activityHistoryMutationRouteSessions,
                 sequenceHistoryMutationRouteSessions = sequenceHistoryMutationRouteSessions,
+                timerOfferContinuity = timerOfferContinuity,
             )
         }
     }
@@ -275,6 +278,7 @@ internal fun LifeTracingApp(
     activityHistoryMutationRouteSessions: ActivityHistoryMutationRouteSessionOwner? = null,
     sequenceHistoryMutationRouteSessions: SequenceHistoryMutationRouteSessionOwner? = null,
     runtimeAuthorization: RuntimeAuthorizationController? = null,
+    timerOfferContinuity: TimerOfferContinuity = remember { TimerOfferContinuity() },
 ) {
     LifeTracingAppearance(
         appearance = appearance,
@@ -289,40 +293,42 @@ internal fun LifeTracingApp(
                 }
             val controller = runtimeGraph.dailyController
             val savedBackStack = rememberNavBackStack(dailyInitialBackStack.single())
-            val admittedTimerOffer = rememberSaveable { mutableStateOf<String?>(null) }
             val backStack =
-                remember(savedBackStack, runtimeAuthorization) {
+                remember(savedBackStack, runtimeAuthorization, timerOfferContinuity) {
                     val app = context.applicationContext as? LifeTracingApplication
                     val authorization = runtimeAuthorization
                     TimerOfferNavigation(
                         savedBackStack,
                         runtimeAuthorization,
-                        admittedTimerOffer,
-                        onCurrentDay = { controller.state.value.dateRelation == DailyDateRelation.TODAY },
+                        timerOfferContinuity,
+                        dailyDateContext = { controller.dateContext },
                         ownsActivity = { authorization != null && app?.ownsTimerAuthorization(authorization) == true },
+                        refreshDailyDateContext = controller::refreshDateContext,
                     )
                 }
             val navigationLifecycle = LocalLifecycleOwner.current.lifecycle
+            val activity = LocalActivity.current
             // The replacement wrapper can have equal destinations while owning a different controller.
-            DisposableEffect(backStack, runtimeAuthorization, navigationLifecycle) {
+            DisposableEffect(backStack, runtimeAuthorization, navigationLifecycle, activity) {
                 backStack.attach()
-                var stopped = false
+                val stopObservingDate = controller.observeDateContext(backStack::dailyDateChanged)
                 val observer =
                     LifecycleEventObserver { _, event ->
                         when (event) {
-                            Lifecycle.Event.ON_STOP -> stopped = true
+                            Lifecycle.Event.ON_STOP -> {
+                                if (activity?.isChangingConfigurations != true) backStack.endForegroundVisit()
+                            }
                             Lifecycle.Event.ON_START -> {
-                                // A restart retires the visit. A new Activity can recover its saved admission.
-                                if (stopped) backStack.endForegroundVisit()
-                                stopped = false
+                                if (backStack.visit.route == TimerOfferRoute.Daily) controller.refreshDateContext()
                             }
                             else -> Unit
                         }
                     }
                 navigationLifecycle.addObserver(observer)
                 onDispose {
+                    stopObservingDate()
                     navigationLifecycle.removeObserver(observer)
-                    backStack.detach()
+                    backStack.detach(recreating = activity?.isChangingConfigurations == true)
                 }
             }
             val libraryOwner = libraryControllerOwner ?: remember { LibraryControllerOwner() }
@@ -374,12 +380,18 @@ internal fun LifeTracingApp(
                 }
                 closePlanExecution(session)
             }
-            val completePlanExecution: (PlanExecutionRouteSession, PlanExecutionCommit) -> Unit = { session, result ->
+
+            fun completePlanExecution(
+                session: PlanExecutionRouteSession,
+                result: PlanExecutionCommit,
+            ) {
                 val setup = backStack.visit
+                if (!backStack.owns(setup) || planExecutionSessions.activeSession !== session) return
                 val offer =
                     runtimeGraph.timerNotificationOpportunity?.state?.value?.takeIf {
                         val start = it.start
-                        result.isLive &&
+                        (setup.destination as? PlanExecutionRoot)?.matches(session) == true &&
+                            result.isLive &&
                             when (result) {
                                 is PlanExecutionCommit.Activity -> start?.activityExecutionId == result.executionId
                                 is PlanExecutionCommit.Sequence -> start?.sequenceExecutionId == result.executionId
@@ -389,26 +401,27 @@ internal fun LifeTracingApp(
                     session.controller.state.value.command as?
                         PlanExecutionCommandState.CommittedCoordinationFailure
                 )?.let { controller.onCommittedCoordinationFailure(it.message) }
-                when (session.origin) {
-                    PlanExecutionOrigin.DAILY -> {
-                        controller.dispatch(
+                backStack.bridgeAcceptedStart(setup, offer) {
+                    when (session.origin) {
+                        PlanExecutionOrigin.DAILY -> {
+                            controller.dispatch(
+                                if (result.isLive) {
+                                    DailyAction.Today
+                                } else {
+                                    DailyAction.Retry
+                                },
+                            )
+                            closePlanExecution(session)
+                        }
+                        PlanExecutionOrigin.PLAN -> {
+                            closePlanExecution(session)
                             if (result.isLive) {
-                                com.alexandr5476.lifetracing.daily.DailyAction.Today
-                            } else {
-                                com.alexandr5476.lifetracing.daily.DailyAction.Retry
-                            },
-                        )
-                        closePlanExecution(session)
-                    }
-                    PlanExecutionOrigin.PLAN -> {
-                        closePlanExecution(session)
-                        if (result.isLive) {
-                            controller.dispatch(com.alexandr5476.lifetracing.daily.DailyAction.Today)
-                            backStack.removePlan()
+                                controller.dispatch(DailyAction.Today)
+                                backStack.removePlan()
+                            }
                         }
                     }
                 }
-                if (setup.route == TimerOfferRoute.Setup) backStack.bridgeAcceptedStart(setup, offer)
             }
             val normalizeMismatchedPlanExecution: (PlanExecutionRouteSession) -> Unit = { session ->
                 session.exitPolicy.requestExit(
@@ -444,7 +457,7 @@ internal fun LifeTracingApp(
             val displayedStatisticsSession = statisticsDetailSessions.activeSession
             NavDisplay(
                 backStack = backStack,
-                modifier = Modifier.timerOfferInputBoundary(timerVisit.blockingInput) { backStack.visit.blockingInput },
+                modifier = Modifier.timerOfferInputBoundary(timerVisit.blockingInput, backStack),
                 onBack = back@{
                     if (backStack.visit.blockingInput) return@back
                     val currentRoute = backStack.lastOrNull()
@@ -566,7 +579,7 @@ internal fun LifeTracingApp(
                             val visible = backStack.lastOrNull() === DailyRoot
                             val covered = timerVisit.blockingInput
                             val inputAllowed =
-                                remember(timerVisit, covered, visible) {
+                                remember(timerVisit, timerVisit.inputGeneration, visible) {
                                     timerVisit.inputAdmission { visible && backStack.owns(timerVisit) }
                                 }
                             val canReturnFocus = visible && foreground && resumed && !covered
@@ -583,7 +596,6 @@ internal fun LifeTracingApp(
                                 isRouteVisible = visible,
                                 inputAllowed = inputAllowed,
                                 inputCovered = covered,
-                                onDateInteraction = backStack::dailyDateChanged,
                                 settingsModifier =
                                     Modifier
                                         .focusProperties { canFocus = backStack.lastOrNull() === DailyRoot }
@@ -667,8 +679,14 @@ internal fun LifeTracingApp(
                                         launcherSessions.release(session)
                                         backStack.removeStartActivity()
                                     },
-                                    onCommitted = {
+                                    onCommitted = committed@{
                                         val setup = backStack.visit
+                                        if (!backStack.owns(setup) ||
+                                            setup.destination !== StartActivityRoot ||
+                                            launcherSessions.activeSession !== session
+                                        ) {
+                                            return@committed
+                                        }
                                         val result =
                                             when (val command = session.controller.state.value.command) {
                                                 is LauncherCommandState.Committed -> command.result
@@ -693,13 +711,12 @@ internal fun LifeTracingApp(
                                                     null -> false
                                                 }
                                             }
-                                        launcherSessions.release(session)
-                                        backStack.completeStartActivity {
-                                            controller.dispatch(com.alexandr5476.lifetracing.daily.DailyAction.Today)
-                                            libraryOwner.refreshIfInitialized()
-                                        }
-                                        if (setup.destination === StartActivityRoot) {
-                                            backStack.bridgeAcceptedStart(setup, offer)
+                                        backStack.bridgeAcceptedStart(setup, offer) {
+                                            launcherSessions.release(session)
+                                            backStack.completeStartActivity {
+                                                controller.dispatch(DailyAction.Today)
+                                                libraryOwner.refreshIfInitialized()
+                                            }
                                         }
                                     },
                                 )
@@ -1103,7 +1120,7 @@ internal fun LifeTracingApp(
                             }
                             val covered = timerVisit.blockingInput
                             val inputAllowed =
-                                remember(timerVisit, covered, route, session) {
+                                remember(timerVisit, timerVisit.inputGeneration, route, session) {
                                     timerVisit.inputAdmission(ownsExpandedRoute)
                                 }
                             ExpandedLiveSequenceRoute(
@@ -1115,8 +1132,7 @@ internal fun LifeTracingApp(
                                             runtimeGraph.timerNotificationOpportunity?.state?.value?.takeIf {
                                                 it.start?.sequenceExecutionId == executionId
                                             }
-                                        close()
-                                        backStack.bridgeAcceptedStart(timerVisit, offer)
+                                        backStack.bridgeAcceptedStart(timerVisit, offer, close)
                                     }
                                 },
                                 isRouteVisible = backStack.lastOrNull() === route,
@@ -1130,9 +1146,7 @@ internal fun LifeTracingApp(
                 predictivePopTransitionSpec = { _ -> lifeTracingNavigationTransition() },
             )
             if (runtimeAuthorization != null) {
-                val daily by controller.state.collectAsState()
-                val onCurrentDay = daily.dateRelation == DailyDateRelation.TODAY
-                TimerNotificationOfferHost(runtimeGraph, runtimeAuthorization, backStack, timerVisit, onCurrentDay)
+                TimerNotificationOfferHost(runtimeGraph, runtimeAuthorization, backStack, timerVisit)
             }
         }
     }

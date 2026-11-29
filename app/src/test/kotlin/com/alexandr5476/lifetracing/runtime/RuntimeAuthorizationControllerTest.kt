@@ -454,8 +454,12 @@ class RuntimeAuthorizationControllerTest {
         first.resume()
         first.updateTimerJourney("old")
         assertEquals("old", first.timerAccess.value?.foregroundJourney)
+        assertEquals(false, first.timerAccess.value?.rationale)
         first.windowFocusLost()
+        platform.showRationale = true
+        first.refresh()
         assertNull(first.timerAccess.value?.foregroundJourney)
+        assertNull(first.timerAccess.value?.rationale)
 
         val second = RuntimeAuthorizationController(platform, continuity)
         second.resume()
@@ -465,6 +469,7 @@ class RuntimeAuthorizationControllerTest {
         first.destroy()
         assertNull(first.timerAccess.value)
         assertEquals("new", second.timerAccess.value?.foregroundJourney)
+        assertEquals(true, second.timerAccess.value?.rationale)
     }
 
     @Test

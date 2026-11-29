@@ -181,9 +181,10 @@ internal class RuntimeAuthorizationController(
     private fun publishTimerAccess() {
         timerFacts.value =
             if (isOwner()) {
-                val foregroundJourney = timerJourney.takeIf { windowReady.value != null }
+                val foreground = windowReady.value != null && hasForegroundWindow()
+                val foregroundJourney = timerJourney.takeIf { foreground }
                 val permissionRequestPending = pending?.action == RuntimeAuthorizationAction.REQUEST_NOTIFICATIONS
-                val rationale = timerRationale.takeUnless { permissionRequestPending }
+                val rationale = timerRationale.takeIf { foreground && !permissionRequestPending }
                 TimerNotificationOpportunity.ActivityAccess(rationale, foregroundJourney)
             } else {
                 null

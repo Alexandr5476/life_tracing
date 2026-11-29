@@ -24,10 +24,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -62,32 +64,21 @@ import com.alexandr5476.lifetracing.TimerOfferNavigation
 import com.alexandr5476.lifetracing.TimerOfferRoute
 import com.alexandr5476.lifetracing.TimerOfferVisit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-
-@Composable
-internal fun TimerNotificationOfferHost(
-    graph: LifeTracingRuntimeGraph,
-    authorization: RuntimeAuthorizationController,
-    navigation: TimerOfferNavigation,
-    visit: TimerOfferVisit,
-    onCurrentDay: Boolean,
-) {
-    val opportunity = graph.timerNotificationOpportunity ?: return
-    val window by authorization.contextualWindowReady.collectAsState()
-    LaunchedEffect(authorization, window) {
-        if (window != null) graph.scope.launch(Dispatchers.IO) { opportunity.restore() }
-    }
-    if (visit.route is TimerOfferRoute.Expanded || (visit.route == TimerOfferRoute.Daily && onCurrentDay)) {
-        RuntimeTimerOffer(graph, authorization, opportunity, navigation, visit, window)
-    }
-}
+import kotlin.coroutines.coroutineContext
 
 private class TimerExplanation(
     val publication: RuntimeCapabilityPublication,
     val window: Any,
-    val offerId: String,
-)
+    val offer: TimerOffer,
+    // Only an explanation awaiting its first composition depends on the probe generation.
+    val probedGeneration: Long?,
+) {
+    var confirming by mutableStateOf(false)
+}
 
+@Suppress("TooManyFunctions") // Admission, actions and input share one explanation owner.
 private class TimerOfferPresentation(
     private val graph: LifeTracingRuntimeGraph,
     private val authorization: RuntimeAuthorizationController,
@@ -95,104 +86,115 @@ private class TimerOfferPresentation(
     private val navigation: TimerOfferNavigation,
     private val visit: TimerOfferVisit,
 ) {
-    private var active = true
     var explanation by mutableStateOf<TimerExplanation?>(null)
-        private set
-    var confirming by mutableStateOf<TimerExplanation?>(null)
         private set
     var launchFailed by mutableStateOf(false)
         private set
 
-    fun dispose() {
-        active = false
-        retire()
-    }
-
-    suspend fun admit(
-        candidate: TimerOffer,
+    suspend fun revalidate(
+        candidate: TimerOffer?,
         window: Any?,
-        semantic: Long,
     ) {
-        if (!ownsForeground(window) || opportunity.settlementInProgress.value || navigation.admitted(candidate)) return
-        val acceptedHere = candidate.matchesRuntimeJourney(visit)
-        val sequence = (visit.route as? TimerOfferRoute.Expanded)?.id
-        if (acceptedHere || graph.hasCurrentTimer(sequence)) {
-            val ownsRuntimeRead = acceptedHere || graph.coordinator.semanticGeneration.value == semantic
-            if (ownsRuntimeRead && ownsForeground(window) && opportunity.state.value === candidate) {
-                navigation.rememberAdmission(visit, candidate)
-            }
+        if (explanation?.let(::ownsModal) == true) return
+        retire()
+        if (candidate != null && window != null && authorization.pending == null) admit(candidate, window)
+    }
+
+    @Suppress("ReturnCount") // Each check retires a different stale boundary before presentation.
+    private suspend fun admit(
+        candidate: TimerOffer,
+        window: Any,
+    ) {
+        if (!ownsCandidate(candidate, window)) return
+
+        val restored = navigation.wasPresented(visit, candidate)
+        val committed = candidate.matchesRuntimeJourney(visit)
+        val semantic = if (restored || committed) null else graph.coordinator.semanticGeneration.value
+        if (semantic != null) {
+            val sequence = (visit.route as? TimerOfferRoute.Expanded)?.id
+            if (!graph.hasCurrentTimer(sequence)) return
+        }
+        coroutineContext.ensureActive()
+        if (!ownsAdmission(candidate, window, semantic)) return
+
+        val expected = authorization.prepareContextualNotification() ?: return
+        if (!ownsAdmission(candidate, window, semantic) || expected.facts.contextualInspectionUnknown) return
+        if (expected.facts.notificationRequestRoute == NotificationRequestRoute.REQUEST) {
+            explanation = TimerExplanation(expected, window, candidate, semantic)
+        } else {
+            settle()
         }
     }
 
-    fun revalidate(window: Any?) {
-        val candidate = opportunity.state.value
-        if (window == null || candidate == null || !ownsForeground(window)) {
+    fun mount(presented: TimerExplanation) {
+        if (explanation !== presented) return
+        if (!ownsModal(presented)) {
             retire()
             return
         }
-        if (!navigation.admitted(candidate)) {
-            retire()
-            return
-        }
-        if (!opportunity.settlementInProgress.value && confirming == null) {
-            val expected = authorization.prepareContextualNotification()
-            val current =
-                explanation?.let {
-                    authorization.ownsContextualRequest(it.publication, it.window)
-                } == true
-            when {
-                expected == null || expected.facts.contextualInspectionUnknown -> retire()
-                expected.facts.notificationRequestRoute != NotificationRequestRoute.REQUEST -> {
-                    opportunity.settle(graph.scope)
-                }
-                !current -> {
-                    visit.blockInput(true)
-                    explanation = TimerExplanation(expected, window, candidate.id)
-                }
-            }
-        }
+        navigation.rememberPresentation(visit, presented.offer.id)
+        visit.coverInput(presented)
     }
 
     fun dismiss(presented: TimerExplanation) {
-        if (canAct(presented)) opportunity.settle(graph.scope)
+        if (canAct(presented)) settle()
     }
 
     fun confirm(presented: TimerExplanation) {
-        if (canAct(presented)) confirming = presented
+        if (canAct(presented)) presented.confirming = true
     }
 
     fun submit(confirmed: TimerExplanation) {
-        val result =
-            authorization.invokeContextualNotification(confirmed.publication) {
-                confirming === confirmed && ownsUnsettledOffer(confirmed)
+        if (!confirmed.confirming || !ownsModal(confirmed) || !visit.ownsInput(confirmed)) return
+        when (authorization.invokeContextualNotification(confirmed.publication) { ownsModal(confirmed) }) {
+            ContextualNotificationResult.SUBMITTED, ContextualNotificationResult.INAPPLICABLE -> settle()
+            ContextualNotificationResult.RETIRED -> retire()
+            ContextualNotificationResult.FAILED -> {
+                launchFailed = true
+                retire()
             }
-        if (result == ContextualNotificationResult.SUBMITTED || result == ContextualNotificationResult.INAPPLICABLE) {
-            opportunity.settle(graph.scope)
         }
-        if (result == ContextualNotificationResult.FAILED) launchFailed = true
-        confirming = null
     }
 
     private fun retire() {
+        explanation?.let(visit::releaseInput)
         explanation = null
-        confirming = null
-        visit.blockInput(false)
     }
 
-    private fun canAct(presented: TimerExplanation): Boolean {
-        val idleExplanation = explanation === presented && confirming == null
-        return idleExplanation &&
-            ownsUnsettledOffer(presented) &&
-            authorization.ownsContextualRequest(presented.publication, presented.window)
+    private fun settle() {
+        opportunity.settle(graph.scope)
+        retire()
     }
 
-    private fun ownsUnsettledOffer(presented: TimerExplanation): Boolean =
-        ownsForeground(presented.window) &&
+    private fun canAct(presented: TimerExplanation): Boolean =
+        !presented.confirming && visit.ownsInput(presented) && ownsModal(presented)
+
+    fun ownsModal(presented: TimerExplanation): Boolean =
+        explanation === presented &&
+            authorization.ownsContextualRequest(presented.publication, presented.window) &&
+            if (visit.ownsInput(presented)) {
+                ownsCandidate(presented.offer, presented.window)
+            } else {
+                ownsAdmission(presented.offer, presented.window, presented.probedGeneration)
+            }
+
+    private fun ownsCandidate(
+        candidate: TimerOffer,
+        window: Any,
+    ): Boolean =
+        navigation.ownsRuntime(visit) &&
+            authorization.ownsContextualWindow(window) &&
             !opportunity.settlementInProgress.value &&
-            opportunity.state.value?.id == presented.offerId
+            opportunity.state.value?.id == candidate.id
 
-    private fun ownsForeground(window: Any?): Boolean =
-        window?.let { active && navigation.ownsRuntime(visit) && authorization.ownsContextualWindow(it) } == true
+    private fun ownsAdmission(
+        candidate: TimerOffer,
+        window: Any,
+        semantic: Long?,
+    ): Boolean =
+        ownsCandidate(candidate, window) &&
+            opportunity.state.value === candidate &&
+            (semantic == null || graph.coordinator.semanticGeneration.value == semantic)
 }
 
 private fun TimerOffer.matchesRuntimeJourney(visit: TimerOfferVisit): Boolean =
@@ -203,76 +205,85 @@ private fun TimerOffer.matchesRuntimeJourney(visit: TimerOfferVisit): Boolean =
         )
 
 @Composable
-@Suppress("LongParameterList") // Eligibility, capability and confirmation have separate effect lifetimes.
-private fun RuntimeTimerOffer(
+internal fun TimerNotificationOfferHost(
     graph: LifeTracingRuntimeGraph,
     authorization: RuntimeAuthorizationController,
-    opportunity: TimerNotificationOpportunity,
     navigation: TimerOfferNavigation,
     visit: TimerOfferVisit,
-    window: Any?,
 ) {
+    val opportunity = graph.timerNotificationOpportunity ?: return
+    val window by authorization.contextualWindowReady.collectAsState()
+    LaunchedEffect(authorization, window) {
+        if (window != null) graph.scope.launch(Dispatchers.IO) { opportunity.restore() }
+    }
+    if (visit.route !is TimerOfferRoute.Expanded && visit.route != TimerOfferRoute.Daily) return
+
     val offer by opportunity.state.collectAsState()
     val settling by opportunity.settlementInProgress.collectAsState()
     val publication by authorization.state.collectAsState()
     val semantic by graph.coordinator.semanticGeneration.collectAsState()
     val presentation =
         remember(visit, authorization) { TimerOfferPresentation(graph, authorization, opportunity, navigation, visit) }
-    DisposableEffect(presentation) { onDispose(presentation::dispose) }
-
     val bridged = visit.acceptedOfferId
-    LaunchedEffect(presentation, offer, window, semantic, bridged) {
-        offer?.let { presentation.admit(it, window, semantic) }
-    }
-
-    val eligible = offer?.let(navigation::admitted) == true
-    val confirmed = presentation.confirming
     LaunchedEffect(
         presentation,
-        eligible,
+        offer,
         window,
+        semantic,
+        bridged,
         publication?.busy,
         publication?.contextualRequestOwner,
         publication?.facts,
-        confirmed,
         settling,
     ) {
-        presentation.revalidate(window)
+        presentation.revalidate(offer, window)
     }
 
-    LaunchedEffect(presentation, confirmed) {
-        if (confirmed != null) {
-            withFrameNanos { }
-            presentation.submit(confirmed)
-        }
-    }
-
-    val presented = presentation.explanation ?: return
-    val requestOwner = presented.publication.contextualRequestOwner
-    val offersRequest = settling || publication?.contextualRequestOwner === requestOwner
-    if (eligible && offersRequest && window === presented.window) {
+    val presented = presentation.explanation?.takeIf(presentation::ownsModal)
+    if (presented != null) {
         key(presented) {
+            val confirming = presented.confirming
+            LaunchedEffect(confirming) {
+                if (!confirming) return@LaunchedEffect
+                withFrameNanos { }
+                presentation.submit(presented)
+            }
             TimerNotificationExplanation(
                 launchFailed = presentation.launchFailed,
-                actionsEnabled = !settling && confirmed == null,
+                actionsEnabled = !confirming,
                 onDismiss = { presentation.dismiss(presented) },
                 onConfirm = { presentation.confirm(presented) },
             )
+            DisposableEffect(presented) {
+                presentation.mount(presented)
+                onDispose { visit.releaseInput(presented) }
+            }
         }
     }
 }
 
 /** Also sees pointer streams whose initial hit was before the modal became visible. */
+@Composable
 internal fun Modifier.timerOfferInputBoundary(
     covered: Boolean,
-    blocksInput: () -> Boolean,
+    navigation: TimerOfferNavigation,
 ): Modifier {
+    var currentNavigation by remember { mutableStateOf(navigation, referentialEqualityPolicy()) }
+    SideEffect { currentNavigation = navigation }
+    val blocksInput = { currentNavigation.visit.blockingInput }
     val input =
         pointerInput(Unit) {
             awaitPointerEventScope {
+                var admitsGesture: (() -> Boolean)? = null
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                    if (blocksInput()) event.changes.forEach { it.consume() }
+                    if (admitsGesture == null && event.changes.any { it.pressed }) {
+                        val owner = currentNavigation
+                        val visit = owner.visit
+                        admitsGesture = visit.inputAdmission { currentNavigation === owner && owner.owns(visit) }
+                    }
+                    if (blocksInput() || admitsGesture?.invoke() == false) event.changes.forEach { it.consume() }
+                    if (event.changes.none { it.pressed }) admitsGesture = null
                 }
             }
         }.onPreviewKeyEvent { blocksInput() }

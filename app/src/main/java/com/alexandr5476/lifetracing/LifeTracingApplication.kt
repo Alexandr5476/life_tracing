@@ -82,8 +82,12 @@ open class LifeTracingApplication : Application() {
 
     @Volatile private var timerAuthorizationOwner: StateFlow<TimerNotificationOpportunity.ActivityAccess?>? = null
 
+    @Volatile private var timerActivityCount = 0
+
     internal val timerAuthorizationAccess: TimerNotificationOpportunity.ActivityAccess?
-        get() = timerAuthorizationOwner?.value
+        get() =
+            timerAuthorizationOwner?.value
+                ?: TimerNotificationOpportunity.ActivityAccess(null).takeIf { timerActivityCount > 0 }
 
     internal fun ownsTimerAuthorization(controller: RuntimeAuthorizationController): Boolean =
         timerAuthorizationOwner === controller.timerAccess
@@ -114,7 +118,9 @@ open class LifeTracingApplication : Application() {
                 override fun onActivityCreated(
                     activity: Activity,
                     state: Bundle?,
-                ) = Unit
+                ) {
+                    if (activity is MainActivity) timerActivityCount++
+                }
 
                 override fun onActivityResumed(activity: Activity) = Unit
 
@@ -127,7 +133,10 @@ open class LifeTracingApplication : Application() {
                     state: Bundle,
                 ) = Unit
 
-                override fun onActivityDestroyed(activity: Activity) = releaseTimerAuthorizationOwner(activity)
+                override fun onActivityDestroyed(activity: Activity) {
+                    releaseTimerAuthorizationOwner(activity)
+                    if (activity is MainActivity) timerActivityCount--
+                }
 
                 private fun releaseTimerAuthorizationOwner(activity: Activity) {
                     if (activity is MainActivity && timerAuthorizationOwner === activity.timerAuthorizationAccess) {

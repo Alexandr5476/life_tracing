@@ -94,7 +94,6 @@ fun DailyRoute(
     settingsModifier: Modifier = Modifier,
     inputAllowed: () -> Boolean = { true },
     inputCovered: Boolean = false,
-    onDateInteraction: () -> Unit = {},
 ) {
     var entered by remember(controller) { mutableStateOf(false) }
     DisposableEffect(controller) {
@@ -105,13 +104,7 @@ fun DailyRoute(
     val state by controller.state.collectAsState()
     DailyScreen(
         state = if (entered) state else state.copy(load = DailyLoadState.Loading),
-        onAction = { action ->
-            if (inputAllowed()) {
-                val previousDate = controller.state.value.selectedDate
-                controller.dispatch(action)
-                if (controller.state.value.selectedDate != previousDate) onDateInteraction()
-            }
-        },
+        onAction = { action -> if (inputAllowed()) controller.dispatch(action) },
         onStartActivity = { if (inputAllowed()) onStartActivity() },
         onLibrary = { if (inputAllowed()) onLibrary() },
         onPlan = { if (inputAllowed()) onPlan() },

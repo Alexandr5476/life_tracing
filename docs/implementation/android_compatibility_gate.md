@@ -1840,3 +1840,55 @@ Real Android permission-dialog submission and return, physical-device
 behavior, TalkBack, and Switch Access remain outstanding. The full
 API 26/31/33/35/36 matrix and GitHub CI on the final commit remain Parent
 closure gates.
+
+### S3C2 presentation and temporal ownership
+
+The added `PrimaryExecutionJourneyTest` identities exercise an unanswered
+installation marker with unknown inspection, pending authorization across
+recreation, a suspended probe superseded on the same Daily destination, Daily
+date departure during confirmation, a presented explanation restored after
+Timer completion, and prior request history while an Activity is stopped.
+The Daily JVM regressions deliver explicit date changes, midnight and timezone
+invalidation through the production `DailyController` publication boundary.
+These cases complement the existing expanded Sequence, held pointer, retained
+semantics, keyboard, settlement and short committed Timer journeys.
+
+`LiveSessionRepository.transactionWithTimerStarts` observes a bounded
+candidate after commit. `recordTimerStart` uses the accepted frozen snapshot.
+`ActivityCommandRepository.startLive` and the reusable Library starts wrap
+snapshot creation, execution admission and Recent in that boundary. The
+Plan-linked Activity and Sequence starts use the same observer from the
+production runtime graph. Manual history and No-live completion use their
+ordinary writers.
+`recordSequenceTimerStart` compares newly inserted timed children against the
+previous child map. Initial starts, advancement, Jump, Do Again and recovery use
+this path. The Sequence engine creates the timed child on occurrence entry.
+An intermediate child that finishes during reconciliation remains in the
+delta. Runtime Add admits its child evidence after savepoint release and can
+retain evidence from the separately applied reconciliation. A rejected outer
+transaction cannot dispatch the observer. Observer failure does not change
+the writer result.
+
+`ActiveSessionDao.hasCurrentTimer` starts at the singleton and joins primary
+keys through the active root, its current occurrence, and the frozen snapshot.
+The Sequence child's occurrence foreign key has a unique index. Running and
+paused Timer children match the root state. Countdown, waiting, Stopwatch,
+No-live, terminal and mismatched roots do not qualify for that probe. The query
+and writers retain the S3C1 structure and the seven selected Room cases above.
+
+`ActivityRuntimeAuthorization` and `RuntimeAuthorizationController` retain
+the shared ActivityResult owner and fresh capability reads. Contextual
+confirmation reaches only the ordinary notification permission request.
+Settings retains exact-alarm access and delayed-result recovery. The
+authorization synchronization in `AndroidRuntimeCoordinator` uses the existing
+`RuntimeMutationGate` and does not replay feedback. The shared Statistics Room
+owner and canonical Plan, History and Statistics readers retain their existing
+bindings. S3C2 changes no domain or database sources.
+
+The new app journeys use real Activity lifecycle, Compose and installation
+marker reconstruction, with injected Android capability and ActivityResult
+boundaries. App AndroidTest compilation is build evidence. Controller still
+owns device execution of the pinned cases. Real Android notification permission
+dialog submission and return, physical-device checks, TalkBack and Switch
+Access remain outstanding, along with the Parent's full API 26/31/33/35/36 gate
+and exact-head GitHub CI.
