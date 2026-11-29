@@ -6,13 +6,13 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.testing.Test
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-abstract class PrintVersionNameTask : DefaultTask() {
+abstract class PrintVersionValueTask : DefaultTask() {
     @get:Input
-    abstract val versionName: Property<String>
+    abstract val value: Property<String>
 
     @TaskAction
-    fun printVersionName() {
-        println(versionName.get())
+    fun printVersionValue() {
+        println(value.get())
     }
 }
 
@@ -76,7 +76,11 @@ android {
     val signingStorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
     val signingKeyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").orNull
     val signingKeyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").orNull
-    if (listOf(signingPath, signingStorePassword, signingKeyAlias, signingKeyPassword).all { !it.isNullOrBlank() }) {
+    val signingInputs = listOf(signingPath, signingStorePassword, signingKeyAlias, signingKeyPassword)
+    if (signingInputs.any { !it.isNullOrEmpty() }) {
+        require(signingInputs.none { it.isNullOrBlank() }) {
+            "Release signing environment is incomplete or blank."
+        }
         signingConfigs {
             create("releaseFromEnvironment") {
                 storeFile = file(requireNotNull(signingPath))
@@ -136,12 +140,24 @@ kotlin {
     }
 }
 
-tasks.register<PrintVersionNameTask>("printVersionName") {
-    versionName.set(
+tasks.register<PrintVersionValueTask>("printVersionName") {
+    value.set(
         checkNotNull(android.defaultConfig.versionName) {
             "Android defaultConfig versionName is not configured."
         },
     )
+}
+
+tasks.register<PrintVersionValueTask>("printReleaseVersion") {
+    val releaseName =
+        checkNotNull(android.defaultConfig.versionName) {
+            "Android defaultConfig versionName is not configured."
+        }
+    val releaseCode =
+        checkNotNull(android.defaultConfig.versionCode) {
+            "Android defaultConfig versionCode is not configured."
+        }
+    value.set("$releaseName\n$releaseCode")
 }
 
 val productionResources = layout.projectDirectory.dir("src/main/res")
