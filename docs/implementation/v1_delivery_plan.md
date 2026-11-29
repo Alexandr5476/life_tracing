@@ -47,4 +47,4 @@ This is an implementation-order document only. Authoritative behavior remains in
    - themes/scaling;
    - sound/vibration;
    - permissions/capability UX;
-   - permanent signing key and first-release identity review.
+   - [permanent signing identity and first-release APK verification](android_release_identity.md).

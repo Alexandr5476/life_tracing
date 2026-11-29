@@ -1,0 +1,330 @@
+import contextlib
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+import verify_release_apk as verifier
+
+
+PRODUCTION_PACKAGE = "com.alexandr5476.lifetracing"
+FIRST_VERSION_NAME = "0.1.0"
+FIRST_VERSION_CODE = 1
+APP_LABEL = "LifeTracing"
+PAYLOAD = b"life-tracing-synthetic-apk-payload"
+
+
+def run_tool(*command):
+    result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=120)
+    if result.returncode:
+        raise AssertionError(f"{Path(command[0]).name} failed: {result.stderr}")
+    return result.stdout
+
+
+class PolicyTests(unittest.TestCase):
+    def test_production_policy_matches_approved_identity(self):
+        # Check the approved value recorded in the release documentation without
+        # creating another executable copy of the trust anchor.
+        documentation = verifier.SCRIPTS.parents[1] / "docs/implementation/android_release_identity.md"
+        approved = re.findall(r"`([0-9A-F]{64})`", documentation.read_text(encoding="utf-8"))
+        self.assertEqual(len(approved), 1)
+        self.assertEqual(
+            verifier.production_identity(),
+            verifier.ReleaseIdentity(PRODUCTION_PACKAGE, APP_LABEL, approved[0]),
+        )
+
+    def test_fingerprint_normalization_requires_exactly_32_bytes(self):
+        digest = "ab01" * 16
+        separated = ":".join(digest[index:index + 2] for index in range(0, len(digest), 2))
+        for valid in (digest, separated, digest.upper()):
+            self.assertEqual(verifier.normalize_fingerprint(valid), digest.upper())
+        for invalid in ("", digest[2:], digest + "00", "x" + digest[1:], ":" + separated,
+                        digest + ":", digest + "\n", digest[:32] + ":" + digest[32:]):
+            with self.subTest(invalid=invalid), self.assertRaises(verifier.VerificationError):
+                verifier.normalize_fingerprint(invalid)
+
+    def test_cli_rejects_ambiguous_paths_and_policy_overrides(self):
+        base = ["candidate.apk", "--version-name", FIRST_VERSION_NAME,
+                "--version-code", str(FIRST_VERSION_CODE)]
+        for extra in (["other.apk"], ["--signer-sha256", "AB" * 32],
+                      ["--application-id", "example.test"], ["--policy", "policy.json"]):
+            stdout = io.StringIO()
+            with self.subTest(extra=extra), contextlib.redirect_stdout(stdout), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                verifier.main(base + extra)
+            self.assertEqual(error.exception.code, 2)
+            self.assertEqual(stdout.getvalue(), "")
+
+    def test_missing_and_unsupported_candidates_emit_no_evidence(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "directory.apk").mkdir()
+            (root / "archive.aab").touch()
+            for name in ("directory.apk", "archive.aab", "missing.apk", "*.apk"):
+                stdout = io.StringIO()
+                with self.subTest(name=name), contextlib.redirect_stdout(stdout), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(verifier.main([
+                        str(root / name), "--version-name", FIRST_VERSION_NAME,
+                        "--version-code", str(FIRST_VERSION_CODE),
+                    ]), 1)
+                self.assertEqual(stdout.getvalue(), "")
+
+    def test_changed_candidate_does_not_receive_evidence(self):
+        identity = verifier.ReleaseIdentity(PRODUCTION_PACKAGE, APP_LABEL, "AB" * 32)
+        with tempfile.TemporaryDirectory() as temporary:
+            candidate = Path(temporary) / "candidate.apk"
+            candidate.write_bytes(b"initial bytes")
+
+            def inspect(snapshot, *_):
+                self.assertEqual(snapshot.read_bytes(), b"initial bytes")
+                candidate.write_bytes(b"changed bytes")
+                return identity.signer_sha256
+
+            with patch.object(verifier, "inspect_apk", side_effect=inspect), \
+                    self.assertRaisesRegex(verifier.VerificationError, "changed during verification"):
+                verifier.verify_apk(candidate, identity, FIRST_VERSION_NAME, FIRST_VERSION_CODE)
+
+
+class ToolFailureTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        build_lib = self.root / "build-tools" / verifier.BUILD_TOOLS_VERSION / "lib"
+        cli_lib = self.root / "cmdline-tools" / verifier.COMMAND_LINE_TOOLS_VERSION / "lib"
+        for folder, jar in ((build_lib, "apksigner.jar"), (cli_lib, "apkanalyzer-classpath.jar")):
+            folder.mkdir(parents=True)
+            (folder / jar).touch()
+        self.enterContext(patch.object(verifier, "android_sdk", return_value=self.root))
+        self.candidate = self.root / "candidate.apk"
+        self.candidate.touch()
+        self.approved_signer = verifier.production_identity().signer_sha256
+
+    def assert_no_evidence(self):
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
+            result = verifier.main([
+                str(self.candidate), "--version-name", FIRST_VERSION_NAME,
+                "--version-code", str(FIRST_VERSION_CODE),
+            ])
+        self.assertEqual(result, 1)
+        self.assertEqual(stdout.getvalue(), "")
+
+    def test_absent_library_and_unusable_java_fail_closed(self):
+        with patch.object(verifier, "java_executable", return_value=self.root / "missing-java"):
+            self.assert_no_evidence()
+        (self.root / "cmdline-tools" / verifier.COMMAND_LINE_TOOLS_VERSION
+         / "lib/apkanalyzer-classpath.jar").unlink()
+        self.assert_no_evidence()
+
+    def test_malformed_or_ambiguous_signer_output_fails_closed(self):
+        signer = self.approved_signer
+        for output in ("", signer[:40], "X" * 64, f"signer={signer}",
+                       f"{signer}\n{signer}\n", f"{signer}\nERROR\n", "AB" * 32):
+            with self.subTest(output=output), patch.object(
+                verifier.subprocess, "run",
+                return_value=subprocess.CompletedProcess([], 0, output, ""),
+            ):
+                self.assert_no_evidence()
+
+    def test_nonzero_inspection_status_fails_even_with_matching_fingerprint(self):
+        for status, diagnostic in ((1, ""), (0, "Malformed binary manifest")):
+            with self.subTest(status=status), patch.object(
+                verifier.subprocess, "run", return_value=subprocess.CompletedProcess(
+                    [], status, self.approved_signer + "\n", diagnostic,
+                ),
+            ):
+                self.assert_no_evidence()
+
+
+class SignedApkTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.fixtures = Path(cls.enterClassContext(tempfile.TemporaryDirectory(prefix="lifetracing-signing-test-")))
+        sdk = verifier.android_sdk()
+        build_tools = sdk / "build-tools" / verifier.BUILD_TOOLS_VERSION
+        suffix = ".exe" if os.name == "nt" else ""
+        cls.aapt2 = build_tools / ("aapt2" + suffix)
+        cls.platform = sdk / "platforms/android-36/android.jar"
+        cls.apksigner = [verifier.java_executable(), "-jar", build_tools / "lib/apksigner.jar"]
+        java = verifier.java_executable()
+        keytool = Path(java).with_name("keytool" + suffix)
+        cls.primary, cls.other = (cls.fixtures / name for name in ("primary.p12", "other.p12"))
+        for key in (cls.primary, cls.other):
+            run_tool(keytool, "-genkeypair", "-alias", key.stem, "-keyalg", "RSA", "-keysize", "2048",
+                     "-validity", "30", "-dname", f"CN={key.stem} disposable test signer",
+                     "-storetype", "PKCS12", "-keystore", key, "-storepass", "fixture-password")
+        cert = cls.fixtures / "primary.der"
+        run_tool(keytool, "-exportcert", "-alias", cls.primary.stem, "-keystore", cls.primary,
+                 "-storepass", "fixture-password", "-file", cert)
+        digest = hashlib.sha256(cert.read_bytes()).hexdigest()
+        if digest.upper() == verifier.production_identity().signer_sha256:
+            raise AssertionError("Synthetic signer must differ from the production signer")
+        cls.identity = verifier.ReleaseIdentity(PRODUCTION_PACKAGE, APP_LABEL, digest)
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=self.fixtures)))
+
+    def package(self, package=PRODUCTION_PACKAGE, version_name=FIRST_VERSION_NAME, version_code=FIRST_VERSION_CODE,
+                application_extra="", manifest_extra="", child="", min_sdk=26, label=APP_LABEL,
+                localized_label=APP_LABEL, label_attribute='android:label="@string/app_name"'):
+        manifest = self.root / "AndroidManifest.xml"
+        manifest.write_text(
+            f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}" '
+            f'android:versionName="{version_name}" android:versionCode="{version_code}" {manifest_extra}>'
+            f'<uses-sdk android:minSdkVersion="{min_sdk}" android:targetSdkVersion="36" />'
+            f'<application android:hasCode="false" {label_attribute} {application_extra} />'
+            f'{child}</manifest>', encoding="utf-8",
+        )
+        resources = self.root / "res"
+        for config, value in (("values", label), ("values-ru", localized_label)):
+            folder = resources / config
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "strings.xml").write_text(
+                f'<resources><string name="app_name">{value}</string></resources>', encoding="utf-8",
+            )
+        compiled = self.root / "compiled.zip"
+        candidate = self.root / "unsigned.apk"
+        run_tool(self.aapt2, "compile", "--dir", resources, "-o", compiled)
+        run_tool(self.aapt2, "link", "-I", self.platform, "--manifest", manifest, "-o", candidate, compiled)
+        with ZipFile(candidate, "a") as package_zip:
+            package_zip.writestr("assets/probe.bin", PAYLOAD)
+        return candidate
+
+    @staticmethod
+    def signer(key):
+        return ["--ks", key, "--ks-pass", "pass:fixture-password"]
+
+    def sign(self, unsigned, *options, key=None, name="signed.apk"):
+        signed = self.root / name
+        run_tool(*self.apksigner, "sign", *self.signer(key or self.primary), *options,
+                 "--out", signed, unsigned)
+        return signed
+
+    def verify(self, apk, identity=None):
+        return verifier.verify_apk(apk, identity or self.identity, FIRST_VERSION_NAME, FIRST_VERSION_CODE)
+
+    def test_correct_signed_apk_and_exact_file_digest(self):
+        apk = self.sign(self.package(), "--v1-signing-enabled", "true", "--v3-signing-enabled", "true")
+        expected_signer = self.identity.signer_sha256.upper()
+        separated = ":".join(expected_signer[index:index + 2] for index in range(0, 64, 2)).lower()
+        evidence = self.verify(apk, verifier.ReleaseIdentity(PRODUCTION_PACKAGE, APP_LABEL, separated))
+        self.assertEqual(evidence, {
+            "verified": True, "path": str(apk.resolve()),
+            "sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),
+            "applicationId": PRODUCTION_PACKAGE, "applicationLabel": APP_LABEL,
+            "versionName": "0.1.0", "versionCode": 1, "debuggable": False,
+            "signerCertificateSha256": expected_signer,
+        })
+
+    def test_reviewed_future_release_metadata_can_advance(self):
+        apk = self.sign(self.package(
+            version_name="0.2.0", version_code=2, label_attribute='android:label="LifeTracing"',
+            application_extra='android:debuggable="false" android:testOnly="false"',
+        ))
+        evidence = verifier.verify_apk(apk, self.identity, "0.2.0", 2)
+        self.assertEqual((evidence["versionName"], evidence["versionCode"]), ("0.2.0", 2))
+
+    def test_production_cli_rejects_the_same_synthetic_artifact(self):
+        apk = self.sign(self.package())
+        self.assertTrue(self.verify(apk)["verified"])
+        environment = dict(os.environ, RELEASE_IDENTITY_POLICY=str(self.root / "synthetic-policy.json"),
+                           RELEASE_SIGNER_SHA256=self.identity.signer_sha256)
+        (self.root / "synthetic-policy.json").write_text(json.dumps({
+            "applicationId": PRODUCTION_PACKAGE,
+            "applicationLabel": APP_LABEL,
+            "signerCertificateSha256": self.identity.signer_sha256,
+        }), encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, verifier.__file__, apk, "--version-name", FIRST_VERSION_NAME,
+             "--version-code", str(FIRST_VERSION_CODE)],
+            env=environment, capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("signer does not match", result.stderr)
+
+    def test_unsigned_tampered_and_damaged_apks(self):
+        unsigned = self.package()
+        apk = self.sign(unsigned)
+        data = apk.read_bytes()
+        self.assertEqual(data.count(PAYLOAD), 1)
+        tampered = self.root / "tampered.apk"
+        tampered.write_bytes(data.replace(PAYLOAD, b"x" * len(PAYLOAD)))
+        damaged = self.root / "damaged.apk"
+        damaged.write_bytes(data[:-64])
+        for candidate in (unsigned, tampered, damaged):
+            with self.subTest(candidate=candidate.name), self.assertRaises(verifier.VerificationError):
+                self.verify(candidate)
+
+    def test_unexpected_signer(self):
+        apk = self.sign(self.package(), key=self.other)
+        run_tool(*self.apksigner, "verify", apk)
+        with self.assertRaisesRegex(verifier.VerificationError, "signer does not match"):
+            self.verify(apk)
+
+    def test_android_valid_multi_signer_apk(self):
+        apk = self.sign(self.package(), "--v3-signing-enabled", "false",
+                        "--next-signer", *self.signer(self.other))
+        run_tool(*self.apksigner, "verify", apk)
+        with self.assertRaisesRegex(verifier.VerificationError, "exactly one verified signer"):
+            self.verify(apk)
+
+    def test_android_valid_rotated_apk(self):
+        lineage = self.root / "lineage"
+        run_tool(*self.apksigner, "rotate", "--out", lineage,
+                 "--old-signer", *self.signer(self.primary), "--new-signer", *self.signer(self.other))
+        unsigned = self.package()
+        for api in ("28", "33"):
+            with self.subTest(rotation_api=api):
+                apk = self.sign(unsigned, "--next-signer", *self.signer(self.other), "--lineage", lineage,
+                                "--rotation-min-sdk-version", api)
+                run_tool(*self.apksigner, "verify", apk)
+                with self.assertRaisesRegex(verifier.VerificationError, "signing lineage"):
+                    self.verify(apk)
+
+    def test_apk_with_signatures_that_only_verify_after_api_26(self):
+        apk = self.sign(self.package(), "--min-sdk-version", "28",
+                        "--v1-signing-enabled", "false", "--v2-signing-enabled", "false")
+        run_tool(*self.apksigner, "verify", "--min-sdk-version", "28", apk)
+        with self.assertRaises(AssertionError):
+            run_tool(*self.apksigner, "verify", "--min-sdk-version", "26", "--max-sdk-version", "27", apk)
+        with self.assertRaisesRegex(verifier.VerificationError, "API 26 requires a verified v1 or v2 signature"):
+            self.verify(apk)
+
+    def test_packaged_identity_and_version_must_match(self):
+        for changes, error in (
+            ({"package": "example.wrong"}, "applicationId"),
+            ({"package": PRODUCTION_PACKAGE + ".debug"}, "applicationId"),
+            ({"package": PRODUCTION_PACKAGE + ".debug.startup"}, "applicationId"),
+            ({"version_name": "0.1.1"}, "versionName"),
+            ({"version_code": 2}, "versionCode"),
+            ({"manifest_extra": 'android:versionCodeMajor="1"'}, "versionCode"),
+            ({"min_sdk": 28}, "starting at API 26"),
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(verifier.VerificationError, error):
+                self.verify(self.sign(self.package(**changes)))
+
+    def test_packaged_debug_test_and_missing_label_declarations_are_rejected(self):
+        for changes, error in (
+            ({"application_extra": 'android:debuggable="true"'}, "debuggable"),
+            ({"application_extra": 'android:testOnly="true"'}, "testOnly"),
+            ({"child": '<instrumentation android:name="example.Probe" '
+                       f'android:targetPackage="{PRODUCTION_PACKAGE}" />'}, "Instrumentation"),
+            ({"label_attribute": ""}, "Missing application label"),
+            ({"label": "Wrong name"}, "application label resource"),
+            ({"localized_label": "LifeTracing&#10;wrong"}, "application label resource"),
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(verifier.VerificationError, error):
+                self.verify(self.sign(self.package(**changes)))
+
+
+if __name__ == "__main__":
+    unittest.main()
