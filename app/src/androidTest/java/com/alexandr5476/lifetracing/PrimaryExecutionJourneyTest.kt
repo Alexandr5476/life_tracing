@@ -4,6 +4,7 @@ package com.alexandr5476.lifetracing
 
 import android.Manifest
 import android.os.Build
+import android.os.Looper
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -150,6 +151,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -931,7 +933,7 @@ class PrimaryExecutionJourneyTest {
             val release = CompletableDeferred<Unit>()
             val controller =
                 PlanExecutionController(
-                    graph.scope,
+                    f.uiScope(),
                     expectedIdentity,
                     { id ->
                         if (reads.incrementAndGet() ==
@@ -939,15 +941,17 @@ class PrimaryExecutionJourneyTest {
                         ) {
                             error("fixture read failure")
                         } else {
-                            f.store.planReads.getFocusedAction(id)
+                            withContext(Dispatchers.IO) { f.store.planReads.getFocusedAction(id) }
                         }
                     },
-                    { f.store.live.getActiveSession() != null },
+                    { withContext(Dispatchers.IO) { f.store.live.getActiveSession() != null } },
                     { command ->
                         entered.complete(Unit)
                         release.await()
                         writes.incrementAndGet()
-                        executePlanCommand(command, f.store.live, f.store.activityCommands)
+                        withContext(Dispatchers.IO) {
+                            executePlanCommand(command, f.store.live, f.store.activityCommands)
+                        }
                     },
                     { error("fixture coordination failure after durable commit") },
                     WallClock(Instant::now),
@@ -1009,23 +1013,29 @@ class PrimaryExecutionJourneyTest {
             val writes = AtomicInteger()
             val entered = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
+            val coordinationFailure = "fixture coordination failure after durable commit"
             val controller =
                 StartActivityController(
-                    graph.scope,
-                    f.store.library::getRecent,
-                    f.store.library::getPinned,
+                    f.uiScope(),
+                    { limit -> withContext(Dispatchers.IO) { f.store.library.getRecent(limit) } },
+                    { withContext(Dispatchers.IO) { f.store.library.getPinned() } },
                     { error("Search unused by pinned fixture") },
                     { error("Browse unused by pinned fixture") },
-                    f.store.library::getLaunchTarget,
-                    f.store.library::reorderPinned,
-                    { f.store.live.getActiveSession() != null },
+                    { id -> withContext(Dispatchers.IO) { f.store.library.getLaunchTarget(id) } },
+                    { ids -> withContext(Dispatchers.IO) { f.store.library.reorderPinned(ids) } },
+                    { withContext(Dispatchers.IO) { f.store.live.getActiveSession() != null } },
                     { command ->
                         entered.complete(Unit)
                         release.await()
                         writes.incrementAndGet()
-                        executeLauncherCommand(command, f.store.activityCommands, f.store.library)
+                        withContext(Dispatchers.IO) {
+                            executeLauncherCommand(command, f.store.activityCommands, f.store.library)
+                        }
                     },
-                    { error("fixture coordination failure after durable commit") },
+                    {
+                        check(Looper.myLooper() == Looper.getMainLooper()) { "Launcher fixture must publish on Main" }
+                        error(coordinationFailure)
+                    },
                     WallClock(Instant::now),
                     { ZoneId.systemDefault() },
                     noPreflight,
@@ -1043,7 +1053,8 @@ class PrimaryExecutionJourneyTest {
                 assertEquals(0, writes.get())
                 release.complete(Unit)
                 f.awaitDailyRuntime()
-                assertTrue(controller.state.value.command is LauncherCommandState.CommittedCoordinationFailure)
+                val command = controller.state.value.command as LauncherCommandState.CommittedCoordinationFailure
+                assertEquals(coordinationFailure, command.message)
                 compose.onNodeWithText(f.text(R.string.daily_command_coordinating)).assertExists()
                 f.invoke(R.string.daily_history)
                 f.systemBack()
@@ -1494,6 +1505,34 @@ class PrimaryExecutionJourneyTest {
     }
 
     @Test
+    fun visibleTimerExplanationSurvivesLogicalCompletionAndCanStillBeDismissed() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        timerJourney { fixture, platform, environment ->
+            fixture.startTimerForOffer()
+            fixture.awaitTimerExplanation()
+            val before = environment.repository.getActiveRuntime() as ActiveActivityRuntime
+            val deadline = checkNotNull(NextRuntimeDeadlineResolver.resolve(before))
+            val explanation = compose.onNodeWithTag("timer_notification_explanation")
+            explanation.assertIsDisplayed()
+            val reconciled = environment.repository.reconcileActiveSession(deadline.at)
+            assertEquals(listOf(deadline), reconciled.appliedEvents.map { it.deadline })
+            fixture.publishRuntime()
+            assertNull(environment.repository.getActiveSession())
+            val completed = fixture.store.activity(before.execution.id)
+            assertEquals(before.execution.startedAt, completed.startedAt)
+            assertEquals(before.snapshot.id, completed.snapshotId)
+            assertEquals(before.snapshot.timerTarget, completed.activeDuration)
+            assertEquals(deadline.at, completed.completedAt)
+            explanation.assertIsDisplayed()
+            assertEquals(0, platform.registry.attempts)
+            fixture.systemBack()
+            fixture.await { platform.status() == TimerOpportunityStatus.HANDLED }
+            explanation.assertDoesNotExist()
+            assertEquals(completed, fixture.store.activity(before.execution.id))
+        }
+    }
+
+    @Test
     fun presentedExplanationReappearsAfterRecreationEvenWhenTheTimerFinishesBeforeWindowAdmission() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         timerJourney { fixture, platform, environment ->
@@ -1858,22 +1897,24 @@ class PrimaryExecutionJourneyTest {
             val graph = LifeTracingRuntimeGraph.from(fixture.host())
             val controller =
                 PlanExecutionController(
-                    graph.scope,
+                    fixture.uiScope(),
                     identity,
-                    fixture.store.planReads::getFocusedAction,
-                    { environment.repository.getActiveSession() != null },
+                    { id -> withContext(Dispatchers.IO) { fixture.store.planReads.getFocusedAction(id) } },
+                    { withContext(Dispatchers.IO) { environment.repository.getActiveSession() != null } },
                     { command ->
-                        val execution =
-                            environment.repository.startActivityFromPlan(
-                                command.identity,
-                                command.at,
-                                command.at,
-                                command.zoneId,
-                            )
-                        val runtime = checkNotNull(environment.repository.getActiveRuntime())
-                        val deadline = checkNotNull(NextRuntimeDeadlineResolver.resolve(runtime))
-                        environment.repository.reconcileActiveSession(deadline.at)
-                        PlanExecutionCommit.Activity(execution.id, isLive = true)
+                        withContext(Dispatchers.IO) {
+                            val execution =
+                                environment.repository.startActivityFromPlan(
+                                    command.identity,
+                                    command.at,
+                                    command.at,
+                                    command.zoneId,
+                                )
+                            val runtime = checkNotNull(environment.repository.getActiveRuntime())
+                            val deadline = checkNotNull(NextRuntimeDeadlineResolver.resolve(runtime))
+                            environment.repository.reconcileActiveSession(deadline.at)
+                            PlanExecutionCommit.Activity(execution.id, isLive = true)
+                        }
                     },
                     { error("Fixture coordination failure after durable commit") },
                     WallClock(Instant::now),
@@ -2332,7 +2373,7 @@ class PrimaryExecutionJourneyTest {
                 val release = CompletableDeferred<Unit>()
                 val controller =
                     ActivityHistoryMutationController(
-                        f.historyUiScope(),
+                        f.uiScope(),
                         entry.id,
                         { id ->
                             if (reads.incrementAndGet() == 2 &&
@@ -3658,10 +3699,9 @@ class PrimaryExecutionJourneyTest {
                     .ConcurrentLinkedQueue<com.alexandr5476.lifetracing.domain.ActivityTemplateId>()
             val attempts = AtomicInteger()
             f.launch()
-            val graph = LifeTracingRuntimeGraph.from(f.host())
             val controller =
                 ManualActivityEntryController(
-                    graph.scope,
+                    f.uiScope(),
                     { after ->
                         if (catalogReads.incrementAndGet() == 1) {
                             readGate.await()
@@ -4330,7 +4370,7 @@ class PrimaryExecutionJourneyTest {
             val release = CompletableDeferred<Unit>()
             val controller =
                 ActivityHistoryMutationController(
-                    f.historyUiScope(),
+                    f.uiScope(),
                     entry.id,
                     { id ->
                         kotlinx.coroutines.withContext(
@@ -4358,7 +4398,7 @@ class PrimaryExecutionJourneyTest {
                 compose.runOnIdle {
                     f.host().historyControllerOwner.get {
                         com.alexandr5476.lifetracing.history.HistoryController(
-                            f.historyUiScope(),
+                            f.uiScope(),
                             { query ->
                                 if (controller.state.value.deleted &&
                                     failHistory.get()
@@ -4752,7 +4792,7 @@ class PrimaryExecutionJourneyTest {
                     .AtomicReference<com.alexandr5476.lifetracing.domain.SequenceHistoryStructuralRemovalCommand>()
             val controller =
                 SequenceHistoryMutationController(
-                    f.historyUiScope(),
+                    f.uiScope(),
                     runtime.execution.id,
                     { id ->
                         if (writes.get() > 0 && readFailure.get()) error("committed structural read failure")
@@ -5178,7 +5218,7 @@ class PrimaryExecutionJourneyTest {
                     .AtomicReference<com.alexandr5476.lifetracing.domain.SequenceChildHistoryDeletionCommand>()
             val controller =
                 SequenceHistoryMutationController(
-                    f.historyUiScope(),
+                    f.uiScope(),
                     runtime.execution.id,
                     { id ->
                         if (writes.get() > 0 &&
@@ -5663,7 +5703,7 @@ class PrimaryExecutionJourneyTest {
                     .AtomicBoolean(true)
             val controller =
                 SequenceHistoryMutationController(
-                    f.historyUiScope(),
+                    f.uiScope(),
                     runtime.execution.id,
                     { id ->
                         reads.incrementAndGet()
@@ -5816,8 +5856,8 @@ class PrimaryExecutionJourneyTest {
 
         fun host() = requireNotNull(activity)
 
-        // Match the production History dispatcher while retaining the disposable graph's job.
-        fun historyUiScope(): CoroutineScope =
+        // Match production UI dispatch while retaining the disposable graph's job.
+        fun uiScope(): CoroutineScope =
             CoroutineScope(LifeTracingRuntimeGraph.from(host()).scope.coroutineContext + Dispatchers.Main.immediate)
 
         private var resourceContext: android.content.Context? = null

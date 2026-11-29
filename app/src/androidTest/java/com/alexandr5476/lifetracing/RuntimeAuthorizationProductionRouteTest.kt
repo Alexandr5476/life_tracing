@@ -32,6 +32,7 @@ import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.alexandr5476.lifetracing.data.persistence.RuntimeRecoveryStore
 import com.alexandr5476.lifetracing.domain.ActiveRuntime
@@ -52,6 +53,7 @@ import com.alexandr5476.lifetracing.runtime.RuntimeCapabilities
 import com.alexandr5476.lifetracing.runtime.RuntimeCapabilityFacts
 import com.alexandr5476.lifetracing.runtime.RuntimeCoordinatorRecoveryTest
 import com.alexandr5476.lifetracing.runtime.RuntimeFeedbackDispatcher
+import com.alexandr5476.lifetracing.runtime.RuntimeIsolationApplication
 import com.alexandr5476.lifetracing.runtime.RuntimeNotificationBackend
 import com.alexandr5476.lifetracing.runtime.RuntimeNotificationCapability
 import com.alexandr5476.lifetracing.runtime.RuntimeNotificationChannelAvailability
@@ -290,6 +292,93 @@ class RuntimeAuthorizationProductionRouteTest {
                 assertEquals(listOf(timer.before), timer.notification.posts)
                 assertEquals(List(4) { timer.deadline }, timer.scheduler.deadlines)
             }
+        }
+
+    @Test
+    fun pendingAuthorizationPreservesPlanSequenceCompletionAcrossPhysicalReopen() =
+        withSettings { scenario, fixture ->
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val name = "authorization-plan-sequence-" + UUID.randomUUID()
+            try {
+                val (completed, journey) =
+                    RuntimeRecoveryStore(context, name).use { store ->
+                        SequenceAuthorizationJourney(store).use { journey ->
+                            journey.assertAccepted()
+                            scenario.onActivity { fixture.graph = journey.graph }
+                            touch(notifications.actionTag)
+                            scenario.onActivity {
+                                fixture.assertNotificationLaunch()
+                                fixture.registry.negativeResult()
+                            }
+                            journey.assertAuthorizationOnly()
+
+                            touch(notifications.actionTag)
+                            val earlier =
+                                fixture.registry.launches
+                                    .first()
+                                    .requestCode
+                            scenario.onActivity {
+                                val pending = checkNotNull(fixture.authorization.controller.pending)
+                                fixture.registry.deliver(earlier)
+                                assertSame(pending, fixture.authorization.controller.pending)
+                            }
+                            journey.assertAuthorizationOnly()
+                            journey.completeWhilePending()
+                            val facts = journey.readCompleted(store)
+                            scenario.onActivity {
+                                assertTrue(
+                                    fixture.authorization.controller.state.value
+                                        ?.busy == true,
+                                )
+                                fixture.facts = fixture.facts.deliverable()
+                                journey.enableDeliveryAfterCompletion()
+                                val latest = fixture.registry.lastRequestCode
+                                fixture.registry.negativeResult(latest)
+                                fixture.registry.deliver(latest)
+                                fixture.registry.deliver(earlier)
+                                assertNull(fixture.authorization.controller.pending)
+                                assertEquals(2, fixture.registry.launches.size)
+                            }
+                            journey.assertLateAuthorizationIsAdvisory()
+                            assertEquals(facts, journey.readCompleted(store))
+                            facts to journey
+                        }
+                    }
+                RuntimeRecoveryStore(context, name).use { reopened ->
+                    assertEquals(completed, journey.readCompleted(reopened))
+                }
+            } finally {
+                scenario.onActivity { fixture.graph = null }
+                context.deleteDatabase(name)
+            }
+        }
+
+    @Test
+    fun exactAlarmSettingsReturnUsesCurrentFactsAndIgnoresTheEarlierResult() =
+        withSettings { scenario, fixture ->
+            checkExactAction(scenario)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@withSettings
+            touch(exactAlarms.actionTag)
+            scenario.onActivity {
+                val destination = fixture.registry.lastIntent
+                assertEquals(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, destination.action)
+                assertEquals("package:${it.packageName}", destination.dataString)
+                fixture.registry.negativeResult()
+            }
+            assertText(scenario, R.string.settings_exact_alarm_fallback)
+            touch(exactAlarms.actionTag)
+            scenario.onActivity {
+                val pending = checkNotNull(fixture.authorization.controller.pending)
+                val earlier = fixture.registry.launches.first()
+                fixture.registry.deliver(earlier.requestCode)
+                assertSame(pending, fixture.authorization.controller.pending)
+                fixture.facts = fixture.facts.copy(exactAlarmAuthorization = RuntimeAuthorization.AUTHORIZED)
+                fixture.registry.negativeResult(fixture.registry.lastRequestCode)
+                assertNull(fixture.authorization.controller.pending)
+                assertEquals(2, fixture.registry.launches.size)
+            }
+            assertText(scenario, R.string.settings_exact_alarm_authorized)
+            compose.onNodeWithTag(exactAlarms.actionTag).assertDoesNotExist()
         }
 
     @Test
@@ -541,7 +630,13 @@ class RuntimeAuthorizationProductionRouteTest {
         }
     }
 
-    private fun withSettings(block: (ActivityScenario<MainActivity>, Fixture) -> Unit) {
+    private fun withSettings(block: (ActivityScenario<MainActivity>, Fixture) -> Unit) =
+        runBlocking {
+            val app = ApplicationProvider.getApplicationContext<RuntimeIsolationApplication>()
+            app.withDisposableRuntime { openSettings(block) }
+        }
+
+    private fun openSettings(block: (ActivityScenario<MainActivity>, Fixture) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val marker = File(context.noBackupFilesDir, "settings-authorization-test-${UUID.randomUUID()}")
         try {

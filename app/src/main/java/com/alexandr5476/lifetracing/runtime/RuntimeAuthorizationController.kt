@@ -257,6 +257,8 @@ internal class RuntimeAuthorizationController(
             // An explicit check can recover an advisory effect from an earlier observation.
             synchronizedInteraction = null
             synchronizeReturn(retired, facts.capabilities)
+        } else {
+            synchronizeChangedCapabilities(facts.capabilities)
         }
     }
 

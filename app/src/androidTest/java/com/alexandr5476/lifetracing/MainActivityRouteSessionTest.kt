@@ -1411,14 +1411,14 @@ class MainActivityRouteSessionTest {
         val graph = LifeTracingRuntimeGraph.from(composeTestRule.activity)
         val controller =
             PlanExecutionController(
-                graph.scope,
+                CoroutineScope(graph.scope.coroutineContext + Dispatchers.Main.immediate),
                 identity,
-                reads::getFocusedAction,
+                { id -> withContext(Dispatchers.IO) { reads.getFocusedAction(id) } },
                 { false },
                 { command ->
                     entered.complete(Unit)
                     releaseCommit.await()
-                    executePlanCommand(command, live)
+                    withContext(Dispatchers.IO) { executePlanCommand(command, live) }
                 },
                 {},
                 WallClock(Instant::now),

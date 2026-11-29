@@ -693,6 +693,32 @@ class RuntimeCoordinatorRecoveryTest(
         }
 
     @Test
+    fun pausedStandaloneTimerAuthorizationKeepsItsPointerAndOpenPauseAfterReopen() =
+        runBlocking {
+            val execution = startActivity()
+            store.live.pauseActiveActivity(ActivityExecutionPauseId("authorization-pause"), at(12))
+            val before = store.live.getActiveRuntime()
+            val paused = store.activity(execution.id)
+            assertEquals(at(12), paused.pauses.single().startedAt)
+            assertNull(paused.pauses.single().endedAt)
+            discard()
+            open()
+            createProcess(100, 900_000).coordinator.onForeground()
+            val baseline = requireNotNull(process.coordinator.displayBaseline)
+            val generation = process.coordinator.semanticGeneration.value
+            process.coordinator.onAuthorizationBoundary()
+            assertEquals(before, store.live.getActiveRuntime())
+            assertEquals(before?.session, store.live.getActiveSession())
+            assertEquals(paused, store.activity(execution.id))
+            assertEquals(before, process.notifications.lastRuntime)
+            assertTrue(process.scheduler.deadlines.isEmpty())
+            assertNull(process.local.deadline)
+            assertSame(baseline, process.coordinator.displayBaseline)
+            assertEquals(generation, process.coordinator.semanticGeneration.value)
+            process.assertNoFeedback()
+        }
+
+    @Test
     fun pausedCurrentRetainsChildAndPauseUntilResumeInTheNewZone() =
         runBlocking {
             val id = startSequence()

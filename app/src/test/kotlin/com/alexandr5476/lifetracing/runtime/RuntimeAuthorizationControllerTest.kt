@@ -302,6 +302,32 @@ class RuntimeAuthorizationControllerTest {
     }
 
     @Test
+    fun `explicit check synchronizes recovered capability facts without a pending interaction`() {
+        val platform = Platform(35)
+        platform.failCapabilities = true
+        var boundaries = 0
+        val controller = platform.openSettings { boundaries++ }
+        val retry = controller.current
+        assertNull(controller.pending)
+
+        platform.failCapabilities = false
+        platform.granted = true
+        platform.exact = true
+        controller.retryFromSettings(retry) { false }
+        assertSame(retry, controller.current)
+        assertEquals(0, boundaries)
+
+        controller.retryFromSettings(retry) { true }
+        assertEquals(RuntimeAvailability.AVAILABLE, controller.current.facts.capabilities.notifications.delivery)
+        assertEquals(RuntimeAuthorization.AUTHORIZED, controller.current.facts.capabilities.exactAlarmAuthorization)
+        assertEquals(1, boundaries)
+        controller.retryFromSettings(retry) { true }
+        controller.windowFocusReturned()
+        assertEquals(1, boundaries)
+        assertTrue(platform.launches.isEmpty())
+    }
+
+    @Test
     fun `changed platform facts and stale publications require a new deliberate action`() {
         val platform = Platform(35)
         val controller = platform.openSettings()
