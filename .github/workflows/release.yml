@@ -80,6 +80,7 @@ jobs:
     if: success() && needs.admit-source.result == 'success' && needs.compatibility-ci.result == 'success' && needs.verify-and-build.result == 'success'
     environment: production-release
     permissions:
+      actions: read
       contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -93,6 +94,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.admit-source.outputs.commit }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
@@ -103,9 +105,13 @@ jobs:
         run: |
           python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'
           sdkmanager "build-tools;36.0.0" "platforms;android-36" "cmdline-tools;21.0"
-      - name: Recheck source admission after signing approval
+      - name: Recheck current source and GitHub-recorded production approval
+        id: admission
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/publish_release.py recheck
       - name: Assemble one signed candidate with temporary signing material
+        if: success() && steps.admission.outcome == 'success'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}

@@ -1,5 +1,5 @@
 import base64
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import chdir, redirect_stderr, redirect_stdout
 import hashlib
 import io
 import json
@@ -99,6 +99,69 @@ class SourceTests(unittest.TestCase):
         with patch.object(publication, "git", return_value=f"{SHA}\t{REF}^{{}}"):
             with self.assertRaises(candidate.ReleaseError):
                 publication.remote_tag(TAG)
+
+
+class LiveGitSourceTests(unittest.TestCase):
+    def test_exact_checkout_and_annotated_tag_survive_main_advancement_but_not_lost_membership(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            remote = root / "remote.git"
+            checkout = root / "checkout"
+            event = root / "event.json"
+
+            def fixture_git(repo, *arguments, stdin=None):
+                result = subprocess.run(
+                    ["git", "-C", str(repo), *arguments],
+                    input=stdin.encode("ascii") if stdin is not None else None,
+                    capture_output=True, timeout=20, check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+                return result.stdout.decode("ascii").strip()
+
+            fixture_git(root, "init", "--bare", str(remote))
+            main_commit = (
+                "commit refs/heads/main\ncommitter Fixture <fixture@example.invalid> 1700000000 +0000\n"
+                "data 5\nmain\n\n"
+            )
+            fixture_git(remote, "fast-import", "--quiet", stdin=main_commit)
+            commit = fixture_git(remote, "rev-parse", "refs/heads/main")
+            fixture_git(remote, "fast-import", "--quiet", stdin=(
+                f"tag {TAG}\nfrom {commit}\ntagger Fixture <fixture@example.invalid> 1700000000 +0000\n"
+                "data 4\ntag\n"
+            ))
+            annotated = fixture_git(remote, "rev-parse", REF)
+            fixture_git(root, "clone", "--quiet", "--branch", "main", "--no-tags", str(remote), str(checkout))
+            event.write_text(json.dumps(push_event(after=annotated)), encoding="utf-8")
+            environment = {
+                "RELEASE_PUBLICATION_ENABLED": "true", "GITHUB_REF_PROTECTED": "true",
+                "GITHUB_REPOSITORY": publication.REPOSITORY, "GITHUB_EVENT_NAME": "push",
+                "GITHUB_REF": REF, "GITHUB_SHA": commit, "GITHUB_EVENT_PATH": str(event),
+            }
+            with chdir(checkout), patch.object(publication, "GIT_REMOTE", str(remote)):
+                source = publication.current_source(environment)
+                self.assertEqual(source, publication.Source(TAG, commit, annotated))
+                source.require_reviewed(publication.current_main_history())
+
+                fixture_git(remote, "fast-import", "--quiet", stdin=main_commit.rstrip() + f"\nfrom {commit}\n\n")
+                history = publication.current_main_history()
+                self.assertNotEqual(history[0], commit)
+                source.require_reviewed(history)
+                self.assertEqual(publication.current_source(environment), source)
+                self.assertEqual(publication.git("rev-parse", "refs/remotes/origin/main"), commit)
+
+                replacement = main_commit.replace("1700000000", "1700000001")
+                fixture_git(remote, "fast-import", "--quiet", "--force", stdin="reset refs/heads/main\n\n" + replacement)
+                with self.assertRaisesRegex(candidate.ReleaseError, "outside the first-parent history"):
+                    source.require_reviewed(publication.current_main_history())
+                self.assertEqual(publication.current_source(environment), source)
+
+                fixture_git(remote, "update-ref", "-d", REF)
+                with self.assertRaisesRegex(candidate.ReleaseError, "live tag"):
+                    publication.current_source(environment)
+
+            with chdir(checkout), patch.object(publication, "GIT_REMOTE", str(root / "unavailable")):
+                with self.assertRaisesRegex(candidate.ReleaseError, "Could not establish Git source"):
+                    publication.current_main_history()
 
 
 class SigningTests(unittest.TestCase):
@@ -279,9 +342,125 @@ class FakeRemote:
         return self.release_rows[0]
 
 
+def trust_metadata():
+    environment = {
+        "name": "production-release", "id": 17,
+        "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
+        "protection_rules": [{
+            "type": "required_reviewers", "prevent_self_review": True,
+            "reviewers": [{"type": "User", "reviewer": {"id": 42}}],
+        }],
+    }
+    approval = {
+        "environments": [{"name": "production-release", "id": 17}],
+        "user": {"id": 42}, "state": "approved",
+        "comment": (f"Admit 123:1 {SHA} {TAG_OBJECT} "
+                    "signing-scope=verified immutable-releases=enabled release-writers=excluded"),
+    }
+    return {
+        "/branches/main": {"protected": True},
+        "/environments/production-release": environment,
+        "/environments/production-release/deployment-branch-policies?per_page=100": {
+            "total_count": 1, "branch_policies": [{"name": "v*.*.*", "type": "tag"}],
+        },
+        "/actions/runs/123/approvals": [approval],
+    }
+
+
+class ProductionTrustTests(unittest.TestCase):
+    def test_github_enforcement_and_bound_required_review_gate_publication(self):
+        for problem in (None, "main", "environment", "self-review", "ref-policy", "wrong-type", "no-review",
+                        "wrong-reviewer", "wrong-environment", "rejected", "old-attempt", "disabled",
+                        "unverified", "secret-scope", "writers", "lookup-failed"):
+            with self.subTest(problem=problem):
+                metadata = trust_metadata()
+                environment = metadata["/environments/production-release"]
+                approval = metadata["/actions/runs/123/approvals"][0]
+                if problem == "main":
+                    metadata["/branches/main"]["protected"] = False
+                elif problem == "environment":
+                    environment["protection_rules"] = []
+                elif problem == "self-review":
+                    environment["protection_rules"][0]["prevent_self_review"] = False
+                elif problem == "ref-policy":
+                    environment["deployment_branch_policy"] = None
+                elif problem == "wrong-type":
+                    metadata["/environments/production-release/deployment-branch-policies?per_page=100"][
+                        "branch_policies"][0]["type"] = "branch"
+                elif problem == "no-review":
+                    metadata["/actions/runs/123/approvals"] = []
+                elif problem == "wrong-reviewer":
+                    approval["user"]["id"] = 43
+                elif problem == "wrong-environment":
+                    approval["environments"][0]["id"] = 18
+                elif problem == "rejected":
+                    approval["state"] = "rejected"
+                elif problem == "old-attempt":
+                    approval["comment"] = approval["comment"].replace("123:1", "123:2")
+                elif problem in ("disabled", "unverified"):
+                    approval["comment"] = approval["comment"].replace("immutable-releases=enabled",
+                                                                      "immutable-releases=" + problem)
+                elif problem == "secret-scope":
+                    approval["comment"] = approval["comment"].replace("signing-scope=verified", "signing-scope=unknown")
+                elif problem == "writers":
+                    approval["comment"] = approval["comment"].replace("release-writers=excluded", "release-writers=unknown")
+
+                def read_metadata(path):
+                    if problem == "lookup-failed":
+                        raise candidate.ReleaseError("GitHub GET request failed (HTTP 403)")
+                    return metadata[path]
+
+                gate = publication.GitHubReleaseAdmission("disposable-test-token", "123:1")
+                remote = FakeRemote()
+                with (
+                    patch.object(gate, "get", side_effect=read_metadata),
+                    patch.object(publication, "current_main_history", return_value=["4" * 40, SHA]),
+                ):
+                    def publish():
+                        return publication.publish_verified(
+                            remote, SOURCE, "LifeTracing", BYTES, lambda: gate.require(SOURCE),
+                        )
+
+                    if problem is None:
+                        self.assertEqual(publish(), "published")
+                    else:
+                        with self.assertRaises(candidate.ReleaseError):
+                            publish()
+                        self.assertEqual(remote.operations, [])
+
+
 class RemotePolicyTests(unittest.TestCase):
-    def publish(self, remote):
-        return publication.publish_verified(remote, SOURCE, production_identity().application_label, BYTES)
+    def publish(self, remote, admission=None):
+        return publication.publish_verified(
+            remote, SOURCE, production_identity().application_label, BYTES, admission or Mock(),
+        )
+
+    def test_draft_mutations_require_admission_and_publication_requires_fresh_admission(self):
+        for approvals, expected in (
+            ([candidate.ReleaseError("Immutable-release enforcement unavailable")], []),
+            ([None, candidate.ReleaseError("Release commit is outside reviewed main")], ["create", "upload"]),
+        ):
+            with self.subTest(approvals=approvals):
+                remote = FakeRemote()
+                with self.assertRaises(candidate.ReleaseError):
+                    self.publish(remote, Mock(side_effect=approvals))
+                self.assertEqual([op[0] for op in remote.operations if op[0] in {"create", "upload", "publish"}],
+                                 expected)
+
+    def test_post_publication_failure_does_not_claim_that_publication_was_prevented(self):
+        remote = FakeRemote()
+        publish = remote.publish_draft
+
+        def publish_mutable(identifier):
+            state = publish(identifier) | {"immutable": False}
+            remote.release_rows = [state]
+            return state
+
+        with patch.object(remote, "publish_draft", side_effect=publish_mutable):
+            with self.assertRaisesRegex(candidate.ReleaseError, "Public publication may already have occurred"):
+                self.publish(remote)
+        self.assertFalse(remote.release_rows[0]["draft"])
+        self.assertIn(("publish", 7), remote.operations)
 
     def test_absent_release_uses_draft_then_one_exact_upload_then_publish(self):
         remote = FakeRemote()
@@ -358,6 +537,20 @@ class RemotePolicyTests(unittest.TestCase):
         self.assertEqual([op[0] for op in remote.operations if op[0] in {"create", "upload", "publish"}],
                          ["create", "upload"])
 
+    def test_draft_metadata_change_blocks_publication_with_partial_draft_evidence(self):
+        remote = FakeRemote()
+        real_upload = remote.upload
+
+        def edited_after_upload(*args):
+            uploaded = real_upload(*args)
+            remote.release_rows = [remote.release_rows[0] | {"body": SOURCE.provenance + "\nExternal edit"}]
+            return uploaded
+
+        with patch.object(remote, "upload", side_effect=edited_after_upload):
+            with self.assertRaisesRegex(candidate.ReleaseError, "Draft 7 may remain.*metadata changed"):
+                self.publish(remote)
+        self.assertNotIn(("publish", 7), remote.operations)
+
     def test_remote_http_errors_cannot_establish_absence(self):
         remote = publication.GitHubReleases("disposable-test-token")
         for code in (401, 403, 404, 429, 500):
@@ -404,20 +597,25 @@ class WorkflowAdmissionTests(unittest.TestCase):
             "GITHUB_REF": REF, "GITHUB_SHA": SHA, "GITHUB_REPOSITORY": publication.REPOSITORY,
             "GITHUB_EVENT_NAME": "push", "GITHUB_EVENT_PATH": str(event), "GITHUB_RUN_ID": "123",
             "GITHUB_RUN_ATTEMPT": "1", "GITHUB_OUTPUT": str(self.outputs),
+            "GH_TOKEN": "disposable-test-token",
             "RELEASE_COMMIT": SHA, "RELEASE_TAG_OBJECT": TAG_OBJECT,
             "RELEASE_VERSION_NAME": VERSION.name, "RELEASE_VERSION_CODE": str(VERSION.code),
             "RELEASE_GATES": json.dumps(GATES), "VERIFICATION_OUTCOME": "success",
             "VERIFIED_HANDOFF": publication.handoff_record(SOURCE, "123:1", self.evidence),
         }
 
-    def invoke(self, operation, stdin="", **changes):
+    def invoke(self, operation, stdin="", *, history=None, tag=(TAG_OBJECT, SHA), **changes):
         remote = FakeRemote()
         with (
             patch.dict(os.environ, self.environment | changes, clear=True),
             patch.object(publication.sys, "argv", ["publish_release.py", operation]),
             patch.object(publication.sys, "stdin", io.StringIO(stdin)),
             patch.object(publication, "git", return_value=SHA),
-            patch.object(publication, "remote_tag", return_value=(TAG_OBJECT, SHA)),
+            patch.object(publication, "remote_tag", return_value=tag),
+            patch.object(publication, "current_main_history", return_value=[SHA] if history is None else history),
+            patch.object(publication, "github_request", side_effect=lambda token, method, path, status: (
+                trust_metadata()[path], "",
+            )),
             patch.object(publication, "RELEASE_OUTPUT", self.apk.parent),
             patch.object(publication, "GitHubReleases", return_value=remote) as client,
             redirect_stdout(io.StringIO()),
@@ -429,7 +627,9 @@ class WorkflowAdmissionTests(unittest.TestCase):
     def test_source_and_upstream_admission_precedes_signing_and_publication(self):
         self.assertEqual(self.invoke("recheck"), (0, False, []))
         for changes in [
-            {"RELEASE_PUBLICATION_ENABLED": ""}, {"GITHUB_REF_PROTECTED": "false"},
+            {"RELEASE_PUBLICATION_ENABLED": ""}, {"RELEASE_PUBLICATION_ENABLED": "false"},
+            {"GITHUB_REF_PROTECTED": "false"},
+            {"GH_TOKEN": ""},
             {"GITHUB_EVENT_NAME": "workflow_dispatch"}, {"GITHUB_REF": "refs/heads/main"},
             {"GITHUB_REPOSITORY": "fork/life_tracing"}, {"RELEASE_COMMIT": "f" * 40},
             {"RELEASE_VERSION_NAME": "0.2.0"}, {"RELEASE_GATES": "{}"},
@@ -437,6 +637,15 @@ class WorkflowAdmissionTests(unittest.TestCase):
             with self.subTest(changes=changes):
                 self.assertEqual(self.invoke("recheck", **changes), (1, False, []))
                 self.assertEqual(self.invoke("publish", **changes), (1, False, []))
+
+    def test_signing_and_publication_recheck_even_after_initial_source_was_admitted(self):
+        self.assertEqual(self.invoke("source"), (0, False, []))
+        self.assertEqual(self.invoke("recheck", history=["3" * 40, SHA]), (0, False, []))
+        for changes in ({"history": ["3" * 40]}, {"tag": None}, {"tag": ("f" * 40, SHA)}):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.invoke("recheck", **changes), (1, False, []))
+                result, _, operations = self.invoke("publish", **changes)
+                self.assertEqual((result, operations), (1, []))
 
     def test_publish_invokes_remote_only_after_content_admission(self):
         self.assertEqual(self.invoke("handoff"), (1, False, []))

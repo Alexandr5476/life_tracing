@@ -62,9 +62,17 @@ values from the reviewed Gradle configuration. The release tag must match the
 printed versionName exactly. Advance both release versions through normal
 review, with an increased versionCode for an ordinary forward update.
 
-The `sign-and-publish` job waits for `production-release` approval and rechecks
-the successful upstream jobs and source before using the four existing signing
-inputs. Only the assembly step receives `ANDROID_KEYSTORE_BASE64`,
+The `sign-and-publish` job waits for `production-release` approval. Its admission
+step verifies the upstream results, the current protected branch and
+environment metadata, and GitHub's recorded review for the exact release
+attempt. Each production admission fetches the current `refs/heads/main`
+from the canonical GitHub repository and checks its first-parent history.
+The runner keeps the admitted commit checked out. Normal advancement of
+`main` preserves eligibility when the commit remains in that history. Loss of
+membership, a changed or missing tag, or an unavailable lookup blocks
+admission.
+
+Only the assembly step receives `ANDROID_KEYSTORE_BASE64`,
 `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`.
 The candidate builder decodes the keystore in a unique private runner directory
 and gives Gradle the temporary path, two passwords, and alias through its
@@ -75,69 +83,113 @@ supported. An absent, incomplete, invalid or unusable production configuration
 fails the signing job.
 
 The next step verifies the sole `app-release.apk` with the accepted verifier.
-Its step output binds the evidence to the workflow run and attempt, source commit, tag
-object, and resolved APK path. The signed APK stays on the protected runner
+Its step output binds the evidence to the workflow run and attempt, source
+commit, tag object, and resolved APK path. The signed APK stays on the protected runner
 through publication because signed-in readers can download workflow artifacts
 from this public repository. GitHub grants write permission at job scope.
-Only the publication job has that permission, and only its final shell step
-maps the publication token. That step checks the verifier's outcome and
-hashes the explicit APK path against the evidence. It uploads the same byte
-buffer it hashed. The standalone candidate builder and verifier have no
+Only the publication job has that permission. The pre-signing admission step
+uses the job token for read-only metadata requests and receives no signing
+inputs. The final shell step checks the verifier's outcome and hashes the
+explicit APK path against the evidence. It uploads the same byte buffer it
+hashed. The standalone candidate builder and verifier have no
 release mutation interface. [Workflow artifact access](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts).
 
 The release API must successfully list releases, including drafts, before the
-workflow can establish absence. For a new release it rechecks the live tag,
-creates a draft with explicit source provenance, uploads once to that draft ID,
-and checks the returned and listed asset SHA-256 before publishing the draft.
+workflow can establish absence. Current production admission is required
+before draft creation. For a new release the workflow rechecks the live tag,
+creates a draft with explicit source provenance and uploads once to that draft
+ID. Before publishing, it repeats production admission and compares the
+current draft identity, source provenance, title, body, target and exact
+asset ID and SHA-256. The last tag check precedes the publication request.
 An identical retry is read-only and requires the same live tag object and
 source, one immutable published release, and matching GitHub SHA-256 metadata
 for its sole intended asset. A conflicting or unknown state, including a
 pre-existing draft or a release missing an APK, requires operational resolution.
-The workflow rechecks release and tag state around writes and fails on API
-errors and conflicts. Detected partial drafts are preserved for investigation.
-There is no asset replacement or automatic draft recovery.
+The workflow preserves detected partial drafts for investigation and performs
+no replacement, rollback, or automatic repair. After the public request is
+attempted, a failed request or post-publication check leaves public state
+uncertain. Use the draft ID and tag to inspect GitHub before any retry.
 
 ## GitHub enforcement and evidence
 
-Keep `RELEASE_PUBLICATION_ENABLED` unset until the Controller has evidence of
-the following GitHub settings. The variable is a release activation switch.
-GitHub's independently enforced rules and environment approvals provide the
-trust boundary. [Deployment environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments),
+Keep `RELEASE_PUBLICATION_ENABLED` unset until the Controller or repository
+owner has verified the following controls. The variable gates execution of
+this workflow. Workflow code in the repository can still reference any
+repository-wide or applicable organization-wide signing secrets regardless of
+that variable. GitHub's independently enforced secret scope, ref protections,
+and environment review provide the trust boundary. [Deployment environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments),
 [repository rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets).
 
-- Require reviewed changes on `main`, including the workflow, signing and
-  verifier code. Prevent unreviewed pushes, force pushes and review bypass.
-- Restrict creation of matching version tags to designated release operators.
-  Use a separate active rule for updates and deletion so the creation
-  allowance grants neither. The Actions publication token must have no tag
-  creation, update or deletion bypass. GitHub's release API can otherwise
-  create a missing tag between ref verification and release creation.
-- Preconfigure `production-release` for matching version tags only, with
-  required reviewers, prevention of self-review, and administrator bypass
-  disabled. Reviewers approve the exact run and commit after checking its
-  reviewed source and current tag. Signing secret names must resolve only
-  in this protected environment. Repository-wide or organization-wide copies
-  would remain available to other workflow code. If that scope is observed,
-  keep release disabled and surface it to the Controller for separate
-  operational authorization.
-- Enable GitHub immutable releases and verify that setting before approving
-  publication. Restrict release writers to trusted operators and automation.
-  Keep external writers off the version's draft during the publication
-  operation. Actions concurrency serializes this workflow by ref. GitHub's
-  draft asset checks and publication call are separate API operations, and
-  the repository setting freezes assets and the tag when published.
+- **Signing secret scope.** Record name-only inventories for the
+  `production-release` environment, repository and any applicable organization.
+  The four existing signing names must be present only in the protected
+  environment. If a broader copy exists, release activation and any future
+  signing-readiness execution remain blocked until the owner separately
+  authorizes and verifies a scope change. Preserve the approved key and input
+  names. Keep secret values out of the evidence. [Secret metadata endpoints](https://docs.github.com/en/rest/actions/secrets).
+- **Source and deployment protection.** Record active rules requiring review
+  on `main` and preventing unreviewed pushes, force pushes, and review bypass.
+  Record separate tag rules for restricted creation and for blocked updates and
+  deletion. The Actions token needs no tag bypass because GitHub's release API
+  can otherwise create a missing tag. Record the selected `v*.*.*` **tag** policy
+  on `production-release`, directly configured trusted required reviewers who
+  can verify the controls, self-review prevention, and administrator bypass
+  disabled. The workflow checks the visible `main` protection flag, selected
+  deployment policy, and required reviewer configuration. The administrator
+  must establish the underlying branch and tag rules and bypass restrictions.
+- **Immutable releases.** Before approval, retain repository settings evidence
+  or an authorized read of `GET /repos/Alexandr5476/life_tracing/immutable-releases`
+  returning HTTP 200 with `enabled: true`. Keep that policy enabled through
+  publication. The endpoint requires Administration read access, which the
+  workflow's `GITHUB_TOKEN` cannot request. A draft's `immutable` field gives
+  its current state. The post-publication field confirms the result after the
+  public request. [Immutable releases endpoint](https://docs.github.com/en/rest/repos/repos#check-if-immutable-releases-are-enabled-for-a-repository).
+- **Release writer exclusion.** Record who can mutate releases and assets,
+  including people, Apps, credentials, and other workflows. The owner must
+  enforce and hold an exclusive release window from the approval until the
+  release outcome is confirmed. Remove or suspend competing write access and
+  automation as needed. Privileged operators must honor the window and hold
+  the verified ref, environment, and immutable-release controls in place.
+  Block approval if exclusion cannot be established. Actions concurrency
+  serializes this workflow for the ref. GitHub supports no conditional release
+  update that compares the checked draft and asset state at publication.
+  Separate GET and PATCH requests leave a race against any writer outside the
+  window. [Conditional requests](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests),
   [Managing releases](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases).
 
-S2 inspected read-only GitHub metadata. GitHub reported a protected `main`.
-The visible repository ruleset list was empty and the integration was denied
-access to detailed branch protection. Environment restrictions, secret scope,
-tag rules and immutable-release settings still require Controller evidence.
-Local S2 checks passed host unittest discovery with the disposable signed-APK
-fixtures, the focused publication policy tests, workflow lint, and unsigned
-release and debug assembly. Packaged identity checks confirmed the production,
-debug, and isolated startup package IDs. A Gradle invocation with a partial
-synthetic signing environment failed at configuration as intended. The
-Controller owns the mandatory managed-device and GitHub CI evidence.
+After verifying those controls and the exact reviewed tag and commit, the
+designated reviewer records the following comment using GitHub's required
+`production-release` deployment approval for that attempt.
+
+```text
+Admit <run-id>:<attempt> <commit-sha> <tag-object-sha> signing-scope=verified immutable-releases=enabled release-writers=excluded
+```
+
+Use the exact numeric run and attempt, checked-out commit SHA, and raw tag
+object SHA. For a lightweight tag the two SHAs are equal. The initial source
+job prints a comment template. For a rerun, use the current attempt number.
+GitHub supplies the environment ID, reviewer ID and review outcome through
+its review-history API. The workflow requires that approved record from a
+currently configured required reviewer before signing and again before draft
+creation and public publication. A missing, stale or inaccessible record
+blocks the operation. The reviewer confirms the privileged checks with the
+external evidence above. The workflow token has `actions: read` for those
+GitHub records. [Deployment review history](https://docs.github.com/en/rest/actions/workflow-runs#get-the-review-history-for-a-workflow-run).
+
+S2C1 read-only inspection found `main` marked protected and no visible rulesets
+in the repository listing, including parent rulesets. The integration returned
+403 for detailed branch protection and did not expose the environment or
+immutable-release settings endpoints. The CLI metadata requests returned 403.
+The Parent reports that the four signing names were provisioned in GitHub.
+Their actual scope, the detailed ref protections, environment restrictions,
+immutable-release setting and release writer exclusion still require Controller
+evidence. Activation and signing readiness remain blocked pending that evidence.
+
+Local S2C1 host discovery passed 145 tests, including the accepted signed-APK
+fixtures. The focused policy tests exercised current ancestry against a
+disposable Git repository and draft publication against synthetic GitHub
+responses. Workflow lint passed. The Controller owns mandatory managed-device
+and GitHub CI evidence.
 
 Actual production-signer verification and actual release publication are
 deferred. The two protected production-key copies are on the same physical

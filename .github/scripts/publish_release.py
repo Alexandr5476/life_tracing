@@ -21,9 +21,12 @@ from verify_release_apk import production_identity
 
 REPOSITORY = "Alexandr5476/life_tracing"
 GIT_REMOTE = "https://github.com/" + REPOSITORY + ".git"
+PRODUCTION_ENVIRONMENT = "production-release"
+VERSION_TAG_POLICY = "v*.*.*"
 GIT_SHA = re.compile(r"[0-9a-f]{40}")
 RUN_ATTEMPT = re.compile(r"[1-9][0-9]*:[1-9][0-9]*")
 REQUIRED_GATES = ("admit-source", "compatibility-ci", "verify-and-build")
+RELEASE_ERRORS = (ReleaseError, KeyError, OSError, RuntimeError, ValueError, subprocess.SubprocessError)
 
 
 @dataclass(frozen=True)
@@ -44,8 +47,8 @@ class Source:
         if self.tag != "v" + version.name:
             raise ReleaseError("Release tag does not match the reviewed Android versionName")
 
-    def require_live_tag(self, remote):
-        if remote.tag(self.tag) != (self.tag_object, self.commit):
+    def require_live_tag(self, lookup):
+        if lookup(self.tag) != (self.tag_object, self.commit):
             raise ReleaseError("Release tag is missing or changed")
 
 
@@ -118,6 +121,17 @@ def current_source(environment):
     return source
 
 
+def current_main_history():
+    # Fetch only live main. Do not change HEAD or use a cached origin/main.
+    git("fetch", "--no-tags", "--no-recurse-submodules", "--refmap=", GIT_REMOTE, "refs/heads/main")
+    return git("rev-list", "--first-parent", "FETCH_HEAD").splitlines()
+
+
+def approval_comment(source, run_attempt):
+    return (f"Admit {run_attempt} {source.commit} {source.tag_object} "
+            "signing-scope=verified immutable-releases=enabled release-writers=excluded")
+
+
 def handoff_context(source, run_attempt):
     return {
         "tag": source.tag, "sourceCommit": source.commit, "tagObject": source.tag_object,
@@ -149,6 +163,110 @@ def admit_bytes(directory, version, source, run_attempt, text):
     return content
 
 
+def github_request(token, method, path, status, body=None, *, upload=False):
+    host = "uploads.github.com" if upload else "api.github.com"
+    connection = http.client.HTTPSConnection(host, timeout=60)
+    try:
+        connection.request(method, f"/repos/{REPOSITORY}{path}", body, headers={
+            "Authorization": "Bearer " + token,
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "LifeTracing-release",
+            "Content-Type": "application/vnd.android.package-archive" if upload else "application/json",
+            "Cache-Control": "no-cache",
+        })
+        response = connection.getresponse()
+        if response.status != status:
+            raise ReleaseError(f"GitHub {method} request failed (HTTP {response.status})")
+        return read_record(response.read().decode("utf-8")), response.getheader("Link", "")
+    except (OSError, http.client.HTTPException, ValueError):
+        raise ReleaseError(f"GitHub {method} request or response failed") from None
+    finally:
+        connection.close()
+
+
+def github_objects(value):
+    if not isinstance(value, list) or any(not isinstance(row, dict) for row in value):
+        raise ReleaseError("GitHub metadata is missing or malformed")
+    return value
+
+
+class GitHubReleaseAdmission:
+    """Read GitHub's protection and review records. Only external reviewers can approve."""
+
+    def __init__(self, token, run_attempt):
+        if not token or not RUN_ATTEMPT.fullmatch(run_attempt):
+            raise ReleaseError("GitHub trust metadata token or run attempt is unavailable")
+        self.token = token
+        self.run_attempt = run_attempt
+
+    def get(self, path):
+        return github_request(self.token, "GET", path, 200)[0]
+
+    def require(self, source):
+        main = self.get("/branches/main")
+        if not isinstance(main, dict) or main.get("protected") is not True:
+            raise ReleaseError("Current main protection could not be established")
+        source.require_reviewed(current_main_history())
+
+        environment_path = "/environments/" + PRODUCTION_ENVIRONMENT
+        environment = self.get(environment_path)
+        if not isinstance(environment, dict) or environment.get("name") != PRODUCTION_ENVIRONMENT:
+            raise ReleaseError("Production release environment could not be established")
+        environment_id = environment.get("id")
+        if type(environment_id) is not int or environment_id < 1:
+            raise ReleaseError("Production release environment ID is unavailable")
+        reviewers = required_reviewer_ids(environment)
+        ref_policy = environment.get("deployment_branch_policy")
+        if (
+            not isinstance(ref_policy, dict) or ref_policy.get("protected_branches") is not False
+            or ref_policy.get("custom_branch_policies") is not True
+        ):
+            raise ReleaseError("Production release environment needs selected version tags")
+        policies = self.get(environment_path + "/deployment-branch-policies?per_page=100")
+        if (
+            not isinstance(policies, dict) or type(policies.get("total_count")) is not int
+            or policies["total_count"] != 1
+        ):
+            raise ReleaseError("Production release environment needs a version-tag-only deployment policy")
+        rows = github_objects(policies.get("branch_policies"))
+        if len(rows) != 1 or rows[0].get("type") != "tag" or rows[0].get("name") != VERSION_TAG_POLICY:
+            raise ReleaseError("Production release environment needs a version-tag-only deployment policy")
+
+        run_id = self.run_attempt.split(":")[0]
+        approvals = github_objects(self.get(f"/actions/runs/{run_id}/approvals"))
+        expected_comment = approval_comment(source, self.run_attempt)
+        # The comment binds GitHub's run-level review history to a single attempt.
+        # It records the required reviewer's external checks; it does not read admin settings.
+        matches = [
+            approval for approval in approvals
+            if approval.get("comment") == expected_comment
+            and any(entry.get("id") == environment_id and entry.get("name") == PRODUCTION_ENVIRONMENT
+                    for entry in github_objects(approval.get("environments")))
+        ]
+        if len(matches) != 1 or matches[0].get("state") != "approved":
+            raise ReleaseError("Independent production approval for this run attempt is unavailable")
+        reviewer = matches[0].get("user")
+        reviewer_id = reviewer.get("id") if isinstance(reviewer, dict) else None
+        if type(reviewer_id) is not int or reviewer_id not in reviewers:
+            raise ReleaseError("Production approval did not come from a configured required reviewer")
+
+
+def required_reviewer_ids(environment):
+    rules = github_objects(environment.get("protection_rules"))
+    required = [rule for rule in rules if rule.get("type") == "required_reviewers"]
+    if len(required) != 1 or required[0].get("prevent_self_review") is not True:
+        raise ReleaseError("Production release environment needs required reviewers and self-review prevention")
+    reviewers = set()
+    for entry in github_objects(required[0].get("reviewers")):
+        reviewer = entry.get("reviewer")
+        if entry.get("type") == "User" and isinstance(reviewer, dict) and type(reviewer.get("id")) is int:
+            reviewers.add(reviewer["id"])
+    if not reviewers:
+        raise ReleaseError("Production release environment needs a directly configured required reviewer")
+    return reviewers
+
+
 class GitHubReleases:
     """Only the repository's Releases API and its matching asset upload endpoint."""
 
@@ -162,32 +280,13 @@ class GitHubReleases:
         return remote_tag(tag)
 
     def request(self, method, path, status, body=None, *, upload=False):
-        host = "uploads.github.com" if upload else "api.github.com"
-        connection = http.client.HTTPSConnection(host, timeout=60)
-        try:
-            connection.request(method, f"/repos/{REPOSITORY}/releases{path}", body, headers={
-                "Authorization": "Bearer " + self.token,
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2022-11-28",
-                "User-Agent": "LifeTracing-release",
-                "Content-Type": "application/vnd.android.package-archive" if upload else "application/json",
-            })
-            response = connection.getresponse()
-            if response.status != status:
-                raise ReleaseError(f"GitHub {method} release request failed (HTTP {response.status})")
-            return read_record(response.read().decode("utf-8")), response.getheader("Link", "")
-        except (OSError, http.client.HTTPException, ValueError):
-            raise ReleaseError("GitHub release request or response failed") from None
-        finally:
-            connection.close()
+        return github_request(self.token, method, f"/releases{path}", status, body, upload=upload)
 
     def list_rows(self, path):
         page = 1
         while True:
             rows, links = self.request("GET", f"{path}?per_page=100&page={page}", 200)
-            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
-                raise ReleaseError("Unexpected GitHub release listing")
-            yield from rows
+            yield from github_objects(rows)
             if 'rel="next"' not in links:
                 return
             page += 1
@@ -216,6 +315,7 @@ class GitHubReleases:
         return self.request("POST", f"/{release_id}/assets?{query}", 201, content, upload=True)[0]
 
     def publish_draft(self, release_id):
+        print(f"Sending the public publication request for draft {release_id}.", flush=True)
         return self.request("PATCH", f"/{release_id}", 200, json.dumps({"draft": False}))[0]
 
 
@@ -262,43 +362,61 @@ def asset_id(assets, label, content_size, digest):
     return asset["id"]
 
 
-def publish_verified(remote, source, application_label, content):
+def publish_verified(remote, source, application_label, content, require_admission):
     label = f"{application_label} {source.tag}"
     digest = hashlib.sha256(content).hexdigest()
-    source.require_live_tag(remote)
+    require_admission()
+    source.require_live_tag(remote.tag)
     releases = remote.releases(source.tag)
     if releases:
         if len(releases) != 1 or releases[0].get("draft") is True:
             raise ReleaseError("Existing draft or ambiguous release requires operational resolution")
         identifier = release_id(releases[0], source, draft=False)
         asset_id(remote.assets(identifier), label, len(content), digest)
-        source.require_live_tag(remote)
+        source.require_live_tag(remote.tag)
         return "existing"
 
     # Only a successful listing that includes drafts can establish absence.
-    source.require_live_tag(remote)
-    identifier = release_id(remote.create_draft(source), source, draft=True)
-    require_current_draft(remote, source, identifier)
-    if remote.assets(identifier):
-        raise ReleaseError("New draft already has assets")
-    source.require_live_tag(remote)
-    uploaded = asset_id([remote.upload(identifier, label, content)], label, len(content), digest)
-    require_current_draft(remote, source, identifier)
-    if asset_id(remote.assets(identifier), label, len(content), digest) != uploaded:
-        raise ReleaseError("Draft APK asset identity changed before publication")
-    source.require_live_tag(remote)
-    if release_id(remote.publish_draft(identifier), source, draft=False) != identifier:
-        raise ReleaseError("Unexpected published release ID")
-    source.require_live_tag(remote)
-    if asset_id(remote.assets(identifier), label, len(content), digest) != uploaded:
-        raise ReleaseError("Published APK asset identity did not match the verified upload")
+    source.require_live_tag(remote.tag)
+    try:
+        draft = remote.create_draft(source)
+        identifier = release_id(draft, source, draft=True)
+    except RELEASE_ERRORS as error:
+        raise ReleaseError(f"Draft creation may have occurred for {source.tag}. {error}") from None
+    try:
+        require_current_draft(remote, source, identifier, draft)
+        if remote.assets(identifier):
+            raise ReleaseError("New draft already has assets")
+        source.require_live_tag(remote.tag)
+        uploaded = asset_id([remote.upload(identifier, label, content)], label, len(content), digest)
+
+        require_admission()
+        require_current_draft(remote, source, identifier, draft)
+        if asset_id(remote.assets(identifier), label, len(content), digest) != uploaded:
+            raise ReleaseError("Draft APK asset identity changed before publication")
+        source.require_live_tag(remote.tag)
+    except RELEASE_ERRORS as error:
+        raise ReleaseError(f"Draft {identifier} may remain with uploaded assets. {error}") from None
+
+    # GitHub has no conditional publish against this checked draft/asset state.
+    # The required review confirms exclusion of other writers through publication.
+    try:
+        if release_id(remote.publish_draft(identifier), source, draft=False) != identifier:
+            raise ReleaseError("Unexpected published release ID")
+        source.require_live_tag(remote.tag)
+        if asset_id(remote.assets(identifier), label, len(content), digest) != uploaded:
+            raise ReleaseError("Published APK asset identity did not match the verified upload")
+    except RELEASE_ERRORS as error:
+        raise ReleaseError(f"Public publication may already have occurred for draft {identifier}. {error}") from None
     return "published"
 
 
-def require_current_draft(remote, source, identifier):
+def require_current_draft(remote, source, identifier, draft):
     releases = remote.releases(source.tag)
     if len(releases) != 1 or release_id(releases[0], source, draft=True) != identifier:
         raise ReleaseError("Concurrent release state change detected")
+    if any(releases[0].get(field) != draft.get(field) for field in ("name", "body", "target_commitish")):
+        raise ReleaseError("Draft release metadata changed before publication")
 
 
 def output(**fields):
@@ -315,8 +433,11 @@ def main():
     try:
         source = current_source(environment)
         if args.operation == "source":
-            source.require_reviewed(git("rev-list", "--first-parent", "refs/remotes/origin/main").splitlines())
+            source.require_reviewed(current_main_history())
             output(commit=source.commit, tag_object=source.tag_object)
+            run_attempt = environment["GITHUB_RUN_ID"] + ":" + environment["GITHUB_RUN_ATTEMPT"]
+            print("Required reviewer comment template. Use only after verifying the external controls.")
+            print(approval_comment(source, run_attempt))
             return 0
         if source.commit != environment.get("RELEASE_COMMIT") or source.tag_object != environment.get("RELEASE_TAG_OBJECT"):
             raise ReleaseError("Release source differs from the upstream admission")
@@ -328,9 +449,12 @@ def main():
         version = version_from_environment(environment)
         source.require_version(version)
         require_gates(read_record(environment.get("RELEASE_GATES", "")))
-        if args.operation == "recheck":
-            return 0
         run_attempt = environment["GITHUB_RUN_ID"] + ":" + environment["GITHUB_RUN_ATTEMPT"]
+        if args.operation == "recheck":
+            admission = GitHubReleaseAdmission(environment.get("GH_TOKEN"), run_attempt)
+            admission.require(source)
+            source.require_live_tag(remote_tag)
+            return 0
         if args.operation == "handoff":
             record = handoff_record(source, run_attempt, read_record(sys.stdin.read()))
             validate_handoff(source, version, run_attempt, select_candidate(RELEASE_OUTPUT), record)
@@ -339,10 +463,12 @@ def main():
         if environment.get("VERIFICATION_OUTCOME") != "success":
             raise ReleaseError("Independent verification step did not succeed")
         content = admit_bytes(RELEASE_OUTPUT, version, source, run_attempt, environment.get("VERIFIED_HANDOFF", ""))
-        result = publish_verified(GitHubReleases(environment.get("GH_TOKEN")), source,
-                                  production_identity().application_label, content)
+        token = environment.get("GH_TOKEN")
+        admission = GitHubReleaseAdmission(token, run_attempt)
+        result = publish_verified(GitHubReleases(token), source, production_identity().application_label, content,
+                                  lambda: admission.require(source))
         print("Published immutable release." if result == "published" else "Identical immutable release already exists.")
-    except (ReleaseError, KeyError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+    except RELEASE_ERRORS as error:
         print(f"Release {args.operation} failed. {error}", file=sys.stderr)
         return 1
     return 0
