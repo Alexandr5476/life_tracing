@@ -1443,7 +1443,8 @@
     ],
     "com.alexandr5476.lifetracing.runtime.RuntimeReceiverRecoveryTest": [
       "bootReceiverColdCatchUpRearmsRemainingDeadlineAndTerminalRecoveryIsSilent",
-      "bothReceiversFinishAfterDispatchFailureWithoutUndoingDurableCompletion",
+      "bothReceiversFinishAfterAlarmCancellationFailureAndKeepTheirFeedbackPolicies",
+      "bothReceiversFinishAfterLocalDispatchFailureWithoutUndoingDurableCompletion",
       "bothReceiversFinishRealPendingResultWhenColdGraphAcquisitionFails",
       "deadlineBroadcastColdAcquisitionCompletesAtLogicalZeroAndDuplicateIsHarmless",
       "deliveredReplacementTargetsCurrentSequenceAndObsoletePayloadCannotAdvanceIt",
