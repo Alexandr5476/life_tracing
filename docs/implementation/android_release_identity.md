@@ -23,8 +23,15 @@ python3 .github/scripts/verify_release_apk.py path/to/candidate.apk --version-na
 ```
 
 The verifier uses Android's apksig and APK Analyzer resource reader to check
-signatures from API 26, signer identity and lineage, and binary manifest and label
-data. It accepts one standalone APK and emits one JSON record on success. The
+signatures from API 26, signer identity and lineage, and the packaged manifest.
+It requires an enabled `LifeTracingApplication` declaration with code enabled
+and an enabled, exported `MainActivity` with a single applicable MAIN/LAUNCHER
+filter. The application label and any launcher Activity or launcher filter
+label override must resolve to `LifeTracing` in every packaged configuration.
+The production `RuntimeRecoveryReceiver` must be enabled. The isolated
+startup manifest disables it.
+
+The verifier accepts one standalone APK and emits one JSON record on success. The
 record names the resolved candidate path and SHA-256 of the verified bytes.
 Failures exit nonzero and leave stdout without an evidence record. The verifier
 needs only the public identity policy and the candidate APK. See the

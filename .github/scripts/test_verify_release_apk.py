@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,12 @@ PRODUCTION_PACKAGE = "com.alexandr5476.lifetracing"
 FIRST_VERSION_NAME = "0.1.0"
 FIRST_VERSION_CODE = 1
 APP_LABEL = "LifeTracing"
+APPLICATION_CLASS = PRODUCTION_PACKAGE + ".LifeTracingApplication"
+LAUNCHER_CLASS = PRODUCTION_PACKAGE + ".MainActivity"
+RECOVERY_CLASS = PRODUCTION_PACKAGE + ".runtime.RuntimeRecoveryReceiver"
+MAIN = '<action android:name="android.intent.action.MAIN" />'
+LAUNCHER = '<category android:name="android.intent.category.LAUNCHER" />'
+LAUNCH_FILTER = f"<intent-filter>{MAIN}{LAUNCHER}</intent-filter>"
 PAYLOAD = b"life-tracing-synthetic-apk-payload"
 
 
@@ -168,19 +175,48 @@ class SignedApkTests(unittest.TestCase):
         if digest.upper() == verifier.production_identity().signer_sha256:
             raise AssertionError("Synthetic signer must differ from the production signer")
         cls.identity = verifier.ReleaseIdentity(PRODUCTION_PACKAGE, APP_LABEL, digest)
+        classes = []
+        for qualified_name, parent in (
+            (APPLICATION_CLASS, "android.app.Application"),
+            (LAUNCHER_CLASS, "android.app.Activity"),
+            (RECOVERY_CLASS, "android.content.BroadcastReceiver"),
+        ):
+            package, name = qualified_name.rsplit(".", 1)
+            source = cls.fixtures / (name + ".java")
+            body = ("public void onReceive(android.content.Context context, android.content.Intent intent) {}"
+                    if qualified_name == RECOVERY_CLASS else "")
+            source.write_text(f"package {package}; public class {name} extends {parent} {{ {body} }}",
+                              encoding="utf-8")
+            classes.append(source)
+        javac = Path(java).with_name("javac" + suffix)
+        # The fixture has real DEX with the named components and no production behavior.
+        run_tool(javac, "--release", "8", "-classpath", cls.platform, "-d", cls.fixtures, *classes)
+        run_tool(java, "-cp", build_tools / "lib/d8.jar", "com.android.tools.r8.D8", "--min-api", "26",
+                 "--lib", cls.platform, "--output", cls.fixtures,
+                 *(cls.fixtures.joinpath(*name.split(".")).with_suffix(".class")
+                   for name in (APPLICATION_CLASS, LAUNCHER_CLASS, RECOVERY_CLASS)))
+        cls.dex = cls.fixtures / "classes.dex"
 
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=self.fixtures)))
 
+    @staticmethod
+    def activity(name=".MainActivity", attributes='android:exported="true"', filters=LAUNCH_FILTER):
+        return f'<activity android:name="{name}" {attributes}>{filters}</activity>'
+
     def package(self, package=PRODUCTION_PACKAGE, version_name=FIRST_VERSION_NAME, version_code=FIRST_VERSION_CODE,
                 application_extra="", manifest_extra="", child="", min_sdk=26, label=APP_LABEL,
-                localized_label=APP_LABEL, label_attribute='android:label="@string/app_name"'):
+                localized_label=APP_LABEL, label_attribute='android:label="@string/app_name"',
+                application_name=".LifeTracingApplication", activities=None,
+                receiver='<receiver android:name=".runtime.RuntimeRecoveryReceiver" android:exported="false" />'):
         manifest = self.root / "AndroidManifest.xml"
+        name = f'android:name="{application_name}"' if application_name is not None else ""
         manifest.write_text(
             f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}" '
             f'android:versionName="{version_name}" android:versionCode="{version_code}" {manifest_extra}>'
             f'<uses-sdk android:minSdkVersion="{min_sdk}" android:targetSdkVersion="36" />'
-            f'<application android:hasCode="false" {label_attribute} {application_extra} />'
+            f'<application {name} {label_attribute} {application_extra}>'
+            f'{self.activity() if activities is None else activities}{receiver}</application>'
             f'{child}</manifest>', encoding="utf-8",
         )
         resources = self.root / "res"
@@ -188,7 +224,8 @@ class SignedApkTests(unittest.TestCase):
             folder = resources / config
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "strings.xml").write_text(
-                f'<resources><string name="app_name">{value}</string></resources>', encoding="utf-8",
+                f'<resources><string name="app_name">{value}</string>'
+                '<bool name="fixture_disabled">false</bool></resources>', encoding="utf-8",
             )
         compiled = self.root / "compiled.zip"
         candidate = self.root / "unsigned.apk"
@@ -196,6 +233,7 @@ class SignedApkTests(unittest.TestCase):
         run_tool(self.aapt2, "link", "-I", self.platform, "--manifest", manifest, "-o", candidate, compiled)
         with ZipFile(candidate, "a") as package_zip:
             package_zip.writestr("assets/probe.bin", PAYLOAD)
+            package_zip.write(self.dex, "classes.dex")
         return candidate
 
     @staticmethod
@@ -212,7 +250,11 @@ class SignedApkTests(unittest.TestCase):
         return verifier.verify_apk(apk, identity or self.identity, FIRST_VERSION_NAME, FIRST_VERSION_CODE)
 
     def test_correct_signed_apk_and_exact_file_digest(self):
-        apk = self.sign(self.package(), "--v1-signing-enabled", "true", "--v3-signing-enabled", "true")
+        apk = self.sign(self.package(
+            application_name=APPLICATION_CLASS,
+            activities=self.activity(LAUNCHER_CLASS, 'android:exported="true" android:label="@string/app_name"'),
+            receiver=f'<receiver android:name="{RECOVERY_CLASS}" android:enabled="true" />',
+        ), "--v1-signing-enabled", "true", "--v3-signing-enabled", "true")
         expected_signer = self.identity.signer_sha256.upper()
         separated = ":".join(expected_signer[index:index + 2] for index in range(0, 64, 2)).lower()
         evidence = self.verify(apk, verifier.ReleaseIdentity(PRODUCTION_PACKAGE, APP_LABEL, separated))
@@ -228,9 +270,134 @@ class SignedApkTests(unittest.TestCase):
         apk = self.sign(self.package(
             version_name="0.2.0", version_code=2, label_attribute='android:label="LifeTracing"',
             application_extra='android:debuggable="false" android:testOnly="false"',
+            application_name="LifeTracingApplication",
+            activities=self.activity("MainActivity", filters=(
+                f'<intent-filter android:label="LifeTracing">{MAIN}{LAUNCHER}</intent-filter>'
+                '<intent-filter android:label="Other action">'
+                '<action android:name="android.intent.action.VIEW" /></intent-filter>'
+            )),
         ))
         evidence = verifier.verify_apk(apk, self.identity, "0.2.0", 2)
         self.assertEqual((evidence["versionName"], evidence["versionCode"]), ("0.2.0", 2))
+
+    def test_signed_apk_without_production_manifest_identity_is_rejected(self):
+        apk = self.sign(self.package(application_name=None, activities="", receiver="",
+                                     application_extra='android:hasCode="false"'))
+        with self.assertRaisesRegex(verifier.VerificationError, "Application class"):
+            self.verify(apk)
+
+    def test_rejects_invalid_production_application_and_startup_overlay(self):
+        for changes, error in (
+            ({"application_name": None}, "Application class"),
+            ({"application_name": ".OtherApplication"}, "Application class"),
+            ({"application_extra": 'android:hasCode="false"'}, "Application must have code"),
+            ({"application_extra": 'android:enabled="false"'}, "Application must be enabled"),
+            ({"application_extra": 'android:enabled="@bool/fixture_disabled"'}, "Invalid manifest enabled"),
+            ({"receiver": ""}, "Missing production recovery receiver"),
+            ({"receiver": f'<receiver android:name="{RECOVERY_CLASS}" '
+                          'android:exported="false" android:enabled="false" />'}, "recovery receiver must be enabled"),
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(verifier.VerificationError, error):
+                self.verify(self.sign(self.package(**changes)))
+
+    def test_rejects_invalid_production_launcher_configuration(self):
+        for activities, error in (
+            ("", "Missing production launcher"),
+            (self.activity(".OtherActivity"), "Unexpected launcher"),
+            (self.activity(attributes='android:exported="true" android:enabled="false"'), "Launcher must be enabled"),
+            (self.activity(attributes='android:exported="false"'), "Launcher must be exported"),
+            (self.activity(attributes='android:exported="true" android:permission="example.permission.START"'),
+             "Launcher must be accessible"),
+            (self.activity(filters=f"<intent-filter>{MAIN}</intent-filter>"
+                                   f"<intent-filter>{LAUNCHER}</intent-filter>"), "Missing production launcher"),
+            (self.activity(filters=f'<intent-filter>{MAIN}{LAUNCHER}<data android:scheme="https" />'
+                                   '</intent-filter>'), "without data"),
+            (self.activity() + self.activity(".OtherActivity"), "Unexpected launcher"),
+            (self.activity(filters="") + f'<activity-alias android:name=".LauncherAlias" '
+             'android:targetActivity=".MainActivity" android:exported="true">'
+             f'{LAUNCH_FILTER}</activity-alias>', "Unexpected launcher"),
+            (self.activity() + self.activity(LAUNCHER_CLASS, filters=""), "Duplicate Activity identity"),
+            (self.activity(filters=LAUNCH_FILTER * 2), "Duplicate production launcher intent filter"),
+            (self.activity(attributes='android:exported="true" android:label="Other"'), "launcher Activity label"),
+            (self.activity(filters=f'<intent-filter android:label="Other">{MAIN}{LAUNCHER}</intent-filter>'),
+             "launcher intent-filter label"),
+        ):
+            with self.subTest(activities=activities), self.assertRaisesRegex(verifier.VerificationError, error):
+                self.verify(self.sign(self.package(activities=activities)))
+
+    @staticmethod
+    def binary_element_attributes(manifest):
+        position = struct.unpack_from("<H", manifest, 2)[0]
+        while position < len(manifest):
+            kind, header_size, size = struct.unpack_from("<HHI", manifest, position)
+            if kind == 0x0102:  # start element
+                extension = position + header_size
+                start, attribute_size, count = struct.unpack_from("<HHH", manifest, extension + 8)
+                yield [extension + start + index * attribute_size for index in range(count)]
+            position += size
+
+    def mutate_manifest(self, mutate, **changes):
+        unsigned = self.package(**changes)
+        malformed = self.root / "malformed-manifest.apk"
+        with ZipFile(unsigned) as original, ZipFile(malformed, "w") as output:
+            manifest = bytearray(original.read("AndroidManifest.xml"))
+            mutate(manifest)
+            for entry in original.infolist():
+                content = manifest if entry.filename == "AndroidManifest.xml" else original.read(entry)
+                output.writestr(entry, content)
+        apk = self.sign(malformed)
+        run_tool(*self.apksigner, "verify", apk)
+        return apk
+
+    def test_rejects_conflicting_raw_launcher_action_in_signed_binary_manifest(self):
+        def mutate(manifest):
+            # In this fixture, MAIN and LAUNCHER are the only elements with one string attribute.
+            attributes = [fields[0] for fields in self.binary_element_attributes(manifest)
+                          if len(fields) == 1 and manifest[fields[0] + 15] == 0x03]
+            self.assertEqual(len(attributes), 2)
+            action, category = attributes
+            raw_category = struct.unpack_from("<I", manifest, category + 8)[0]
+            struct.pack_into("<I", manifest, action + 8, raw_category)
+
+        apk = self.mutate_manifest(mutate)
+        with self.assertRaisesRegex(verifier.VerificationError, "Conflicting raw and typed manifest identity"):
+            self.verify(apk)
+
+    def test_rejects_out_of_order_launcher_attributes_in_signed_binary_manifest(self):
+        def mutate(manifest):
+            # The launcher is the only fixture element with name and exported=true.
+            launchers = [
+                fields for fields in self.binary_element_attributes(manifest)
+                if len(fields) == 2 and manifest[fields[0] + 15] == 0x03
+                and manifest[fields[1] + 15] == 0x12 and struct.unpack_from("<I", manifest, fields[1] + 16)[0]
+            ]
+            self.assertEqual(len(launchers), 1)
+            name, exported = launchers[0]
+            width = exported - name
+            manifest[name:exported + width] = manifest[exported:exported + width] + manifest[name:exported]
+
+        apk = self.mutate_manifest(mutate)
+        with self.assertRaisesRegex(verifier.VerificationError, "Unsorted or duplicate manifest attribute"):
+            self.verify(apk)
+
+    def test_rejects_nested_markers_in_additional_launcher_binary_manifest(self):
+        def mutate(manifest):
+            actions_and_categories = [
+                fields[0] for fields in self.binary_element_attributes(manifest)
+                if len(fields) == 1 and manifest[fields[0] + 15] == 0x03
+            ]
+            self.assertEqual(len(actions_and_categories), 4)
+            # Move the extra activity's </action> after </category> to nest the marker.
+            action_end, category_end = (offset + 20 for offset in actions_and_categories[-2:])
+            action_kind, _, action_size = struct.unpack_from("<HHI", manifest, action_end)
+            category_kind, _, category_size = struct.unpack_from("<HHI", manifest, category_end)
+            self.assertEqual((action_kind, category_kind), (0x0103, 0x0103))
+            end = category_end + category_size
+            manifest[action_end:end] = manifest[action_end + action_size:end] + manifest[action_end:action_end + action_size]
+
+        apk = self.mutate_manifest(mutate, activities=self.activity() + self.activity(".OtherActivity"))
+        with self.assertRaisesRegex(verifier.VerificationError, "Nested elements in intent filter"):
+            self.verify(apk)
 
     def test_production_cli_rejects_the_same_synthetic_artifact(self):
         apk = self.sign(self.package())

@@ -9,9 +9,12 @@ import com.google.devrel.gmscore.tools.apk.arsc.ResourceConfiguration;
 import com.google.devrel.gmscore.tools.apk.arsc.ResourceFile;
 import com.google.devrel.gmscore.tools.apk.arsc.ResourceTableChunk;
 import com.google.devrel.gmscore.tools.apk.arsc.ResourceValue;
+import com.google.devrel.gmscore.tools.apk.arsc.XmlChunk;
+import com.google.devrel.gmscore.tools.apk.arsc.XmlStartElementChunk;
 
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.security.MessageDigest;
 import java.security.cert.X509Certificate;
@@ -28,6 +31,10 @@ import static com.android.apksig.internal.apk.AndroidBinXmlParser.*;
 class InspectReleaseApk {
     private static final int MIN_SDK = 26;
     private static final String ANDROID = "http://schemas.android.com/apk/res/android";
+    private static final int NAME_ATTRIBUTE = 0x01010003;
+    private static final String APPLICATION_CLASS = "com.alexandr5476.lifetracing.LifeTracingApplication";
+    private static final String LAUNCHER_CLASS = "com.alexandr5476.lifetracing.MainActivity";
+    private static final String RECOVERY_CLASS = "com.alexandr5476.lifetracing.runtime.RuntimeRecoveryReceiver";
     private static final Pattern JAR_SIGNATURE =
             Pattern.compile("META-INF/[^/]+\\.(SF|RSA|DSA|EC)", Pattern.CASE_INSENSITIVE);
 
@@ -138,7 +145,9 @@ class InspectReleaseApk {
 
     static void inspectManifest(DataSource apk, ZipFile zip, String packageId, String label,
                                 String versionName, int versionCode) throws Exception {
-        var xml = new AndroidBinXmlParser(ApkUtils.getAndroidManifest(apk));
+        var manifestBytes = ApkUtils.getAndroidManifest(apk);
+        checkRawIdentityStrings(manifestBytes.slice());
+        var xml = new AndroidBinXmlParser(manifestBytes);
         boolean manifest = false;
         boolean closed = false;
         boolean sdk = false;
@@ -167,7 +176,8 @@ class InspectReleaseApk {
                 require(attribute(xml, "", "split", 0) < 0 && attribute(xml, "", "configForSplit", 0) < 0,
                         "Split APK is unsupported");
                 checkSplitRequirements(xml);
-            } else if (depth == 2 && xml.getNamespace().isEmpty()) {
+            } else if (depth == 2) {
+                require(xml.getNamespace().isEmpty(), "Unexpected namespace on manifest element");
                 switch (xml.getName()) {
                     case "uses-sdk" -> {
                         require(!sdk, "Duplicate uses-sdk");
@@ -179,10 +189,7 @@ class InspectReleaseApk {
                     case "application" -> {
                         require(!application, "Duplicate application");
                         application = true;
-                        requireFalse(xml, "debuggable", 0x0101000f);
-                        requireFalse(xml, "testOnly", 0x01010272);
-                        checkSplitRequirements(xml);
-                        inspectLabel(xml, zip, packageId, label);
+                        inspectApplication(xml, zip, packageId, label);
                     }
                     case "instrumentation", "uses-split" ->
                             throw new IOException("Instrumentation and split APKs are unsupported");
@@ -191,6 +198,169 @@ class InspectReleaseApk {
             }
         }
         require(closed && application && sdk, "Missing required manifest declarations");
+    }
+
+    private static void checkRawIdentityStrings(ByteBuffer manifest) throws IOException {
+        // The platform reads the raw XML strings for package and intent action/category names.
+        // apksig exposes typed strings, so require both views to agree on those attributes.
+        var chunks = new ResourceFile(manifest).getChunks();
+        require(chunks.size() == 1 && chunks.get(0) instanceof XmlChunk, "Invalid binary manifest");
+        var tree = (XmlChunk) chunks.get(0);
+        for (var chunk : tree.getChunks().values()) {
+            if (!(chunk instanceof XmlStartElementChunk element)) {
+                continue;
+            }
+            String tag = element.getName();
+            for (var attribute : element.getAttributes()) {
+                boolean identity = tag.equals("manifest") && attribute.namespace().isEmpty()
+                        && attribute.name().equals("package");
+                identity |= (tag.equals("action") || tag.equals("category"))
+                        && ANDROID.equals(attribute.namespace()) && attribute.name().equals("name");
+                if (identity) {
+                    var typed = attribute.typedValue();
+                    require(typed.type() == ResourceValue.Type.STRING && attribute.rawValueIndex() >= 0
+                                    && attribute.rawValue().equals(tree.getString(typed.data())),
+                            "Conflicting raw and typed manifest identity on " + tag);
+                }
+            }
+        }
+    }
+
+    private static void inspectApplication(AndroidBinXmlParser xml, ZipFile zip, String packageId, String label)
+            throws Exception {
+        requireFalse(xml, "debuggable", 0x0101000f);
+        requireFalse(xml, "testOnly", 0x01010272);
+        checkSplitRequirements(xml);
+        require(APPLICATION_CLASS.equals(componentClass(xml, packageId, "Application class")),
+                "Wrong Application class");
+        require(booleanAttribute(xml, "hasCode", 0x0101000c, true), "Application must have code");
+        require(booleanAttribute(xml, "enabled", 0x0101000e, true), "Application must be enabled");
+        boolean applicationRequiresPermission = requiresPermission(xml, false);
+        inspectLabel(readLabel(xml), zip, packageId, label, "application label");
+
+        boolean foundLauncher = false;
+        boolean foundRecovery = false;
+        var activityNames = new HashSet<String>();
+        int depth = xml.getDepth();
+        while (nextChild(xml, depth, "application")) {
+            String element = xml.getName();
+            switch (element) {
+                case "activity", "activity-alias" -> {
+                    String name = componentClass(xml, packageId, "Activity class");
+                    require(activityNames.add(name), "Duplicate Activity identity");
+                    boolean expected = LAUNCHER_CLASS.equals(name) && element.equals("activity");
+                    if (expected) {
+                        require(booleanAttribute(xml, "enabled", 0x0101000e, true), "Launcher must be enabled");
+                        require(booleanAttribute(xml, "exported", 0x01010010, false), "Launcher must be exported");
+                        require(!requiresPermission(xml, applicationRequiresPermission),
+                                "Launcher must be accessible without a permission");
+                        var override = readLabel(xml);
+                        if (override != null) {
+                            inspectLabel(override, zip, packageId, label, "launcher Activity label");
+                        }
+                    }
+                    foundLauncher |= inspectLauncherFilters(xml, zip, packageId, label, expected);
+                }
+                case "receiver" -> {
+                    if (RECOVERY_CLASS.equals(componentClass(xml, packageId, "Receiver class"))) {
+                        require(!foundRecovery, "Duplicate production recovery receiver");
+                        require(booleanAttribute(xml, "enabled", 0x0101000e, true),
+                                "Production recovery receiver must be enabled");
+                        foundRecovery = true;
+                    }
+                }
+                default -> { }
+            }
+        }
+        require(foundLauncher, "Missing production launcher with a MAIN/LAUNCHER intent filter");
+        require(foundRecovery, "Missing production recovery receiver");
+    }
+
+    private static boolean inspectLauncherFilters(AndroidBinXmlParser xml, ZipFile zip, String packageId,
+                                                  String label, boolean expected) throws Exception {
+        int componentDepth = xml.getDepth();
+        String component = xml.getName();
+        boolean found = false;
+        while (nextChild(xml, componentDepth, component)) {
+            if (!xml.getName().equals("intent-filter")) {
+                continue;
+            }
+            var override = expected ? readLabel(xml) : null;
+            int filterDepth = xml.getDepth();
+            boolean main = false;
+            boolean launcher = false;
+            boolean hasData = false;
+            while (nextChild(xml, filterDepth, "intent-filter")) {
+                switch (xml.getName()) {
+                    case "action" -> main |= "android.intent.action.MAIN".equals(intentName(xml));
+                    case "category" -> launcher |= "android.intent.category.LAUNCHER".equals(intentName(xml));
+                    case "data" -> {
+                        hasData = true;
+                        requireFilterLeaf(xml);
+                    }
+                    case "uri-relative-filter-group" -> hasData = true;
+                    default -> { }
+                }
+            }
+            if (main && launcher) {
+                require(expected, "Unexpected launcher Activity or alias");
+                require(!found, "Duplicate production launcher intent filter");
+                require(!hasData, "Production launcher intent filter must match an intent without data");
+                if (override != null) {
+                    inspectLabel(override, zip, packageId, label, "launcher intent-filter label");
+                }
+                found = true;
+            }
+        }
+        return found;
+    }
+
+    private static boolean nextChild(AndroidBinXmlParser xml, int parentDepth, String parent) throws Exception {
+        for (int event = xml.next(); event != EVENT_END_DOCUMENT; event = xml.next()) {
+            if (xml.getDepth() == parentDepth) {
+                require(event == EVENT_END_ELEMENT && parent.equals(xml.getName()) && xml.getNamespace().isEmpty(),
+                        "Invalid end element for " + parent);
+                return false;
+            }
+            if (event == EVENT_START_ELEMENT && xml.getDepth() == parentDepth + 1) {
+                require(xml.getNamespace().isEmpty(), "Unexpected namespace on child of " + parent);
+                return true;
+            }
+        }
+        throw new IOException("Unclosed manifest element " + parent);
+    }
+
+    private static String componentClass(AndroidBinXmlParser xml, String packageId, String subject) throws Exception {
+        int index = attribute(xml, ANDROID, "name", NAME_ATTRIBUTE);
+        require(index >= 0 && xml.getAttributeValueType(index) == VALUE_TYPE_STRING,
+                "Missing or invalid " + subject);
+        String name = xml.getAttributeStringValue(index);
+        require(!name.isBlank(), "Empty " + subject);
+        // Android's manifest parser prefixes leading-dot and unqualified class names.
+        if (name.startsWith(".")) {
+            return packageId + name;
+        }
+        return name.contains(".") ? name : packageId + "." + name;
+    }
+
+    private static String intentName(AndroidBinXmlParser xml) throws Exception {
+        String name = stringAttribute(xml, ANDROID, "name", NAME_ATTRIBUTE);
+        require(!name.isEmpty(), "Empty intent action or category name");
+        requireFilterLeaf(xml);
+        return name;
+    }
+
+    private static void requireFilterLeaf(AndroidBinXmlParser xml) throws Exception {
+        require(!nextChild(xml, xml.getDepth(), xml.getName()), "Nested elements in intent filter action, category or data");
+    }
+
+    private static boolean requiresPermission(AndroidBinXmlParser xml, boolean inherited) throws Exception {
+        int index = attribute(xml, ANDROID, "permission", 0x01010006);
+        if (index < 0) {
+            return inherited;
+        }
+        require(xml.getAttributeValueType(index) == VALUE_TYPE_STRING, "Invalid launcher permission");
+        return !xml.getAttributeStringValue(index).isEmpty();
     }
 
     private static void checkSplitRequirements(AndroidBinXmlParser xml) throws Exception {
@@ -204,10 +374,21 @@ class InspectReleaseApk {
     private static int attribute(AndroidBinXmlParser xml, String namespace, String name, int id)
             throws Exception {
         int match = -1;
+        int previousId = 0;
+        boolean unmapped = false;
         for (int index = 0; index < xml.getAttributeCount(); index++) {
             boolean sameName = name.equals(xml.getAttributeName(index))
                     && namespace.equals(xml.getAttributeNamespace(index));
             int actualId = xml.getAttributeNameResourceId(index);
+            // Android's typed attribute lookup walks IDs in order. AAPT2 puts
+            // attributes with no resource ID after the sorted mapped attributes.
+            if (actualId != 0) {
+                require(!unmapped && Integer.compareUnsigned(actualId, previousId) > 0,
+                        "Unsorted or duplicate manifest attribute resource IDs");
+                previousId = actualId;
+            } else {
+                unmapped = true;
+            }
             if (sameName || (id != 0 && actualId == id)) {
                 require(match < 0 && sameName && actualId == id, "Ambiguous manifest attribute " + name);
                 match = index;
@@ -240,16 +421,38 @@ class InspectReleaseApk {
                         && !xml.getAttributeBooleanValue(index)), "APK must not declare " + name);
     }
 
-    private static void inspectLabel(AndroidBinXmlParser xml, ZipFile zip, String packageId,
-                                     String label) throws Exception {
+    private static boolean booleanAttribute(AndroidBinXmlParser xml, String name, int id, boolean defaultValue)
+            throws Exception {
+        int index = attribute(xml, ANDROID, name, id);
+        if (index < 0) {
+            return defaultValue;
+        }
+        require(xml.getAttributeValueType(index) == VALUE_TYPE_BOOLEAN, "Invalid manifest " + name);
+        return xml.getAttributeBooleanValue(index);
+    }
+
+    private record ManifestLabel(String literal, int resourceId) { }
+
+    private static ManifestLabel readLabel(AndroidBinXmlParser xml) throws Exception {
         int index = attribute(xml, ANDROID, "label", 0x01010001);
-        require(index >= 0, "Missing application label");
-        if (xml.getAttributeValueType(index) == VALUE_TYPE_STRING) {
-            require(label.equals(xml.getAttributeStringValue(index)), "Wrong application label");
+        if (index < 0) {
+            return null;
+        }
+        return switch (xml.getAttributeValueType(index)) {
+            case VALUE_TYPE_STRING -> new ManifestLabel(xml.getAttributeStringValue(index), 0);
+            case VALUE_TYPE_REFERENCE -> new ManifestLabel(null, xml.getAttributeIntValue(index));
+            default -> throw new IOException("Invalid manifest label");
+        };
+    }
+
+    private static void inspectLabel(ManifestLabel candidate, ZipFile zip, String packageId,
+                                     String label, String subject) throws Exception {
+        require(candidate != null, "Missing " + subject);
+        if (candidate.literal() != null) {
+            require(label.equals(candidate.literal()), "Wrong " + subject);
             return;
         }
-        require(xml.getAttributeValueType(index) == VALUE_TYPE_REFERENCE, "Invalid application label");
-        int id = xml.getAttributeIntValue(index);
+        int id = candidate.resourceId();
         var entry = zip.getEntry("resources.arsc");
         require(entry != null, "Missing packaged resources");
         try (var stream = zip.getInputStream(entry)) {
@@ -259,7 +462,7 @@ class InspectReleaseApk {
             var table = (ResourceTableChunk) chunks.get(0);
             var packages = table.getPackages().stream().filter(p -> p.getId() == (id >>> 24)).toList();
             require(packages.size() == 1 && packageId.equals(packages.get(0).getPackageName()),
-                    "Application label must reference a local resource");
+                    "Expected a local resource for " + subject);
             Set<ResourceConfiguration> configurations = new HashSet<>();
             boolean foundDefault = false;
             for (var type : packages.get(0).getTypeChunks((id >>> 16) & 0xff)) {
@@ -268,14 +471,14 @@ class InspectReleaseApk {
                     continue;
                 }
                 var configuration = type.getConfiguration();
-                require(configurations.add(configuration), "Duplicate application label resource");
+                require(configurations.add(configuration), "Duplicate " + subject + " resource");
                 foundDefault |= configuration.isDefault();
                 require("string".equals(type.getTypeName()) && !value.isComplex()
                                 && value.value().type() == ResourceValue.Type.STRING
                                 && label.equals(table.getStringPool().getString(value.value().data())),
-                        "Wrong or unresolved application label resource");
+                        "Wrong or unresolved " + subject + " resource");
             }
-            require(foundDefault, "Missing default application label resource");
+            require(foundDefault, "Missing default " + subject + " resource");
         }
     }
 
