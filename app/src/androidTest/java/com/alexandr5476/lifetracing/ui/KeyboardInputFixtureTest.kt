@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
@@ -271,6 +272,47 @@ class KeyboardInputFixtureTest {
         keyboard.closeKeyboard(input)
         compose.waitUntil(5_000) { !imeVisible(input) }
         input.assertTextEquals("Unchanged")
+    }
+
+    @Test
+    fun windowPublicationTimeoutRetainsOriginalCauseAndNativeFocusEvidence() {
+        val shown = mutableStateOf(true)
+        compose.setContent {
+            LifeTracingTheme {
+                Box(Modifier.testTag("background"))
+                if (shown.value) {
+                    AlertDialog(
+                        onDismissRequest = { shown.value = false },
+                        text = { Text("Foreground diagnostic fixture") },
+                        confirmButton = {
+                            TextButton(onClick = {}, modifier = Modifier.testTag("confirm")) { Text("Confirm") }
+                        },
+                    )
+                }
+            }
+        }
+        val background = compose.onNodeWithTag("background")
+        val confirm = compose.onNodeWithTag("confirm")
+        val backgroundView = (background.fetchSemanticsNode().root as ViewRootForTest).view
+        val foreground = awaitForegroundDialog(backgroundView, confirm)
+        try {
+            val failure =
+                assertThrows(AssertionError::class.java) {
+                    keyboard.withWindowDiagnosticsOnTimeout("Required content did not appear.", { backgroundView }) {
+                        compose.waitUntil(timeoutMillis = 0) { false }
+                    }
+                }
+            assertTrue(failure.cause is ComposeTimeoutException)
+            val report = requireNotNull(failure.message)
+            assertTrue(report, report.contains("Required content did not appear."))
+            assertTrue(report, report.contains("windowFocused=false"))
+            assertTrue(report, report.contains("dumpsys input\nstatus="))
+            assertTrue(report, report.contains("Full diagnostic artifact:"))
+            assertTrue(compose.runOnIdle { foreground.hasWindowFocus() })
+        } finally {
+            compose.runOnIdle { shown.value = false }
+            awaitHostAfterDismissal(background, confirm, foreground)
+        }
     }
 
     private fun awaitForegroundDialog(

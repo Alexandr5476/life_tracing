@@ -5963,7 +5963,12 @@ class PrimaryExecutionJourneyTest {
         fun planFor(id: ActivityTemplateId) = store.plans.createActivityPlanFromTemplate(id, schedule(), seedTime)
 
         fun awaitTimerExplanation() {
-            await { compose.onAllNodesWithTag("timer_notification_explanation").fetchSemanticsNodes().size == 1 }
+            keyboard.withWindowDiagnosticsOnTimeout(
+                "Timer notification explanation did not appear.",
+                { compose.runOnUiThread { host().window.decorView } },
+            ) {
+                await { compose.onAllNodesWithTag("timer_notification_explanation").fetchSemanticsNodes().size == 1 }
+            }
             compose.onNodeWithTag("timer_notification_explanation").assertIsDisplayed()
             // The in-window pane still needs a focused Activity before its actions can run.
             keyboard.awaitWindowFocus(compose.onNodeWithTag("timer_notification_decline"))
