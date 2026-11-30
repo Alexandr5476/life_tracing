@@ -15,6 +15,7 @@ import tempfile
 
 SCRIPTS = Path(__file__).resolve().parent
 POLICY = SCRIPTS / "release_identity.json"
+TARGET_SDK = SCRIPTS.parents[1] / "gradle/android-target-sdk.txt"
 BUILD_TOOLS_VERSION = "36.0.0"
 COMMAND_LINE_TOOLS_VERSION = "21.0"
 FINGERPRINT = re.compile(r"(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){31})")
@@ -65,13 +66,20 @@ def android_sdk():
     return Path(root).resolve(strict=True)
 
 
+def reviewed_target_sdk():
+    value = TARGET_SDK.read_text(encoding="utf-8").strip()
+    if not re.fullmatch(r"[1-9][0-9]{0,9}", value) or int(value) > 2**31 - 1:
+        raise VerificationError("Invalid reviewed Android target SDK")
+    return int(value)
+
+
 def java_executable():
     name = "java.exe" if os.name == "nt" else "java"
     java_home = os.environ.get("JAVA_HOME")
     return Path(java_home) / "bin" / name if java_home else name
 
 
-def inspect_apk(snapshot, identity, version_name, version_code):
+def inspect_apk(snapshot, identity, version_name, version_code, target_sdk):
     sdk = android_sdk()
     apksig = sdk / "build-tools" / BUILD_TOOLS_VERSION / "lib" / "apksigner.jar"
     command_line_tools = sdk / "cmdline-tools"
@@ -96,7 +104,7 @@ def inspect_apk(snapshot, identity, version_name, version_code):
     result = subprocess.run(
         [java_executable(), "--class-path", os.pathsep.join(map(str, (apksig, analyzer))),
          SCRIPTS / "InspectReleaseApk.java", snapshot, identity.application_id,
-         identity.application_label, version_name, str(version_code)],
+         identity.application_label, version_name, str(version_code), str(target_sdk)],
         env=host_environment, capture_output=True, encoding="utf-8", errors="replace", timeout=120,
     )
     if result.returncode != 0:
@@ -122,6 +130,7 @@ def verify_apk(candidate, identity, version_name, version_code):
         raise VerificationError("Expected versionName must be a nonempty printable string")
     if type(version_code) is not int or not 1 <= version_code <= 2**31 - 1:
         raise VerificationError("Expected versionCode must be a positive 32-bit integer")
+    target_sdk = reviewed_target_sdk()
     candidate = candidate.resolve(strict=True)
     if candidate.suffix.lower() != ".apk" or not candidate.is_file():
         raise VerificationError("Select exactly one regular .apk file")
@@ -132,7 +141,7 @@ def verify_apk(candidate, identity, version_name, version_code):
         snapshot = Path(temporary) / "candidate.apk"
         shutil.copyfile(candidate, snapshot)
         digest = sha256(snapshot)
-        signer = inspect_apk(snapshot, identity, version_name, version_code)
+        signer = inspect_apk(snapshot, identity, version_name, version_code, target_sdk)
         if signer != expected_signer:
             raise VerificationError("APK signer does not match the release identity policy")
         if sha256(candidate) != digest:

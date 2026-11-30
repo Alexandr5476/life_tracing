@@ -28,6 +28,8 @@ plugins {
 
 // This invocation uses the framework-selected Application in a disposable installation.
 val productionStartup = providers.gradleProperty("lifetracing.compatibility.productionStartup").orNull == "true"
+val reviewedTargetSdk =
+    providers.fileContents(rootProject.layout.projectDirectory.file("gradle/android-target-sdk.txt")).asText
 val startupSources =
     listOf(
         "**/AndroidCompatibilityDeviceTest.kt",
@@ -49,7 +51,7 @@ android {
     defaultConfig {
         applicationId = "com.alexandr5476.lifetracing"
         minSdk = 26
-        targetSdk = 36
+        targetSdk = reviewedTargetSdk.get().trim().toInt()
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner =

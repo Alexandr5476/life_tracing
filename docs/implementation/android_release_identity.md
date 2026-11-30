@@ -88,18 +88,37 @@ paths against the reviewed timeline artwork. It rejects a round icon, an icon
 override on the launcher Activity or its MAIN/LAUNCHER filter, and any
 configuration-specific variant of the drawable. A reviewed artwork change
 must update the vector and these verifier expectations together.
-The production `RuntimeRecoveryReceiver` must be enabled. The isolated
-startup manifest disables it.
+The packaged `uses-sdk` must declare minSdk 26, the reviewed integer target
+SDK (currently 36), and no maxSdk. Gradle and the verifier both read the
+[reviewed target SDK setting](../../gradle/android-target-sdk.txt). A reviewed
+target SDK advance updates that setting independently of the permanent package and signer.
+
+The manifest must declare exactly one enabled, explicitly non-exported
+`RuntimeDeadlineReceiver` and `RuntimeRecoveryReceiver`, without a sender
+permission. Recovery must be able to match `BOOT_COMPLETED`, `TIME_SET`,
+`TIMEZONE_CHANGED`, and `SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED` by
+action on the recovery receiver itself, without a URI or MIME-type constraint.
+The isolated startup manifest disables the recovery receiver.
+
+The verifier requires one unconditional, top-level declaration each for
+`RECEIVE_BOOT_COMPLETED` and `VIBRATE` (API 26 onward),
+`SCHEDULE_EXACT_ALARM` (API 31 onward), and `POST_NOTIFICATIONS` (API 33
+onward). Android's recognized SDK-23 declaration forms cover the same
+supported range. SDK caps, feature conditions, and duplicates fail verification.
+These checks establish packaged declarations. Permission grants and broadcast
+delivery still depend on the device and its settings.
+[Android permission declarations](https://developer.android.com/guide/topics/manifest/uses-permission-sdk-23-element)
+· [Android manifest permission parser](https://android.googlesource.com/platform/frameworks/base/+/6ea939f3bf58c47c72444cdb8aa4add2ec4a989d/core/java/android/content/pm/parsing/ParsingPackageUtils.java)
 
 The verifier accepts one standalone APK and emits one JSON record on success. The
 record names the resolved candidate path and SHA-256 of the verified bytes.
 Failures exit nonzero and leave stdout without an evidence record. The verifier
-needs only the public identity policy and the candidate APK. See the
+uses the public identity policy, reviewed SDK setting, and candidate APK. See the
 [apksigner](https://developer.android.com/tools/apksigner) and
 [APK Analyzer](https://developer.android.com/tools/apkanalyzer) documentation.
 
 This evidence establishes candidate verification. The verifier has read access
-to the selected APK, public identity policy, and Android tooling.
+to the selected APK, public release configuration, and Android tooling.
 
 The host suite also requires Android SDK Platform 36 and generates disposable
 signers inside temporary directories that it removes on cleanup. The suite uses
@@ -387,9 +406,10 @@ Actions secrets.
 | Evidence | Current status |
 | --- | --- |
 | Repository implementation | Permanent identity, independent APK verification, tag admission and immutable publication, non-publishing signing readiness, and the launcher update are implemented. |
-| Host policy tests | **Local PASS.** Python unittest discovery in `.github/scripts` ran 158 tests, including publication and signing-readiness policy. |
+| Host policy tests | **Local PASS.** Python unittest discovery in `.github/scripts` passed 172 tests. Windows skipped one Linux runner shell test. |
 | Real synthetic signed APKs | **Local PASS.** The same discovery run exercised the independent verifier with real APKs signed by disposable test keys. |
 | Unsigned release assembly | **Local PASS.** `:app:assembleRelease` packaged the release APK with signing inputs absent. APK inspection confirmed the launcher identity and `apksigner verify` confirmed the APK was unsigned. |
+| Actual release manifest and SDK | **Local PASS.** The verifier accepted a temporarily signed copy of the assembled release APK using a disposable certificate. The packaged manifest passed both receiver checks, all four recovery action and permission checks, minSdk 26, and targetSdk 36. |
 | Required compatibility | Controller must validate the candidate revision with fast checks and all five managed-device APIs, including the mandatory data, app, and independent startup cases. Prior successes and unresolved failures retain their original scope. [Compatibility gate](android_compatibility_gate.md) |
 | Trusted production signer | **NOT RUN.** After merge, retain a trusted, attributable readiness run against the approved fingerprint using the runbook above. |
 | External GitHub protections | **UNVERIFIED.** Establish reviewed `main`, protected version tags, the exact shared environment rules, eligible independent reviewers, self-review and administrator bypass restrictions, and exclusive secret scope. Publication additionally requires immutable releases and writer exclusion. Keep the operation-specific activation variables disabled pending the required evidence. |

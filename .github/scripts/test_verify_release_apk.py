@@ -22,10 +22,24 @@ import verify_release_apk as verifier
 PRODUCTION_PACKAGE = "com.alexandr5476.lifetracing"
 FIRST_VERSION_NAME = "0.1.0"
 FIRST_VERSION_CODE = 1
+TARGET_SDK = verifier.reviewed_target_sdk()
 APP_LABEL = "LifeTracing"
 APPLICATION_CLASS = PRODUCTION_PACKAGE + ".LifeTracingApplication"
 LAUNCHER_CLASS = PRODUCTION_PACKAGE + ".MainActivity"
+DEADLINE_CLASS = PRODUCTION_PACKAGE + ".runtime.RuntimeDeadlineReceiver"
 RECOVERY_CLASS = PRODUCTION_PACKAGE + ".runtime.RuntimeRecoveryReceiver"
+RECOVERY_ACTIONS = (
+    "android.intent.action.BOOT_COMPLETED",
+    "android.intent.action.TIME_SET",
+    "android.intent.action.TIMEZONE_CHANGED",
+    "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED",
+)
+RUNTIME_PERMISSIONS = (
+    ("android.permission.SCHEDULE_EXACT_ALARM", 31),
+    ("android.permission.RECEIVE_BOOT_COMPLETED", 26),
+    ("android.permission.VIBRATE", 26),
+    ("android.permission.POST_NOTIFICATIONS", 33),
+)
 MAIN = '<action android:name="android.intent.action.MAIN" />'
 LAUNCHER = '<category android:name="android.intent.category.LAUNCHER" />'
 LAUNCH_FILTER = f"<intent-filter>{MAIN}{LAUNCHER}</intent-filter>"
@@ -35,6 +49,24 @@ LAUNCHER_ARTWORK = (
 ).read_text(encoding="utf-8")
 ICON_ATTRIBUTE = 'android:icon="@drawable/ic_launcher"'
 WRONG_ARTWORK = LAUNCHER_ARTWORK.replace("#14543B", "#AA0000")
+
+
+def recovery_filter(actions=RECOVERY_ACTIONS, extra=""):
+    children = "".join(f'<action android:name="{action}" />' for action in actions)
+    return f"<intent-filter>{children}{extra}</intent-filter>"
+
+
+def runtime_receiver(name, attributes='android:exported="false"', filters=""):
+    return f'<receiver android:name="{name}" {attributes}>{filters}</receiver>'
+
+
+def permission_declaration(name, element="uses-permission", attributes=""):
+    return f'<{element} android:name="{name}" {attributes} />'
+
+
+DEADLINE_RECEIVER = runtime_receiver(".runtime.RuntimeDeadlineReceiver")
+RECOVERY_RECEIVER = runtime_receiver(".runtime.RuntimeRecoveryReceiver", filters=recovery_filter())
+PERMISSION_DECLARATIONS = {name: permission_declaration(name) for name, _ in RUNTIME_PERMISSIONS}
 
 
 def run_tool(*command):
@@ -183,16 +215,18 @@ class SignedApkTests(unittest.TestCase):
         if digest.upper() == verifier.production_identity().signer_sha256:
             raise AssertionError("Synthetic signer must differ from the production signer")
         cls.identity = verifier.ReleaseIdentity(PRODUCTION_PACKAGE, APP_LABEL, digest)
-        classes = []
-        for qualified_name, parent in (
+        components = (
             (APPLICATION_CLASS, "android.app.Application"),
             (LAUNCHER_CLASS, "android.app.Activity"),
+            (DEADLINE_CLASS, "android.content.BroadcastReceiver"),
             (RECOVERY_CLASS, "android.content.BroadcastReceiver"),
-        ):
+        )
+        classes = []
+        for qualified_name, parent in components:
             package, name = qualified_name.rsplit(".", 1)
             source = cls.fixtures / (name + ".java")
             body = ("public void onReceive(android.content.Context context, android.content.Intent intent) {}"
-                    if qualified_name == RECOVERY_CLASS else "")
+                    if parent == "android.content.BroadcastReceiver" else "")
             source.write_text(f"package {package}; public class {name} extends {parent} {{ {body} }}",
                               encoding="utf-8")
             classes.append(source)
@@ -202,7 +236,7 @@ class SignedApkTests(unittest.TestCase):
         run_tool(java, "-cp", build_tools / "lib/d8.jar", "com.android.tools.r8.D8", "--min-api", "26",
                  "--lib", cls.platform, "--output", cls.fixtures,
                  *(cls.fixtures.joinpath(*name.split(".")).with_suffix(".class")
-                   for name in (APPLICATION_CLASS, LAUNCHER_CLASS, RECOVERY_CLASS)))
+                   for name, _ in components))
         cls.dex = cls.fixtures / "classes.dex"
 
     def setUp(self):
@@ -216,17 +250,20 @@ class SignedApkTests(unittest.TestCase):
                 application_extra="", manifest_extra="", child="", min_sdk=26, label=APP_LABEL,
                 localized_label=APP_LABEL, label_attribute='android:label="@string/app_name"',
                 application_name=".LifeTracingApplication", activities=None,
-                receiver='<receiver android:name=".runtime.RuntimeRecoveryReceiver" android:exported="false" />',
-                icon_attribute=ICON_ATTRIBUTE, artwork=LAUNCHER_ARTWORK, icon_overrides=()):
+                receiver=RECOVERY_RECEIVER, deadline=DEADLINE_RECEIVER,
+                permissions="".join(PERMISSION_DECLARATIONS.values()), target_sdk=TARGET_SDK,
+                icon_attribute=ICON_ATTRIBUTE, artwork=LAUNCHER_ARTWORK, icon_overrides=(),
+                manifest_warnings=False):
         manifest = self.root / "AndroidManifest.xml"
         name = f'android:name="{application_name}"' if application_name is not None else ""
+        target = "" if target_sdk is None else f'android:targetSdkVersion="{target_sdk}"'
         manifest.write_text(
             f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}" '
             f'android:versionName="{version_name}" android:versionCode="{version_code}" {manifest_extra}>'
-            f'<uses-sdk android:minSdkVersion="{min_sdk}" android:targetSdkVersion="36" />'
+            f'<uses-sdk android:minSdkVersion="{min_sdk}" {target} />'
             f'<application {name} {label_attribute} {icon_attribute} {application_extra}>'
-            f'{self.activity() if activities is None else activities}{receiver}</application>'
-            f'{child}</manifest>', encoding="utf-8",
+            f'{self.activity() if activities is None else activities}{deadline}{receiver}</application>'
+            f'{permissions}{child}</manifest>', encoding="utf-8",
         )
         resources = Path(tempfile.mkdtemp(prefix="res-", dir=self.root))
         for config, value in (("values", label), ("values-ru", localized_label)):
@@ -243,7 +280,8 @@ class SignedApkTests(unittest.TestCase):
         compiled = self.root / "compiled.zip"
         candidate = self.root / "unsigned.apk"
         run_tool(self.aapt2, "compile", "--dir", resources, "-o", compiled)
-        run_tool(self.aapt2, "link", "-I", self.platform, "--manifest", manifest, "-o", candidate, compiled)
+        validation = ("--warn-manifest-validation",) if manifest_warnings else ()
+        run_tool(self.aapt2, "link", *validation, "-I", self.platform, "--manifest", manifest, "-o", candidate, compiled)
         with ZipFile(candidate, "a") as package_zip:
             package_zip.writestr("assets/probe.bin", PAYLOAD)
             package_zip.write(self.dex, "classes.dex")
@@ -266,7 +304,8 @@ class SignedApkTests(unittest.TestCase):
         apk = self.sign(self.package(
             application_name=APPLICATION_CLASS,
             activities=self.activity(LAUNCHER_CLASS, 'android:exported="true" android:label="@string/app_name"'),
-            receiver=f'<receiver android:name="{RECOVERY_CLASS}" android:enabled="true" />',
+            receiver=runtime_receiver(RECOVERY_CLASS, 'android:exported="false" android:enabled="true"',
+                                      recovery_filter()),
         ), "--v1-signing-enabled", "true", "--v3-signing-enabled", "true")
         expected_signer = self.identity.signer_sha256.upper()
         separated = ":".join(expected_signer[index:index + 2] for index in range(0, 64, 2)).lower()
@@ -291,7 +330,7 @@ class SignedApkTests(unittest.TestCase):
             ("API override", {"icon_overrides": (("drawable-v33/ic_launcher.xml", WRONG_ARTWORK),)}, "configuration"),
         ):
             with self.subTest(case=case):
-                self.assert_icon_rejected(self.sign(self.package(**changes)), error)
+                self.assert_manifest_rejected(self.sign(self.package(**changes)), error)
 
     def test_packaged_launcher_rejects_icon_overrides(self):
         round_icon = 'android:roundIcon="@drawable/ic_launcher"'
@@ -303,7 +342,7 @@ class SignedApkTests(unittest.TestCase):
             {"activities": self.activity(filters=f"<intent-filter {round_icon}>{MAIN}{LAUNCHER}</intent-filter>")},
         ):
             with self.subTest(changes=changes):
-                self.assert_icon_rejected(self.sign(self.package(**changes)), "launcher.*icon override")
+                self.assert_manifest_rejected(self.sign(self.package(**changes)), "launcher.*icon override")
 
     def test_packaged_launcher_rejects_an_unresolved_resource(self):
         unsigned = self.package()
@@ -314,9 +353,9 @@ class SignedApkTests(unittest.TestCase):
             for entry in original.infolist():
                 if entry.filename != missing:
                     output.writestr(entry, original.read(entry))
-        self.assert_icon_rejected(self.sign(missing_drawable), "Unresolved launcher icon")
+        self.assert_manifest_rejected(self.sign(missing_drawable), "Unresolved launcher icon")
 
-    def assert_icon_rejected(self, apk, diagnostic):
+    def assert_manifest_rejected(self, apk, diagnostic):
         run_tool(*self.apksigner, "verify", apk)
         stdout, stderr = io.StringIO(), io.StringIO()
         with (
@@ -406,9 +445,6 @@ class SignedApkTests(unittest.TestCase):
             ({"application_extra": 'android:hasCode="false"'}, "Application must have code"),
             ({"application_extra": 'android:enabled="false"'}, "Application must be enabled"),
             ({"application_extra": 'android:enabled="@bool/fixture_disabled"'}, "Invalid manifest enabled"),
-            ({"receiver": ""}, "Missing production recovery receiver"),
-            ({"receiver": f'<receiver android:name="{RECOVERY_CLASS}" '
-                          'android:exported="false" android:enabled="false" />'}, "recovery receiver must be enabled"),
         ):
             with self.subTest(changes=changes), self.assertRaisesRegex(verifier.VerificationError, error):
                 self.verify(self.sign(self.package(**changes)))
@@ -438,6 +474,112 @@ class SignedApkTests(unittest.TestCase):
             with self.subTest(activities=activities), self.assertRaisesRegex(verifier.VerificationError, error):
                 self.verify(self.sign(self.package(activities=activities)))
 
+    def test_required_runtime_receivers_are_unique_enabled_and_non_exported(self):
+        for field, subject, name, declaration, filters in (
+            ("deadline", "deadline", DEADLINE_CLASS, DEADLINE_RECEIVER, ""),
+            ("receiver", "recovery", RECOVERY_CLASS, RECOVERY_RECEIVER, recovery_filter()),
+        ):
+            for replacement, problem in (
+                ("", f"Missing production {subject} receiver"),
+                (runtime_receiver(name, 'android:exported="false" android:enabled="false"', filters),
+                 f"{subject} receiver must be enabled"),
+                (runtime_receiver(name, 'android:exported="true"', filters), f"{subject} receiver must be non-exported"),
+                (declaration + runtime_receiver(name, filters=filters), f"Duplicate production {subject} receiver"),
+            ):
+                with self.subTest(receiver=subject, problem=problem):
+                    self.assert_manifest_rejected(self.sign(self.package(**{field: replacement})), problem)
+
+    def test_recovery_requires_each_action_in_a_deliverable_filter(self):
+        for action in RECOVERY_ACTIONS:
+            other_actions = tuple(name for name in RECOVERY_ACTIONS if name != action)
+            for ineffective in ("", recovery_filter((action,), '<data android:scheme="https" />')):
+                with self.subTest(action=action, data_restricted=bool(ineffective)):
+                    filters = recovery_filter(other_actions) + ineffective
+                    self.assert_manifest_rejected(self.sign(self.package(
+                        receiver=runtime_receiver(RECOVERY_CLASS, filters=filters),
+                    )), re.escape(action))
+
+    def test_recovery_action_on_a_different_receiver_does_not_count(self):
+        action, *other_actions = RECOVERY_ACTIONS
+        receivers = runtime_receiver(RECOVERY_CLASS, filters=recovery_filter(other_actions))
+        receivers += runtime_receiver(DEADLINE_CLASS, filters=recovery_filter((action,)))
+        self.assert_manifest_rejected(self.sign(self.package(deadline="", receiver=receivers)), re.escape(action))
+
+    def test_nested_recovery_action_does_not_count(self):
+        def mutate(manifest):
+            attributes = [fields[0] for fields in self.binary_element_attributes(manifest)
+                          if len(fields) == 1 and manifest[fields[0] + 15] == 0x03]
+            # Put TIME_SET inside BOOT_COMPLETED by moving the first closing tag past the second.
+            boot_end, time_end = (offset + 20 for offset in attributes[2:4])
+            self.nest_following_leaf(manifest, boot_end, time_end)
+
+        self.assert_manifest_rejected(self.mutate_manifest(mutate), "Nested elements in intent filter")
+
+    def test_recovery_receiver_sender_permission_cannot_restrict_broadcasts(self):
+        recovery = runtime_receiver(RECOVERY_CLASS,
+                                    'android:exported="false" android:permission="example.permission.RECOVER"',
+                                    recovery_filter())
+        self.assert_manifest_rejected(self.sign(self.package(receiver=recovery)), "recovery receiver.*permission")
+
+    def test_runtime_permissions_cover_their_supported_api_ranges(self):
+        for permission, first_api in RUNTIME_PERMISSIONS:
+            other_permissions = "".join(value for name, value in PERMISSION_DECLARATIONS.items() if name != permission)
+            for declaration in ("", permission_declaration(permission, attributes=f'android:maxSdkVersion="{first_api}"')):
+                with self.subTest(permission=permission, capped=bool(declaration)):
+                    self.assert_manifest_rejected(self.sign(self.package(permissions=other_permissions + declaration)),
+                                                  re.escape(permission))
+
+    def test_permission_declaration_must_be_recognized_and_unambiguous(self):
+        permission = "android.permission.POST_NOTIFICATIONS"
+        other_permissions = "".join(value for name, value in PERMISSION_DECLARATIONS.items() if name != permission)
+        for replacement, manifest_warnings in (
+            (permission_declaration(permission, "uses-permission-sdk-33"), True),
+            (PERMISSION_DECLARATIONS[permission] + permission_declaration(permission, "uses-permission-sdk-23"), False),
+            (f'<uses-permission android:name="{permission}">'
+             '<required-feature android:name="fixture.feature.unavailable" /></uses-permission>', False),
+        ):
+            with self.subTest(replacement=replacement):
+                self.assert_manifest_rejected(self.sign(self.package(
+                    permissions=other_permissions + replacement, manifest_warnings=manifest_warnings,
+                )), re.escape(permission))
+
+    def test_malformed_permission_sdk_attribute_is_rejected(self):
+        permission = "android.permission.VIBRATE"
+        permissions = "".join(PERMISSION_DECLARATIONS.values()).replace(
+            PERMISSION_DECLARATIONS[permission],
+            permission_declaration(permission, attributes='android:maxSdkVersion="27"'),
+        )
+
+        def mutate(manifest):
+            caps = [offset for fields in self.binary_element_attributes(manifest) for offset in fields
+                    if manifest[offset + 15] == 0x10 and struct.unpack_from("<I", manifest, offset + 16)[0] == 27]
+            self.assertEqual(len(caps), 1)
+            manifest[caps[0] + 15] = 0x12  # boolean in place of maxSdkVersion's integer
+
+        self.assert_manifest_rejected(self.mutate_manifest(mutate, permissions=permissions), re.escape(permission))
+
+    def test_packaged_target_sdk_must_match_reviewed_configuration(self):
+        for target in (32, TARGET_SDK + 1, None, "InvalidSdk"):
+            with self.subTest(target=target):
+                self.assert_manifest_rejected(self.sign(self.package(target_sdk=target)), "targetSdkVersion")
+
+    def test_reviewed_configuration_can_advance_target_sdk(self):
+        next_target = TARGET_SDK + 1
+        reviewed_setting = self.root / "android-target-sdk.txt"
+        reviewed_setting.write_text(f"{next_target}\n", encoding="utf-8")
+        apk = self.sign(self.package(target_sdk=next_target))
+        with patch.object(verifier, "TARGET_SDK", reviewed_setting):
+            self.assertTrue(self.verify(apk)["verified"])
+
+    def test_applicable_recovery_filters_and_sdk_23_permissions_are_accepted(self):
+        filters = "".join(recovery_filter((action,)) for action in RECOVERY_ACTIONS)
+        permissions = "".join(permission_declaration(name, "uses-permission-sdk-23")
+                              for name in PERMISSION_DECLARATIONS)
+        apk = self.sign(self.package(
+            receiver=runtime_receiver(RECOVERY_CLASS, filters=filters), permissions=permissions,
+        ))
+        self.assertTrue(self.verify(apk)["verified"])
+
     @staticmethod
     def binary_element_attributes(manifest):
         position = struct.unpack_from("<H", manifest, 2)[0]
@@ -448,6 +590,13 @@ class SignedApkTests(unittest.TestCase):
                 start, attribute_size, count = struct.unpack_from("<HHH", manifest, extension + 8)
                 yield [extension + start + index * attribute_size for index in range(count)]
             position += size
+
+    def nest_following_leaf(self, manifest, first_end, second_end):
+        first_kind, _, first_size = struct.unpack_from("<HHI", manifest, first_end)
+        second_kind, _, second_size = struct.unpack_from("<HHI", manifest, second_end)
+        self.assertEqual((first_kind, second_kind), (0x0103, 0x0103))
+        end = second_end + second_size
+        manifest[first_end:end] = (manifest[first_end + first_size:end] + manifest[first_end:first_end + first_size])
 
     def mutate_manifest(self, mutate, **changes):
         unsigned = self.package(**changes)
@@ -464,11 +613,10 @@ class SignedApkTests(unittest.TestCase):
 
     def test_rejects_conflicting_raw_launcher_action_in_signed_binary_manifest(self):
         def mutate(manifest):
-            # In this fixture, MAIN and LAUNCHER are the only elements with one string attribute.
+            # The launcher action and category precede the runtime declarations.
             attributes = [fields[0] for fields in self.binary_element_attributes(manifest)
                           if len(fields) == 1 and manifest[fields[0] + 15] == 0x03]
-            self.assertEqual(len(attributes), 2)
-            action, category = attributes
+            action, category = attributes[:2]
             raw_category = struct.unpack_from("<I", manifest, category + 8)[0]
             struct.pack_into("<I", manifest, action + 8, raw_category)
 
@@ -499,14 +647,9 @@ class SignedApkTests(unittest.TestCase):
                 fields[0] for fields in self.binary_element_attributes(manifest)
                 if len(fields) == 1 and manifest[fields[0] + 15] == 0x03
             ]
-            self.assertEqual(len(actions_and_categories), 4)
             # Move the extra activity's </action> after </category> to nest the marker.
-            action_end, category_end = (offset + 20 for offset in actions_and_categories[-2:])
-            action_kind, _, action_size = struct.unpack_from("<HHI", manifest, action_end)
-            category_kind, _, category_size = struct.unpack_from("<HHI", manifest, category_end)
-            self.assertEqual((action_kind, category_kind), (0x0103, 0x0103))
-            end = category_end + category_size
-            manifest[action_end:end] = manifest[action_end + action_size:end] + manifest[action_end:action_end + action_size]
+            action_end, category_end = (offset + 20 for offset in actions_and_categories[2:4])
+            self.nest_following_leaf(manifest, action_end, category_end)
 
         apk = self.mutate_manifest(mutate, activities=self.activity() + self.activity(".OtherActivity"))
         with self.assertRaisesRegex(verifier.VerificationError, "Nested elements in intent filter"):

@@ -44,7 +44,18 @@ class InspectReleaseApk {
     private static final int ROUND_ICON_ATTRIBUTE = 0x0101052c;
     private static final String APPLICATION_CLASS = "com.alexandr5476.lifetracing.LifeTracingApplication";
     private static final String LAUNCHER_CLASS = "com.alexandr5476.lifetracing.MainActivity";
+    private static final String DEADLINE_CLASS = "com.alexandr5476.lifetracing.runtime.RuntimeDeadlineReceiver";
     private static final String RECOVERY_CLASS = "com.alexandr5476.lifetracing.runtime.RuntimeRecoveryReceiver";
+    private static final List<String> RECOVERY_ACTIONS = List.of(
+            "android.intent.action.BOOT_COMPLETED",
+            "android.intent.action.TIME_SET",
+            "android.intent.action.TIMEZONE_CHANGED",
+            "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED");
+    private static final List<String> RUNTIME_PERMISSIONS = List.of(
+            "android.permission.SCHEDULE_EXACT_ALARM",
+            "android.permission.RECEIVE_BOOT_COMPLETED",
+            "android.permission.VIBRATE",
+            "android.permission.POST_NOTIFICATIONS");
     private static final Pattern JAR_SIGNATURE =
             Pattern.compile("META-INF/[^/]+\\.(SF|RSA|DSA|EC)", Pattern.CASE_INSENSITIVE);
 
@@ -53,7 +64,8 @@ class InspectReleaseApk {
             DataSource data = DataSources.asDataSource(apk);
             boolean hasJarSignature = checkZipEntries(zip);
             String signer = inspectSignature(data, hasJarSignature);
-            inspectManifest(data, zip, args[1], args[2], args[3], Integer.parseInt(args[4]));
+            inspectManifest(data, zip, args[1], args[2], args[3], Integer.parseInt(args[4]),
+                    Integer.parseInt(args[5]));
             System.out.println(signer);
         } catch (Exception error) {
             System.err.println(error);
@@ -154,7 +166,7 @@ class InspectReleaseApk {
     }
 
     static void inspectManifest(DataSource apk, ZipFile zip, String packageId, String label,
-                                String versionName, int versionCode) throws Exception {
+                                String versionName, int versionCode, int targetSdk) throws Exception {
         var manifestBytes = ApkUtils.getAndroidManifest(apk);
         checkRawIdentityStrings(manifestBytes.slice());
         var xml = new AndroidBinXmlParser(manifestBytes);
@@ -162,6 +174,7 @@ class InspectReleaseApk {
         boolean closed = false;
         boolean sdk = false;
         boolean application = false;
+        var permissions = new HashSet<String>();
         for (int event = xml.next(); event != EVENT_END_DOCUMENT; event = xml.next()) {
             int depth = xml.getDepth();
             if (event == EVENT_END_ELEMENT && depth == 1) {
@@ -195,19 +208,39 @@ class InspectReleaseApk {
                         require(intAttribute(xml, "minSdkVersion", 0x0101020c, 0) == MIN_SDK
                                         && attribute(xml, ANDROID, "maxSdkVersion", 0x01010271) < 0,
                                 "APK must support installation starting at API 26");
+                        require(intAttribute(xml, "targetSdkVersion", 0x01010270, 0) == targetSdk,
+                                "Missing or wrong targetSdkVersion, expected " + targetSdk);
                     }
                     case "application" -> {
                         require(!application, "Duplicate application");
                         application = true;
                         inspectApplication(xml, zip, packageId, label);
                     }
+                    // Both SDK-23 spellings apply on the full supported installation range.
+                    case "uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m" ->
+                            inspectRuntimePermission(xml, permissions);
                     case "instrumentation", "uses-split" ->
                             throw new IOException("Instrumentation and split APKs are unsupported");
                     default -> { }
                 }
             }
         }
-        require(closed && application && sdk, "Missing required manifest declarations");
+        require(closed && application, "Missing required manifest declarations");
+        require(sdk, "Missing uses-sdk with targetSdkVersion");
+        for (String permission : RUNTIME_PERMISSIONS) {
+            require(permissions.contains(permission), "Missing production runtime permission " + permission);
+        }
+    }
+
+    private static void inspectRuntimePermission(AndroidBinXmlParser xml, Set<String> permissions) throws Exception {
+        String name = stringAttribute(xml, ANDROID, "name", NAME_ATTRIBUTE);
+        if (RUNTIME_PERMISSIONS.contains(name)) {
+            require(permissions.add(name), "Duplicate production runtime permission " + name);
+            // Require an unconditional declaration. Android supports SDK limits and device-feature
+            // predicates (including nested elements), which can make a named permission ineffective.
+            require(xml.getAttributeCount() == 1 && !nextChild(xml, xml.getDepth(), xml.getName()),
+                    "Production runtime permission must be unconditional: " + name);
+        }
     }
 
     private static void checkRawIdentityStrings(ByteBuffer manifest) throws IOException {
@@ -251,7 +284,7 @@ class InspectReleaseApk {
         inspectLauncherIcon(xml, zip, resources, packageId);
 
         boolean foundLauncher = false;
-        boolean foundRecovery = false;
+        var runtimeReceivers = new HashSet<String>();
         var activityNames = new HashSet<String>();
         int depth = xml.getDepth();
         while (nextChild(xml, depth, "application")) {
@@ -274,19 +307,61 @@ class InspectReleaseApk {
                     }
                     foundLauncher |= inspectLauncherFilters(xml, resources, packageId, label, expected);
                 }
-                case "receiver" -> {
-                    if (RECOVERY_CLASS.equals(componentClass(xml, packageId, "Receiver class"))) {
-                        require(!foundRecovery, "Duplicate production recovery receiver");
-                        require(booleanAttribute(xml, "enabled", 0x0101000e, true),
-                                "Production recovery receiver must be enabled");
-                        foundRecovery = true;
-                    }
-                }
+                case "receiver" -> inspectRuntimeReceiver(xml, packageId, applicationRequiresPermission, runtimeReceivers);
                 default -> { }
             }
         }
         require(foundLauncher, "Missing production launcher with a MAIN/LAUNCHER intent filter");
-        require(foundRecovery, "Missing production recovery receiver");
+        require(runtimeReceivers.contains(DEADLINE_CLASS), "Missing production deadline receiver");
+        require(runtimeReceivers.contains(RECOVERY_CLASS), "Missing production recovery receiver");
+    }
+
+    private static void inspectRuntimeReceiver(AndroidBinXmlParser xml, String packageId, boolean inheritedPermission,
+                                               Set<String> receivers) throws Exception {
+        String name = componentClass(xml, packageId, "Receiver class");
+        String role = switch (name) {
+            case DEADLINE_CLASS -> "deadline";
+            case RECOVERY_CLASS -> "recovery";
+            default -> null;
+        };
+        if (role == null) {
+            return;
+        }
+        String receiver = "production " + role + " receiver";
+        require(receivers.add(name), "Duplicate " + receiver);
+        require(booleanAttribute(xml, "enabled", 0x0101000e, true), "The " + receiver + " must be enabled");
+        require(!booleanAttribute(xml, "exported", 0x01010010, true), "The " + receiver + " must be non-exported");
+        require(!requiresPermission(xml, inheritedPermission), "The " + receiver + " must not require a sender permission");
+        if (RECOVERY_CLASS.equals(name)) {
+            inspectRecoveryFilters(xml);
+        }
+    }
+
+    private static void inspectRecoveryFilters(AndroidBinXmlParser xml) throws Exception {
+        var coveredActions = new HashSet<String>();
+        int receiverDepth = xml.getDepth();
+        while (nextChild(xml, receiverDepth, "receiver")) {
+            if (!xml.getName().equals("intent-filter")) {
+                continue;
+            }
+            var actions = new HashSet<String>();
+            boolean matchesBroadcasts = true;
+            int filterDepth = xml.getDepth();
+            while (nextChild(xml, filterDepth, "intent-filter")) {
+                switch (xml.getName()) {
+                    case "action" -> actions.add(intentName(xml));
+                    case "category" -> intentName(xml);
+                    // The reviewed broadcasts match by action without a URI or MIME type.
+                    default -> matchesBroadcasts = false;
+                }
+            }
+            if (matchesBroadcasts) {
+                coveredActions.addAll(actions);
+            }
+        }
+        for (String action : RECOVERY_ACTIONS) {
+            require(coveredActions.contains(action), "Missing applicable production recovery action " + action);
+        }
     }
 
     private static boolean inspectLauncherFilters(AndroidBinXmlParser xml, ResourceTableChunk resources,
@@ -374,7 +449,7 @@ class InspectReleaseApk {
         if (index < 0) {
             return inherited;
         }
-        require(xml.getAttributeValueType(index) == VALUE_TYPE_STRING, "Invalid launcher permission");
+        require(xml.getAttributeValueType(index) == VALUE_TYPE_STRING, "Invalid component permission");
         return !xml.getAttributeStringValue(index).isEmpty();
     }
 
