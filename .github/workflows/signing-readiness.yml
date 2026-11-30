@@ -1,0 +1,98 @@
+name: Production signing readiness
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  READINESS_SIGNING_ENABLED: ${{ vars.READINESS_SIGNING_ENABLED }}
+
+jobs:
+  admit-source:
+    if: github.repository == 'Alexandr5476/life_tracing' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      version_name: ${{ steps.version.outputs.version_name }}
+      version_code: ${{ steps.version.outputs.version_code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Admit the exact reviewed source and inspect the signing boundary
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/signing_readiness.py source
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Read expected Android versions from the admitted source
+        id: version
+        shell: bash
+        run: |
+          ./gradlew -q --console=plain :app:printReleaseVersion \
+            | python3 .github/scripts/signing_readiness.py version
+
+  compatibility-ci:
+    needs: admit-source
+    uses: ./.github/workflows/ci.yml
+
+  verify-production-signer:
+    needs: [admit-source, compatibility-ci]
+    if: success() && needs.admit-source.result == 'success' && needs.compatibility-ci.result == 'success'
+    environment: production-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+    env:
+      READINESS_JOBS: ${{ toJSON(needs) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.admit-source.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Provision independent APK verifier tooling
+        shell: bash
+        run: |
+          python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'
+          sdkmanager "build-tools;36.0.0" "platforms;android-36" "cmdline-tools;21.0"
+      - name: Recheck the exact reviewed source and readiness approval
+        id: admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/signing_readiness.py recheck
+      - name: Assemble one signed candidate with temporary signing material
+        id: signing
+        if: success() && steps.admission.outcome == 'success'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: exec python3 .github/scripts/release_candidate.py build
+      - name: Verify the candidate, remove it and record public identity evidence
+        if: success() && steps.signing.outcome == 'success'
+        env:
+          READINESS_SIGNING_OUTCOME: ${{ steps.signing.outcome }}
+        run: python3 .github/scripts/signing_readiness.py verify
+      - name: Remove any remaining release outputs after failure or cancellation
+        if: always()
+        run: rm -rf -- app/build/outputs/apk/release

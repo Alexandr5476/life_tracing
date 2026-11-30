@@ -368,6 +368,27 @@ def trust_metadata():
 
 
 class ProductionTrustTests(unittest.TestCase):
+    def test_shared_environment_preserves_publication_specific_approval(self):
+        metadata = trust_metadata()
+        rules = metadata["/environments/production-release/deployment-branch-policies?per_page=100"]
+        rules["total_count"] = 2
+        rules["branch_policies"].append({"name": "main", "type": "branch"})
+        gate = publication.GitHubReleaseAdmission("disposable-test-token", "123:1")
+        with (
+            patch.object(gate, "get", side_effect=metadata.__getitem__),
+            patch.object(publication, "current_main_history", return_value=[SHA]),
+        ):
+            gate.require(SOURCE)
+            approval = metadata["/actions/runs/123/approvals"][0]
+            comment = approval["comment"]
+            approval["comment"] = f"Verify signing 123:1 {SHA} reviewed-refs=verified signing-scope=verified"
+            with self.assertRaisesRegex(candidate.ReleaseError, "Independent production approval"):
+                gate.require(SOURCE)
+            approval["comment"] = comment
+            rules["branch_policies"][1]["name"] = "*"
+            with self.assertRaisesRegex(candidate.ReleaseError, "Unexpected production signing environment"):
+                gate.require(SOURCE)
+
     def test_github_enforcement_and_bound_required_review_gate_publication(self):
         for problem in (None, "main", "environment", "self-review", "ref-policy", "wrong-type", "no-review",
                         "wrong-reviewer", "wrong-environment", "rejected", "old-attempt", "disabled",
@@ -613,9 +634,7 @@ class WorkflowAdmissionTests(unittest.TestCase):
             patch.object(publication, "git", return_value=SHA),
             patch.object(publication, "remote_tag", return_value=tag),
             patch.object(publication, "current_main_history", return_value=[SHA] if history is None else history),
-            patch.object(publication, "github_request", side_effect=lambda token, method, path, status: (
-                trust_metadata()[path], "",
-            )),
+            patch.object(publication.GitHubReleaseAdmission, "get", side_effect=trust_metadata().__getitem__),
             patch.object(publication, "RELEASE_OUTPUT", self.apk.parent),
             patch.object(publication, "GitHubReleases", return_value=remote) as client,
             redirect_stdout(io.StringIO()),

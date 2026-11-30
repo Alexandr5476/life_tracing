@@ -7,7 +7,6 @@ import http.client
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 from urllib.parse import urlencode
@@ -16,15 +15,13 @@ from release_candidate import (
     APK_NAME, FILE_SHA256, RELEASE_OUTPUT, ReleaseError, VERSION_NAME, read_record, release_version, select_candidate,
     validate_evidence, version_from_environment,
 )
+from release_trust import (
+    GIT_REMOTE, GIT_SHA, REPOSITORY, RUN_ATTEMPT, SIGNING_REF_RULES, VERSION_TAG_RULES, GitHubTrust,
+    current_main_history as fetch_main_history, git, github_objects,
+)
 from verify_release_apk import production_identity
 
 
-REPOSITORY = "Alexandr5476/life_tracing"
-GIT_REMOTE = "https://github.com/" + REPOSITORY + ".git"
-PRODUCTION_ENVIRONMENT = "production-release"
-VERSION_TAG_POLICY = "v*.*.*"
-GIT_SHA = re.compile(r"[0-9a-f]{40}")
-RUN_ATTEMPT = re.compile(r"[1-9][0-9]*:[1-9][0-9]*")
 REQUIRED_GATES = ("admit-source", "compatibility-ci", "verify-and-build")
 RELEASE_ERRORS = (ReleaseError, KeyError, OSError, RuntimeError, ValueError, subprocess.SubprocessError)
 
@@ -78,16 +75,6 @@ def require_gates(outcomes):
             raise ReleaseError(f"Required upstream job {gate} did not succeed")
 
 
-def git(*arguments):
-    environment = {name: value for name, value in os.environ.items() if name != "GH_TOKEN"}
-    result = subprocess.run(
-        ["git", *arguments], env=environment, capture_output=True, text=True, timeout=90, check=False,
-    )
-    if result.returncode:
-        raise ReleaseError("Could not establish Git source or remote ref")
-    return result.stdout.strip()
-
-
 def remote_tag(tag):
     ref = "refs/tags/" + tag
     peeled = ref + "^{}"
@@ -122,9 +109,7 @@ def current_source(environment):
 
 
 def current_main_history():
-    # Fetch only live main. Do not change HEAD or use a cached origin/main.
-    git("fetch", "--no-tags", "--no-recurse-submodules", "--refmap=", GIT_REMOTE, "refs/heads/main")
-    return git("rev-list", "--first-parent", "FETCH_HEAD").splitlines()
+    return fetch_main_history(GIT_REMOTE)
 
 
 def approval_comment(source, run_attempt):
@@ -185,86 +170,15 @@ def github_request(token, method, path, status, body=None, *, upload=False):
         connection.close()
 
 
-def github_objects(value):
-    if not isinstance(value, list) or any(not isinstance(row, dict) for row in value):
-        raise ReleaseError("GitHub metadata is missing or malformed")
-    return value
-
-
-class GitHubReleaseAdmission:
+class GitHubReleaseAdmission(GitHubTrust):
     """Read GitHub's protection and review records. Only external reviewers can approve."""
 
-    def __init__(self, token, run_attempt):
-        if not token or not RUN_ATTEMPT.fullmatch(run_attempt):
-            raise ReleaseError("GitHub trust metadata token or run attempt is unavailable")
-        self.token = token
-        self.run_attempt = run_attempt
-
-    def get(self, path):
-        return github_request(self.token, "GET", path, 200)[0]
-
     def require(self, source):
-        main = self.get("/branches/main")
-        if not isinstance(main, dict) or main.get("protected") is not True:
-            raise ReleaseError("Current main protection could not be established")
+        self.require_main_protection()
         source.require_reviewed(current_main_history())
-
-        environment_path = "/environments/" + PRODUCTION_ENVIRONMENT
-        environment = self.get(environment_path)
-        if not isinstance(environment, dict) or environment.get("name") != PRODUCTION_ENVIRONMENT:
-            raise ReleaseError("Production release environment could not be established")
-        environment_id = environment.get("id")
-        if type(environment_id) is not int or environment_id < 1:
-            raise ReleaseError("Production release environment ID is unavailable")
-        reviewers = required_reviewer_ids(environment)
-        ref_policy = environment.get("deployment_branch_policy")
-        if (
-            not isinstance(ref_policy, dict) or ref_policy.get("protected_branches") is not False
-            or ref_policy.get("custom_branch_policies") is not True
-        ):
-            raise ReleaseError("Production release environment needs selected version tags")
-        policies = self.get(environment_path + "/deployment-branch-policies?per_page=100")
-        if (
-            not isinstance(policies, dict) or type(policies.get("total_count")) is not int
-            or policies["total_count"] != 1
-        ):
-            raise ReleaseError("Production release environment needs a version-tag-only deployment policy")
-        rows = github_objects(policies.get("branch_policies"))
-        if len(rows) != 1 or rows[0].get("type") != "tag" or rows[0].get("name") != VERSION_TAG_POLICY:
-            raise ReleaseError("Production release environment needs a version-tag-only deployment policy")
-
-        run_id = self.run_attempt.split(":")[0]
-        approvals = github_objects(self.get(f"/actions/runs/{run_id}/approvals"))
-        expected_comment = approval_comment(source, self.run_attempt)
-        # The comment binds GitHub's run-level review history to a single attempt.
-        # It records the required reviewer's external checks; it does not read admin settings.
-        matches = [
-            approval for approval in approvals
-            if approval.get("comment") == expected_comment
-            and any(entry.get("id") == environment_id and entry.get("name") == PRODUCTION_ENVIRONMENT
-                    for entry in github_objects(approval.get("environments")))
-        ]
-        if len(matches) != 1 or matches[0].get("state") != "approved":
-            raise ReleaseError("Independent production approval for this run attempt is unavailable")
-        reviewer = matches[0].get("user")
-        reviewer_id = reviewer.get("id") if isinstance(reviewer, dict) else None
-        if type(reviewer_id) is not int or reviewer_id not in reviewers:
-            raise ReleaseError("Production approval did not come from a configured required reviewer")
-
-
-def required_reviewer_ids(environment):
-    rules = github_objects(environment.get("protection_rules"))
-    required = [rule for rule in rules if rule.get("type") == "required_reviewers"]
-    if len(required) != 1 or required[0].get("prevent_self_review") is not True:
-        raise ReleaseError("Production release environment needs required reviewers and self-review prevention")
-    reviewers = set()
-    for entry in github_objects(required[0].get("reviewers")):
-        reviewer = entry.get("reviewer")
-        if entry.get("type") == "User" and isinstance(reviewer, dict) and type(reviewer.get("id")) is int:
-            reviewers.add(reviewer["id"])
-    if not reviewers:
-        raise ReleaseError("Production release environment needs a directly configured required reviewer")
-    return reviewers
+        # Adding reviewed main to the signing environment does not change tag-only publication admission.
+        environment_id, reviewers = self.signing_environment({VERSION_TAG_RULES, SIGNING_REF_RULES})
+        self.require_approval(environment_id, reviewers, approval_comment(source, self.run_attempt))
 
 
 class GitHubReleases:

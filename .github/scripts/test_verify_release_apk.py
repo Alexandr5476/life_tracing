@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import hashlib
 import io
@@ -13,6 +14,8 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
+import release_candidate as candidate
+import signing_readiness as readiness
 import verify_release_apk as verifier
 
 
@@ -265,6 +268,55 @@ class SignedApkTests(unittest.TestCase):
             "versionName": "0.1.0", "versionCode": 1, "debuggable": False,
             "signerCertificateSha256": expected_signer,
         })
+
+    def test_synthetic_signing_readiness_verifies_real_fixture_bytes_and_removes_them(self):
+        unsigned = self.package()
+        output = self.root / "release"
+        version = candidate.Version(FIRST_VERSION_NAME, FIRST_VERSION_CODE)
+        identity = verifier.ReleaseIdentity(
+            PRODUCTION_PACKAGE, APP_LABEL, verifier.normalize_fingerprint(self.identity.signer_sha256),
+        )
+        signing = dict(zip(candidate.SIGNING_INPUTS, (
+            base64.b64encode(self.primary.read_bytes()).decode("ascii"),
+            "fixture-password", self.primary.stem, "fixture-password",
+        )))
+        run = subprocess.run
+
+        def fixture_process(command, **options):
+            if command[0] == "./gradlew":
+                environment = options["env"]
+                self.assertNotIn(candidate.SIGNING_INPUTS[0], environment)
+                output.mkdir()
+                return run([
+                    *self.apksigner, "sign",
+                    "--ks", environment["ANDROID_KEYSTORE_PATH"],
+                    "--ks-pass", "pass:" + environment["ANDROID_KEYSTORE_PASSWORD"],
+                    "--ks-key-alias", environment["ANDROID_KEY_ALIAS"],
+                    "--key-pass", "pass:" + environment["ANDROID_KEY_PASSWORD"],
+                    "--out", output / candidate.APK_NAME, unsigned,
+                ], capture_output=True, timeout=120)
+            if len(command) > 1 and command[1] == candidate.VERIFIER:
+                evidence = verifier.verify_apk(Path(command[2]), identity, command[4], int(command[6]))
+                return subprocess.CompletedProcess(command, 0, json.dumps(evidence))
+            return run(command, **options)
+
+        with (
+            patch.object(candidate.subprocess, "run", side_effect=fixture_process),
+            patch.object(candidate, "production_identity", return_value=identity),
+        ):
+            apk = candidate.build_candidate(output, self.root, signing)
+            digest = verifier.sha256(apk)
+            self.assertEqual(list(self.root.glob("lifetracing-signing-*")), [])
+            synthetic = {"verification": "synthetic-fixture-verified"} | readiness.verify_and_clean(output, version)
+
+        self.assertTrue(synthetic["verified"])
+        self.assertEqual(synthetic["sha256"], digest)
+        self.assertEqual(synthetic["verification"], "synthetic-fixture-verified")
+        self.assertEqual(synthetic["signerCertificateSha256"], identity.signer_sha256)
+        self.assertFalse(output.exists())
+        evidence = {key: value for key, value in synthetic.items() if key != "verification"}
+        with self.assertRaisesRegex(candidate.ReleaseError, "missing or inconsistent"):
+            candidate.validate_evidence(evidence, str(apk), version)
 
     def test_reviewed_future_release_metadata_can_advance(self):
         apk = self.sign(self.package(

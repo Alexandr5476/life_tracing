@@ -45,6 +45,122 @@ The host suite also requires Android SDK Platform 36 and generates disposable
 signers inside temporary directories that it removes on cleanup. The suite uses
 no production signing credentials.
 
+## Production signing readiness
+
+Production signing readiness is a manual, input-free workflow for the
+protected `main` branch of `Alexandr5476/life_tracing`. GitHub dispatch supplies
+the exact commit and workflow identity. The source job checks out that commit, confirms membership
+in the current first-parent history of canonical `main` and checks the
+signing environment's selected refs and reviewer settings. It reads both
+expected versions with `:app:printReleaseVersion` from that checkout. Later
+reviewed version advances use the same path. [Readiness workflow](../../.github/workflows/signing-readiness.yml),
+[manual workflow events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch),
+[Actions run context](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context).
+
+The exact-commit reusable compatibility CI must pass before the protected
+`verify-production-signer` job can request approval. That job checks out the
+admitted commit and, after deployment approval, checks live `main` membership
+and protection again. Advancing `main` preserves the original checkout and
+eligibility while the commit remains in its first-parent history. The job
+also matches the GitHub run-attempt record and approval to the workflow,
+repository, attempt, reviewed commit, environment and an eligible directly
+configured reviewer. A dispatcher or rerun initiator cannot supply that approval.
+[Workflow run attempt and review history](https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run-attempt).
+
+Only the signing step maps the four environment secrets. The accepted
+candidate builder removes its private keystore and temporary Gradle state.
+The next step runs the independent production APK verifier and rechecks its
+exact-file SHA-256. It removes the release output before writing the summary.
+A final cleanup step covers partial build output, and the disposable
+GitHub-hosted runner clears remaining build intermediates. The production
+candidate stays on that runner. The job has `contents: read` and `actions: read`,
+and emits no artifact or publication handoff. Compatibility CI retains its
+existing debug APK and test reports. Its five API checks, mandatory testcase
+inventory, and independent production-startup checks remain mandatory for
+publication. [Token permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions),
+[workflow artifact access](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts).
+
+### Shared signing environment
+
+Readiness requires the existing `production-release` environment with
+**Selected branches and tags** and exactly two rules, branch `main` and tag
+`v*.*.*`. This adds one reviewed branch to the signing boundary and keeps
+one protected copy of the four GitHub signing secrets. Publication admission
+accepts the original tag-only policy or the exact two-rule policy, and still
+requires a new protected version tag, its live tag object and all existing
+publication gates. Adding `main` to the environment grants no release write
+permission to the readiness job. [Environment deployment restrictions](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#deployment-branches-and-tags),
+[typed deployment rules](https://docs.github.com/en/rest/deployments/branch-policies#list-deployment-branch-policies).
+
+Before enabling readiness, the Controller or owner must establish and retain
+the signing-scope and source/deployment evidence under **GitHub enforcement
+and evidence** below. The selected refs must all be trusted before they can
+expose signing credentials. Restrict creation and block updates and deletion
+for every tag matched by `v*.*.*`, including names outside semantic version
+syntax. Only trusted release operators may create matching tags, after
+checking the exact target against reviewed first-parent `main`.
+Prevent unreviewed pushes, force pushes, deletion, and
+review bypass on `main`. Keep admin deployment bypass disabled and require
+independent, directly configured reviewers for both ref types. Review the
+workflows and code that can run with this environment as part of the
+reviewed-source controls. The GitHub rules guard access independently of any
+workflow condition.
+
+The four signing names must exist only in `production-release`. Verify
+name-only inventory for the environment, repository and all applicable
+organization exposures. Repository or applicable organization copies
+require separately authorized scope remediation with the existing key.
+Keep `READINESS_SIGNING_ENABLED` unset until the evidence is established.
+The workflow reads current ref protection, the selected deployment rules
+and reviewer settings. Detailed rules and bypass restrictions, name-only
+secret inventory, and verified exclusivity of secret scope require owner
+evidence. The readiness approval covers reviewed refs and signing scope.
+Immutable releases, release writer exclusion and draft or published release
+state are conditions of the publication path.
+
+### Post-merge execution and evidence
+
+1. Merge through the reviewed `main` boundary after Controller verification.
+   Confirm the source and deployment protections above. With separate
+   authorization, add the exact `main` branch rule to the existing environment
+   and resolve any secret-scope discrepancy. Retain the evidence for both
+   allowed ref types. Set the repository variable `READINESS_SIGNING_ENABLED`
+   to `true` only after verifying that boundary. Publication has a separate
+   activation variable and approval contract.
+2. Select `main` in **Actions → Production signing readiness → Run workflow**.
+   The equivalent dispatch is
+   `gh workflow run signing-readiness.yml --repo Alexandr5476/life_tracing --ref main`.
+   Record the Actions run URL, current attempt and admitted commit. The source
+   job prints the approval template.
+3. After the required exact-commit checks pass, a designated independent
+   reviewer confirms the pending `verify-production-signer` deployment and
+   the external controls. Approve the `production-release` deployment in
+   GitHub with the following exact comment for this run and attempt.
+
+   ```text
+   Verify signing <run-id>:<attempt> <commit-sha> reviewed-refs=verified signing-scope=verified
+   ```
+
+   Verify the live protections and use a fresh comment for every attempt.
+   Publication uses a different comment and requires its own approval.
+4. Record the production readiness job's successful conclusion and summary
+   together. Its `production-signer-verified` record identifies the canonical
+   repository, workflow, run and attempt, exact source commit, expected and
+   verified versionName/versionCode, application ID and label, public signer
+   certificate SHA-256, exact APK SHA-256 and independent verification result.
+   Failure, skip, cancellation, or missing evidence cannot establish readiness.
+   The evidence grants only signing readiness for that exact candidate.
+
+The S3 repository implementation provides the entrypoint. Local synthetic
+signing and verification passed with a disposable key and a real signed APK
+fixture. Trusted production-signer execution is **NOT RUN** and production
+readiness remains unverified. The integration confirmed `main` is the default
+branch. Detailed deployment/ref protection and signing-secret-scope evidence
+is **UNVERIFIED**. The read-only integration did not expose those settings
+and the CLI requests returned HTTP 403. Activation and operational settings
+require the separately authorized post-merge procedure. Publication is
+**NOT RUN**.
+
 ## Tag-triggered publication
 
 [Release foundation](../../.github/workflows/release.yml) admits a new protected
@@ -132,7 +248,8 @@ and environment review provide the trust boundary. [Deployment environments](htt
   Record separate tag rules for restricted creation and for blocked updates and
   deletion. The Actions token needs no tag bypass because GitHub's release API
   can otherwise create a missing tag. Record the selected `v*.*.*` **tag** policy
-  on `production-release`, directly configured trusted required reviewers who
+  on `production-release` and the exact `main` **branch** rule if readiness
+  is enabled. Record directly configured trusted required reviewers who
   can verify the controls, self-review prevention, and administrator bypass
   disabled. The workflow checks the visible `main` protection flag, selected
   deployment policy, and required reviewer configuration. The administrator
