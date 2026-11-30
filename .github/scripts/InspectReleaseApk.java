@@ -5,11 +5,17 @@ import com.android.apksig.apk.ApkUtils;
 import com.android.apksig.internal.apk.AndroidBinXmlParser;
 import com.android.apksig.util.DataSource;
 import com.android.apksig.util.DataSources;
+import com.google.devrel.gmscore.tools.apk.arsc.Chunk;
+import com.google.devrel.gmscore.tools.apk.arsc.PackageChunk;
 import com.google.devrel.gmscore.tools.apk.arsc.ResourceConfiguration;
 import com.google.devrel.gmscore.tools.apk.arsc.ResourceFile;
+import com.google.devrel.gmscore.tools.apk.arsc.ResourceIdentifier;
 import com.google.devrel.gmscore.tools.apk.arsc.ResourceTableChunk;
 import com.google.devrel.gmscore.tools.apk.arsc.ResourceValue;
+import com.google.devrel.gmscore.tools.apk.arsc.XmlCdataChunk;
 import com.google.devrel.gmscore.tools.apk.arsc.XmlChunk;
+import com.google.devrel.gmscore.tools.apk.arsc.XmlEndElementChunk;
+import com.google.devrel.gmscore.tools.apk.arsc.XmlResourceMapChunk;
 import com.google.devrel.gmscore.tools.apk.arsc.XmlStartElementChunk;
 
 import java.io.IOException;
@@ -20,18 +26,22 @@ import java.security.MessageDigest;
 import java.security.cert.X509Certificate;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.zip.ZipFile;
 
 import static com.android.apksig.internal.apk.AndroidBinXmlParser.*;
+import static com.google.devrel.gmscore.tools.apk.arsc.ResourceValue.Type.*;
 
 /** Android SDK adapter used by verify_release_apk.py. Prints the inspected signer fingerprint. */
 class InspectReleaseApk {
     private static final int MIN_SDK = 26;
     private static final String ANDROID = "http://schemas.android.com/apk/res/android";
     private static final int NAME_ATTRIBUTE = 0x01010003;
+    private static final int ICON_ATTRIBUTE = 0x01010002;
+    private static final int ROUND_ICON_ATTRIBUTE = 0x0101052c;
     private static final String APPLICATION_CLASS = "com.alexandr5476.lifetracing.LifeTracingApplication";
     private static final String LAUNCHER_CLASS = "com.alexandr5476.lifetracing.MainActivity";
     private static final String RECOVERY_CLASS = "com.alexandr5476.lifetracing.runtime.RuntimeRecoveryReceiver";
@@ -236,7 +246,9 @@ class InspectReleaseApk {
         require(booleanAttribute(xml, "hasCode", 0x0101000c, true), "Application must have code");
         require(booleanAttribute(xml, "enabled", 0x0101000e, true), "Application must be enabled");
         boolean applicationRequiresPermission = requiresPermission(xml, false);
-        inspectLabel(readLabel(xml), zip, packageId, label, "application label");
+        var resources = readResources(zip);
+        inspectLabel(readLabel(xml), resources, packageId, label, "application label");
+        inspectLauncherIcon(xml, zip, resources, packageId);
 
         boolean foundLauncher = false;
         boolean foundRecovery = false;
@@ -254,12 +266,13 @@ class InspectReleaseApk {
                         require(booleanAttribute(xml, "exported", 0x01010010, false), "Launcher must be exported");
                         require(!requiresPermission(xml, applicationRequiresPermission),
                                 "Launcher must be accessible without a permission");
+                        require(!hasIconOverride(xml), "Unexpected launcher Activity icon override");
                         var override = readLabel(xml);
                         if (override != null) {
-                            inspectLabel(override, zip, packageId, label, "launcher Activity label");
+                            inspectLabel(override, resources, packageId, label, "launcher Activity label");
                         }
                     }
-                    foundLauncher |= inspectLauncherFilters(xml, zip, packageId, label, expected);
+                    foundLauncher |= inspectLauncherFilters(xml, resources, packageId, label, expected);
                 }
                 case "receiver" -> {
                     if (RECOVERY_CLASS.equals(componentClass(xml, packageId, "Receiver class"))) {
@@ -276,8 +289,8 @@ class InspectReleaseApk {
         require(foundRecovery, "Missing production recovery receiver");
     }
 
-    private static boolean inspectLauncherFilters(AndroidBinXmlParser xml, ZipFile zip, String packageId,
-                                                  String label, boolean expected) throws Exception {
+    private static boolean inspectLauncherFilters(AndroidBinXmlParser xml, ResourceTableChunk resources,
+                                                  String packageId, String label, boolean expected) throws Exception {
         int componentDepth = xml.getDepth();
         String component = xml.getName();
         boolean found = false;
@@ -286,6 +299,7 @@ class InspectReleaseApk {
                 continue;
             }
             var override = expected ? readLabel(xml) : null;
+            boolean iconOverride = expected && hasIconOverride(xml);
             int filterDepth = xml.getDepth();
             boolean main = false;
             boolean launcher = false;
@@ -306,8 +320,9 @@ class InspectReleaseApk {
                 require(expected, "Unexpected launcher Activity or alias");
                 require(!found, "Duplicate production launcher intent filter");
                 require(!hasData, "Production launcher intent filter must match an intent without data");
+                require(!iconOverride, "Unexpected launcher intent-filter icon override");
                 if (override != null) {
-                    inspectLabel(override, zip, packageId, label, "launcher intent-filter label");
+                    inspectLabel(override, resources, packageId, label, "launcher intent-filter label");
                 }
                 found = true;
             }
@@ -445,7 +460,7 @@ class InspectReleaseApk {
         };
     }
 
-    private static void inspectLabel(ManifestLabel candidate, ZipFile zip, String packageId,
+    private static void inspectLabel(ManifestLabel candidate, ResourceTableChunk resources, String packageId,
                                      String label, String subject) throws Exception {
         require(candidate != null, "Missing " + subject);
         if (candidate.literal() != null) {
@@ -453,33 +468,148 @@ class InspectReleaseApk {
             return;
         }
         int id = candidate.resourceId();
+        var resourcePackage = localResourcePackage(resources, id, packageId, subject);
+        Set<ResourceConfiguration> configurations = new HashSet<>();
+        boolean foundDefault = false;
+        for (var type : resourcePackage.getTypeChunks((id >>> 16) & 0xff)) {
+            var value = type.getEntries().get(id & 0xffff);
+            if (value == null) {
+                continue;
+            }
+            var configuration = type.getConfiguration();
+            require(configurations.add(configuration), "Duplicate " + subject + " resource");
+            foundDefault |= configuration.isDefault();
+            require("string".equals(type.getTypeName()) && !value.isComplex()
+                            && value.value().type() == STRING
+                            && label.equals(resources.getStringPool().getString(value.value().data())),
+                    "Wrong or unresolved " + subject + " resource");
+        }
+        require(foundDefault, "Missing default " + subject + " resource");
+    }
+
+    private static ResourceTableChunk readResources(ZipFile zip) throws IOException {
         var entry = zip.getEntry("resources.arsc");
         require(entry != null, "Missing packaged resources");
         try (var stream = zip.getInputStream(entry)) {
             var chunks = new ResourceFile(stream.readAllBytes()).getChunks();
             require(chunks.size() == 1 && chunks.get(0) instanceof ResourceTableChunk,
                     "Invalid packaged resource table");
-            var table = (ResourceTableChunk) chunks.get(0);
-            var packages = table.getPackages().stream().filter(p -> p.getId() == (id >>> 24)).toList();
-            require(packages.size() == 1 && packageId.equals(packages.get(0).getPackageName()),
-                    "Expected a local resource for " + subject);
-            Set<ResourceConfiguration> configurations = new HashSet<>();
-            boolean foundDefault = false;
-            for (var type : packages.get(0).getTypeChunks((id >>> 16) & 0xff)) {
-                var value = type.getEntries().get(id & 0xffff);
-                if (value == null) {
-                    continue;
-                }
-                var configuration = type.getConfiguration();
-                require(configurations.add(configuration), "Duplicate " + subject + " resource");
-                foundDefault |= configuration.isDefault();
-                require("string".equals(type.getTypeName()) && !value.isComplex()
-                                && value.value().type() == ResourceValue.Type.STRING
-                                && label.equals(table.getStringPool().getString(value.value().data())),
-                        "Wrong or unresolved " + subject + " resource");
-            }
-            require(foundDefault, "Missing default " + subject + " resource");
+            return (ResourceTableChunk) chunks.get(0);
         }
+    }
+
+    private static PackageChunk localResourcePackage(ResourceTableChunk resources, int id, String packageId,
+                                                     String subject) throws IOException {
+        var packages = resources.getPackages().stream().filter(p -> p.getId() == (id >>> 24)).toList();
+        require(packages.size() == 1 && packageId.equals(packages.get(0).getPackageName()),
+                "Expected a local resource for " + subject);
+        return packages.get(0);
+    }
+
+    private static boolean hasIconOverride(AndroidBinXmlParser xml) throws Exception {
+        return attribute(xml, ANDROID, "icon", ICON_ATTRIBUTE) >= 0
+                || attribute(xml, ANDROID, "roundIcon", ROUND_ICON_ATTRIBUTE) >= 0;
+    }
+
+    private static void inspectLauncherIcon(AndroidBinXmlParser xml, ZipFile zip, ResourceTableChunk resources,
+                                            String packageId) throws Exception {
+        require(attribute(xml, ANDROID, "roundIcon", ROUND_ICON_ATTRIBUTE) < 0,
+                "Unexpected application launcher round icon override");
+        int index = attribute(xml, ANDROID, "icon", ICON_ATTRIBUTE);
+        require(index >= 0 && xml.getAttributeValueType(index) == VALUE_TYPE_REFERENCE,
+                "Missing or invalid application launcher icon");
+        int id = xml.getAttributeIntValue(index);
+        var resourcePackage = localResourcePackage(resources, id, packageId, "launcher icon");
+        String file = null;
+        for (var type : resourcePackage.getTypeChunks((id >>> 16) & 0xff)) {
+            var value = type.getEntries().get(id & 0xffff);
+            if (value == null) {
+                continue;
+            }
+            require(file == null && type.getConfiguration().isDefault(),
+                    "Unexpected launcher icon resource configuration");
+            require("drawable".equals(type.getTypeName()) && "ic_launcher".equals(value.key())
+                            && !value.isComplex() && value.value().type() == STRING,
+                    "Wrong or unresolved launcher icon resource");
+            file = resources.getStringPool().getString(value.value().data());
+        }
+        // AAPT2 can shorten the filename independently of the resource name.
+        require(file != null && file.startsWith("res/") && file.endsWith(".xml"),
+                "Unresolved launcher icon XML resource");
+        var entry = zip.getEntry(file);
+        require(entry != null && !entry.isDirectory(), "Unresolved launcher icon XML resource");
+        try (var stream = zip.getInputStream(entry)) {
+            inspectTimelineArtwork(stream.readAllBytes());
+        }
+    }
+
+    private static final String WRONG_ARTWORK = "Packaged icon does not match the approved launcher artwork";
+
+    private record VectorAttribute(String name, int id, ResourceValue.Type type, Object value) { }
+
+    private static void inspectTimelineArtwork(byte[] artwork) throws IOException {
+        var chunks = new ResourceFile(artwork).getChunks();
+        require(chunks.size() == 1 && chunks.get(0) instanceof XmlChunk, WRONG_ARTWORK);
+        var vector = (XmlChunk) chunks.get(0);
+        var nodes = vector.getChunks().values();
+        var maps = nodes.stream().filter(XmlResourceMapChunk.class::isInstance).toList();
+        require(maps.size() == 1, WRONG_ARTWORK);
+        var resourceMap = (XmlResourceMapChunk) maps.get(0);
+        var elements = nodes.stream().filter(node -> node instanceof XmlStartElementChunk
+                || node instanceof XmlEndElementChunk || node instanceof XmlCdataChunk).iterator();
+
+        // Match the compiled vector's typed framework attributes against reviewed geometry.
+        // Resource IDs, ZIP paths, source line numbers and string-pool indices can move at build time.
+        checkVectorStart(elements, vector, resourceMap, "vector",
+                new VectorAttribute("height", 0x01010155, DIMENSION, 0x3001), // 48dp
+                new VectorAttribute("width", 0x01010159, DIMENSION, 0x3001),
+                new VectorAttribute("viewportWidth", 0x01010402, FLOAT, Float.floatToIntBits(48)),
+                new VectorAttribute("viewportHeight", 0x01010403, FLOAT, Float.floatToIntBits(48)));
+        checkVectorStart(elements, vector, resourceMap, "path",
+                new VectorAttribute("fillColor", 0x01010404, INT_COLOR_RGB8, 0xff14543b),
+                new VectorAttribute("pathData", 0x01010405, STRING, "M24,2A22,22 0,1 0,24 46A22,22 0,1 0,24 2"));
+        checkVectorEnd(elements, "path");
+        checkVectorStart(elements, vector, resourceMap, "path",
+                new VectorAttribute("pathData", 0x01010405, STRING, "M14,32L34,16"),
+                new VectorAttribute("strokeColor", 0x01010406, INT_COLOR_RGB8, 0xffffffff),
+                new VectorAttribute("strokeWidth", 0x01010407, FLOAT, Float.floatToIntBits(3)));
+        checkVectorEnd(elements, "path");
+        checkVectorStart(elements, vector, resourceMap, "path",
+                new VectorAttribute("fillColor", 0x01010404, INT_COLOR_RGB8, 0xffffffff),
+                new VectorAttribute("pathData", 0x01010405, STRING,
+                        "M14,27.5A4.5,4.5 0,1 0,14 36.5A4.5,4.5 0,1 0,14 27.5Z "
+                                + "M24,19.5A4.5,4.5 0,1 0,24 28.5A4.5,4.5 0,1 0,24 19.5Z "
+                                + "M34,11.5A4.5,4.5 0,1 0,34 20.5A4.5,4.5 0,1 0,34 11.5Z"));
+        checkVectorEnd(elements, "path");
+        checkVectorEnd(elements, "vector");
+        require(!elements.hasNext(), WRONG_ARTWORK);
+    }
+
+    private static void checkVectorStart(Iterator<Chunk> elements, XmlChunk vector, XmlResourceMapChunk resourceMap,
+                                         String name, VectorAttribute... expectedAttributes) throws IOException {
+        require(elements.hasNext(), WRONG_ARTWORK);
+        var node = elements.next();
+        require(node instanceof XmlStartElementChunk start && start.getNamespace().isEmpty()
+                        && name.equals(start.getName()) && start.getAttributes().size() == expectedAttributes.length,
+                WRONG_ARTWORK);
+        // Android resolves framework styles by sorted resource ID, not by the displayed XML name.
+        var attributes = ((XmlStartElementChunk) node).getAttributes();
+        for (int i = 0; i < expectedAttributes.length; i++) {
+            var expected = expectedAttributes[i];
+            var actual = attributes.get(i);
+            var typed = actual.typedValue();
+            require(expected.name().equals(actual.name()) && ANDROID.equals(actual.namespace())
+                            && resourceMap.hasResourceId(actual.nameIndex())
+                            && ResourceIdentifier.create(expected.id()).equals(resourceMap.getResourceId(actual.nameIndex()))
+                            && expected.type() == typed.type(), WRONG_ARTWORK);
+            Object value = typed.type() == STRING ? vector.getString(typed.data()).replaceAll("\\s+", " ") : typed.data();
+            require(expected.value().equals(value), WRONG_ARTWORK);
+        }
+    }
+
+    private static void checkVectorEnd(Iterator<Chunk> elements, String name) throws IOException {
+        require(elements.hasNext() && elements.next() instanceof XmlEndElementChunk end
+                        && end.getNamespace().isEmpty() && name.equals(end.getName()), WRONG_ARTWORK);
     }
 
     private static void require(boolean condition, String message) throws IOException {

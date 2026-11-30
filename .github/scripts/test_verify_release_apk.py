@@ -30,6 +30,11 @@ MAIN = '<action android:name="android.intent.action.MAIN" />'
 LAUNCHER = '<category android:name="android.intent.category.LAUNCHER" />'
 LAUNCH_FILTER = f"<intent-filter>{MAIN}{LAUNCHER}</intent-filter>"
 PAYLOAD = b"life-tracing-synthetic-apk-payload"
+LAUNCHER_ARTWORK = (
+    Path(__file__).resolve().parents[2] / "app/src/main/res/drawable/ic_launcher.xml"
+).read_text(encoding="utf-8")
+ICON_ATTRIBUTE = 'android:icon="@drawable/ic_launcher"'
+WRONG_ARTWORK = LAUNCHER_ARTWORK.replace("#14543B", "#AA0000")
 
 
 def run_tool(*command):
@@ -211,18 +216,19 @@ class SignedApkTests(unittest.TestCase):
                 application_extra="", manifest_extra="", child="", min_sdk=26, label=APP_LABEL,
                 localized_label=APP_LABEL, label_attribute='android:label="@string/app_name"',
                 application_name=".LifeTracingApplication", activities=None,
-                receiver='<receiver android:name=".runtime.RuntimeRecoveryReceiver" android:exported="false" />'):
+                receiver='<receiver android:name=".runtime.RuntimeRecoveryReceiver" android:exported="false" />',
+                icon_attribute=ICON_ATTRIBUTE, artwork=LAUNCHER_ARTWORK, icon_overrides=()):
         manifest = self.root / "AndroidManifest.xml"
         name = f'android:name="{application_name}"' if application_name is not None else ""
         manifest.write_text(
             f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}" '
             f'android:versionName="{version_name}" android:versionCode="{version_code}" {manifest_extra}>'
             f'<uses-sdk android:minSdkVersion="{min_sdk}" android:targetSdkVersion="36" />'
-            f'<application {name} {label_attribute} {application_extra}>'
+            f'<application {name} {label_attribute} {icon_attribute} {application_extra}>'
             f'{self.activity() if activities is None else activities}{receiver}</application>'
             f'{child}</manifest>', encoding="utf-8",
         )
-        resources = self.root / "res"
+        resources = Path(tempfile.mkdtemp(prefix="res-", dir=self.root))
         for config, value in (("values", label), ("values-ru", localized_label)):
             folder = resources / config
             folder.mkdir(parents=True, exist_ok=True)
@@ -230,6 +236,10 @@ class SignedApkTests(unittest.TestCase):
                 f'<resources><string name="app_name">{value}</string>'
                 '<bool name="fixture_disabled">false</bool></resources>', encoding="utf-8",
             )
+        for relative, content in (("drawable/ic_launcher.xml", artwork), *icon_overrides):
+            source = resources / relative
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text(content, encoding="utf-8")
         compiled = self.root / "compiled.zip"
         candidate = self.root / "unsigned.apk"
         run_tool(self.aapt2, "compile", "--dir", resources, "-o", compiled)
@@ -268,6 +278,57 @@ class SignedApkTests(unittest.TestCase):
             "versionName": "0.1.0", "versionCode": 1, "debuggable": False,
             "signerCertificateSha256": expected_signer,
         })
+
+    def test_packaged_launcher_requires_the_approved_default_drawable(self):
+        for case, changes, error in (
+            ("missing icon", {"icon_attribute": ""}, "application launcher icon"),
+            ("framework icon", {"icon_attribute": 'android:icon="@android:drawable/ic_menu_add"'}, "launcher icon"),
+            ("wrong resource name", {"icon_attribute": 'android:icon="@drawable/other"',
+              "icon_overrides": (("drawable/other.xml", LAUNCHER_ARTWORK),)}, "launcher icon resource"),
+            ("wrong color", {"artwork": WRONG_ARTWORK}, "approved launcher artwork"),
+            ("wrong path", {"artwork": LAUNCHER_ARTWORK.replace("M34,11.5", "M35,11.5")}, "approved launcher artwork"),
+            ("night override", {"icon_overrides": (("drawable-night/ic_launcher.xml", WRONG_ARTWORK),)}, "configuration"),
+            ("API override", {"icon_overrides": (("drawable-v33/ic_launcher.xml", WRONG_ARTWORK),)}, "configuration"),
+        ):
+            with self.subTest(case=case):
+                self.assert_icon_rejected(self.sign(self.package(**changes)), error)
+
+    def test_packaged_launcher_rejects_icon_overrides(self):
+        round_icon = 'android:roundIcon="@drawable/ic_launcher"'
+        for changes in (
+            {"application_extra": round_icon},
+            {"activities": self.activity(attributes=f'android:exported="true" {round_icon}')},
+            {"activities": self.activity(attributes=f'android:exported="true" {ICON_ATTRIBUTE}')},
+            {"activities": self.activity(filters=f"<intent-filter {ICON_ATTRIBUTE}>{MAIN}{LAUNCHER}</intent-filter>")},
+            {"activities": self.activity(filters=f"<intent-filter {round_icon}>{MAIN}{LAUNCHER}</intent-filter>")},
+        ):
+            with self.subTest(changes=changes):
+                self.assert_icon_rejected(self.sign(self.package(**changes)), "launcher.*icon override")
+
+    def test_packaged_launcher_rejects_an_unresolved_resource(self):
+        unsigned = self.package()
+        missing_drawable = self.root / "missing-drawable.apk"
+        with ZipFile(unsigned) as original, ZipFile(missing_drawable, "w") as output:
+            missing = "res/drawable/ic_launcher.xml"
+            self.assertIn(missing, original.namelist())
+            for entry in original.infolist():
+                if entry.filename != missing:
+                    output.writestr(entry, original.read(entry))
+        self.assert_icon_rejected(self.sign(missing_drawable), "Unresolved launcher icon")
+
+    def assert_icon_rejected(self, apk, diagnostic):
+        run_tool(*self.apksigner, "verify", apk)
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (
+            patch.object(verifier, "production_identity", return_value=self.identity),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+        ):
+            status = verifier.main([str(apk), "--version-name", FIRST_VERSION_NAME,
+                                    "--version-code", str(FIRST_VERSION_CODE)])
+        self.assertEqual(status, 1)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertRegex(stderr.getvalue(), diagnostic)
 
     def test_synthetic_signing_readiness_verifies_real_fixture_bytes_and_removes_them(self):
         unsigned = self.package()

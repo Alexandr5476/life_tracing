@@ -82,6 +82,12 @@ It requires an enabled `LifeTracingApplication` declaration with code enabled
 and an enabled, exported `MainActivity` with a single applicable MAIN/LAUNCHER
 filter. The application label and any launcher Activity or launcher filter
 label override must resolve to `LifeTracing` in every packaged configuration.
+The application icon must resolve to the single default `drawable/ic_launcher`
+entry in the APK. The verifier checks the compiled vector's canvas, colors and
+paths against the reviewed timeline artwork. It rejects a round icon, an icon
+override on the launcher Activity or its MAIN/LAUNCHER filter, and any
+configuration-specific variant of the drawable. A reviewed artwork change
+must update the vector and these verifier expectations together.
 The production `RuntimeRecoveryReceiver` must be enabled. The isolated
 startup manifest disables it.
 
