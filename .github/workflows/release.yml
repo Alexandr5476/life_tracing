@@ -104,7 +104,7 @@ jobs:
         shell: bash
         run: |
           python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'
-          sdkmanager "build-tools;36.0.0" "platforms;android-36" "cmdline-tools;21.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "build-tools;36.0.0" "platforms;android-36" "cmdline-tools;21.0"
       - name: Recheck current source and GitHub-recorded production approval
         id: admission
         env:

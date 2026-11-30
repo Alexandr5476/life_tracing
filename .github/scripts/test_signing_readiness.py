@@ -331,6 +331,29 @@ class WorkflowAuthorityTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, b"")
 
+    @unittest.skipUnless(os.name == "posix", "Exercises the GitHub Linux runner shell")
+    def test_workflows_install_verifier_packages_when_sdkmanager_is_absent_from_path(self):
+        workflows = Path(readiness.__file__).resolve().parents[1] / "workflows"
+        with tempfile.TemporaryDirectory() as temporary:
+            sdk = Path(temporary) / "Android SDK"
+            manager = sdk / "cmdline-tools/latest/bin/sdkmanager"
+            manager.parent.mkdir(parents=True)
+            manager.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n", encoding="utf-8")
+            manager.chmod(0o700)
+            for name in ("ci.yml", "signing-readiness.yml", "release.yml"):
+                with self.subTest(workflow=name):
+                    lines = (workflows / name).read_text(encoding="utf-8").splitlines()
+                    commands = [line.strip().removeprefix("run: ") for line in lines if "sdkmanager" in line]
+                    self.assertEqual(len(commands), 1)
+                    result = subprocess.run(
+                        ["/bin/bash", "-eu", "-c", commands[0]],
+                        env={"ANDROID_HOME": str(sdk), "PATH": "/nonexistent"},
+                        capture_output=True, text=True, check=True,
+                    )
+                    self.assertEqual(result.stdout.splitlines(), [
+                        f"--sdk_root={sdk}", "build-tools;36.0.0", "platforms;android-36", "cmdline-tools;21.0",
+                    ])
+
     def test_actual_workflow_permissions_and_signing_mapping(self):
         workflows = Path(readiness.__file__).resolve().parents[1] / "workflows"
         document = (workflows / "signing-readiness.yml").read_text(encoding="utf-8")
