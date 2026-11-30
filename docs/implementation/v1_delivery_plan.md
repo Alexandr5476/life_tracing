@@ -2,7 +2,10 @@
 
 This is an implementation-order document only. Authoritative behavior remains in the frozen specifications and implementation clarifications. The order may change if implementation dependencies require it.
 
-1. Template / Sequence authoring application layer — this change.
+For the current release evidence and remaining operational and manual work,
+see the [release-readiness checklist](android_release_identity.md#release-readiness-checklist).
+
+1. Template / Sequence authoring application layer.
 2. Manual / one-off Activity + Activity History commands:
    - backdated live Activity;
    - completed manual history;
@@ -47,4 +50,4 @@ This is an implementation-order document only. Authoritative behavior remains in
    - themes/scaling;
    - sound/vibration;
    - permissions/capability UX;
-   - [permanent signing identity and first-release APK verification](android_release_identity.md).
+   - [launcher and permanent signing identity, APK verification, readiness, and publication](android_release_identity.md).

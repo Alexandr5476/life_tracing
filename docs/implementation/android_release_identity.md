@@ -6,11 +6,64 @@ SHA-256 is `DBDD25DF42C4D01C2B1BBCD0D118D4D13A85BD13C9A0DE4B109EFF62FF3FFAF5`.
 The executable authority is [release_identity.json](../../.github/scripts/release_identity.json).
 Ordinary updates must preserve the application ID and signer.
 
-The first public release uses `versionName = 0.1.0` and `versionCode = 1`.
-Release versions are set in [app/build.gradle.kts](../../app/build.gradle.kts).
-Advance `versionCode` for each forward update. Ordinary debug builds use the
-`.debug` package suffix, and the isolated production-startup build uses
-`.debug.startup`. They install separately from the production package.
+The first public release is planned as a signed GitHub Release APK with
+`versionName = 0.1.0`, `versionCode = 1`, and tag `v0.1.0`.
+[app/build.gradle.kts](../../app/build.gradle.kts) owns both version values.
+`:app:printVersionName` prints the name alone and `:app:printReleaseVersion`
+supplies both values to readiness and publication. Advance `versionCode`
+in reviewed source for each forward update and keep the tag equal to
+`v<versionName>`.
+
+Ordinary debug builds use `com.alexandr5476.lifetracing.debug`. The
+`lifetracing.compatibility.productionStartup` Gradle property selects the isolated
+debug package `com.alexandr5476.lifetracing.debug.startup`. The two packages
+install separately from production. Local AAPT2 inspection confirmed both
+package IDs in the respective assembled debug APKs. The isolated build
+retains the production Application and launcher and disables the recovery
+receiver, which stays enabled in the production APK. The owner reports no
+prior public production APK and requires no migration of development
+installations. Android in-place production upgrade verification is **NOT RUN**.
+
+With all release signing inputs absent, `:app:assembleRelease` produces
+`app-release-unsigned.apk` for development verification. The protected
+workflows use the [candidate builder](../../.github/scripts/release_candidate.py)
+and Gradle's `releaseFromEnvironment` configuration for production signing.
+
+## Launcher artwork
+
+The production launcher inherits its icon from the application manifest.
+The default native [vector](../../app/src/main/res/drawable/ic_launcher.xml)
+uses three white nodes connected along a rising diagonal on a deep-green
+circle. The 48 dp canvas has a 2 dp outer margin and the white motif is
+centered inside the circle. A single default drawable supplies the supported
+configurations. Runtime notifications retain the previous artwork in
+[`ic_runtime_notification`](../../app/src/main/res/drawable/ic_runtime_notification.xml).
+
+- **Source geometry.** The #14543B background surrounds three white nodes
+  of equal size and a continuous 3-unit connector. The outer nodes sit at
+  equal distances from the center node.
+- **Desktop preview.** A rendering from the vector's geometry was reviewed
+  at 32, 48, and 72 pixels against light and dark backgrounds. The three
+  nodes were distinguishable at each size.
+- **Packaged APK.** Android Build Tools 36.0.0 `aapt2 dump badging`,
+  `dump resources`, and `dump xmltree --file` inspected the assembled unsigned
+  release APK. The binary manifest declares `com.alexandr5476.lifetracing`
+  at `0.1.0` / `1`, `LifeTracingApplication`, and the exported
+  `MainActivity` with its MAIN/LAUNCHER filter. The Activity and filter
+  inherit `LifeTracing` from `string/app_name` in the default and Russian
+  configurations. The application icon resolves through `drawable/ic_launcher`
+  to the compiled timeline vector for all five densities reported by
+  badging (160 through 640 dpi). The manifest specifies no round or
+  launcher-specific override. The runtime notification drawable resolves
+  separately and retains the former geometry and colors.
+- **Launcher observation.** Emulator and physical-device observations are
+  **NOT RUN**.
+
+To repeat the package inspection, run `aapt2 dump badging` and
+`aapt2 dump xmltree --file AndroidManifest.xml` on the release APK. Look up
+the manifest's icon and label IDs with `aapt2 dump resources`, then run
+`aapt2 dump xmltree --file <resolved-icon-path> <apk>`. Use the path from
+the resource table because release optimization can shorten file names.
 
 ## Verify an APK
 
@@ -22,8 +75,9 @@ Supply the expected versions from reviewed release configuration.
 python3 .github/scripts/verify_release_apk.py path/to/candidate.apk --version-name 0.1.0 --version-code 1
 ```
 
-The verifier uses Android's apksig and APK Analyzer resource reader to check
-signatures from API 26, signer identity and lineage, and the packaged manifest.
+The [independent verifier](../../.github/scripts/verify_release_apk.py) uses
+Android's apksig and APK Analyzer resource reader to check signatures from API
+26, signer identity and lineage, and the packaged manifest.
 It requires an enabled `LifeTracingApplication` declaration with code enabled
 and an enabled, exported `MainActivity` with a single applicable MAIN/LAUNCHER
 filter. The application label and any launcher Activity or launcher filter
@@ -163,7 +217,7 @@ require the separately authorized post-merge procedure. Publication is
 
 ## Tag-triggered publication
 
-[Release foundation](../../.github/workflows/release.yml) admits a new protected
+[The release workflow](../../.github/workflows/release.yml) admits a new protected
 `vMAJOR.MINOR.PATCH` tag push in `Alexandr5476/life_tracing`. It matches the
 push payload and checked-out Actions commit to the live tag object and its
 peeled commit. The commit must be on the first-parent history of `main`.
@@ -308,6 +362,43 @@ disposable Git repository and draft publication against synthetic GitHub
 responses. Workflow lint passed. The Controller owns mandatory managed-device
 and GitHub CI evidence.
 
-Actual production-signer verification and actual release publication are
-deferred. The two protected production-key copies are on the same physical
-disk. Independent physical backup remains outstanding.
+## Signing key custody
+
+The owner controls the permanent production signing key and reports that it
+already exists, that both protected copies were opened and tested by signing
+and verifying a challenge, and that the four GitHub signing secrets were
+provisioned. These reports do not establish which GitHub scopes can expose the
+secrets or provide evidence of production workflow signing.
+
+Both copies reside on one physical disk. Disk failure, theft, or destructive
+corruption could affect both copies. An independent protected backup remains
+an owner-controlled obligation. Recovery must use owner-controlled backup
+material and must never depend on extracting the original key from GitHub
+Actions secrets.
+
+## Release-readiness checklist
+
+| Evidence | Current status |
+| --- | --- |
+| Repository implementation | Permanent identity, independent APK verification, tag admission and immutable publication, non-publishing signing readiness, and the launcher update are implemented. |
+| Host policy tests | **Local PASS.** Python unittest discovery in `.github/scripts` ran 158 tests, including publication and signing-readiness policy. |
+| Real synthetic signed APKs | **Local PASS.** The same discovery run exercised the independent verifier with real APKs signed by disposable test keys. |
+| Unsigned release assembly | **Local PASS.** `:app:assembleRelease` packaged the release APK with signing inputs absent. APK inspection confirmed the launcher identity and `apksigner verify` confirmed the APK was unsigned. |
+| Required compatibility | Controller must validate the candidate revision with fast checks and all five managed-device APIs, including the mandatory data, app, and independent startup cases. Prior successes and unresolved failures retain their original scope. [Compatibility gate](android_compatibility_gate.md) |
+| Trusted production signer | **NOT RUN.** After merge, retain a trusted, attributable readiness run against the approved fingerprint using the runbook above. |
+| External GitHub protections | **UNVERIFIED.** Establish reviewed `main`, protected version tags, the exact shared environment rules, eligible independent reviewers, self-review and administrator bypass restrictions, and exclusive secret scope. Publication additionally requires immutable releases and writer exclusion. Keep the operation-specific activation variables disabled pending the required evidence. |
+| Independent physical key backup | **Outstanding.** Both reported copies share one disk. |
+| Manual and physical device | **Outstanding** as itemized below. |
+| First public distribution | **Authorization outstanding.** Parent completion, merge, compatibility PASS, and signing readiness do not grant publication authority. |
+| Release publication | **NOT RUN.** No release tag or GitHub Release was created or mutated in this slice. |
+
+### Manual and physical device evidence
+
+| Check | Evidence and remaining work |
+| --- | --- |
+| Android permission dialog and return | **Pending.** Existing Activity routes exercise simulated ActivityResult outcomes and installed destination resolution. Verify real permission-dialog submission and return and the exact-alarm Settings round trip on Android. [Runtime authorization evidence](android_compatibility_gate.md#runtime-authorization-s4-evidence-map) |
+| Background scheduling and recovery | **Physical-device validation pending.** System-service probes cover real alarm registration/cancellation and notification lifecycle. Validate background delivery and durable recovery on a physical device. [System service evidence](android_compatibility_gate.md#system-alarm-and-notification-evidence) |
+| Audible cue and physical vibration | **Physical checks pending.** The retained S1 Controller probe reached MediaPlayer start, completion, and release on APIs 26 and 33. Vibrator API probes do not establish felt output. Follow the physical cue procedure, including normal, silent, DND, and no default cue, and confirm hardware vibration. [Sound procedure](android_compatibility_gate.md#physical-audible-output-procedure) · [Runtime authorization evidence](android_compatibility_gate.md#runtime-authorization-s4-evidence-map) |
+| Display/font scaling, themes, and localization | **Manual visual and physical verification pending.** The appearance matrix preserves its historical Controller passes, native input failures, and scoped repairs. Exercise real OS display/font settings, app scales, accents, themes, EN/RU and System language, process restart with retained data, orientation/IME and keyboard focus, and the DST, number, state and retry journeys. [Appearance matrix and manual protocol](localization_appearance_release_matrix.md#manual-protocol) |
+| Launcher appearance | **Physical observation pending.** See the launcher inspection above for the scope of desktop and packaged evidence. |
+| TalkBack and Switch Access | **Manual walkthroughs pending.** Exercise labels, state announcements, traversal, focus recovery, and native and Compose actions across the documented routes. [Daily](daily_accessibility.md) · [Start Activity](start_activity_accessibility.md) · [Plan](plan_schedule_accessibility.md) · [History](history_accessibility.md) · [Sequence](expanded_sequence_accessibility.md) |
