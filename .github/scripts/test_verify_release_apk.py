@@ -624,6 +624,37 @@ class SignedApkTests(unittest.TestCase):
         with self.assertRaisesRegex(verifier.VerificationError, "Conflicting raw and typed manifest identity"):
             self.verify(apk)
 
+    def test_runtime_permission_identity_follows_typed_name_in_signed_binary_manifest(self):
+        permission = "android.permission.VIBRATE"
+        alternate = "example.permission.UNRELATED"
+        permissions = "".join(declaration for name, declaration in PERMISSION_DECLARATIONS.items()
+                              if name != permission)
+        permissions += permission_declaration(permission) + permission_declaration(alternate)
+
+        # PackageParser and ParsingPackageUtils obtain permission names through
+        # TypedArray.getNonResourceString. Raw intent action names use a different path.
+        for field, changed_offset in (("raw", 8), ("typed", 16)):
+            with self.subTest(changed_field=field):
+                def mutate(manifest):
+                    required, unrelated = [fields[0] for fields in self.binary_element_attributes(manifest)
+                                           if len(fields) == 1 and manifest[fields[0] + 15] == 0x03][-2:]
+                    required_raw, required_typed = struct.unpack_from("<I4xI", manifest, required + 8)
+                    alternate_raw, alternate_typed = struct.unpack_from("<I4xI", manifest, unrelated + 8)
+                    self.assertEqual(required_raw, required_typed)
+                    self.assertEqual(alternate_raw, alternate_typed)
+                    self.assertNotEqual(required_typed, alternate_typed)
+                    struct.pack_into("<I", manifest, required + changed_offset, alternate_typed)
+
+                apk = self.mutate_manifest(mutate, permissions=permissions)
+                declared = run_tool(self.aapt2, "dump", "permissions", apk).splitlines()
+                marker = f"uses-permission: name='{permission}'"
+                if field == "raw":
+                    self.assertIn(marker, declared)
+                    self.assertTrue(self.verify(apk)["verified"])
+                else:
+                    self.assertNotIn(marker, declared)
+                    self.assert_manifest_rejected(apk, f"Missing production runtime permission {re.escape(permission)}")
+
     def test_rejects_out_of_order_launcher_attributes_in_signed_binary_manifest(self):
         def mutate(manifest):
             # The launcher is the only fixture element with name and exported=true.
