@@ -118,7 +118,7 @@ private class AndroidRuntimeNotificationBackend(
         val notification =
             NotificationCompat
                 .Builder(applicationContext, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_launcher)
+                .setSmallIcon(R.drawable.ic_runtime_notification)
                 .setContentTitle(applicationContext.getString(title))
                 .setContentText(applicationContext.getString(state))
                 .setOngoing(runtime != null)

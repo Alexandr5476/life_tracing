@@ -5,20 +5,51 @@ on:
     tags: ["v*.*.*"]
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: production-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_PUBLICATION_ENABLED: ${{ vars.RELEASE_PUBLICATION_ENABLED }}
 
 jobs:
+  admit-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      tag_object: ${{ steps.source.outputs.tag_object }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Admit the exact protected tag and reviewed revision
+        id: source
+        run: python3 .github/scripts/publish_release.py source
+
   compatibility-ci:
+    needs: admit-source
     uses: ./.github/workflows/ci.yml
 
   verify-and-build:
-    needs: compatibility-ci
-    permissions:
-      contents: read
+    needs: [admit-source, compatibility-ci]
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    env:
+      RELEASE_COMMIT: ${{ needs.admit-source.outputs.commit }}
+      RELEASE_TAG_OBJECT: ${{ needs.admit-source.outputs.tag_object }}
+    outputs:
+      version_name: ${{ steps.version.outputs.name }}
+      version_code: ${{ steps.version.outputs.code }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.admit-source.outputs.commit }}
+          persist-credentials: false
       - name: Enable KVM group permissions
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -29,75 +60,76 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
-      - name: Verify tag matches Android version
+      - name: Admit reviewed Android versionName and versionCode
+        id: version
         shell: bash
         run: |
-          version_name=$(./gradlew -q :app:printVersionName)
-          test "v${version_name}" = "${GITHUB_REF_NAME}"
+          ./gradlew -q --console=plain :app:printReleaseVersion \
+            | python3 .github/scripts/publish_release.py version
       - name: Complete verification suite
         run: ./gradlew ktlintCheck detekt lintDebug :domain:test :data:testDebugUnitTest :app:testDebugUnitTest coverageReport coverageVerify :app:assembleRelease --stacktrace
       - name: Upload unsigned release APK
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: unsigned-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
 
   sign-and-publish:
-    needs: verify-and-build
-    runs-on: ubuntu-latest
+    needs: [admit-source, compatibility-ci, verify-and-build]
+    if: success() && needs.admit-source.result == 'success' && needs.compatibility-ci.result == 'success' && needs.verify-and-build.result == 'success'
+    environment: production-release
     permissions:
+      actions: read
       contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RELEASE_COMMIT: ${{ needs.admit-source.outputs.commit }}
+      RELEASE_TAG_OBJECT: ${{ needs.admit-source.outputs.tag_object }}
+      RELEASE_VERSION_NAME: ${{ needs.verify-and-build.outputs.version_name }}
+      RELEASE_VERSION_CODE: ${{ needs.verify-and-build.outputs.version_code }}
+      RELEASE_GATES: ${{ toJSON(needs) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.admit-source.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: "21"
-      - uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
-      - name: Check signing configuration
-        id: signing
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Provision independent APK verifier tooling
         shell: bash
         run: |
-          required=(ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD)
-          for name in "${required[@]}"; do
-            if [ -z "${!name}" ]; then
-              echo "available=false" >> "$GITHUB_OUTPUT"
-              echo "Signing secrets are not configured; no GitHub Release will be published." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-          done
-          echo "available=true" >> "$GITHUB_OUTPUT"
-      - name: Materialize signing keystore
-        if: steps.signing.outputs.available == 'true'
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        shell: bash
-        run: printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
-      - name: Build signed release APK
-        if: steps.signing.outputs.available == 'true'
-        env:
-          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release.keystore
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --stacktrace
-      - name: Publish GitHub Release
-        if: steps.signing.outputs.available == 'true'
+          python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "build-tools;36.0.0" "platforms;android-36" "cmdline-tools;21.0"
+      - name: Recheck current source and GitHub-recorded production approval
+        id: admission
         env:
           GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/publish_release.py recheck
+      - name: Assemble one signed candidate with temporary signing material
+        if: success() && steps.admission.outcome == 'success'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: exec python3 .github/scripts/release_candidate.py build
+      - name: Independently verify the signed APK and bind its evidence
+        id: verify
         shell: bash
         run: |
-          signed_apk="app/build/outputs/apk/release/app-release.apk"
-          test -f "$signed_apk"
-          test ! -f "app/build/outputs/apk/release/app-release-unsigned.apk"
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "$signed_apk#LifeTracing $GITHUB_REF_NAME" --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" "$signed_apk#LifeTracing $GITHUB_REF_NAME" --generate-notes
-          fi
+          python3 .github/scripts/release_candidate.py verify \
+            | python3 .github/scripts/publish_release.py handoff
+      # Public-repository workflow artifacts are downloadable by signed-in readers.
+      - name: Admit the exact APK bytes and publish immutably
+        if: success() && steps.verify.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_HANDOFF: ${{ steps.verify.outputs.record }}
+          VERIFICATION_OUTCOME: ${{ steps.verify.outcome }}
+        run: python3 .github/scripts/publish_release.py publish
