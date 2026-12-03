@@ -373,3 +373,34 @@ Presentation may index the current bounded immutable draft and reuse that view f
 identity/context lookup. Native liveness inspection must not repeatedly traverse the
 complete Sequence. The index is presentation state; command execution continues to
 resolve canonical current identities under the controller lock.
+
+## User-facing records and checkbox entry
+
+Use titles, dates, step positions, repeat iterations and interval times to identify records in the interface and in spoken accessibility descriptions. Keep database identifiers in navigation and internal matching. The Day, Plan, Statistics and Library tabs share the primary navigation. Start Activity also opens the regular reusable activity template editor, returning to the launcher after saving.
+
+An Activity checkbox is a preset for a two-option Category. An unchecked default selects the No category option and therefore records an answered value. Yes selects the other option. Explicitly clearing a default or a recorded value represents missing data. History and Statistics retain the existing Category identities and missing-value semantics.
+
+
+## Daily navigation and execution comments
+
+Daily is the history entry point. Past dates show completed records. Today places completed records below active and planned work. A record opens its detail directly. Compact rows use local clock times. Details show the event date and original zone, with a second date when an interval crosses midnight.
+
+The running or paused standalone activity card opens a local editor for actual values and the short comment. A comment replacement preserves the frozen template and plan. Finishing a linked activity fulfills the original plan and keeps the actual execution values. Sequence history comments belong to a single execution or occurrence, including when one activity appears several times. Saving an empty comment explicitly clears the inherited text.
+
+After a planned Activity is completed, its history detail allows editing the actual field values and the execution comment. Its timestamps and the fulfilled Plan Entry retain their original values.
+
+### Corrections during live tracking
+
+Replacing a standalone Activity reuses its execution identity, original start and actual pauses. The selected Activity provides its frozen configuration, actual defaults and statistics series. A plan for the original Activity becomes available again. A no-live replacement records an instantaneous completion at the original start. A finish-at-zero Timer uses its logical deadline.
+
+Returning to the previous performed Step restores its original occurrence and actual values, puts the abandoned Step back in the queue and attributes the intervening time to the previous Step. Actual explicit pauses remain pauses. A restored Timer already at zero may continue in overtime until manually advanced. These operations do not create edit-history events.
+
+Each explicit pause can carry an optional comment. The active pause timer measures just the current pause. Completed pause comments are part of the historical details.
+
+## December Preview
+
+Day shows pending plans and completed roots in separate sections. Sequence wall time includes pauses and waiting. Local steps belong only to their sequence. The launcher offers backdated live starts with a blank end and manual history with an explicit end.
+
+History groups organize consecutive standalone completed activities on one history day. They measure elapsed time from the earliest start to the latest completion, including gaps. Group membership does not change statistics or activity records.
+
+Continuous measurement is opt-in. An idle interval of one minute starts a normal stopwatch named «Потеря времени» at the beginning of the interval. Finishing it restarts the grace period. A paused live activity or waiting sequence occupies the live slot. Disabling the setting ends only the automatically started execution. At five hours from its original start that execution ends and measurement switches off. Recovery applies these boundaries at their logical timestamps.
