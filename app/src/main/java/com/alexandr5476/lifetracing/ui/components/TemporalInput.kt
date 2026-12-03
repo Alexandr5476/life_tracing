@@ -306,7 +306,7 @@ private fun parseTemporalValue(
         when (part) {
             TemporalPart.MOMENT -> LocalDateTime.parse(value.replace(' ', 'T'))
             TemporalPart.DATE -> LocalDate.parse(value).atStartOfDay()
-            TemporalPart.TIME -> LocalDate.EPOCH.atTime(LocalTime.parse(value))
+            TemporalPart.TIME -> LocalDate.ofEpochDay(0).atTime(LocalTime.parse(value))
             TemporalPart.MONTH -> YearMonth.parse(value).atDay(1).atStartOfDay()
             TemporalPart.YEAR -> LocalDate.of(value.toInt(), 1, 1).atStartOfDay()
         }
