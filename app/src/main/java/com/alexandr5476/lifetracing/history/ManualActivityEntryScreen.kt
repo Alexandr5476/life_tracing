@@ -362,6 +362,7 @@ private fun TimeInput(
     action: (String) -> ManualActivityEntryAction,
 ) {
     val input = LocalManualEntryAdmission.current.input(action)
+    val message = issue?.let { stringResource(it.manualMessage()) }
     TemporalInput(
         value,
         { input(it) },
@@ -371,9 +372,8 @@ private fun TimeInput(
             manualEntryInputTarget(enabled)
                 .fillMaxWidth()
                 .testTag("manual-history-$endpoint")
-                .semantics {
-                    setText { enabled && input(it.text) }
-                },
+                .semantics { message?.let { error(it) } },
+        acceptText = input,
         label = { Text(stringResource(label)) },
         supportingText = issue?.let { { IssueText(it) } },
     )
@@ -677,25 +677,26 @@ private fun Status(resource: Int) {
     Text(stringResource(resource), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
+private fun ManualEntryIssue.manualMessage(): Int =
+    when (this) {
+        ManualEntryIssue.INVALID_DATE_TIME -> R.string.manual_history_invalid_datetime
+        ManualEntryIssue.NONEXISTENT_LOCAL_TIME -> R.string.manual_history_nonexistent_time
+        ManualEntryIssue.AMBIGUOUS_LOCAL_TIME -> R.string.manual_history_ambiguous_time
+        ManualEntryIssue.FUTURE_COMPLETION -> R.string.manual_history_future_completion
+        ManualEntryIssue.REVERSED_INTERVAL -> R.string.manual_history_reversed_interval
+        ManualEntryIssue.INVALID_NUMBER -> R.string.manual_history_invalid_number
+        ManualEntryIssue.INVALID_CATEGORY -> R.string.manual_history_invalid_category
+        ManualEntryIssue.TEMPLATE_UNAVAILABLE -> R.string.manual_history_template_unavailable
+        ManualEntryIssue.TEMPLATE_STALE -> R.string.manual_history_template_stale
+        ManualEntryIssue.CATALOG_READ_FAILURE -> R.string.manual_history_catalog_failure
+        ManualEntryIssue.TEMPLATE_READ_FAILURE -> R.string.manual_history_template_failure
+        ManualEntryIssue.SAVE_FAILURE -> R.string.manual_history_save_failure
+    }
+
 @Composable
 private fun IssueText(issue: ManualEntryIssue) {
-    val resource =
-        when (issue) {
-            ManualEntryIssue.INVALID_DATE_TIME -> R.string.manual_history_invalid_datetime
-            ManualEntryIssue.NONEXISTENT_LOCAL_TIME -> R.string.manual_history_nonexistent_time
-            ManualEntryIssue.AMBIGUOUS_LOCAL_TIME -> R.string.manual_history_ambiguous_time
-            ManualEntryIssue.FUTURE_COMPLETION -> R.string.manual_history_future_completion
-            ManualEntryIssue.REVERSED_INTERVAL -> R.string.manual_history_reversed_interval
-            ManualEntryIssue.INVALID_NUMBER -> R.string.manual_history_invalid_number
-            ManualEntryIssue.INVALID_CATEGORY -> R.string.manual_history_invalid_category
-            ManualEntryIssue.TEMPLATE_UNAVAILABLE -> R.string.manual_history_template_unavailable
-            ManualEntryIssue.TEMPLATE_STALE -> R.string.manual_history_template_stale
-            ManualEntryIssue.CATALOG_READ_FAILURE -> R.string.manual_history_catalog_failure
-            ManualEntryIssue.TEMPLATE_READ_FAILURE -> R.string.manual_history_template_failure
-            ManualEntryIssue.SAVE_FAILURE -> R.string.manual_history_save_failure
-        }
     Text(
-        stringResource(resource),
+        stringResource(issue.manualMessage()),
         Modifier.semantics {
             liveRegion = LiveRegionMode.Polite
         },

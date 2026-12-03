@@ -159,13 +159,15 @@ private fun CorrectionTimeInput(
 ) {
     val input = LocalActivityCorrectionAdmission.current.input(action)
     val focus = requester?.let { Modifier.focusRequester(it) } ?: Modifier
+    val message = issue?.let { stringResource(it.correctionMessage()) }
     TemporalInput(
         value,
         { input(it) },
-        focus.testTag(tag),
+        focus.testTag(tag).semantics { message?.let { error(it) } },
         { Text(label) },
         enabled,
         supportingText = issue?.let { { MutationIssue(it) } },
+        acceptText = input,
     )
 }
 

@@ -1,4 +1,4 @@
-package com.alexandr5476.lifetracing.statistics
+package com.alexandr5476.lifetracing.ui
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction

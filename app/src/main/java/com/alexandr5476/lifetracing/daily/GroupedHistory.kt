@@ -83,14 +83,7 @@ internal fun GroupedHistory(
             editable = repo != null,
             toggle = { id -> open = if (id in open) open - id else open + id },
             select = { node ->
-                val group = node.group
-                if (group != null &&
-                    node.range.count() < group.memberCount
-                ) {
-                    pending = group
-                } else {
-                    selectRange(node.range)
-                }
+                if (node.hasUnloadedMembers) pending = node.group else selectRange(node.range)
             },
             edit = { edit = it },
         )
@@ -133,7 +126,9 @@ private data class HistoryNode(
     val group: CompletedActivityGroup?,
     val range: IntRange,
     val children: List<HistoryNode> = emptyList(),
-)
+) {
+    val hasUnloadedMembers: Boolean get() = group?.let { range.count() < it.memberCount } == true
+}
 
 private fun historyTree(
     roots: List<CompletedHistoryRoot>,
@@ -164,7 +159,12 @@ private data class GroupTreeState(
     val toggle: (String) -> Unit,
     val select: (HistoryNode) -> Unit,
     val edit: (CompletedActivityGroup) -> Unit,
-)
+) {
+    fun selectionAction(
+        root: CompletedHistoryRoot,
+        node: HistoryNode,
+    ): (() -> Unit)? = if (editable && root is CompletedActivityHistoryRoot) ({ select(node) }) else null
+}
 
 @Composable
 private fun HistoryNodes(
@@ -179,14 +179,7 @@ private fun HistoryNodes(
         val selectedRow = node.isSelected(roots, state.selection)
         val color = if (selectedRow) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
         val row = Modifier.background(color).semantics { if (state.selection.isNotEmpty()) selected = selectedRow }
-        val hold: (() -> Unit)? =
-            if (state.editable &&
-                root is CompletedActivityHistoryRoot
-            ) {
-                ({ state.select(node) })
-            } else {
-                null
-            }
+        val hold = state.selectionAction(root, node)
         if (index > 0) HorizontalDivider()
         if (group == null) {
             CompletedRow(root, row, select = if (state.selection.isEmpty()) null else hold ?: {}, hold = hold)

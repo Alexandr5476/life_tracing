@@ -71,6 +71,7 @@ import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
 import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
 import com.alexandr5476.lifetracing.ui.revealInViewport
+import com.alexandr5476.lifetracing.ui.setCalendarValue
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -187,7 +188,11 @@ class StatisticsScreenPresentationTest {
                             resources.getString(label, "").trimEnd().trimEnd(':'),
                             useUnmergedTree = true,
                         ).assertTextFullyVisible()
-                    compose.onNodeWithText(value, useUnmergedTree = true).assertTextFullyVisible()
+                    compose
+                        .onNode(
+                            hasText(value) and hasAnyAncestor(hasTestTag("statistics-global")),
+                            useUnmergedTree = true,
+                        ).assertTextFullyVisible()
                 }
                 list.performScrollToKey(StatisticsSeriesItemKey(archived.series.id))
                 compose
@@ -215,12 +220,9 @@ class StatisticsScreenPresentationTest {
                 compose
                     .onNodeWithText(resources.getString(R.string.statistics_source_missing), useUnmergedTree = true)
                     .assertTextFullyVisible()
-                series("system").assertHasNoClickAction()
-                compose
-                    .onNodeWithText(
-                        statisticsDuration(Duration.ZERO, locale),
-                        useUnmergedTree = true,
-                    ).assertTextFullyVisible()
+                series("system").assertHasNoClickAction().assertTextContains(
+                    resources.getString(R.string.statistics_duration_total, statisticsDuration(Duration.ZERO, locale)),
+                )
             }
             compose.runOnIdle {
                 assertEquals(List(3) { period }, reads)

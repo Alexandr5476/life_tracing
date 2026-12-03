@@ -720,23 +720,24 @@ internal fun SequenceMutationIssue(issue: SequenceHistoryMutationIssue) {
     )
 }
 
+internal fun ActivityHistoryMutationIssue.correctionMessage(): Int =
+    when (this) {
+        ActivityHistoryMutationIssue.INVALID_DATE_TIME -> R.string.manual_history_invalid_datetime
+        ActivityHistoryMutationIssue.NONEXISTENT_LOCAL_TIME -> R.string.manual_history_nonexistent_time
+        ActivityHistoryMutationIssue.AMBIGUOUS_LOCAL_TIME -> R.string.manual_history_ambiguous_time
+        ActivityHistoryMutationIssue.FUTURE_COMPLETION -> R.string.manual_history_future_completion
+        ActivityHistoryMutationIssue.REVERSED_INTERVAL -> R.string.manual_history_reversed_interval
+        ActivityHistoryMutationIssue.INVALID_NUMBER -> R.string.manual_history_invalid_number
+        ActivityHistoryMutationIssue.INVALID_CATEGORY -> R.string.manual_history_invalid_category
+        ActivityHistoryMutationIssue.STALE -> R.string.history_changed_review
+        ActivityHistoryMutationIssue.SAVE_FAILURE -> R.string.history_correction_failure
+        ActivityHistoryMutationIssue.DELETE_FAILURE -> R.string.history_delete_failure
+    }
+
 @Composable
 internal fun MutationIssue(issue: ActivityHistoryMutationIssue) {
-    val resource =
-        when (issue) {
-            ActivityHistoryMutationIssue.INVALID_DATE_TIME -> R.string.manual_history_invalid_datetime
-            ActivityHistoryMutationIssue.NONEXISTENT_LOCAL_TIME -> R.string.manual_history_nonexistent_time
-            ActivityHistoryMutationIssue.AMBIGUOUS_LOCAL_TIME -> R.string.manual_history_ambiguous_time
-            ActivityHistoryMutationIssue.FUTURE_COMPLETION -> R.string.manual_history_future_completion
-            ActivityHistoryMutationIssue.REVERSED_INTERVAL -> R.string.manual_history_reversed_interval
-            ActivityHistoryMutationIssue.INVALID_NUMBER -> R.string.manual_history_invalid_number
-            ActivityHistoryMutationIssue.INVALID_CATEGORY -> R.string.manual_history_invalid_category
-            ActivityHistoryMutationIssue.STALE -> R.string.history_changed_review
-            ActivityHistoryMutationIssue.SAVE_FAILURE -> R.string.history_correction_failure
-            ActivityHistoryMutationIssue.DELETE_FAILURE -> R.string.history_delete_failure
-        }
     Text(
-        stringResource(resource),
+        stringResource(issue.correctionMessage()),
         Modifier.semantics {
             liveRegion = LiveRegionMode.Polite
         },

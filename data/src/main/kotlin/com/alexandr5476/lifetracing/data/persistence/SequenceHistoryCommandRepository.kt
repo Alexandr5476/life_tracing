@@ -20,6 +20,7 @@ import java.time.Instant
 import java.util.ConcurrentModificationException
 import java.util.concurrent.Callable
 
+@Suppress("TooManyFunctions") // These commands share one history aggregate and its optimistic revision check.
 class SequenceHistoryCommandRepository internal constructor(
     private val database: LifeTracingDatabase,
 ) {
@@ -74,17 +75,7 @@ class SequenceHistoryCommandRepository internal constructor(
                     "Unknown SequenceSnapshot: ${before.snapshotId.value}"
                 }.toDomain()
             val childEntities = database.activityExecutionDao().getSequenceChildAggregates(id.value)
-            val childSnapshots = loadChildSnapshots(childEntities)
-            val children =
-                childEntities.map { child ->
-                    val execution = child.toDomain()
-                    SequenceHistoryChildExecution(
-                        execution,
-                        requireNotNull(childSnapshots[execution.snapshotId]) {
-                            "Unknown child ActivitySnapshot: ${execution.snapshotId.value}"
-                        },
-                    )
-                }
+            val children = historyChildren(childEntities)
             before.planEntryId?.let { requireCoherentPlan(beforeEntity.execution, it.value) }
             val result =
                 SequenceChildHistoryDeletionPolicy.delete(
@@ -133,17 +124,7 @@ class SequenceHistoryCommandRepository internal constructor(
                     "Unknown SequenceSnapshot: ${before.snapshotId.value}"
                 }.toDomain()
             val childEntities = database.activityExecutionDao().getSequenceChildAggregates(id.value)
-            val childSnapshots = loadChildSnapshots(childEntities)
-            val children =
-                childEntities.map { child ->
-                    val execution = child.toDomain()
-                    SequenceHistoryChildExecution(
-                        execution,
-                        requireNotNull(childSnapshots[execution.snapshotId]) {
-                            "Unknown child ActivitySnapshot: ${execution.snapshotId.value}"
-                        },
-                    )
-                }
+            val children = historyChildren(childEntities)
             val plan = before.planEntryId?.let { requireCoherentPlan(beforeEntity.execution, it.value) }
             val result =
                 SequenceHistoryTimingCorrectionPolicy.correct(
@@ -217,17 +198,7 @@ class SequenceHistoryCommandRepository internal constructor(
                     "Unknown SequenceSnapshot: ${before.snapshotId.value}"
                 }.toDomain()
             val childEntities = database.activityExecutionDao().getSequenceChildAggregates(id.value)
-            val childSnapshots = loadChildSnapshots(childEntities)
-            val children =
-                childEntities.map { child ->
-                    val execution = child.toDomain()
-                    SequenceHistoryChildExecution(
-                        execution,
-                        requireNotNull(childSnapshots[execution.snapshotId]) {
-                            "Unknown child ActivitySnapshot: ${execution.snapshotId.value}"
-                        },
-                    )
-                }
+            val children = historyChildren(childEntities)
             val plan = before.planEntryId?.let { requireCoherentPlan(beforeEntity.execution, it.value) }
             val result =
                 SequenceHistoryStructuralRemovalPolicy.remove(
@@ -262,6 +233,18 @@ class SequenceHistoryCommandRepository internal constructor(
             } else {
                 database.activityExecutionDao().correctSequenceChildStructuralTiming(before, after, validationScope)
             }
+        }
+    }
+
+    private fun historyChildren(rows: List<ActivityExecutionAggregateEntity>): List<SequenceHistoryChildExecution> {
+        val snapshots = loadChildSnapshots(rows)
+        return rows.map { row ->
+            val execution = row.toDomain()
+            val snapshot =
+                requireNotNull(snapshots[execution.snapshotId]) {
+                    "Unknown child ActivitySnapshot: ${execution.snapshotId.value}"
+                }
+            SequenceHistoryChildExecution(execution, snapshot)
         }
     }
 

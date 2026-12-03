@@ -44,6 +44,7 @@ import com.alexandr5476.lifetracing.launcher.LauncherCommit
 import com.alexandr5476.lifetracing.launcher.LauncherDurableCommand
 import com.alexandr5476.lifetracing.launcher.LiveSwitchPreview
 import com.alexandr5476.lifetracing.launcher.StartActivityController
+import com.alexandr5476.lifetracing.launcher.createLauncherController
 import com.alexandr5476.lifetracing.launcher.toEntryValue
 import com.alexandr5476.lifetracing.library.LibraryController
 import com.alexandr5476.lifetracing.library.LibraryMutation
@@ -363,76 +364,12 @@ class LifeTracingRuntimeGraph internal constructor(
                     )
                 },
                 { onPinnedOrderCommitted ->
-                    StartActivityController(
+                    repositories.createLauncherController(
                         uiScope,
-                        { limit ->
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                libraryRepository.getRecent(limit)
-                            }
-                        },
-                        {
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                libraryRepository.getPinned()
-                            }
-                        },
-                        { query ->
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                libraryRepository.search(query)
-                            }
-                        },
-                        { folderId ->
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                folderId?.let(libraryRepository::getFolderContents)
-                                    ?: libraryRepository.getRoot().contents
-                            }
-                        },
-                        { id ->
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                libraryRepository.getLaunchTarget(id)
-                            }
-                        },
-                        { ids ->
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                libraryRepository.reorderPinned(ids)
-                            }
-                        },
-                        {
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                repository.getActiveSession() != null
-                            }
-                        },
-                        { command ->
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                executeLauncherCommand(command, activityCommandRepository, libraryRepository)
-                            }
-                        },
-                        {
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                coordinator.onRuntimeStateChanged()
-                            }
-                        },
+                        coordinator,
                         wallClock,
-                        ZoneId::systemDefault,
-                        CoroutinePreflightScheduler(uiScope),
-                        initialLiveConflict = { target ->
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                libraryRepository.hasLiveLaunchConflict(target.id, target.revision)
-                            }
-                        },
-                        onPinnedOrderCommitted = onPinnedOrderCommitted,
-                        mutationGate = coordinator.mutationGate,
-                        readActivityTemplate = { id ->
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                templateAuthoringRepository.getActivityTemplate(id)
-                            }
-                        },
-                        overlapsCompletedHistory = { started, completed ->
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                activityCommandRepository.overlapsCompletedHistory(started, completed)
-                            }
-                        },
-                        liveSwitchPreviews = liveSwitchPreviews,
-                        switchLive = repositories::switchLauncher,
+                        liveSwitchPreviews,
+                        onPinnedOrderCommitted,
                     )
                 },
                 {
@@ -865,35 +802,23 @@ class LifeTracingRuntimeGraph internal constructor(
     }
 }
 
-@Suppress("TooGenericExceptionCaught") // The presentation probe is independent of canonical writes.
 private fun LifeTracingRepositories.liveSwitchPreviews(
     coordinator: AndroidRuntimeCoordinator,
     wallClock: AndroidWallClock,
-) =
-    coordinator.semanticGeneration
-        .map {
-            daily.getActive()?.let { active ->
-                val elapsed = AndroidMonotonicClock.elapsedRealtimeMillis()
-                val baseline =
-                    coordinator.displayBaseline?.takeIf { it.matches(active.runtime) }
-                        ?: RuntimeDisplayBaseline.capture(
-                            active.runtime,
-                            WallMonotonicAnchor(wallClock.now(), elapsed),
-                            elapsed,
-                        )
-                LiveSwitchPreview(active, baseline)
-            }
-        }.flowOn(kotlinx.coroutines.Dispatchers.IO)
-
-private suspend fun LifeTracingRepositories.switchLauncher(
-    expected: ActiveSession,
-    command: LauncherDurableCommand,
-): LauncherCommit =
-    withContext(kotlinx.coroutines.Dispatchers.IO) {
-        live.finishAndStart(expected, command.at) {
-            executeLauncherCommand(command, activityCommands, library)
+) = coordinator.semanticGeneration
+    .map {
+        daily.getActive()?.let { active ->
+            val elapsed = AndroidMonotonicClock.elapsedRealtimeMillis()
+            val baseline =
+                coordinator.displayBaseline?.takeIf { it.matches(active.runtime) }
+                    ?: RuntimeDisplayBaseline.capture(
+                        active.runtime,
+                        WallMonotonicAnchor(wallClock.now(), elapsed),
+                        elapsed,
+                    )
+            LiveSwitchPreview(active, baseline)
         }
-    }
+    }.flowOn(kotlinx.coroutines.Dispatchers.IO)
 
 private suspend fun LifeTracingRepositories.switchPlan(
     expected: ActiveSession,
@@ -903,6 +828,7 @@ private suspend fun LifeTracingRepositories.switchPlan(
         live.finishAndStart(expected, command.at) { executePlanCommand(command, live, activityCommands) }
     }
 
+@Suppress("TooGenericExceptionCaught") // The presentation probe is independent of canonical writes.
 private fun LiveSessionRepository.inspectCurrentTimer(expectedSequence: SequenceExecutionId?): Boolean =
     try {
         hasCurrentTimer(expectedSequence)

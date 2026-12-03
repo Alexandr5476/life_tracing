@@ -136,33 +136,39 @@ class ManualActivityEntryScreenTest {
                 "manual-history-field-text-actual",
             )
         for (tag in tags) {
+            val timestamp = tag.endsWith("-started") || tag.endsWith("-completed")
+
+            fun value(
+                text: String,
+                hour: Int,
+            ) = AnnotatedString(if (timestamp) "2026-01-15 $hour:00" else text)
             for (unmerged in listOf(false, true)) {
                 val node = compose.onNodeWithTag(tag, useUnmergedTree = unmerged).revealInViewport()
                 val input = node.fetchSemanticsNode().config[SemanticsActions.SetText].action!!
                 compose.runOnIdle {
-                    assertTrue(input(AnnotatedString("1")))
-                    assertTrue(input(AnnotatedString("12")))
+                    assertTrue(input(value("1", 10)))
+                    assertTrue(input(value("12", 11)))
                 }
                 val stale = node.fetchSemanticsNode().config[SemanticsActions.SetText].action!!
                 compose.runOnIdle {
                     state = state.copy(draftVersion = state.draftVersion + 1)
-                    assertFalse(stale(AnnotatedString("stale")))
+                    assertFalse(stale(value("stale", 13)))
                 }
                 val outgoing = node.fetchSemanticsNode().config[SemanticsActions.SetText].action!!
                 compose.runOnIdle {
                     owns = false
-                    assertFalse(outgoing(AnnotatedString("hidden")))
+                    assertFalse(outgoing(value("hidden", 14)))
                     owns = true
-                    assertFalse(outgoing(AnnotatedString("returned")))
+                    assertFalse(outgoing(value("returned", 15)))
                 }
                 node.performSemanticsAction(SemanticsActions.SetText) {
-                    assertTrue(it(AnnotatedString("current")))
+                    assertTrue(it(value("current", 12)))
                 }
             }
         }
         compose.runOnIdle {
-            assertEquals("current", state.startedText)
-            assertEquals("current", state.completedText)
+            assertEquals("2026-01-15 12:00", state.startedText)
+            assertEquals("2026-01-15 12:00", state.completedText)
             assertEquals("current", state.values.getValue(ActivityTemplateFieldId("number")).numberText)
             assertEquals("current", state.values.getValue(ActivityTemplateFieldId("text")).text)
             state =
@@ -308,8 +314,8 @@ class ManualActivityEntryScreenTest {
                 completedText = "2026-09-16 10:00",
             ),
         )
-        compose.onAllNodesWithText("Started (YYYY-MM-DD HH:MM)").assertCountEquals(0)
-        compose.onNodeWithText("Completed (YYYY-MM-DD HH:MM)").revealInViewport().assertIsDisplayed()
+        compose.onNodeWithTag("manual-history-started").assertDoesNotExist()
+        compose.onNodeWithTag("manual-history-completed").revealInViewport().assertIsDisplayed()
     }
 
     @Test
@@ -539,6 +545,7 @@ class ManualActivityEntryScreenTest {
         compose.setContent {
             LifeTracingTheme { ManualActivityEntryScreen(state, { actions += it }, {}, readCurrent = { state }) }
         }
+        keyboard.enter()
         compose.onNodeWithTag("manual-history-completed").performSemanticsAction(SemanticsActions.RequestFocus)
         compose.onNodeWithTag("manual-history-completed").assertIsFocused()
         compose.runOnIdle { state = state.copy(catalog = ManualEntryLoad.Content(emptyList()), catalogPageNumber = 2) }

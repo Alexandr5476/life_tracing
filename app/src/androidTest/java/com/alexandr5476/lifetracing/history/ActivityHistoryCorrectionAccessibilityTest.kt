@@ -22,10 +22,8 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
@@ -55,6 +53,7 @@ import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
 import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.revealInViewport
+import com.alexandr5476.lifetracing.ui.setCalendarValue
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -126,26 +125,32 @@ class ActivityHistoryCorrectionAccessibilityTest {
                 "history-correction-field-text",
             )
         for (tag in tags) {
+            val timestamp = tag.endsWith("-started") || tag.endsWith("-completed")
+
+            fun value(
+                text: String,
+                hour: Int,
+            ) = AnnotatedString(if (timestamp) "2026-01-15 $hour:00" else text)
             for (unmerged in listOf(false, true)) {
                 val node = compose.onNodeWithTag(tag, useUnmergedTree = unmerged).revealInViewport()
                 val input = node.fetchSemanticsNode().config[SemanticsActions.SetText].action!!
                 compose.runOnIdle {
-                    assertTrue(input(AnnotatedString("1")))
-                    assertTrue(input(AnnotatedString("12")))
+                    assertTrue(input(value("1", 10)))
+                    assertTrue(input(value("12", 11)))
                 }
                 val stale = node.fetchSemanticsNode().config[SemanticsActions.SetText].action!!
                 compose.runOnIdle {
                     controller.dispatch(ActivityHistoryMutationAction.EditComment("$tag-$unmerged-newer"))
-                    assertFalse(stale(AnnotatedString("stale")))
+                    assertFalse(stale(value("stale", 13)))
                 }
                 val outgoing = node.fetchSemanticsNode().config[SemanticsActions.SetText].action!!
                 compose.runOnIdle {
                     owns = false
-                    assertFalse(outgoing(AnnotatedString("hidden")))
+                    assertFalse(outgoing(value("hidden", 14)))
                     owns = true
-                    assertFalse(outgoing(AnnotatedString("returned")))
+                    assertFalse(outgoing(value("returned", 15)))
                 }
-                node.performSemanticsAction(SemanticsActions.SetText) { assertTrue(it(AnnotatedString("current"))) }
+                node.performSemanticsAction(SemanticsActions.SetText) { assertTrue(it(value("current", 12))) }
             }
         }
         compose.runOnIdle { visible.value = false }
@@ -190,9 +195,8 @@ class ActivityHistoryCorrectionAccessibilityTest {
     fun nativeInputsKeepDuplicateFieldAndOptionIdentityAndMissingZeroEmptyDistinct() {
         val controller = controller()
         show(controller)
-        click("history-correct")
-        keyboard.awaitFocus(compose.onNodeWithTag("history-correction-started"))
         keyboard.enter()
+        click("history-correct")
         keyboard.awaitFocus(compose.onNodeWithTag("history-correction-started"))
         compose.onNodeWithTag("history-correction-started").performKeyInput { pressKey(Key.Tab) }
         compose.onNodeWithTag("history-correction-completed").assertIsFocused()
@@ -304,9 +308,9 @@ class ActivityHistoryCorrectionAccessibilityTest {
         compose
             .onNodeWithTag("history-correction-started")
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
-        input("history-correction-started", "2026-02-30 10:00")
-        click("history-correction-save")
-        assertEquals(ActivityHistoryMutationIssue.INVALID_DATE_TIME, controller.state.value.issue)
+        val previous = controller.state.value
+        compose.onNodeWithTag("history-correction-started").setCalendarValue("2026-02-30 10:00", accepted = false)
+        assertSame(previous, controller.state.value)
         assertEquals(0L, controller.state.value.refreshGeneration)
     }
 
@@ -343,11 +347,10 @@ class ActivityHistoryCorrectionAccessibilityTest {
             val resources = mode.resourcesContext(compose.activity)
             compose.onNodeWithText(resources.getString(R.string.history_event_zone, zone.id)).assertTextFullyVisible()
             val gap = resources.getString(R.string.manual_history_nonexistent_time)
-            compose
-                .onNode(
-                    hasText(gap) and hasAnyAncestor(hasTestTag("history-correction-started")),
-                    useUnmergedTree = true,
-                ).assertTextFullyVisible()
+            compose.onNodeWithTag("history-correction-started").revealInViewport().assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.Error, gap),
+            )
+            compose.onAllNodesWithText(gap)[0].assertTextFullyVisible()
             compose.onNodeWithTag("history-correction-completed-offset-1").revealInViewport().assertIsSelected()
             compose.onNodeWithTag("history-correction-save").revealInViewport().assertIsEnabled()
             compose.onNodeWithTag("history-correction-cancel").revealInViewport().assertIsEnabled()

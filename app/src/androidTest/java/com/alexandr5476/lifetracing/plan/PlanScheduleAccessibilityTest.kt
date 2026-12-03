@@ -26,7 +26,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.Density
 import androidx.test.espresso.Espresso.onView
@@ -62,6 +61,7 @@ import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
 import com.alexandr5476.lifetracing.ui.nativeFailureReport
 import com.alexandr5476.lifetracing.ui.planControl
 import com.alexandr5476.lifetracing.ui.revealInViewport
+import com.alexandr5476.lifetracing.ui.setCalendarValue
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -490,7 +490,9 @@ class PlanScheduleAccessibilityTest {
         result.performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         compose.waitUntil(10_000) { f.controller.state.value.form != null }
         assertEquals(selected.toString(), f.form.date)
-        edit("date", "raw-date")
+        compose.onNodeWithTag("plan-schedule-date").revealInViewport().setCalendarValue("raw-date", accepted = false)
+        assertEquals(selected.toString(), f.form.date)
+        edit("date", selected.plusDays(1).toString())
         val owned = f.controller.state.value
         compose.runOnIdle { stale.forEach { it() } }
         assertEquals(owned, f.controller.state.value)
@@ -597,16 +599,7 @@ class PlanScheduleAccessibilityTest {
         field: String,
         value: String,
     ) {
-        compose.onNodeWithTag("plan-schedule-$field").revealInViewport().performTextReplacement(value)
-        assertEquals(
-            value,
-            compose
-                .onNodeWithTag(
-                    "plan-schedule-$field",
-                ).fetchSemanticsNode()
-                .config[SemanticsProperties.EditableText]
-                .text,
-        )
+        compose.onNodeWithTag("plan-schedule-$field").revealInViewport().setCalendarValue(value)
     }
 
     private fun focus(tag: String) {

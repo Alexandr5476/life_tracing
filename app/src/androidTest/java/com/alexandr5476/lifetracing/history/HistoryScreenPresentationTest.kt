@@ -536,7 +536,7 @@ class HistoryScreenPresentationTest {
                 .uiAutomation
         val downTime = android.os.SystemClock.uptimeMillis()
 
-        fun touch(action: Int) {
+        fun touch(action: Int): Boolean {
             val event =
                 android.view.MotionEvent.obtain(
                     downTime,
@@ -547,17 +547,18 @@ class HistoryScreenPresentationTest {
                     0,
                 )
             event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
-            try {
-                assertTrue(input.injectInputEvent(event, true))
+            return try {
+                input.injectInputEvent(event, true)
             } finally {
                 event.recycle()
             }
         }
-        touch(android.view.MotionEvent.ACTION_DOWN)
+        assertTrue(touch(android.view.MotionEvent.ACTION_DOWN))
         try {
             entry.performSemanticsAction(SemanticsActions.OnClick) { it() }
             composeTestRule.onNodeWithTag("sequence-history-confirm-delete-child").assertExists()
         } finally {
+            // Android can discard the release when its original dialog window closes.
             touch(android.view.MotionEvent.ACTION_UP)
         }
         composeTestRule.runOnIdle {

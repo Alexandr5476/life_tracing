@@ -8,7 +8,6 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.alexandr5476.lifetracing.daily.LocalDateBoundaryScheduler
@@ -29,6 +28,7 @@ import com.alexandr5476.lifetracing.plan.catalogResultTag
 import com.alexandr5476.lifetracing.runtime.RuntimeIsolationApplication
 import com.alexandr5476.lifetracing.ui.planControl
 import com.alexandr5476.lifetracing.ui.revealInViewport
+import com.alexandr5476.lifetracing.ui.setCalendarValue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -82,7 +82,7 @@ class PlanRouteAdmissionTest {
         journey { f ->
             val back = f.back()
             f.click("plan-reschedule-${f.plan.id.value}")
-            compose.onNodeWithTag("plan-schedule-date").performTextReplacement(f.otherDate.toString())
+            compose.onNodeWithTag("plan-schedule-date").setCalendarValue(f.otherDate.toString())
             assertFalse(requireNotNull(f.controller.state.value.form).preservesExistingSchedule)
             f.rejectAfterBack(f.capture("plan-schedule-save"), back)
             f.reopenUnchanged()
@@ -184,7 +184,7 @@ class PlanRouteAdmissionTest {
             assertEquals(f.source.revision + 1, updated.sourceRevision)
             assertTrue(updated.activitySnapshotId != f.plan.activitySnapshotId)
             f.click("plan-reschedule-${f.plan.id.value}")
-            compose.onNodeWithTag("plan-schedule-date").performTextReplacement(f.otherDate.toString())
+            compose.onNodeWithTag("plan-schedule-date").setCalendarValue(f.otherDate.toString())
             f.click("plan-schedule-save")
             f.awaitMutation(2)
             val rescheduled = requireNotNull(f.store.plans.getPlan(f.plan.id))

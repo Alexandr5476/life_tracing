@@ -61,6 +61,10 @@ internal fun TemporalInput(
     minutePrecision: Boolean = false,
     zone: ZoneId = ZoneId.systemDefault(),
     supportingText: (@Composable () -> Unit)? = null,
+    acceptText: (String) -> Boolean = { text ->
+        onValueChange(text)
+        true
+    },
 ) {
     val locale = LocalConfiguration.current.locales[0]
     var editing by rememberSaveable { mutableStateOf(false) }
@@ -73,19 +77,7 @@ internal fun TemporalInput(
     OutlinedButton(
         onClick = { editing = true },
         enabled = enabled,
-        modifier =
-            modifier.fillMaxWidth().semantics {
-                setText { input ->
-                    val text = input.text.trim()
-                    val valid = (optional && text.isEmpty()) || parseTemporalValue(text, part) != null
-                    if (enabled && valid) {
-                        onValueChange(text)
-                        true
-                    } else {
-                        false
-                    }
-                }
-            },
+        modifier = modifier.fillMaxWidth().calendarTextAction(enabled, optional, part, acceptText),
     ) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
             ProvideTextStyle(MaterialTheme.typography.labelMedium) { label() }
@@ -266,6 +258,7 @@ private fun ClockWheels(
 }
 
 @Composable
+@Suppress("LongParameterList") // Native NumberPicker value, bounds, label, optional month names and change handler.
 private fun Wheel(
     value: Int,
     range: IntRange,
@@ -311,3 +304,16 @@ private fun parseTemporalValue(
             TemporalPart.YEAR -> LocalDate.of(value.toInt(), 1, 1).atStartOfDay()
         }
     }.getOrNull()
+
+private fun Modifier.calendarTextAction(
+    enabled: Boolean,
+    optional: Boolean,
+    part: TemporalPart,
+    change: (String) -> Boolean,
+) = semantics {
+    setText { input ->
+        val text = input.text.trim()
+        val valid = (optional && text.isEmpty()) || parseTemporalValue(text, part) != null
+        enabled && valid && change(text)
+    }
+}
