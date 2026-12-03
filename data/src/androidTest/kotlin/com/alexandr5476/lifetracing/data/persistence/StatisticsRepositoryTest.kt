@@ -4059,6 +4059,7 @@ class StatisticsRepositoryTest {
                 val writerConnection = writer
                 writerConnection.openHelper.writableDatabase
                 val expectedOld = read(repository)
+                val runtimeOwnedReader = StatisticsRepository.create(LiveSessionRepository.create(database))
                 // Detail: catalog/aggregate precede duration selection. Other compound readers
                 // also have at least two SELECTs. The second SELECT gates the read deterministically.
                 remainingReads.set(2)
@@ -4066,7 +4067,7 @@ class StatisticsRepositoryTest {
                     workers.submit(
                         Callable {
                             readingThread.set(Thread.currentThread())
-                            read(repository)
+                            read(runtimeOwnedReader)
                         },
                     )
                 assertTrue("$mutation/$label did not reach reader gate", entered.await(30, TimeUnit.SECONDS))

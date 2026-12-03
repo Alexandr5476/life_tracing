@@ -40,6 +40,7 @@
       "expiredFinishIsSurfacedWithoutResidueWhileOvertimeRemainsLive",
       "finishDeadlineAfterCommandAllowsBackdatedLiveStart",
       "finishDeadlineExactlyAtCommandIsRejectedWithoutDurableResidue",
+      "firstStandaloneTimerEvidenceWaitsForTheOuterLibraryMetadataCommit",
       "idCollisionsRollBackOneOffExecutionAndCommentReplacement",
       "liveTemplateMissingOrArchivedAfterReviewIsStaleWithoutResidue",
       "manualHistoryLeavesNoActivityRunningSequenceAndPausedSequenceRuntimeExactlyUnchanged",
@@ -268,6 +269,7 @@
       "updatingFolderNameAndParentPreservesIdentity"
     ],
     "com.alexandr5476.lifetracing.data.persistence.LiveSessionRepositoryTest": [
+      "aJumpStartsTheFrozenTimerAndPauseResumeDoesNotCreateAnotherStart",
       "activeLoaderChunksDistinctDerivedSnapshotsAndNeverScansUnfinishedHistory",
       "authoredRuntimeAddSnapshotsAndCurrentChildRecoverAndReconcileAfterFileReopen",
       "childExecutionIdCollisionRollsBackWithoutConvertingStandaloneHistory",
@@ -319,6 +321,7 @@
       "staleGoNowCommitsEarlierAutomaticTimerTransitionWithoutRewritingIt",
       "standaloneStartPauseResumeCompleteIsOneCoordinatedState",
       "standaloneTimerPauseOvertimeAndStopwatchPoliciesAreDeterministic",
+      "timerStartObservationSurvivesFileReopenAndIntermediateCountdownCatchUp",
       "startNowAtCountdownBoundaryCommitsOnlyOriginalTargetTransition",
       "startNowInterruptsPersistedTransitionCountdownAndInvalidatesItsOldDeadline",
       "timerReconcilesAtExactDeadlineAndSecondStartCreatesNothing"
@@ -821,6 +824,7 @@
       "sequenceStructuralSessionAndCommittedRefreshGateSurviveActivityRecreation"
     ],
     "com.alexandr5476.lifetracing.MainActivityStatisticsJourneyTest": [
+      "closingTheRuntimeOwnerDrainsBothStatisticsReadersBeforeClosingRoom",
       "reopenedHistoryDrivesKeyboardNavigationAndCommittedRefresh",
       "retryAndSupersededReadsHonorTheCurrentProductionEntry"
     ],
@@ -1333,7 +1337,9 @@
       "deniedNotificationsNeverReachPublicationEvenForCompletion",
       "exactAccessChangedSignalIsAcceptedOnlyWhereThePlatformSupportsIt",
       "grantedDeniedAndRevokedExactAccessChooseOneLegalSchedulingPath",
+      "productionAuthorizationIntentsResolveOnThePlatformWithoutOpeningSettings",
       "realAlarmManagerRegistersTheAuthorizedModeAndCancellationRemovesIt",
+      "realCapabilityReadLeavesAnOverdueTimerAndPlatformSlotsUntouched",
       "realNotificationCapabilityUsesOnlyTheSupportedPermissionBoundary",
       "realRuntimeAndCompletionNotificationsArePostedReplacedAndCancelled",
       "realSchedulerInspectsSupportedCapabilityAndReplacesAndCancelsOneAlarm",
@@ -1341,6 +1347,18 @@
       "soundAndVibrationFlagsRemainIndependent"
     ],
     "com.alexandr5476.lifetracing.runtime.RuntimeCoordinatorRecoveryTest": [
+      "authorizationAtLogicalZeroLeavesTheTransitionToForegroundAndCannotReplayIt[context=0]",
+      "authorizationAtLogicalZeroLeavesTheTransitionToForegroundAndCannotReplayIt[context=1]",
+      "authorizationAtLogicalZeroLeavesTheTransitionToForegroundAndCannotReplayIt[context=2]",
+      "pausedStandaloneTimerAuthorizationKeepsItsPointerAndOpenPauseAfterReopen[context=0]",
+      "pausedStandaloneTimerAuthorizationKeepsItsPointerAndOpenPauseAfterReopen[context=1]",
+      "pausedStandaloneTimerAuthorizationKeepsItsPointerAndOpenPauseAfterReopen[context=2]",
+      "standaloneStopwatchAuthorizationAfterReopenDoesNotAcquireADeadline[context=0]",
+      "standaloneStopwatchAuthorizationAfterReopenDoesNotAcquireADeadline[context=1]",
+      "standaloneStopwatchAuthorizationAfterReopenDoesNotAcquireADeadline[context=2]",
+      "statisticsSharingTheRuntimeOwnerReadCommittedHistoryBeforeAndAfterReopen[context=0]",
+      "statisticsSharingTheRuntimeOwnerReadCommittedHistoryBeforeAndAfterReopen[context=1]",
+      "statisticsSharingTheRuntimeOwnerReadCommittedHistoryBeforeAndAfterReopen[context=2]",
       "backwardCountdownClockRearmsAndForwardCatchUpNeverRewindsCommittedFacts[context=0]",
       "backwardCountdownClockRearmsAndForwardCatchUpNeverRewindsCommittedFacts[context=1]",
       "backwardCountdownClockRearmsAndForwardCatchUpNeverRewindsCommittedFacts[context=2]",
@@ -1425,7 +1443,8 @@
     ],
     "com.alexandr5476.lifetracing.runtime.RuntimeReceiverRecoveryTest": [
       "bootReceiverColdCatchUpRearmsRemainingDeadlineAndTerminalRecoveryIsSilent",
-      "bothReceiversFinishAfterDispatchFailureWithoutUndoingDurableCompletion",
+      "bothReceiversFinishAfterAlarmCancellationFailureAndKeepTheirFeedbackPolicies",
+      "bothReceiversFinishAfterLocalDispatchFailureWithoutUndoingDurableCompletion",
       "bothReceiversFinishRealPendingResultWhenColdGraphAcquisitionFails",
       "deadlineBroadcastColdAcquisitionCompletesAtLogicalZeroAndDuplicateIsHarmless",
       "deliveredReplacementTargetsCurrentSequenceAndObsoletePayloadCannotAdvanceIt",
@@ -1491,7 +1510,45 @@
       "sequenceMetricsAndNoCurrentSourceAreRenderedIncludingZeroExecutionContent",
       "zeroPeriodCoveragePreservesHistoricalOptionsAndUnavailableNumberTotals"
     ],
+    "com.alexandr5476.lifetracing.RuntimeAuthorizationProductionRouteTest": [
+      "aRestoredRegistryCanDeliverDuringRegistrationOrHaveNoResultToDeliver",
+      "aResultAfterSavingCannotRestoreTheFinishedInteractionAsPending",
+      "checkAgainRetiresLostLaunchAndItsLateResultCannotSettleTheNextLaunch",
+      "denialAndLaunchFailureLeaveNavigationUsableAndCannotReviveRetainedActions",
+      "exactAlarmSettingsReturnUsesCurrentFactsAndIgnoresTheEarlierResult",
+      "inspectionRetryAndArchiveReentryPublishNewFactsWithoutLaunching",
+      "keyboardLaunchAndPausedResultUseFreshFactsAndRestoreFocusToTheCurrentSection",
+      "keyboardTraversalWhilePendingKeepsTheNewSettingsTargetAfterTheResult",
+      "launchFailureStaysVisibleWithChangedFactsAndArchiveReturnClearsIt",
+      "pendingAuthorizationPreservesPlanSequenceCompletionAcrossPhysicalReopen",
+      "permissionResultRefreshesTheRunningTimerWithoutStartingTheActivityAgain",
+      "registryLaunchCanDeliverSynchronouslyWithoutSubmittingAgain",
+      "replacementPublicationRetiresAHeldPressAndCurrentChannelRecoveryCanLaunch",
+      "savedInteractionReconnectsAfterActivityRecreationAndHistoryRemainsInstallationLocal",
+      "unchangedCapabilityActionRegainsKeyboardFocusWhenItStillOwnsTheReturn"
+    ],
     "com.alexandr5476.lifetracing.PrimaryExecutionJourneyTest": [
+      "firstStandaloneTimerOffersOnlyAfterPreflightAndSurvivesActivityRecreation",
+      "timerFromAPlanUsesThePermissionRegistryWithoutChangingFrozenRuntimeFacts",
+      "expandedSequenceOffersWhenTheFutureTimerActuallyStarts",
+      "coldCommittedTimerWaitsForForegroundAndRestoresFromTheInstallationMarker",
+      "pendingSettingsInteractionDefersAnOtherwiseEligibleTimerExplanation",
+      "unknownInspectionAndRecreationDoNotCarryAnUnpresentedTimerIntoStopwatchUse",
+      "restoredPendingAuthorizationCannotPresentAnExpiredProvisionalTimer",
+      "suspendedTimerProbeCannotPresentAfterRuntimePublicationOnTheSameDailyVisit",
+      "dailyDateDepartureRetiresConfirmationAndPublishesFreshTodayOwnership",
+      "visibleTimerExplanationSurvivesLogicalCompletionAndCanStillBeDismissed",
+      "presentedExplanationReappearsAfterRecreationEvenWhenTheTimerFinishesBeforeWindowAdmission",
+      "stoppedActivityWithUnknownRationaleLeavesTheFirstTimerPending",
+      "timerExplanationRevalidatesUnknownAndExternalGrantWithoutReusingRetiredActions",
+      "visibleTimerExplanationClosesWhenOrdinaryRequestBecomesSettingsOnly",
+      "failedContextualLaunchKeepsRetryAndFocusLossRetiresAnAdmittedConfirmation",
+      "timerExplanationOwnsKeyboardAndInvalidatesPreviouslyObtainedRuntimeActions",
+      "heldRuntimeTapCannotCrossTimerExplanationAdmission",
+      "unrelatedRouteAndLaterDailyVisitCannotReuseAnEarlierBackgroundTimer",
+      "suspendedCanonicalTimerProbeCannotAdmitAfterLeavingAndReenteringDaily",
+      "completedForegroundTimerLeavesAnUnansweredOfferForTheNextTimerInteraction",
+      "committedPlanTimerCanOfferAfterItFinishesBeforeDailyAndCoordinationFails",
       "accessibleLastRootDeletionReturnsCanonicalEmptyHistoryAfterPhysicalReopen",
       "committedDeletionHistoryReadFailureRetriesOnlyCanonicalRead",
       "accessibleArchivedSourceDeletionLeavesTemplateUnchangedAfterPhysicalReopen",
@@ -1571,7 +1628,8 @@
       "independentFixturesRetainFreshNativeFailureEvidenceWithoutRelaxingWindowAdmission",
       "rejectedBackgroundEntryPreservesForegroundInputModeAndFailureEvidence",
       "hiddenImeCloseOnBackgroundWindowPreservesFocusedDialog",
-      "visibleImeCloseStillDismissesThroughItsFocusedWindow"
+      "visibleImeCloseStillDismissesThroughItsFocusedWindow",
+      "windowPublicationTimeoutRetainsOriginalCauseAndNativeFocusEvidence"
     ],
     "com.alexandr5476.lifetracing.ui.NativeWindowDiagnosticsAndroidTest": [
       "nativeReadRetainsStderrExitStatusAndPlatformDiagnosticResults"

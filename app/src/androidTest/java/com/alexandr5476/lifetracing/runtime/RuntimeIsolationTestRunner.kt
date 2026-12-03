@@ -4,10 +4,13 @@ import android.app.Application
 import android.content.Context
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
+import android.os.Bundle
+import androidx.activity.ComponentActivity
 import androidx.test.runner.AndroidJUnitRunner
 import com.alexandr5476.lifetracing.LifeTracingApplication
 import com.alexandr5476.lifetracing.LifeTracingRuntimeGraph
 import com.alexandr5476.lifetracing.RuntimeGraphOwner
+import com.alexandr5476.lifetracing.data.persistence.LiveSessionRepository
 import com.alexandr5476.lifetracing.data.persistence.RuntimeRecoveryStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -33,6 +36,16 @@ class RuntimeIsolationApplication : LifeTracingApplication() {
     internal override val runtimeGraphOwner: RuntimeGraphOwner
         get() = environment?.owner ?: super.runtimeGraphOwner
 
+    internal override fun createTimerNotificationOpportunity(): TimerNotificationOpportunity? =
+        environment?.timerOffer?.createOpportunity { timerAuthorizationAccess }
+
+    internal override fun createRuntimeAuthorization(
+        activity: ComponentActivity,
+        savedState: Bundle?,
+    ): ActivityRuntimeAuthorization =
+        environment?.timerOffer?.createAuthorization(activity, savedState)
+            ?: super.createRuntimeAuthorization(activity, savedState)
+
     override fun getDatabasePath(name: String): File = super.getDatabasePath(scopedName(name))
 
     override fun openOrCreateDatabase(
@@ -50,10 +63,11 @@ class RuntimeIsolationApplication : LifeTracingApplication() {
 
     internal suspend fun <T> withDisposableRuntime(
         notificationCue: RuntimeNotificationCue? = null,
+        timerOffer: TimerOfferFixture? = null,
         block: suspend (ManifestRuntimeEnvironment) -> T,
     ): T =
         RuntimePlatformFixture.acquire(this).use {
-            withEnvironment(platformOwned = true, block, notificationCue)
+            withEnvironment(platformOwned = true, block, notificationCue, timerOffer)
         }
 
     /** Baselines may own durable facts but must never acquire production runtime adapters. */
@@ -64,9 +78,10 @@ class RuntimeIsolationApplication : LifeTracingApplication() {
         platformOwned: Boolean,
         block: suspend (ManifestRuntimeEnvironment) -> T,
         notificationCue: RuntimeNotificationCue? = null,
+        timerOffer: TimerOfferFixture? = null,
     ): T {
         val previous = environment
-        val owned = ManifestRuntimeEnvironment(platformOwned, notificationCue)
+        val owned = ManifestRuntimeEnvironment(platformOwned, notificationCue, timerOffer)
         environment = owned
         try {
             return block(owned)
@@ -94,11 +109,14 @@ class RuntimeIsolationApplication : LifeTracingApplication() {
 internal class ManifestRuntimeEnvironment(
     private val platformOwned: Boolean,
     private val notificationCue: RuntimeNotificationCue? = null,
+    val timerOffer: TimerOfferFixture? = null,
 ) {
     val name = "manifest-runtime-" + UUID.randomUUID()
     var acquisitions = 0
         private set
     private var graph: LifeTracingRuntimeGraph? = null
+    lateinit var repository: LiveSessionRepository
+        private set
     private var closeRuntimeDatabase: () -> Unit = {}
 
     @Volatile
@@ -110,7 +128,12 @@ internal class ManifestRuntimeEnvironment(
             check(platformOwned) { "Database-only fixture cannot acquire Android runtime resources" }
             acquisitions++
             LifeTracingRuntimeGraph
-                .create(context, notificationCue) { repository ->
+                .create(
+                    context,
+                    notificationCue,
+                    inspectTimer = { read -> timerOffer?.inspectTimer(read) ?: read() },
+                ) { repository ->
+                    this.repository = repository
                     closeRuntimeDatabase = { RuntimeRecoveryStore.closeProductionRuntimeRepository(repository) }
                 }.also { graph = it }
         }

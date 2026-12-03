@@ -897,7 +897,7 @@ class ProductionLauncherCoordinationTest {
         val library = LibraryRepository.create(context)
         val activityCommands = ActivityCommandRepository.create(context)
         val wallClock = FixedWallClock(now)
-        val coordinator = failingCoordinator(live, wallClock)
+        val coordinator = coordinatorWithFailingLocalDeadlineDriver(live, wallClock)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         var writerCalls = 0
         val controller =
@@ -917,14 +917,23 @@ class ProductionLauncherCoordinationTest {
             controller.dispatch(StartActivityAction.Select(selectedId))
             withTimeout(5_000) { controller.state.first { it.selected is LauncherLoad.Content } }
             controller.dispatch(StartActivityAction.Launch())
-            val failure =
+            val terminalCommand =
                 withTimeout(5_000) {
-                    controller.state.first { it.command is LauncherCommandState.CommittedCoordinationFailure }
-                }.command as LauncherCommandState.CommittedCoordinationFailure
+                    controller.state.first {
+                        it.command is LauncherCommandState.CommittedCoordinationFailure ||
+                            it.command is LauncherCommandState.Committed
+                    }
+                }.command
+            assertTrue(
+                "Expected a post-commit coordination failure but reached $terminalCommand",
+                terminalCommand is LauncherCommandState.CommittedCoordinationFailure,
+            )
+            val failure = terminalCommand as LauncherCommandState.CommittedCoordinationFailure
+            assertEquals("local deadline cancellation failed", failure.message)
             controller.dispatch(StartActivityAction.Launch())
             controller.dispatch(StartActivityAction.RetryLaunch)
-            kotlinx.coroutines.yield()
 
+            assertEquals(failure, controller.state.value.command)
             assertEquals(1, writerCalls)
             val daily =
                 DailyReadRepository
@@ -1804,20 +1813,14 @@ class ProductionLauncherCoordinationTest {
         },
     )
 
-    private fun failingCoordinator(
+    private fun coordinatorWithFailingLocalDeadlineDriver(
         live: LiveSessionRepository,
         wallClock: WallClock,
     ) = AndroidRuntimeCoordinator(
         live,
         wallClock,
         MonotonicClock { 0 },
-        object : RuntimeDeadlineScheduler {
-            override fun schedule(deadline: RuntimeDeadline) = error("scheduler failed")
-
-            override fun cancel() = error("scheduler failed")
-
-            override fun canScheduleExactRuntimeDeadlines(): Boolean = true
-        },
+        noOpDeadlineScheduler(),
         object : InProcessRuntimeDeadlineDriver {
             override fun arm(
                 deadline: RuntimeDeadline,
@@ -1825,17 +1828,10 @@ class ProductionLauncherCoordinationTest {
                 callback: suspend (RuntimeDeadline) -> Unit,
             ) = Unit
 
-            override fun cancel() = Unit
+            override fun cancel() = error("local deadline cancellation failed")
         },
         RuntimeFeedbackDispatcher {},
-        object : RuntimeNotificationPublisher {
-            override fun publish(
-                runtime: com.alexandr5476.lifetracing.domain.ActiveRuntime?,
-                completion: com.alexandr5476.lifetracing.domain.RuntimeDeadlineFeedback?,
-            ) = Unit
-
-            override fun canPostRuntimeNotifications(): Boolean = true
-        },
+        noOpNotificationPublisher(),
     )
 
     private fun noOpDeadlineScheduler() =

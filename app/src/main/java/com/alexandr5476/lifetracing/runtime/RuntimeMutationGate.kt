@@ -38,6 +38,7 @@ internal class RuntimeMutationTurn internal constructor(
             previous.await()
             block()
         } finally {
-            completion.complete(Unit)
+            // A cancelled queued one-shot must not release its successors ahead of the active turn.
+            previous.invokeOnCompletion { completion.complete(Unit) }
         }
 }

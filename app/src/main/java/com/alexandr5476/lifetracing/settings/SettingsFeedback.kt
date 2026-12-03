@@ -48,7 +48,10 @@ private fun SettingsReadFeedback(
     if (state.readFailed) {
         SettingsActionButton(
             admission::isCurrent,
-            onRetryRead,
+            {
+                focus.userInteraction(SETTINGS_RELOAD)
+                onRetryRead()
+            },
             focus.target(SETTINGS_RELOAD, admission = admission).testTag(SETTINGS_RELOAD),
         ) {
             Text(stringResource(R.string.settings_reload))
@@ -79,7 +82,10 @@ private fun SettingsMutationFeedback(
         val retryDescription = stringResource(R.string.settings_retry_description, choice)
         SettingsActionButton(
             admission::isCurrent,
-            onRetryMutation,
+            {
+                focus.userInteraction(change.retryFocusKey())
+                onRetryMutation()
+            },
             focus.target(change.retryFocusKey(), enabled, admission).testTag(SETTINGS_RETRY).semantics {
                 contentDescription = retryDescription
             },

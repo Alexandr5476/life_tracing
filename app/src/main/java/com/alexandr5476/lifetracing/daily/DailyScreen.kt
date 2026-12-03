@@ -125,6 +125,8 @@ fun DailyRoute(
     onExecutePlan: (PlanActionIdentity) -> Unit = {},
     isRouteVisible: Boolean = true,
     settingsModifier: Modifier = Modifier,
+    inputAllowed: () -> Boolean = { true },
+    inputCovered: Boolean = false,
 ) {
     DisposableEffect(controller, isRouteVisible) {
         val owner = Any()
@@ -135,18 +137,18 @@ fun DailyRoute(
     PendingScreenRead(state.load == DailyLoadState.Loading)
     DailyScreen(
         state = state,
-        onAction = controller::dispatch,
-        onStartActivity = onStartActivity,
-        onLibrary = onLibrary,
-        onPlan = onPlan,
-        onOpenCompleted = onOpenCompleted,
+        onAction = { action -> if (inputAllowed()) controller.dispatch(action) },
+        onStartActivity = { if (inputAllowed()) onStartActivity() },
+        onLibrary = { if (inputAllowed()) onLibrary() },
+        onPlan = { if (inputAllowed()) onPlan() },
+        onOpenCompleted = { if (inputAllowed()) onOpenCompleted(it) },
         onSaveLive = onSaveLive,
-        onReplace = onReplace,
-        onStatistics = onStatistics,
-        onSettings = onSettings,
-        onExpandSequence = onExpandSequence,
-        onExecutePlan = onExecutePlan,
-        isRouteVisible = isRouteVisible,
+        onReplace = { if (inputAllowed()) onReplace(it) },
+        onStatistics = { if (inputAllowed()) onStatistics() },
+        onSettings = { if (inputAllowed()) onSettings() },
+        onExpandSequence = { if (inputAllowed()) onExpandSequence(it) },
+        onExecutePlan = { if (inputAllowed()) onExecutePlan(it) },
+        isRouteVisible = isRouteVisible && !inputCovered,
         settingsModifier = settingsModifier,
     )
 }

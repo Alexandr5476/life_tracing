@@ -65,7 +65,7 @@ class ActivityCommandRepository internal constructor(
         expectedTemplateRevision: Long? = null,
         overlapApproved: Boolean = true,
     ): ActivityExecution =
-        transaction {
+        liveSessions.transactionWithTimerStarts {
             if (!overlapApproved &&
                 overlapsCompletedHistory(startedAt, createdAt)
             ) {
@@ -611,13 +611,14 @@ class ActivityCommandRepository internal constructor(
     private fun <T> transaction(block: () -> T): T = database.runInTransaction(Callable(block))
 
     companion object {
-        fun create(context: Context): ActivityCommandRepository =
-            create(
-                LifeTracingDatabase.builder(context.applicationContext, "lifetracing.db").build(),
-            )
+        fun create(
+            context: Context,
+            onTimerStarted: ((CommittedLiveTimerStart) -> Unit)? = null,
+        ): ActivityCommandRepository =
+            create(LifeTracingDatabase.builder(context.applicationContext, "lifetracing.db").build(), onTimerStarted)
 
-        internal fun create(database: LifeTracingDatabase): ActivityCommandRepository {
-            val live = LiveSessionRepository.create(database)
+        internal fun create(database: LifeTracingDatabase, onTimerStarted: ((CommittedLiveTimerStart) -> Unit)? = null): ActivityCommandRepository {
+            val live = LiveSessionRepository.create(database, onTimerStarted)
             return ActivityCommandRepository(
                 database,
                 live,

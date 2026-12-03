@@ -1803,3 +1803,176 @@ Controller cleanup reports no owned processes remaining. App ktlint, Detekt and
 AndroidTest APK assembly pass. A forced focused JVM rerun passes all 39 History
 navigation-admission and manual-entry controller cases. This validates the input-state/evidence repair;
 the original unfiltered stability obligation and independent CI gates remain open.
+
+## First-use Timer notification authorization (S3C1)
+
+The pinned inventory includes the original Timer journeys and the corrected
+presentation regressions. The existing API 33 Activity recreation journey
+still requires one Compose root and native focus in the replacement Activity.
+The English reduced-scale and Russian maximum-scale fixtures exercise the same
+in-window explanation. Keyboard and Compose semantics tests exercise focus,
+Back, Escape, retained actions, and input ownership.
+
+Controller device reports must identify the selected `ActivityCommandRepositoryTest`
+and `LiveSessionRepositoryTest` cases by classname and method. The relevant
+data cases include
+`firstStandaloneTimerEvidenceWaitsForTheOuterLibraryMetadataCommit`,
+`timerStartObservationSurvivesFileReopenAndIntermediateCountdownCatchUp`,
+`aJumpStartsTheFrozenTimerAndPauseResumeDoesNotCreateAnotherStart`,
+`deferredRuntimeAddAndDoAgainAdvanceInCommittedOrder`,
+`doAgainPreservesFrozenTimerStepOverrideAcrossRoomReload`,
+`lateRuntimeAddFailureRollsBackSnapshotTopologyChildSessionAndRecent`, and
+`selectedPlanBackdatedLiveUsesFrozenSnapshotAndNormalCompletionFulfillsIt`.
+The Controller's S3C1 attempt 1 data XML reports execute and pass all seven
+methods on API 33 and API 36. Each data report records 637 cases, with zero
+failures or errors and five skipped cases outside the selected methods.
+
+The same attempt reported 13 app failures on API 26 and 31 and 15 on API 33
+and 36. Replacing the authorization controller in the Settings fixture left
+the replacement navigation wrapper unattached because the back stacks
+compared equal. The attachment effect now follows the controller identity.
+The two additional Timer journeys encountered ambiguous selectors. They use
+the Library heading and the launcher's Pinned section to identify the
+intended controls. The original app results remain open for Controller
+verification.
+
+Real Android permission-dialog submission and return, physical-device
+behavior, TalkBack, and Switch Access remain outstanding. The full
+API 26/31/33/35/36 matrix and GitHub CI on the final commit remain Parent
+closure gates.
+
+### S3C2 presentation and temporal ownership
+
+The added `PrimaryExecutionJourneyTest` identities exercise an unanswered
+installation marker with unknown inspection, pending authorization across
+recreation, a suspended probe superseded on the same Daily destination, Daily
+date departure during confirmation, a presented explanation restored after
+Timer completion, and prior request history while an Activity is stopped.
+The Daily JVM regressions deliver explicit date changes, midnight and timezone
+invalidation through the production `DailyController` publication boundary.
+These cases complement the existing expanded Sequence, held pointer, retained
+semantics, keyboard, settlement and short committed Timer journeys.
+
+`LiveSessionRepository.transactionWithTimerStarts` observes a bounded
+candidate after commit. `recordTimerStart` uses the accepted frozen snapshot.
+`ActivityCommandRepository.startLive` and the reusable Library starts wrap
+snapshot creation, execution admission and Recent in that boundary. The
+Plan-linked Activity and Sequence starts use the same observer from the
+production runtime graph. Manual history and No-live completion use their
+ordinary writers.
+`recordSequenceTimerStart` compares newly inserted timed children against the
+previous child map. Initial starts, advancement, Jump, Do Again and recovery use
+this path. The Sequence engine creates the timed child on occurrence entry.
+An intermediate child that finishes during reconciliation remains in the
+delta. Runtime Add admits its child evidence after savepoint release and can
+retain evidence from the separately applied reconciliation. A rejected outer
+transaction cannot dispatch the observer. Observer failure does not change
+the writer result.
+
+`ActiveSessionDao.hasCurrentTimer` starts at the singleton and joins primary
+keys through the active root, its current occurrence, and the frozen snapshot.
+The Sequence child's occurrence foreign key has a unique index. Running and
+paused Timer children match the root state. Countdown, waiting, Stopwatch,
+No-live, terminal and mismatched roots do not qualify for that probe. The query
+and writers retain the S3C1 structure and the seven selected Room cases above.
+
+`ActivityRuntimeAuthorization` and `RuntimeAuthorizationController` retain
+the shared ActivityResult owner and fresh capability reads. Contextual
+confirmation reaches only the ordinary notification permission request.
+Settings retains exact-alarm access and delayed-result recovery. The
+authorization synchronization in `AndroidRuntimeCoordinator` uses the existing
+`RuntimeMutationGate` and does not replay feedback. The shared Statistics Room
+owner and canonical Plan, History and Statistics readers retain their existing
+bindings. S3C2 changes no domain or database sources.
+
+The new app journeys use real Activity lifecycle, Compose and installation
+marker reconstruction, with injected Android capability and ActivityResult
+boundaries. App AndroidTest compilation is build evidence. Controller still
+owns device execution of the pinned cases. Real Android notification permission
+dialog submission and return, physical-device checks, TalkBack and Switch
+Access remain outstanding, along with the Parent's full API 26/31/33/35/36 gate
+and exact-head GitHub CI.
+
+### Runtime authorization S4 evidence map
+
+S4 starts at `7706576890de4673c54e89224852c2bb32e8b1a0`. The three accepted decisions
+remain in the [implementation clarifications](../spec/lifetracing_implementation_clarifications.md).
+`decision-architect-1-33258e031b57ad3d` selects N2 first relevant live Timer use and E1
+deliberate LifeTracing Settings access. `decision-S3-b4740e4eea14844a442ccaac` permanently
+skips an already authorized or ordinarily unrequestable first use. An applicable
+background or unanswered opportunity waits for a fresh Timer interaction. Process loss
+and route departure preserve the unanswered opportunity. Explicit dismissal, decline,
+and successful submission settle it. `decision-S3-e5d4e8490ac74d6c892df0f8` permanently
+skips the API 33+ cold-background case with missing permission, earlier submission,
+and no Activity rationale. The existing stopped-Activity case preserves pending
+eligibility until the foreground can inspect it. Settings remains available in each case.
+
+| Parent area | Production boundary | Behavioral evidence |
+| --- | --- | --- |
+| A/B. First use and exclusions | `executeLauncherCommand`, `executePlanCommand`, `ActivityCommandRepository.startLive` and reusable `LibraryRepository` starts use `LiveSessionRepository.transactionWithTimerStarts`. `recordTimerStart` uses the accepted Activity snapshot. `recordSequenceTimerStart` uses newly entered timed children across start, advancement, Jump, Do Again, countdown and reconciliation. Runtime Add collects its child evidence after savepoint release. | Physical Room `ActivityCommandRepositoryTest.firstStandaloneTimerEvidenceWaitsForTheOuterLibraryMetadataCommit` and `selectedPlanBackdatedLiveUsesFrozenSnapshotAndNormalCompletionFulfillsIt`. `LiveSessionRepositoryTest.timerStartObservationSurvivesFileReopenAndIntermediateCountdownCatchUp`, `aJumpStartsTheFrozenTimerAndPauseResumeDoesNotCreateAnotherStart`, `doAgainPreservesFrozenTimerStepOverrideAcrossRoomReload`, `deferredRuntimeAddAndDoAgainAdvanceInCommittedOrder`, and `lateRuntimeAddFailureRollsBackSnapshotTopologyChildSessionAndRecent`. `ProductionLauncherCoordinationTest.productionTimedOneOffPersistsSourceLessTimerRuntimeAndUsesOnlySystemBucket` covers the production one-off writer and frozen Timer target. Its `productionStartOptionsTimedHistoryReloadsThroughHistoryDailyStatisticsAndKeepsPlan` and `productionNoLiveOneOffCompletesBesideUnrelatedLiveRuntimeWithoutDurationSample` exercise the separate History and No-live boundaries. |
+| B/F. Opportunity ownership and accessibility | `TimerNotificationOpportunity` owns the atomic installation marker and pending settlement. `LifeTracingApplication.timerAuthorizationAccess` supplies Activity evidence. `MainActivity`, `TimerOfferNavigation`, `DailyController.observeDateContext`, and `TimerNotificationOfferHost` handle committed-result bridges, current and provisional reads, displayed ownership, configuration continuity, the shared request and covered input. | Host `TimerNotificationOpportunityTest` specifically covers cold no-prior-request restoration, prior-request cold skip, stopped Activity, permanent authorized/unsupported skip, and bounded read/write failure and settlement. `TimerOfferNavigationTest` exercises superseded visits and covered input. `DailyControllerTest.localMidnightReclassifiesWithoutChangingSelectionAndRearms` and `explicitSelectionAndTimezonePublicationEachRetireTodayWithoutChangingTheRoute` exercise temporal invalidation. The pinned `PrimaryExecutionJourneyTest` Timer cases exercise preflight, matching short committed Plan evidence despite coordination failure, expanded Sequence, pending and unknown inspection, foreground windows, configuration, Back, keyboard, retained actions and held input. `visibleTimerExplanationSurvivesLogicalCompletionAndCanStillBeDismissed` applies canonical completion at logical zero while the actual Compose explanation is visible. |
+| C/F. Settings authorization and return | `AndroidRuntimeCapabilityReader` keeps notification permission, app deliverability, channel, and exact-alarm facts independent. `ActivityRuntimeAuthorization` owns registry/lifecycle and request history. `RuntimeAuthorizationController` and `RuntimeCapabilitySettings` require a current Settings publication for E1. `SettingsActionAdmission` and `SettingsFocus` protect touch, keyboard, and focus return. | Host `AndroidRuntimeCapabilityReaderTest.injectedApiLevelControlsWhichAuthorizationQueriesApply`, `appAndChannelBlocksAreIndependentOfNotificationPermission` and `eachFailedQueryLeavesSuccessfulObservationsIntact`. Pinned `RuntimeAuthorizationProductionRouteTest` cases include `exactAlarmSettingsReturnUsesCurrentFactsAndIgnoresTheEarlierResult`, `permissionResultRefreshesTheRunningTimerWithoutStartingTheActivityAgain`, `keyboardLaunchAndPausedResultUseFreshFactsAndRestoreFocusToTheCurrentSection`, `savedInteractionReconnectsAfterActivityRecreationAndHistoryRemainsInstallationLocal` and `checkAgainRetiresLostLaunchAndItsLateResultCannotSettleTheNextLaunch`. These use actual Activity/Compose and simulated ActivityResult outcomes. `SettingsProductionRouteTest.settings_controls_recreation_and_back_preserve_daily_and_live_runtime` and `MainActivityConfigurationRecoveryTest.preference_recovery_preserves_canonical_facts_after_physical_reopen` cover appearance, navigation and recovery with the [localization and appearance matrix](localization_appearance_release_matrix.md). |
+| D. Advisory scheduling, recovery and feedback | `AndroidRuntimeCoordinator.onAuthorizationBoundary` reads canonical state under `RuntimeMutationGate` and updates the platform slots. `onForeground`, `onDeadlineSignal`, boot, time change and the exact-alarm broadcast retain their reconciliation responsibilities. `AndroidRuntimeDeadlineScheduler` chooses the legal RTC path. `AndroidRuntimeNotificationPublisher` synchronizes the silent slot and removes stale ongoing content. `AndroidRuntimeFeedbackDispatcher` dispatches frozen sound and vibration independently. | Host `AndroidRuntimeCoordinatorTest.authorizationConvergesTheSameSlotsWithoutChangingLocalDriverOwnership`, `foregroundRestoresSlotsLostAfterAuthorization`, `broadcastForegroundAndStaleDeliveryCanEachRestoreTheSingleCanonicalAlarm`, `notificationAuthorizationAfterUnavailableCompletionClearsTheObsoleteOngoingSlot`, `authorizationPreservesAnExistingCompletionSlotAndNeverReplaysADismissedCompletion`, `alarmFailureAfterCommittedDeadlineStillPublishesGenerationAndFeedback` and `exactSecurityExceptionFallsBackToLegalInexactOneShot`. Physical Room `RuntimeReceiverRecoveryTest.deadlineBroadcastColdAcquisitionCompletesAtLogicalZeroAndDuplicateIsHarmless`, `deniedCapabilitiesThroughColdGraphAndForegroundRetainEveryFactAfterAnotherPhysicalReopen`, and `bothReceiversFinishAfterAlarmCancellationFailureAndKeepTheirFeedbackPolicies`. `RuntimeSoundAndroidTest.productionGraphAttemptsSoundWithAudioUnavailableAndNotificationPermissionDenied` and `RuntimePlatformAndroidTest.silentDueNotificationDoesNotOwnSoundOrVibrationFeedback` cover the feedback paths. |
+| E. Canonical persistence and Statistics | `executePlanCommand` starts on the frozen Plan identity. `LiveSessionRepository` atomically persists each transition and fulfills the linked Plan at terminal completion. `HistoryReadRepository`, `PlanRepository`, `PlanReadRepository`, `DailyReadRepository`, and `StatisticsRepository.create(live)` are the canonical readers. | `RuntimeAuthorizationProductionRouteTest.pendingAuthorizationPreservesPlanSequenceCompletionAcrossPhysicalReopen` exercises the production Settings route and authorization controller with injected capabilities, simulated ActivityResult, controlled clocks and recording platform backends. The actual scheduler adapter selects one inexact slot. The test compares the accepted runtime graph across a denied return and a newer pending interaction, applies logical Timer zero and countdown entry, then uses ordinary foreground recovery after the final deadline. It checks one History root, the original Plan target and its single fulfillment, the Daily zone and projection, and equal canonical facts after late results and physical reopen. The day has one top-level Sequence and ten tracked seconds, while the Activity Series records both children and the authored zero-valued Main Field. |
+| E. Shared Statistics owner and isolation | Both Statistics controller factories in `LifeTracingRuntimeGraph` use the shared repository. Overview and Series detail execute in Room read transactions, publish via the controller dispatcher, and run under the graph job. `ManifestRuntimeEnvironment.close` cancels and joins that job before closing the runtime Room owner. | `RuntimeCoordinatorRecoveryTest.statisticsSharingTheRuntimeOwnerReadCommittedHistoryBeforeAndAfterReopen` compares canonical reads and then uses the reopened runtime writer. `MainActivityStatisticsJourneyTest.closingTheRuntimeOwnerDrainsBothStatisticsReadersBeforeClosingRoom` exercises the two graph readers. The `StatisticsRepositoryTest` cases `concurrentStandaloneCorrectionKeepsEveryStatisticsProjectionInOneTransaction`, `concurrentStandaloneDeletionKeepsEveryStatisticsProjectionInOneTransaction`, `concurrentChildDeletionKeepsEveryStatisticsProjectionInOneTransaction` and `statisticsReadFailureAndCancellationReleaseTransactionWithoutDurableWrites` exercise the transactional boundary. |
+
+`RuntimeCoordinatorRecoveryTest` supplies the physical runtime matrix. Its
+`authorizationAtLogicalZeroLeavesTheTransitionToForegroundAndCannotReplayIt` covers a
+standalone Timer at and after zero, terminal and stale delivery.
+`standaloneStopwatchAuthorizationAfterReopenDoesNotAcquireADeadline` and
+`pausedStandaloneTimerAuthorizationKeepsItsPointerAndOpenPauseAfterReopen` cover
+standalone runtimes with no armed deadline.
+`runningTimedCurrentRetainsIdentityAcrossColdForegroundAndRelocation`,
+`noLiveCurrentRemainsRepresentableWithoutATimedChildOrDeadline`,
+`pausedCurrentRetainsChildAndPauseUntilResumeInTheNewZone`,
+`runningCountdownRetainsTargetAndEntersItOnceAtTheMillisecondBoundary`,
+`pausedCountdownRetainsConsumedIntervalAndResumeUsesOnlyTheRemainder`,
+`waitingNextRemainsWithoutCurrentChildOrDeadlineAcrossTemporalRecovery` and
+`terminalSequenceCannotRewindOrRegainAnActivePointer` share the cold authorization
+and ordinary recovery comparisons. The host absent-runtime case is
+`AndroidRuntimeCoordinatorTest.authorizationDoesNotInventDeadlinesForAbsentPausedOrWaitingRuntime`.
+`LiveSessionRepositoryTest.standaloneTimerPauseOvertimeAndStopwatchPoliciesAreDeterministic`
+and `persistedFileReopenLeavesOvertimeTimerCurrent` establish the existing overtime
+boundary. The new Plan Repeat freezes a FINISH override on an OVERTIME Activity snapshot.
+
+The host regression `RuntimeAuthorizationControllerTest.explicit check synchronizes recovered capability facts without a pending interaction`
+reproduced an inspection-retry gap. Changed facts reached Settings while the advisory
+alarm and notification refresh was skipped. The current Settings action now uses
+the existing changed-capability synchronization, with stale publications and duplicate
+observations still coalesced. The Settings Activity fixture also uses the established
+disposable runtime environment and single-slot lease so foreground recovery stays
+within its isolated installation data. Newly required cases are pinned alongside
+the existing inventory.
+
+The cumulative schema and migration diff is empty. `ActiveSessionDao.hasCurrentTimer`
+joins the singleton primary key to the root, current occurrence, unique
+`idx_one_child_execution_per_occurrence` lookup and frozen Activity snapshot primary key.
+Host SQLite EXPLAIN over schema 10 and its production partial indexes used indexed
+searches in both probe modes. The root/status lookup is limited by the unique
+`idx_one_current_occurrence` constraint.
+The current-state filters cover paused Timers and exclude noncurrent targets, No-live,
+Stopwatch, waiting and terminal states. Snapshot loader IDs are deduplicated and
+chunked before aggregate reads, including frozen and runtime-added child references.
+The Sequence evidence walk is linear in the already loaded children and retains one
+first candidate per write. The observer runs after outer Room commit and before the
+ordinary serialized writer returns. It uses bounded installation metadata and adds
+zero history queries, runtime rows, periodic capability reads, alarm identities or
+notification slots. Existing storage and process interruption boundaries still apply.
+
+The actual platform probes are `RuntimeCapabilityAndroidTest.realNotificationCapabilityUsesOnlyTheSupportedPermissionBoundary`,
+`productionAuthorizationIntentsResolveOnThePlatformWithoutOpeningSettings`,
+`realAlarmManagerRegistersTheAuthorizedModeAndCancellationRemovesIt`,
+`realRuntimeAndCompletionNotificationsArePostedReplacedAndCancelled` and
+`realVibratorInvokesTheSupportedPlatformApiWithoutRequiringHardware`. These exercise
+Android services on the API recorded in the original device report. Exact denial,
+revocation and the scheduling race use injected capability or backend behavior.
+Destination resolution exercises installed handlers. System dialog submission and
+return still require real Android permission-dialog validation. Physical-device
+background and feedback checks, physical scaling, TalkBack, and Switch Access are
+outstanding.
+
+S4 local APK compilation and JVM behavior are separate from device execution. The
+Controller API 26/31/33/36 aliases target data and app. API 35 is the separate
+`gmd-full` alias and needs its original API 35 reports. The five CI API rows also
+require independent production-startup evidence absent from the supplied aliases.
+Controller owns the selected device checks and the exact-head GitHub CI gate.

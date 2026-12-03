@@ -45,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -102,13 +103,17 @@ internal fun ExpandedLiveSequenceRoute(
     onBack: () -> Unit,
     onStale: () -> Unit,
     isRouteVisible: Boolean = true,
+    inputAllowed: () -> Boolean = { true },
+    inputCovered: Boolean = false,
 ) {
     val state by controller.state.collectAsState()
     PendingScreenRead(state.loading || state.catalogLoading)
-    LaunchedEffect(state.stale) {
-        if (state.stale) onStale()
+    LaunchedEffect(state.stale, isRouteVisible) {
+        if (isRouteVisible && state.stale) onStale()
     }
-    ExpandedLiveSequenceScreen(state, controller, onBack, isRouteVisible = isRouteVisible)
+    CompositionLocalProvider(LocalExpandedInputAdmission provides inputAllowed) {
+        ExpandedLiveSequenceScreen(state, controller, onBack, isRouteVisible = isRouteVisible && !inputCovered)
+    }
 }
 
 @Composable
@@ -160,6 +165,7 @@ private fun ExpandedSequenceContent(
     // Retain ephemeral input, never command authority. Changed current/state, failed reads
     // and stale routes permanently invalidate the context; loading alone does not.
     val ui = rememberSequenceUiContext(state)
+    val callbacks = rememberComposedActions()
     val runtime = state.sequence?.runtime
     val suspended by rememberUpdatedState(sequence == null || !isRouteVisible)
     val backFocus = remember { FocusRequester() }
@@ -243,6 +249,7 @@ private fun SequenceRecoveryContent(
     controller: ExpandedLiveSequenceController,
     backFocus: FocusRequester,
 ) {
+    val callbacks = rememberComposedActions()
     Column(
         Modifier
             .fillMaxSize()
@@ -261,7 +268,7 @@ private fun SequenceRecoveryContent(
             },
         )
         if (state.readFailure != null && !state.stale) {
-            LifeTracingPrimaryButton(onClick = controller::refresh) {
+            LifeTracingPrimaryButton(onClick = callbacks.wrap(controller::refresh)) {
                 Text(stringResource(R.string.expanded_sequence_retry))
             }
         }
@@ -299,9 +306,20 @@ private class RuntimeAddDraft(
         oneOffName.isNotBlank() && (mode != TimeTrackingMode.TIMER || validTimerSeconds(timerSeconds) != null)
 }
 
-// Disposed callbacks cannot mutate a surviving draft or submit against a newer projection.
-private class ComposedActions {
-    var active = true
+private val LocalExpandedInputAdmission = staticCompositionLocalOf<() -> Boolean> { { true } }
+
+// Disposed or covered callbacks cannot mutate a surviving draft or submit against a newer projection.
+private class ComposedActions(
+    private val inputAllowed: () -> Boolean,
+) {
+    private var attached = true
+    val active: Boolean get() = attached && inputAllowed()
+
+    fun retire() {
+        attached = false
+    }
+
+    fun wrap(action: () -> Unit): () -> Unit = { runIfActive(action) }
 
     fun runIfActive(action: () -> Unit) {
         if (active) action()
@@ -310,8 +328,9 @@ private class ComposedActions {
 
 @Composable
 private fun rememberComposedActions(): ComposedActions {
-    val callbacks = remember { ComposedActions() }
-    DisposableEffect(callbacks) { onDispose { callbacks.active = false } }
+    val admission = LocalExpandedInputAdmission.current
+    val callbacks = remember(admission) { ComposedActions(admission) }
+    DisposableEffect(callbacks) { onDispose(callbacks::retire) }
     return callbacks
 }
 
@@ -357,7 +376,7 @@ private fun GlobalActions(
     Box(Modifier.fillMaxWidth().padding(horizontal = MaterialTheme.spacing.xLarge)) {
         TextButton(
             enabled = !inFlight,
-            onClick = { open = true },
+            onClick = { callbacks.runIfActive { open = true } },
             modifier =
                 Modifier
                     .testTag("expanded-sequence-global-actions")
@@ -440,6 +459,7 @@ private fun PrimaryControls(
     inFlight: Boolean,
     controller: ExpandedLiveSequenceController,
 ) {
+    val callbacks = rememberComposedActions()
     val actions = expandedActions(sequence.state)
     FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = MaterialTheme.spacing.xLarge),
@@ -448,17 +468,17 @@ private fun PrimaryControls(
         when {
             actions.completeCurrent && sequence.runtime.execution.currentOccurrenceId != null ->
                 LifeTracingPrimaryButton(
-                    onClick = controller::completeCurrent,
+                    onClick = callbacks.wrap(controller::completeCurrent),
                     enabled = !inFlight && draft?.invalidNumberFields.isNullOrEmpty(),
                 ) {
                     Text(stringResource(R.string.expanded_sequence_complete))
                 }
             actions.startNext ->
-                LifeTracingPrimaryButton(onClick = controller::startNext, enabled = !inFlight) {
+                LifeTracingPrimaryButton(onClick = callbacks.wrap(controller::startNext), enabled = !inFlight) {
                     Text(stringResource(R.string.expanded_sequence_start_next))
                 }
             actions.resume ->
-                LifeTracingPrimaryButton(onClick = controller::resume, enabled = !inFlight) {
+                LifeTracingPrimaryButton(onClick = callbacks.wrap(controller::resume), enabled = !inFlight) {
                     Text(stringResource(R.string.expanded_sequence_resume))
                 }
         }
@@ -488,7 +508,7 @@ private fun PrimaryControls(
             }
         }
         if (actions.pause) {
-            LifeTracingSecondaryButton(onClick = controller::pause, enabled = !inFlight) {
+            LifeTracingSecondaryButton(onClick = callbacks.wrap(controller::pause), enabled = !inFlight) {
                 Text(stringResource(R.string.expanded_sequence_pause))
             }
         }
@@ -602,7 +622,7 @@ private fun OccurrenceMenu(
     Box {
         TextButton(
             enabled = !inFlight,
-            onClick = { open = true },
+            onClick = { callbacks.runIfActive { open = true } },
             modifier =
                 Modifier
                     .semantics { contentDescription = actionsDescription }
@@ -698,7 +718,7 @@ private fun CurrentValueEditor(
         }
         val missingLabel = stringResource(R.string.expanded_sequence_missing_field, field.label())
         TextButton(
-            onClick = { controller.markMissing(field.id) },
+            onClick = { callbacks.runIfActive { controller.markMissing(field.id) } },
             enabled = !inFlight,
             modifier =
                 Modifier.testTag("expanded-sequence-current-missing-${field.id.value}").semantics {
@@ -711,7 +731,7 @@ private fun CurrentValueEditor(
     if (row.activity.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING && row.activity.fields.isNotEmpty()) {
         LifeTracingSecondaryButton(
             enabled = !inFlight && draft.invalidNumberFields.isEmpty(),
-            onClick = controller::saveCurrentValues,
+            onClick = callbacks.wrap(controller::saveCurrentValues),
         ) { Text(stringResource(R.string.expanded_sequence_save_values)) }
     }
 }
@@ -724,6 +744,7 @@ private fun CategoryEditor(
     controller: ExpandedLiveSequenceController,
 ) {
     val window = sequenceWindowPresentation()
+    val callbacks = rememberComposedActions()
     var open by remember(field.id, inFlight) { mutableStateOf(false) }
     val selected = (value as? CategoryExecutionValue)?.optionId
     val checkbox = field.categoryOptions.asCheckboxOptions { it.label() }
@@ -739,7 +760,7 @@ private fun CategoryEditor(
     val fieldLabel = stringResource(R.string.expanded_sequence_field_value, field.label(), valueLabel)
     Box {
         LifeTracingSecondaryButton(
-            onClick = { open = true },
+            onClick = { callbacks.runIfActive { open = true } },
             enabled = !inFlight,
             modifier =
                 Modifier.testTag("expanded-sequence-current-value-${field.id.value}").semantics {
@@ -759,8 +780,10 @@ private fun CategoryEditor(
                         text = { Text(option.label()) },
                         modifier = Modifier.semantics { this.selected = option.id == selected },
                         onClick = {
-                            open = false
-                            controller.editCategory(field.id, option.id)
+                            callbacks.runIfActive {
+                                open = false
+                                controller.editCategory(field.id, option.id)
+                            }
                         },
                     )
                 }
@@ -939,8 +962,10 @@ private fun ConfirmationDialog(
                 R.string.expanded_sequence_confirm_end_title
             },
         )
+    val callbacks = rememberComposedActions()
+    val dismiss = callbacks.wrap(controller::dismissConfirmation)
     AlertDialog(
-        onDismissRequest = controller::dismissConfirmation,
+        onDismissRequest = dismiss,
         text = {
             window.Content {
                 // Keep the heading in the weighted, scrollable body so long localized
@@ -961,13 +986,13 @@ private fun ConfirmationDialog(
             window.Content {
                 TextButton(
                     enabled = !state.commandInFlight,
-                    onClick = controller::confirmPending,
+                    onClick = callbacks.wrap(controller::confirmPending),
                 ) { Text(stringResource(R.string.expanded_sequence_confirm)) }
             }
         },
         dismissButton = {
             window.Content {
-                TextButton(onClick = controller::dismissConfirmation) {
+                TextButton(onClick = dismiss) {
                     Text(stringResource(R.string.expanded_sequence_cancel))
                 }
             }
@@ -994,7 +1019,7 @@ private fun RuntimeAddDialog(
     val dismiss = {
         callbacks.runIfActive {
             // Cancel/Back and admitted Add revoke callbacks before composition disposal.
-            callbacks.active = false
+            callbacks.retire()
             onDismiss()
         }
     }
@@ -1212,6 +1237,7 @@ private fun RouteFeedback(
     state: ExpandedLiveSequenceState,
     controller: ExpandedLiveSequenceController,
 ) {
+    val callbacks = rememberComposedActions()
     val message =
         when {
             state.readFailure != null -> R.string.expanded_sequence_read_failure
@@ -1222,7 +1248,7 @@ private fun RouteFeedback(
     Column(Modifier.padding(horizontal = MaterialTheme.spacing.xLarge)) {
         FeedbackText(stringResource(message))
         if (state.readFailure != null) {
-            TextButton(onClick = controller::refresh, enabled = !state.loading) {
+            TextButton(onClick = callbacks.wrap(controller::refresh), enabled = !state.loading) {
                 Text(stringResource(R.string.expanded_sequence_retry))
             }
         }
@@ -1244,10 +1270,12 @@ private fun RuntimeAddCatalog(
         FeedbackText(stringResource(R.string.expanded_sequence_catalog_failure))
         TextButton(
             onClick = {
-                if (state.catalog == null) {
-                    controller.loadRuntimeAddCatalog()
-                } else {
-                    controller.loadMoreRuntimeAddCatalog()
+                callbacks.runIfActive {
+                    if (state.catalog == null) {
+                        controller.loadRuntimeAddCatalog()
+                    } else {
+                        controller.loadMoreRuntimeAddCatalog()
+                    }
                 }
             },
             enabled = !state.catalogLoading && !state.commandInFlight,
@@ -1280,7 +1308,7 @@ private fun RuntimeAddCatalog(
         if (state.catalogCanLoadMore) {
             item {
                 TextButton(
-                    onClick = controller::loadMoreRuntimeAddCatalog,
+                    onClick = callbacks.wrap(controller::loadMoreRuntimeAddCatalog),
                     enabled = !state.catalogLoading && !state.commandInFlight,
                     modifier = Modifier.fillMaxWidth(),
                 ) {

@@ -5,8 +5,6 @@ package com.alexandr5476.lifetracing.data.persistence
 import android.content.Context
 import com.alexandr5476.lifetracing.domain.ActivityEntryValueOverride
 import com.alexandr5476.lifetracing.domain.ActivityExecution
-import com.alexandr5476.lifetracing.domain.ActivityExecutionId
-import com.alexandr5476.lifetracing.domain.ActivityExecutionPauseId
 import com.alexandr5476.lifetracing.domain.ActivityLaunchMainValue
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotCategoryOptionId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFactory
@@ -37,10 +35,8 @@ import com.alexandr5476.lifetracing.domain.PlanActivityRowMetadata
 import com.alexandr5476.lifetracing.domain.ReusableActivityCatalogItem
 import com.alexandr5476.lifetracing.domain.ReusablePlanCatalogItem
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceCardinalityPolicy
-import com.alexandr5476.lifetracing.domain.SequenceIntervalId
 import com.alexandr5476.lifetracing.domain.SequenceNode
 import com.alexandr5476.lifetracing.domain.SequenceNodeId
-import com.alexandr5476.lifetracing.domain.SequenceOccurrenceId
 import com.alexandr5476.lifetracing.domain.SequenceRepeatBlock
 import com.alexandr5476.lifetracing.domain.SequenceRuntimeState
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotCategoryOptionId
@@ -557,7 +553,7 @@ class LibraryRepository internal constructor(
         createdAt: Instant,
         zoneId: ZoneId,
     ): ActivityExecution =
-        transaction {
+        liveSessions.transactionWithTimerStarts {
             val template = requireActiveActivity(templateId)
             require(template.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING) {
                 "NO_LIVE_TRACKING Template requires quick completion"
@@ -609,7 +605,7 @@ class LibraryRepository internal constructor(
         zoneId: ZoneId,
         expectedRevision: Long? = null,
     ): SequenceRuntimeState =
-        transaction {
+        liveSessions.transactionWithTimerStarts {
             val template = requireActiveSequence(templateId)
             if (expectedRevision != null && template.revision != expectedRevision) throw StaleLauncherTargetException()
             val snapshot = sequenceSnapshotFactory.fromTemplate(template, activityModes(template), createdAt)
@@ -884,24 +880,19 @@ class LibraryRepository internal constructor(
     companion object {
         const val PLAN_CATALOG_MAX_PAGE_SIZE = 100
 
-        fun create(context: Context): LibraryRepository {
+        fun create(
+            context: Context,
+            onTimerStarted: ((CommittedLiveTimerStart) -> Unit)? = null,
+        ): LibraryRepository {
             val database = LifeTracingDatabase.builder(context.applicationContext, DATABASE_NAME).build()
-            return create(database)
+            return create(database, onTimerStarted)
         }
 
-        internal fun create(database: LifeTracingDatabase): LibraryRepository {
-            val live =
-                LiveSessionRepository(
-                    database,
-                    { ActivityExecutionId(uuid()) },
-                    { ActivityExecutionPauseId(uuid()) },
-                    {
-                        com.alexandr5476.lifetracing.domain
-                            .SequenceExecutionId(uuid())
-                    },
-                    { SequenceOccurrenceId(uuid()) },
-                    { SequenceIntervalId(uuid()) },
-                )
+        internal fun create(
+            database: LifeTracingDatabase,
+            onTimerStarted: ((CommittedLiveTimerStart) -> Unit)? = null,
+        ): LibraryRepository {
+            val live = LiveSessionRepository.create(database, onTimerStarted)
             return LibraryRepository(
                 database,
                 live,
