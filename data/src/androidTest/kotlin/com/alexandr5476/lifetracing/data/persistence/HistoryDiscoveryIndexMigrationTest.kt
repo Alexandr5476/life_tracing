@@ -59,17 +59,18 @@ class HistoryDiscoveryIndexMigrationTest {
             )
             assertEquals("break", db.text("SELECT comment FROM activity_execution_pauses WHERE id = 'p'"))
         }
-        helper.runMigrationsAndValidate(
-            names[0],
-            PREVIEW_GROUPS_VERSION,
-            true,
-            MIGRATION_12_13,
-            MIGRATION_13_14,
-        ).use { db ->
-            assertEquals("break", db.text("SELECT comment FROM activity_execution_pauses WHERE id='p'"))
-            assertEquals("0", db.text("SELECT COUNT(*) FROM continuous_measurement"))
-            assertEquals("0", db.text("SELECT COUNT(*) FROM history_group_members"))
-        }
+        helper
+            .runMigrationsAndValidate(
+                names[0],
+                PREVIEW_GROUPS_VERSION,
+                true,
+                MIGRATION_12_13,
+                MIGRATION_13_14,
+            ).use { db ->
+                assertEquals("break", db.text("SELECT comment FROM activity_execution_pauses WHERE id='p'"))
+                assertEquals("0", db.text("SELECT COUNT(*) FROM continuous_measurement"))
+                assertEquals("0", db.text("SELECT COUNT(*) FROM history_group_members"))
+            }
     }
 
     @Test
