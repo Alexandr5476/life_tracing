@@ -29,7 +29,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.AnnotatedString
@@ -55,6 +54,7 @@ import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
 import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -127,7 +127,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
             )
         for (tag in tags) {
             for (unmerged in listOf(false, true)) {
-                val node = compose.onNodeWithTag(tag, useUnmergedTree = unmerged).performScrollTo()
+                val node = compose.onNodeWithTag(tag, useUnmergedTree = unmerged).revealInViewport()
                 val input = node.fetchSemanticsNode().config[SemanticsActions.SetText].action!!
                 compose.runOnIdle {
                     assertTrue(input(AnnotatedString("1")))
@@ -205,12 +205,12 @@ class ActivityHistoryCorrectionAccessibilityTest {
         compose
             .onNodeWithText(
                 compose.activity.getString(R.string.history_configured_value, "12.6 kg"),
-            ).performScrollTo()
+            ).revealInViewport()
             .assertIsDisplayed()
         compose
             .onNodeWithText(
                 compose.activity.getString(R.string.manual_history_number_format, "kg", 1),
-            ).performScrollTo()
+            ).revealInViewport()
             .assertIsDisplayed()
         input("history-correction-field-number", "bad")
         click("history-correction-save")
@@ -246,13 +246,13 @@ class ActivityHistoryCorrectionAccessibilityTest {
                 .missing,
         )
         val input = compose.onNodeWithTag("history-correction-field-text")
-        input.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+        input.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
         keyboard.awaitFocus(input)
         compose.runOnIdle { controller.dispatch(ActivityHistoryMutationAction.ProceedOverlap) }
         input.assertIsFocused()
         click("history-correction-cancel")
         assertNull(controller.state.value.draft)
-        compose.onNodeWithTag("history-correct").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("history-correct").revealInViewport().assertIsDisplayed()
     }
 
     @Test
@@ -273,8 +273,8 @@ class ActivityHistoryCorrectionAccessibilityTest {
         val controller = controller(original)
         show(controller)
         click("history-correct")
-        compose.onNodeWithTag("history-correction-started-offset-0").performScrollTo().assertIsSelected()
-        compose.onNodeWithTag("history-correction-completed-offset-1").performScrollTo().assertIsSelected()
+        compose.onNodeWithTag("history-correction-started-offset-0").revealInViewport().assertIsSelected()
+        compose.onNodeWithTag("history-correction-completed-offset-1").revealInViewport().assertIsSelected()
         input("history-correction-started", "2026-10-25 02:20:00.123")
         assertNull(
             controller.state.value.draft!!
@@ -332,8 +332,8 @@ class ActivityHistoryCorrectionAccessibilityTest {
         val appearance = mutableStateOf(PrimaryWorkflowAppearance.EnglishMinimum)
         compose.setContent { appearance.value.Content { ActivityHistoryDetailRoute(session, {}, {}, {}) } }
         click("history-correct")
-        compose.onNodeWithTag("history-correction-started-offset-0").performScrollTo().assertIsSelected()
-        compose.onNodeWithTag("history-correction-completed-offset-1").performScrollTo().assertIsSelected()
+        compose.onNodeWithTag("history-correction-started-offset-0").revealInViewport().assertIsSelected()
+        compose.onNodeWithTag("history-correction-completed-offset-1").revealInViewport().assertIsSelected()
         input("history-correction-started", "2024-03-10 02:30")
         click("history-correction-save")
         val invalid = controller.state.value
@@ -348,9 +348,9 @@ class ActivityHistoryCorrectionAccessibilityTest {
                     hasText(gap) and hasAnyAncestor(hasTestTag("history-correction-started")),
                     useUnmergedTree = true,
                 ).assertTextFullyVisible()
-            compose.onNodeWithTag("history-correction-completed-offset-1").performScrollTo().assertIsSelected()
-            compose.onNodeWithTag("history-correction-save").performScrollTo().assertIsEnabled()
-            compose.onNodeWithTag("history-correction-cancel").performScrollTo().assertIsEnabled()
+            compose.onNodeWithTag("history-correction-completed-offset-1").revealInViewport().assertIsSelected()
+            compose.onNodeWithTag("history-correction-save").revealInViewport().assertIsEnabled()
+            compose.onNodeWithTag("history-correction-cancel").revealInViewport().assertIsEnabled()
         }
         compose.runOnIdle { assertSame(invalid, controller.state.value) }
         click("history-correction-cancel")
@@ -573,7 +573,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
                     "history-correction-save",
                     "history-correction-cancel",
                 )) {
-                    val target = compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+                    val target = compose.onNodeWithTag(tag).revealInViewport().assertIsDisplayed()
                     val bounds = target.fetchSemanticsNode().touchBoundsInRoot
                     assertTrue("$locale size=$size $tag $bounds", bounds.height >= 48 * compose.density.density - 1)
                     target.performSemanticsAction(SemanticsActions.RequestFocus)
@@ -699,8 +699,9 @@ class ActivityHistoryCorrectionAccessibilityTest {
             showRoute.value = true
         }
         assertTrue(controller.state.value.isMutating)
-        val back = compose.onNodeWithText(compose.activity.getString(R.string.history_back))
-        back.assertIsNotEnabled()
+        val back = compose.onNodeWithTag("history-heading")
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        assertTrue(controller.state.value.isMutating)
         release.complete(Unit)
         compose.waitUntil(5_000) {
             controller.state.value.refreshGeneration == 1L && controller.state.value.load is HistoryDetailLoad.Content
@@ -731,7 +732,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
     }
 
     private fun click(tag: String) {
-        compose.onNodeWithTag(tag).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithTag(tag).revealInViewport().performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
     }
 
@@ -739,7 +740,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
         tag: String,
         value: String,
     ) {
-        compose.onNodeWithTag(tag).performScrollTo().performSemanticsAction(SemanticsActions.SetText) {
+        compose.onNodeWithTag(tag).revealInViewport().performSemanticsAction(SemanticsActions.SetText) {
             assertTrue(it(AnnotatedString(value)))
         }
         compose.waitForIdle()

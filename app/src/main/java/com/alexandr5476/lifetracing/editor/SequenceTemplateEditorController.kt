@@ -1353,6 +1353,10 @@ internal fun SequenceTemplateDraft.activeNumberInputKeys(): Set<String> =
         }
     }
 
+internal fun SequenceTemplateEditorState.stepInputsValid(
+    step: com.alexandr5476.lifetracing.domain.ActivityStepDraft,
+): Boolean = buildSet { addStep(step) }.none(::inputIsInvalid)
+
 private fun MutableSet<String>.addStep(step: com.alexandr5476.lifetracing.domain.ActivityStepDraft) {
     add(SequenceEditorInputKey.stepCountdown(step.identity))
     val activity =

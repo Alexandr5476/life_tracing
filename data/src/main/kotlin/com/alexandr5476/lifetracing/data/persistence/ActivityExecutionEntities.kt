@@ -98,6 +98,7 @@ internal data class ActivityExecutionPauseEntity(
     @ColumnInfo(name = "activity_execution_id") val activityExecutionId: String,
     @ColumnInfo(name = "started_at_ms") val startedAtMs: Long,
     @ColumnInfo(name = "ended_at_ms") val endedAtMs: Long?,
+    val comment: String? = null,
 )
 
 @Entity(

@@ -55,6 +55,7 @@ internal fun ActivityExecution.toEntityAggregate(): ActivityExecutionAggregateEn
                     activityExecutionId = id.value,
                     startedAtMs = pause.startedAt.toEpochMilli(),
                     endedAtMs = pause.endedAt?.toEpochMilli(),
+                    comment = pause.comment,
                 )
             },
         values = values.map { it.toEntity(id) },
@@ -87,6 +88,7 @@ internal fun ActivityExecutionAggregateEntity.toDomain(): ActivityExecution =
                     id = ActivityExecutionPauseId(pause.id),
                     startedAt = Instant.ofEpochMilli(pause.startedAtMs),
                     endedAt = pause.endedAtMs?.let(Instant::ofEpochMilli),
+                    comment = pause.comment,
                 )
             },
         values = values.map(ActivityExecutionFieldValueEntity::toDomain),

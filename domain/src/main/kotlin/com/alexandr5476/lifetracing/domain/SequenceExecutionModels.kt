@@ -70,6 +70,8 @@ data class RuntimeOccurrence(
     val completionReason: OccurrenceCompletionReason?,
     val isRuntimeAdded: Boolean,
     val isDeletedFromHistory: Boolean,
+    val allowOvertime: Boolean = false,
+    val pendingValues: List<ActivityExecutionFieldValue>? = null,
 )
 
 data class SequenceInterval(
@@ -78,6 +80,7 @@ data class SequenceInterval(
     val startedAt: Instant,
     val endedAt: Instant?,
     val occurrenceId: SequenceOccurrenceId?,
+    val comment: String? = null,
 )
 
 sealed interface SequenceExecutionFieldValue {

@@ -25,7 +25,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.Density
@@ -53,6 +52,7 @@ import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferencesRepository
 import com.alexandr5476.lifetracing.ui.appearance.ThemeMode
 import com.alexandr5476.lifetracing.ui.renderedTextLayout
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.AccentPaletteId
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -112,24 +112,24 @@ class SettingsProductionRouteTest {
                             scenario.onActivity { AppLanguageController.apply(AppLanguage.SYSTEM) }
                         }
                         compose.waitUntil(5_000) { readLanguage(scenario) == AppLanguage.SYSTEM }
-                        awaitDestination("daily-settings")
+                        awaitDestination("primary-tab-settings")
                         val daily = LifeTracingRuntimeGraph.from(context).dailyController
                         scenario.onActivity {
                             daily.dispatch(DailyAction.Today)
                             daily.dispatch(DailyAction.PreviousDay)
                         }
                         val selectedDate = daily.state.value.selectedDate
-                        click("daily-settings")
+                        click("primary-tab-settings")
                         awaitSelected("settings-theme-SYSTEM")
                         awaitSelected("settings-interface-100")
                         awaitSelected("settings-text-100")
                         assertRootDensity(scenario, "settings-heading", AppearancePreferences())
                         var expected = AppearancePreferences(themeMode = ThemeMode.DARK)
                         selectAppearance(repository, "settings-theme-DARK", expected)
-                        awaitBackLabelColor(scenario, Color(0xFF8FCEFA))
+                        val defaultAccent = renderedArchiveLabelColor(scenario)
                         expected = expected.copy(accentPaletteId = AccentPaletteId.SLATE)
                         selectAppearance(repository, "settings-accent-SLATE", expected)
-                        awaitBackLabelColor(scenario, Color(0xFF9DCBEB))
+                        compose.waitUntil(5_000) { renderedArchiveLabelColor(scenario) != defaultAccent }
                         expected = expected.copy(interfaceScalePercent = 90)
                         selectAppearance(repository, "settings-interface-90", expected)
                         expected = expected.copy(textScalePercent = 90)
@@ -165,7 +165,7 @@ class SettingsProductionRouteTest {
                             scenario.onActivity { title.set(it.getString(R.string.settings_title)) }
                             compose
                                 .onNodeWithText(title.get())
-                                .performScrollTo()
+                                .revealInViewport()
                                 .assertIsDisplayed()
                             assertEquals(expected, repository.preferences.first())
                             assertEquals(appearanceStorage, readStoredAppearance(context).asMap())
@@ -174,7 +174,7 @@ class SettingsProductionRouteTest {
                             assertEquals(selectedDate, daily.state.value.selectedDate)
                         }
                         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-                        awaitDestination("daily-settings")
+                        awaitDestination("primary-tab-settings")
                         listOf("fr", "fr,en").forEach { unsupported ->
                             changeLocalesAndAwaitRecreation(scenario, unsupported) {
                                 val locales = LocaleListCompat.forLanguageTags(unsupported)
@@ -183,14 +183,14 @@ class SettingsProductionRouteTest {
                                 }
                             }
                             scenario.recreate()
-                            awaitDestination("daily-settings")
+                            awaitDestination("primary-tab-settings")
                             val seeded = AtomicReference<String>()
                             scenario.onActivity {
                                 seeded.set(AppCompatDelegate.getApplicationLocales().toLanguageTags())
                             }
                             assertEquals(unsupported, seeded.get())
                             changeLocalesAndAwaitRecreation(scenario, AppLanguage.SYSTEM.languageTag) {
-                                click("daily-settings")
+                                click("primary-tab-settings")
                             }
                             awaitSelected("settings-language-SYSTEM")
                             assertPlatformLocales(scenario, AppLanguage.SYSTEM)
@@ -202,14 +202,14 @@ class SettingsProductionRouteTest {
                             assertEquals(originalRuntime, live.getActiveRuntime())
                             assertSame(daily, LifeTracingRuntimeGraph.from(context).dailyController)
                             assertEquals(selectedDate, daily.state.value.selectedDate)
-                            click("settings-back")
-                            awaitDestination("daily-settings")
+                            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                            awaitDestination("primary-tab-settings")
                         }
-                        assertRootDensity(scenario, "daily-settings", expected)
+                        assertRootDensity(scenario, "primary-tab-settings", expected)
                         assertEquals(originalRuntime, live.getActiveRuntime())
                         assertEquals(selectedDate, daily.state.value.selectedDate)
                         verifyArchiveKeyboardJourney(scenario)
-                        click("daily-settings")
+                        click("primary-tab-settings")
                         assertSelections()
                         selectAppearance(repository, "settings-theme-LIGHT", expected.copy(themeMode = ThemeMode.LIGHT))
                         selectAppearance(
@@ -217,8 +217,8 @@ class SettingsProductionRouteTest {
                             "settings-accent-DEFAULT",
                             expected.copy(themeMode = ThemeMode.LIGHT, accentPaletteId = AccentPaletteId.DEFAULT),
                         )
-                        click("settings-back")
-                        awaitDestination("daily-settings")
+                        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                        awaitDestination("primary-tab-settings")
                         assertEquals(originalRuntime, live.getActiveRuntime())
                         assertEquals(selectedDate, daily.state.value.selectedDate)
                         verifyInjectedSystemLocales(context, scenario, repository)
@@ -239,7 +239,7 @@ class SettingsProductionRouteTest {
         }
 
     private fun pressEnter(tag: String) {
-        val node = compose.onNodeWithTag(tag).performScrollTo()
+        val node = compose.onNodeWithTag(tag).revealInViewport()
         keyboard.enter(node)
         node.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
         node.performKeyInput { pressKey(Key.Enter) }
@@ -272,48 +272,49 @@ class SettingsProductionRouteTest {
             }
         }
         awaitSelected("settings-language-SYSTEM")
-        compose.onNodeWithText("Settings").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Back to Daily", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Settings").revealInViewport().assertIsDisplayed()
+        compose.onNodeWithText("Archived templates", useUnmergedTree = true).revealInViewport().assertIsDisplayed()
         assertPlatformLocales(scenario, AppLanguage.SYSTEM)
         compose.runOnIdle { locale.value = Locale.forLanguageTag("ru") }
         awaitSelected("settings-language-SYSTEM")
-        compose.onNodeWithText("Настройки").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Назад к текущему дню", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Настройки").revealInViewport().assertIsDisplayed()
+        compose.onNodeWithText("Архив шаблонов", useUnmergedTree = true).revealInViewport().assertIsDisplayed()
         assertPlatformLocales(scenario, AppLanguage.SYSTEM)
     }
 
+    private fun scenarioLabel(
+        scenario: ActivityScenario<MainActivity>,
+        id: Int,
+    ): String {
+        val value = AtomicReference<String>()
+        scenario.onActivity { value.set(it.getString(id)) }
+        return value.get()
+    }
+
     private fun verifyArchiveKeyboardJourney(scenario: ActivityScenario<MainActivity>) {
-        pressEnter("daily-settings")
+        pressEnter("primary-tab-settings")
         awaitDestination("settings-heading")
         focusedKey("settings-heading", Key.Tab)
-        focusedKey("settings-back", Key.Tab)
+        val measurement = compose.onNodeWithText(scenarioLabel(scenario, R.string.measurement_enabled))
+        keyboard.awaitFocus(measurement)
+        measurement.performKeyInput { pressKey(Key.Tab) }
         val openArchive = nativeClick("settings-archived-templates")
         focusedKey("settings-archived-templates", Key.Enter)
-        awaitDestination("archived-back")
-        keyboard.awaitFocus(compose.onNodeWithTag("archived-back"))
-        val preRecreation = nativeClick("archived-back")
+        awaitDestination("archived-heading")
+        keyboard.awaitFocus(compose.onNodeWithTag("archived-heading"))
         scenario.recreate()
-        awaitDestination("archived-back")
-        focusedKey("archived-back", Key.Escape)
+        awaitDestination("archived-heading")
+        focusedKey("archived-heading", Key.Escape)
         awaitDestination("settings-archived-templates")
-        compose.runOnIdle {
-            assertFalse(openArchive())
-            assertFalse(preRecreation())
-        }
+        compose.runOnIdle { assertFalse(openArchive()) }
         focusedKey("settings-archived-templates", Key.Enter)
-        awaitDestination("archived-back")
-        val toolbarBack = nativeClick("archived-back")
-        focusedKey("archived-back", Key.Enter)
-        awaitDestination("settings-archived-templates")
-        compose.runOnIdle { assertFalse(toolbarBack()) }
-        focusedKey("settings-archived-templates", Key.Enter)
-        awaitDestination("archived-back")
-        keyboard.awaitFocus(compose.onNodeWithTag("archived-back"))
+        awaitDestination("archived-heading")
+        keyboard.awaitFocus(compose.onNodeWithTag("archived-heading"))
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         awaitDestination("settings-archived-templates")
         focusedKey("settings-archived-templates", Key.Escape)
-        awaitDestination("daily-settings")
-        keyboard.awaitFocus(compose.onNodeWithTag("daily-settings"))
+        awaitDestination("primary-tab-settings")
+        keyboard.awaitFocus(compose.onNodeWithTag("primary-tab-settings"))
     }
 
     private fun focusedKey(
@@ -361,21 +362,16 @@ class SettingsProductionRouteTest {
         assertEquals(expected, withTimeout(5_000) { repository.preferences.first() })
     }
 
-    private fun awaitBackLabelColor(
-        scenario: ActivityScenario<MainActivity>,
-        color: Color,
-    ) {
+    private fun renderedArchiveLabelColor(scenario: ActivityScenario<MainActivity>): Color {
         val label = AtomicReference<String>()
-        scenario.onActivity { label.set(it.getString(R.string.settings_back)) }
-        val back =
-            compose
-                .onNodeWithText(label.get(), useUnmergedTree = true)
-                .performScrollTo()
-                .assertIsDisplayed()
-        compose.waitUntil(5_000) {
-            val style = back.renderedTextLayout().layoutInput.style
-            style.color == color
-        }
+        scenario.onActivity { label.set(it.getString(R.string.archived_templates_title)) }
+        return compose
+            .onNodeWithText(
+                label.get(),
+                useUnmergedTree = true,
+            ).revealInViewport()
+            .renderedTextLayout()
+            .layoutInput.style.color
     }
 
     private fun assertSelections() {
@@ -391,7 +387,7 @@ class SettingsProductionRouteTest {
     private fun click(tag: String) {
         compose
             .onNodeWithTag(tag)
-            .performScrollTo()
+            .revealInViewport()
             .performClick()
     }
 

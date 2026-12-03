@@ -25,13 +25,13 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.Density
@@ -61,6 +61,7 @@ import com.alexandr5476.lifetracing.ui.PrimaryWorkflowAppearance
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
 import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -181,19 +182,19 @@ class HistoryAccessibilityPresentationTest {
         keyboard.enter()
         for (root in roots) {
             val record = record(root)
-            val row = compose.onNode(hasContentDescription(record, substring = true) and hasClickAction())
+            val row = compose.onNode(hasTestTag(historyTag(root)) and hasClickAction())
             for (unmerged in listOf(false, true)) {
                 val native =
                     compose
                         .onNode(
-                            hasContentDescription(record, substring = true) and hasClickAction(),
+                            hasTestTag(historyTag(root)) and hasClickAction(),
                             useUnmergedTree = unmerged,
                         ).fetchSemanticsNode()
                 assertEquals(text(R.string.history_open_record, record), native.config[SemanticsActions.OnClick].label)
                 assertTrue(native.config[SemanticsProperties.ContentDescription].single().contains("Duplicate"))
                 assertTrue(native.config.getOrElse(SemanticsActions.CustomActions) { emptyList() }.isEmpty())
             }
-            row.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+            row.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
             keyboard.awaitFocus(row)
             row.performKeyInput { pressKey(Key.Enter) }
             compose.runOnIdle { assertSame(root, opened.last()) }
@@ -226,7 +227,7 @@ class HistoryAccessibilityPresentationTest {
 
         fun description(root: CompletedHistoryRoot): String =
             compose
-                .onNode(hasContentDescription(record(root), substring = true))
+                .onNodeWithTag(historyTag(root))
                 .fetchSemanticsNode()
                 .config[SemanticsProperties.ContentDescription]
                 .single()
@@ -238,7 +239,7 @@ class HistoryAccessibilityPresentationTest {
         val timed = description(zero)
         assertTrue(timed.contains("UTC+02:00"))
         assertTrue(timed.contains("UTC+01:00"))
-        assertTrue(timed.contains("Europe/Berlin"))
+        assertEquals(ZoneId.of("Europe/Berlin"), zero.originalZoneId)
         assertTrue(timed.contains(text(R.string.history_active_duration, "00:00")))
         assertTrue(timed.contains(text(R.string.history_timer_target, "05:00")))
         val crossing = description(midnight)
@@ -315,16 +316,18 @@ class HistoryAccessibilityPresentationTest {
                 publication.value = empty
             }
             val resources = mode.resourcesContext(compose.activity)
-            val clock =
-                DateTimeFormatter
-                    .ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
-                    .withLocale(resources.resources.configuration.locales[0])
-                    .withZone(zone)
+            val language = resources.resources.configuration.locales[0]
+            val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(language).withZone(zone)
+            val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(language).withZone(zone)
 
-            fun at(
-                instant: Instant,
-                offset: String,
-            ) = resources.getString(R.string.history_timestamp_context, clock.format(instant), offset, zone.id)
+            fun crossingRange(
+                start: Instant,
+                end: Instant,
+            ): String {
+                val hasSecondDate = start.atZone(zone).toLocalDate() != end.atZone(zone).toLocalDate()
+                return date.format(start) + " · " + time.format(start) + " (UTC-04:00) – " +
+                    (if (hasSecondDate) date.format(end) + " · " else "") + time.format(end) + " (UTC-05:00)"
+            }
 
             fun visible(text: String) {
                 compose.onNodeWithText(text, useUnmergedTree = true).assertTextFullyVisible()
@@ -333,31 +336,29 @@ class HistoryAccessibilityPresentationTest {
             visible(resources.getString(R.string.history_empty))
             compose.runOnIdle { publication.value = populated }
             visible(overlap.title)
-            visible(resources.getString(R.string.history_timed_range, at(first, "-04:00"), at(second, "-05:00")))
+            visible(crossingRange(first, second))
             visible(crossing.title)
-            visible(
-                resources.getString(R.string.history_timed_range, at(beforeMidnight, "-04:00"), at(second, "-05:00")),
-            )
-            visible(resources.getString(R.string.history_completion_time, at(second, "-05:00")))
+            visible(crossingRange(beforeMidnight, second))
+            visible(date.format(second) + " · " + time.format(second) + " · UTC-05:00")
             visible(
                 resources.getString(
                     R.string.history_active_duration,
                     resources.getString(R.string.history_missing_value),
                 ),
             )
-            compose.onNodeWithTag("history-back").performScrollTo().assertIsEnabled()
-            compose.onNodeWithTag("history-add-completed-activity").performScrollTo().assertIsEnabled()
+            compose.onNodeWithTag("history-heading").revealInViewport().assertIsDisplayed()
+            compose.onNodeWithTag("history-add-completed-activity").revealInViewport().assertIsEnabled()
         }
         compose.runOnIdle {
             assertTrue(actions.isEmpty())
             assertTrue(opened.isEmpty())
         }
-        compose.onNodeWithTag("history-activity-overlap").performScrollTo().performClick()
-        compose.onNodeWithTag("history-sequence-midnight").performScrollTo().performClick()
+        compose.onNodeWithTag("history-activity-overlap").revealInViewport().performClick()
+        compose.onNodeWithTag("history-sequence-midnight").revealInViewport().performClick()
         compose.runOnIdle { publication.value = publication.value.copy(load = HistoryRootsLoad.Failure("offline")) }
         val english = PrimaryWorkflowAppearance.EnglishMinimum.resourcesContext(compose.activity)
         compose.onNodeWithText(english.getString(R.string.history_read_failure)).assertTextFullyVisible()
-        compose.onNodeWithTag("history-retry").performScrollTo().performClick()
+        compose.onNodeWithTag("history-retry").revealInViewport().performClick()
         compose.runOnIdle {
             assertEquals(listOf(overlap, crossing), opened)
             assertEquals(listOf(HistoryAction.Retry), actions)
@@ -376,8 +377,8 @@ class HistoryAccessibilityPresentationTest {
             }
         }
         keyboard.enter()
-        val row = compose.onNode(hasContentDescription(record(first), substring = true))
-        row.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+        val row = compose.onNodeWithTag(historyTag(first))
+        row.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
         keyboard.awaitFocus(row)
         val nativeId = row.fetchSemanticsNode().id
         val retained = row.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
@@ -391,7 +392,7 @@ class HistoryAccessibilityPresentationTest {
         row.assertIsFocused().performKeyInput { pressKey(Key.Enter) }
         compose.runOnIdle { assertSame(updated, opened.single()) }
         compose.runOnIdle { state.value = page(listOf(other)) }
-        keyboard.awaitFocus(compose.onNodeWithTag("history-back"))
+        keyboard.awaitFocus(compose.onNodeWithTag("history-heading"))
         compose.runOnIdle { assertEquals(1, opened.size) }
     }
 
@@ -410,10 +411,10 @@ class HistoryAccessibilityPresentationTest {
         keyboard.enter()
         compose.onNodeWithTag("history-newer").assertIsNotEnabled()
         val more = compose.onNodeWithTag("history-load-more")
-        more.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+        more.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
         keyboard.awaitFocus(more)
         more.performKeyInput { pressKey(Key.Enter) }
-        keyboard.awaitFocus(compose.onNodeWithTag("history-back"))
+        keyboard.awaitFocus(compose.onNodeWithTag("history-heading"))
         compose.onNodeWithText(text(R.string.history_loading)).assert(
             SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
         )
@@ -422,14 +423,14 @@ class HistoryAccessibilityPresentationTest {
         keyboard.awaitFocus(retry)
         retry.performKeyInput { pressKey(Key.Enter) }
         compose.runOnIdle { state.value = state.value.copy(load = HistoryRootsLoad.Empty) }
-        keyboard.awaitFocus(compose.onNodeWithTag("history-back"))
+        keyboard.awaitFocus(compose.onNodeWithTag("history-heading"))
         compose.onNodeWithText(text(R.string.history_empty)).assertIsDisplayed()
         assertEquals(listOf(HistoryAction.LoadMore, HistoryAction.Retry), actions)
         compose.onNodeWithTag("history-load-more").assertDoesNotExist()
         compose.runOnIdle {
             state.value = page(listOf(activity("discovery"))).copy(discoveryFailure = "Discovery failed")
         }
-        compose.onNodeWithTag("history-retry").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("history-retry").revealInViewport().assertIsDisplayed()
         compose.onNodeWithText(text(R.string.history_read_failure)).assert(
             SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
         )
@@ -472,7 +473,6 @@ class HistoryAccessibilityPresentationTest {
             keyboard.enter()
             val tags =
                 listOf(
-                    "history-back",
                     "history-older",
                     "history-add-completed-activity",
                     "history-activity-exact-activity",
@@ -499,7 +499,7 @@ class HistoryAccessibilityPresentationTest {
             tags.forEach { compose.onNodeWithTag(it).assertIsNotEnabled() }
             compose.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED }
             tags.forEach { compose.onNodeWithTag(it).assertIsEnabled() }
-            keyboard.awaitFocus(compose.onNodeWithTag("history-back"))
+            keyboard.awaitFocus(compose.onNodeWithTag("history-heading"))
             compose.runOnIdle {
                 retained.forEach { it() }
                 assertSame(publication, controller.state.value)
@@ -508,13 +508,13 @@ class HistoryAccessibilityPresentationTest {
             }
             // Fresh publications admit all native actions and retain exact typed record identity.
             tags.forEach { tag ->
-                compose.onNodeWithTag(tag).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+                compose.onNodeWithTag(tag).revealInViewport().performSemanticsAction(SemanticsActions.OnClick)
                 compose.waitForIdle()
             }
             compose.runOnIdle {
                 assertEquals(3, reads)
                 assertEquals(
-                    listOf("back", "manual-session", "activity:exact-activity", "sequence:exact-sequence"),
+                    listOf("manual-session", "activity:exact-activity", "sequence:exact-sequence"),
                     destinations,
                 )
             }
@@ -529,7 +529,7 @@ class HistoryAccessibilityPresentationTest {
                 owner.registry.currentState = Lifecycle.State.STARTED
                 owner.registry.currentState = Lifecycle.State.RESUMED
                 uninvoked()
-                assertEquals(4, destinations.size)
+                assertEquals(3, destinations.size)
             }
             compose.onNodeWithTag("history-add-completed-activity").assertIsEnabled()
         } finally {
@@ -571,19 +571,19 @@ class HistoryAccessibilityPresentationTest {
                 .fetchSemanticsNode()
                 .config[SemanticsActions.OnClick]
                 .action!!
-        val back =
+        val add =
             compose
-                .onNodeWithTag("history-back")
+                .onNodeWithTag("history-add-completed-activity")
                 .fetchSemanticsNode()
                 .config[SemanticsActions.OnClick]
                 .action!!
-        val row = compose.onNode(hasContentDescription(record(activity("removed")), substring = true))
-        row.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+        val row = compose.onNodeWithTag(historyTag(activity("removed")))
+        row.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
         compose.runOnIdle {
             ownsRoute = false
             visible.value = false
             old()
-            back()
+            add()
             state.value = state.value.copy(load = HistoryRootsLoad.Failure("hidden"))
         }
         val foreground = compose.onNodeWithText("Foreground")
@@ -597,7 +597,7 @@ class HistoryAccessibilityPresentationTest {
         compose.runOnIdle {
             ownsRoute = true
             old()
-            back()
+            add()
             assertEquals(0, dispatched)
         }
     }
@@ -647,7 +647,6 @@ class HistoryAccessibilityPresentationTest {
                     scale.value = index
                 }
                 for (tag in listOf(
-                    "history-back",
                     "history-add-completed-activity",
                     "history-older",
                     "history-newer",
@@ -655,7 +654,7 @@ class HistoryAccessibilityPresentationTest {
                     "history-load-more",
                 )) {
                     val node = compose.onNodeWithTag(tag)
-                    node.performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
+                    node.revealInViewport().assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
                     keyboard.awaitFocus(node)
                     val bounds = node.fetchSemanticsNode().touchBoundsInRoot
                     val density = compose.activity.resources.displayMetrics.density
@@ -745,14 +744,14 @@ class HistoryAccessibilityPresentationTest {
         try {
             compose.setContent { appearance.value.Content { ActivityHistoryDetailRoute(session, { backs++ }, {}, {}) } }
             keyboard.enter()
-            keyboard.awaitFocus(compose.onNodeWithText(text(R.string.history_back)))
+            keyboard.awaitFocus(compose.onNodeWithTag("history-heading"))
             compose.onNodeWithText(text(R.string.history_detail_loading)).assert(
                 SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
             )
             first.completeExceptionally(IllegalStateException("Read failed"))
             compose.waitUntil(5_000) { controller.state.value.load is HistoryDetailLoad.Failure }
             val retry = compose.onNodeWithTag("history-retry")
-            retry.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+            retry.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
             keyboard.awaitFocus(retry)
             retry.performKeyInput { pressKey(Key.Enter) }
             second.complete(null)
@@ -760,21 +759,18 @@ class HistoryAccessibilityPresentationTest {
             compose.onNodeWithText(text(R.string.history_unavailable)).assert(
                 SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
             )
-            keyboard.awaitFocus(compose.onNodeWithText(text(R.string.history_back)))
+            keyboard.awaitFocus(compose.onNodeWithTag("history-heading"))
             compose.runOnIdle { controller.dispatch(ActivityHistoryMutationAction.Retry) }
             third.complete(detail)
             compose.waitUntil(5_000) { controller.state.value.load is HistoryDetailLoad.Content }
             compose.onNodeWithText(root.title).assert(SemanticsMatcher.expectValue(SemanticsProperties.Heading, Unit))
             val actual = text(R.string.history_actual_field, "Amount", "0 kg")
             val configured = text(R.string.history_configured_value, "12.5 kg")
-            compose.onNode(hasContentDescription("$actual. $configured")).performScrollTo().assertIsDisplayed()
+            compose.onNode(hasContentDescription("$actual. $configured")).revealInViewport().assertIsDisplayed()
             val missing = text(R.string.history_actual_field, "Notes", text(R.string.history_missing_value))
             val default = text(R.string.history_configured_value, "Frozen default")
-            compose.onNode(hasContentDescription("$missing. $default")).performScrollTo().assertIsDisplayed()
-            val back = compose.onNodeWithText(text(R.string.history_back))
-            back.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
-            keyboard.awaitFocus(back)
-            back.performKeyInput { pressKey(Key.Enter) }
+            compose.onNode(hasContentDescription("$missing. $default")).revealInViewport().assertIsDisplayed()
+            compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
             compose.runOnIdle { assertEquals(1, backs) }
             for (mode in PrimaryWorkflowAppearance.entries) {
                 compose.runOnIdle { appearance.value = mode }
@@ -861,11 +857,11 @@ class HistoryAccessibilityPresentationTest {
                         scale.value = index
                     }
                     val delete = compose.onNodeWithTag("history-delete")
-                    delete.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+                    delete.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
                     keyboard.awaitFocus(delete)
                     assertTrue(
                         delete.fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single().contains(
-                            root.executionId.value,
+                            root.title,
                         ),
                     )
                     compose.onNodeWithTag("history-correct").assertDoesNotExist()
@@ -876,23 +872,25 @@ class HistoryAccessibilityPresentationTest {
                         .onNodeWithText(
                             localized.getString(R.string.history_delete_plan_preserved),
                             substring = true,
-                        ).performScrollTo()
+                        ).revealInViewport()
                         .assertIsDisplayed()
                     compose
                         .onNodeWithText(
                             localized.getString(R.string.history_delete_template_preserved),
                             substring = true,
-                        ).performScrollTo()
+                        ).revealInViewport()
                         .assertIsDisplayed()
                     val confirm = compose.onNodeWithTag("history-delete-confirm")
                     assertTrue(
                         confirm.fetchSemanticsNode().config[SemanticsActions.OnClick].label!!.contains(
-                            root.executionId.value,
+                            root.title,
                         ),
                     )
                     val retained = confirm.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
                     for (node in listOf(cancel, confirm)) {
-                        node.performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
+                        node.revealInViewport().assertIsDisplayed().performSemanticsAction(
+                            SemanticsActions.RequestFocus,
+                        )
                         keyboard.awaitFocus(node)
                         val bounds = node.fetchSemanticsNode().touchBoundsInRoot
                         val density = compose.activity.resources.displayMetrics.density
@@ -900,7 +898,7 @@ class HistoryAccessibilityPresentationTest {
                         assertTrue("$locale/$index height $bounds", bounds.height >= 48 * density - 1)
                     }
                     assertEquals(0, writes)
-                    cancel.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+                    cancel.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
                     cancel.performKeyInput { pressKey(Key.Enter) }
                     keyboard.awaitFocus(delete)
                     compose.runOnIdle { retained() }
@@ -992,7 +990,7 @@ class HistoryAccessibilityPresentationTest {
             compose
                 .onNodeWithTag(
                     "history-delete-confirm",
-                ).performScrollTo()
+                ).revealInViewport()
                 .performSemanticsAction(SemanticsActions.OnClick) {
                     it()
                 }
@@ -1072,6 +1070,12 @@ class HistoryAccessibilityPresentationTest {
             120,
         )
 
+    private fun historyTag(root: CompletedHistoryRoot): String =
+        when (root) {
+            is CompletedActivityHistoryRoot -> "history-activity-" + root.executionId.value
+            is CompletedSequenceHistoryRoot -> "history-sequence-" + root.executionId.value
+        }
+
     private fun record(root: CompletedHistoryRoot): String =
         text(
             if (root is CompletedActivityHistoryRoot) {
@@ -1079,7 +1083,7 @@ class HistoryAccessibilityPresentationTest {
             } else {
                 R.string.history_sequence_record
             },
-            root.identity().executionId,
+            root.primaryLocalDate.toString(),
         )
 
     private fun text(

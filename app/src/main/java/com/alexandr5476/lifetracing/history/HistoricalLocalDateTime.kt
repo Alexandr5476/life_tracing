@@ -49,6 +49,7 @@ internal fun resolveHistoricalLocalDateTime(
     text: String,
     zone: ZoneId,
     selectedOffset: ZoneOffset?,
+    allowClockPrecision: Boolean = false,
 ): HistoricalLocalDateTimeResolution {
     val local =
         try {
@@ -56,6 +57,9 @@ internal fun resolveHistoricalLocalDateTime(
         } catch (_: DateTimeParseException) {
             return HistoricalLocalDateTimeResolution.Invalid
         }
+    if (!allowClockPrecision && text.trim().substringAfter('.', "").length > 3) {
+        return HistoricalLocalDateTimeResolution.Invalid
+    }
     val offsets = zone.rules.getValidOffsets(local)
     // Retain the historical editor contract: only a valid overlap choice is meaningful input.
     val overlapChoice = selectedOffset?.takeIf { offsets.size == 2 && it in offsets }
@@ -73,7 +77,7 @@ private val HISTORICAL_DATE_TIME_FORMATTER =
         .optionalStart()
         .appendPattern(":ss")
         .optionalStart()
-        .appendFraction(ChronoField.NANO_OF_SECOND, 1, 3, true)
+        .appendFraction(ChronoField.NANO_OF_SECOND, 1, 9, true)
         .optionalEnd()
         .optionalEnd()
         .toFormatter()

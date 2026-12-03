@@ -36,7 +36,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -72,6 +71,7 @@ import com.alexandr5476.lifetracing.ui.PrimaryWorkflowAppearance
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
 import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -205,7 +205,11 @@ class StatisticsScreenPresentationTest {
                 list.performScrollToKey(StatisticsSeriesItemKey(archived.series.id))
                 compose
                     .onNodeWithText(
-                        resources.getString(R.string.statistics_detail_duplicate_name, name, archived.series.id.value),
+                        resources.getString(
+                            R.string.statistics_detail_duplicate_name,
+                            name,
+                            populated.series.indexOf(archived) + 1,
+                        ),
                         useUnmergedTree = true,
                     ).assertTextFullyVisible()
                 compose
@@ -383,18 +387,15 @@ class StatisticsScreenPresentationTest {
 
     @Test
     fun englishDuplicateArchivedSeriesHaveStableAccessibleLabelsAfterRefresh() {
-        assertDuplicateArchivedSeriesAfterRefresh(Locale.ENGLISH, "ID")
+        assertDuplicateArchivedSeriesAfterRefresh(Locale.ENGLISH)
     }
 
     @Test
     fun russianDuplicateArchivedSeriesHaveStableAccessibleLabelsAfterRefresh() {
-        assertDuplicateArchivedSeriesAfterRefresh(Locale.forLanguageTag("ru"), "идентификатор")
+        assertDuplicateArchivedSeriesAfterRefresh(Locale.forLanguageTag("ru"))
     }
 
-    private fun assertDuplicateArchivedSeriesAfterRefresh(
-        locale: Locale,
-        idLabel: String,
-    ) {
+    private fun assertDuplicateArchivedSeriesAfterRefresh(locale: Locale) {
         val duplicateName = "Shared name"
         val ids = listOf("9eea7c3a-9617-4a2e-80f6-000000000001", "9eea7c3a-9617-4a2e-80f6-000000000002")
         val archivedRows =
@@ -436,7 +437,12 @@ class StatisticsScreenPresentationTest {
             }
 
             fun activateArchivedSeries(id: String) {
-                val label = "$duplicateName ($idLabel $id)"
+                val label =
+                    context.getString(
+                        R.string.statistics_detail_duplicate_name,
+                        duplicateName,
+                        ids.indexOf(id) + 1,
+                    )
                 series(id)
                     .assertTextContains(label)
                     .assertTextContains(context.getString(R.string.statistics_kind_activity))
@@ -609,16 +615,15 @@ class StatisticsScreenPresentationTest {
             assertTrue(sequence())
             assertEquals(StatisticsSeriesId("sequence") to routes.period, routes.detailAcquisitions.last())
         }
-        compose.onNodeWithTag("statistics-detail-back").performClick()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         val selectYear = nativeAction("statistics-period-year")
         compose.runOnIdle {
             assertTrue(selectYear())
             assertEquals(StatisticsPeriod.Year(java.time.Year.of(2026)), routes.overviewReads.last())
         }
         val outgoingOverview = routes.overviewActions() + nativeAction("statistics-series-activity")
-        val overviewBack = nativeAction("statistics-back")
         compose.runOnIdle {
-            assertTrue(overviewBack())
+            compose.activity.onBackPressedDispatcher.onBackPressed()
             outgoingOverview.forEach { assertFalse(it()) }
             assertSame(DailyRoot, routes.stack.last())
             assertNull(routes.sessions.activeSession)
@@ -646,7 +651,7 @@ class StatisticsScreenPresentationTest {
                     else -> StatisticsOverviewItem.PERIOD
                 }
             compose.onNodeWithTag("statistics-list").performScrollToKey(key)
-            compose.onNodeWithTag(tag).performScrollTo()
+            compose.onNodeWithTag(tag).revealInViewport()
         }
 
     private fun nativeAction(tag: String): () -> Boolean {
@@ -659,7 +664,7 @@ class StatisticsScreenPresentationTest {
                         else -> DetailAnchor.PERIOD
                     }
                 compose.onNodeWithTag("statistics-detail-list").performScrollToKey(anchor)
-                compose.onNodeWithTag(tag).performScrollTo()
+                compose.onNodeWithTag(tag).revealInViewport()
             } else {
                 overviewNode(tag)
             }
@@ -703,14 +708,12 @@ class StatisticsScreenPresentationTest {
                 "statistics-period-day",
                 "statistics-next",
                 "statistics-refresh",
-                "statistics-back",
             ).map(::nativeAction)
 
         fun detailActions() =
             listOf(
                 "statistics-detail-period-year",
                 "statistics-detail-refresh",
-                "statistics-detail-back",
                 "statistics-detail-retry",
             ).map(::nativeAction)
 
@@ -770,19 +773,19 @@ class StatisticsScreenPresentationTest {
         val dispatched = mutableListOf<StatisticsPeriod>()
         compose.setContent { LifeTracingTheme { StatisticsScreen(state.value, { dispatched += it }, {}) } }
         val label = { id: Int -> compose.activity.getString(id) }
-        compose.onNodeWithText(label(R.string.statistics_period_day)).performScrollTo().performClick()
+        compose.onNodeWithText(label(R.string.statistics_period_day)).revealInViewport().performClick()
         overviewNode("statistics-period-apply").performClick()
         assertEquals(StatisticsPeriod.Day(LocalDate.parse("2026-08-01")), dispatched.last())
-        compose.onNodeWithText(label(R.string.statistics_period_week)).performScrollTo().performClick()
+        compose.onNodeWithText(label(R.string.statistics_period_week)).revealInViewport().performClick()
         overviewNode("statistics-period-apply").performClick()
         assertEquals(StatisticsPeriod.Week(LocalDate.parse("2026-07-27")), dispatched.last())
-        compose.onNodeWithText(label(R.string.statistics_period_month)).performScrollTo().performClick()
+        compose.onNodeWithText(label(R.string.statistics_period_month)).revealInViewport().performClick()
         overviewNode("statistics-period-apply").performClick()
         assertEquals(initial, dispatched.last())
-        compose.onNodeWithText(label(R.string.statistics_period_year)).performScrollTo().performClick()
+        compose.onNodeWithText(label(R.string.statistics_period_year)).revealInViewport().performClick()
         overviewNode("statistics-period-apply").performClick()
         assertEquals(StatisticsPeriod.Year(java.time.Year.of(2026)), dispatched.last())
-        compose.onNodeWithText(label(R.string.statistics_period_custom)).performScrollTo().performClick()
+        compose.onNodeWithText(label(R.string.statistics_period_custom)).revealInViewport().performClick()
         overviewNode("statistics-custom-start").performTextInput("2026-08-03")
         overviewNode("statistics-custom-end").performTextInput("2026-08-10")
         overviewNode("statistics-custom-apply").performClick()
@@ -790,7 +793,7 @@ class StatisticsScreenPresentationTest {
             StatisticsPeriod.Custom(LocalDate.parse("2026-08-03"), LocalDate.parse("2026-08-10")),
             dispatched.last(),
         )
-        compose.onNodeWithText(label(R.string.statistics_period_all_time)).performScrollTo().performClick()
+        compose.onNodeWithText(label(R.string.statistics_period_all_time)).revealInViewport().performClick()
         assertEquals(StatisticsPeriod.AllTime, dispatched.last())
         assertEquals(6, dispatched.map { it::class }.distinct().size)
     }
@@ -803,7 +806,7 @@ class StatisticsScreenPresentationTest {
         compose
             .onNodeWithText(
                 compose.activity.getString(R.string.statistics_period_custom),
-            ).performScrollTo()
+            ).revealInViewport()
             .performClick()
         overviewNode("statistics-custom-start").performTextInput("bad")
         overviewNode("statistics-custom-end").performTextInput("2026-08-01")
@@ -820,7 +823,7 @@ class StatisticsScreenPresentationTest {
         compose
             .onNodeWithText(
                 compose.activity.getString(R.string.statistics_period_custom),
-            ).performScrollTo()
+            ).revealInViewport()
             .performClick()
         overviewNode("statistics-custom-apply").performClick()
         assertTrue(dispatched.isEmpty())
@@ -833,10 +836,15 @@ class StatisticsScreenPresentationTest {
 
     @Test
     fun offscreenDuplicateSeriesAreLazyAndKeyboardActivatesTheExactNextId() {
-        fun label(id: String) =
-            compose.activity.getString(R.string.statistics_detail_duplicate_name, "Duplicate name", id)
-
         val rows = largeCatalog()
+
+        fun label(id: String) =
+            compose.activity.getString(
+                R.string.statistics_detail_duplicate_name,
+                "Duplicate name",
+                rows.map { it.series.id.value }.sorted().indexOf(id) + 1,
+            )
+
         val period = StatisticsPeriod.AllTime
         val reads = mutableListOf<StatisticsPeriod>()
         val opens = mutableListOf<Pair<StatisticsSeriesId, StatisticsPeriod>>()
@@ -925,9 +933,9 @@ class StatisticsScreenPresentationTest {
         keyboard.enter()
         series("sequence").performSemanticsAction(SemanticsActions.RequestFocus)
         press(Key.Enter)
-        compose.onNodeWithTag("statistics-detail-back").assertExists()
+        compose.onNodeWithTag("statistics-detail-list").assertExists()
         compose.runOnIdle { appearance.value = PrimaryWorkflowAppearance.RussianMaximum }
-        compose.onNodeWithTag("statistics-detail-back").performClick()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithTag("statistics-series-sequence").assertIsFocused()
         compose.runOnIdle {
             assertEquals(listOf(StatisticsSeriesId("sequence") to routes.period), routes.detailAcquisitions)
@@ -1000,7 +1008,7 @@ class StatisticsScreenPresentationTest {
             status("statistics-loading", september)
             compose.runOnIdle { load.complete(StatisticsOverview(global, seriesRows)) }
             status("statistics-content", september)
-            overviewNode("statistics-back").performClick()
+            compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
             assertEquals(1, backValue)
             assertEquals(listOf(period, next), reads)
         } finally {

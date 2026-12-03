@@ -204,14 +204,9 @@ internal fun ColumnScope.SequenceStructuralSurface(
                         stringResource(
                             R.string.sequence_child_deletion_parent,
                             detail.root.title,
-                            detail.root.executionId.value,
                         ),
                     )
                     Text(stringResource(R.string.history_occurrence, target.runtimePosition + 1, target.activity.title))
-                    Text(stringResource(R.string.sequence_history_occurrence_id, target.occurrenceId.value))
-                    Text(
-                        stringResource(R.string.sequence_history_activity_snapshot_id, target.activitySnapshotId.value),
-                    )
                     if (target.enteredAt != null && target.completedAt != null) {
                         Text(
                             stringResource(
@@ -220,15 +215,6 @@ internal fun ColumnScope.SequenceStructuralSurface(
                                 sequenceDurationText(java.time.Duration.between(target.enteredAt, target.completedAt)),
                             ),
                         )
-                    }
-                    target.childMutationFacts?.let {
-                        Text(stringResource(R.string.sequence_child_deletion_child, it.executionId.value))
-                    }
-                    target.sourceSequenceSnapshotNodeId?.let {
-                        Text(stringResource(R.string.sequence_history_source_id, it.value))
-                    }
-                    target.repeatSourceSnapshotNodeId?.let {
-                        Text(stringResource(R.string.sequence_history_repeat_id, it.value))
                     }
                     target.repeatIteration?.let { Text(stringResource(R.string.history_repeat_iteration, it)) }
                     if (target.isRuntimeAdded) Text(stringResource(R.string.history_runtime_added))
@@ -311,7 +297,10 @@ internal fun ColumnScope.SequenceStructuralSurface(
                             stringResource(
                                 R.string.sequence_history_ownerless_interval,
                                 stringResource(intervalKindResource(choice.kind)),
-                                choice.intervalId.value,
+                                exactHistoricalTimestamp(
+                                    context.intervals.getValue(choice.intervalId).startedAt,
+                                    detail.originalZoneId,
+                                ),
                             ),
                         )
                         Text(stringResource(R.string.sequence_history_ownerless))
@@ -379,12 +368,10 @@ internal fun ColumnScope.SequenceStructuralSurface(
                 itemsIndexed(deletedTranslations, key = { _, notice -> notice.key }) { index, notice ->
                     val text =
                         if (notice.pauseId == null) {
-                            stringResource(R.string.sequence_structural_deleted_translation, notice.childId.value)
+                            stringResource(R.string.sequence_structural_deleted_translation)
                         } else {
                             stringResource(
                                 R.string.sequence_structural_deleted_pause,
-                                notice.childId.value,
-                                notice.pauseId.value,
                             )
                         }
                     Text(
@@ -636,12 +623,12 @@ private fun structuralIntervalEndpointLabel(
     val interval = context.intervals.getValue(intervalId)
     val owner = interval.occurrenceId?.let(context.occurrences::getValue)
     return buildList {
-        add(stringResource(endpointLabel, interval.id.value))
+        add(stringResource(endpointLabel, exactHistoricalTimestamp(interval.startedAt, context.detail.originalZoneId)))
         add(stringResource(intervalKindResource(interval.kind)))
         if (owner == null) {
             add(stringResource(R.string.sequence_history_ownerless))
         } else {
-            add(stringResource(R.string.sequence_history_owner_id, owner.occurrenceId.value))
+            add(stringResource(R.string.history_occurrence, owner.runtimePosition + 1, owner.activity.title))
             val status = stringResource(occurrenceStatusResource(owner.status))
             add(stringResource(R.string.sequence_structural_interval_owner_status, status))
         }
@@ -660,14 +647,6 @@ private fun structuralChangeText(
     @Composable fun occurrenceText(value: SequenceHistoryOccurrence): String =
         buildList {
             add(stringResource(R.string.history_occurrence, value.runtimePosition + 1, value.activity.title))
-            add(stringResource(R.string.sequence_history_occurrence_id, value.occurrenceId.value))
-            add(stringResource(R.string.sequence_history_activity_snapshot_id, value.activitySnapshotId.value))
-            value.sourceSequenceSnapshotNodeId?.let {
-                add(
-                    stringResource(R.string.sequence_history_source_id, it.value),
-                )
-            }
-            value.repeatSourceSnapshotNodeId?.let { add(stringResource(R.string.sequence_history_repeat_id, it.value)) }
             value.repeatIteration?.let { add(stringResource(R.string.history_repeat_iteration, it)) }
             if (value.isRuntimeAdded) add(stringResource(R.string.history_runtime_added))
         }.joinToString(". ")
@@ -723,16 +702,7 @@ private fun structuralChangeText(
                             target.intervalId,
                             R.string.sequence_history_interval_ended,
                         )
-                } +
-                    if (child) {
-                        ". " +
-                            stringResource(
-                                R.string.sequence_timing_child_id,
-                                requireNotNull(owner?.child).executionId.value,
-                            )
-                    } else {
-                        ""
-                    }
+                }
             val endpointZone = if (child) requireNotNull(owner?.child).originalZoneId else zone
             stringResource(
                 R.string.sequence_timing_before_after,
@@ -750,14 +720,14 @@ private fun structuralChangeText(
             stringResource(
                 R.string.sequence_history_removed_interval,
                 stringResource(intervalKindResource(change.interval.kind)),
-                change.interval.intervalId.value,
+                exactHistoricalTimestamp(change.interval.startedAt, zone),
                 structuralInterval(change.interval.startedAt, change.interval.endedAt, zone),
             )
         is SequenceHistoryPreviewChange.OwnerlessPlacement ->
             stringResource(
                 R.string.sequence_history_ownerless_selection,
                 stringResource(intervalKindResource(change.kind)),
-                change.intervalId.value,
+                exactHistoricalTimestamp(context.intervals.getValue(change.intervalId).startedAt, zone),
                 stringResource(
                     if (change.placement ==
                         OwnerlessIntervalPlacement.FIXED
@@ -774,9 +744,7 @@ private fun structuralChangeText(
             val child = requireNotNull(owner.child)
             stringResource(
                 R.string.sequence_timing_before_after,
-                stringResource(R.string.sequence_history_child_pause, occurrenceText(owner), change.pauseId.value) +
-                    ". " +
-                    stringResource(R.string.sequence_timing_child_id, child.executionId.value),
+                stringResource(R.string.sequence_history_child_pause, occurrenceText(owner)),
                 structuralInterval(change.beforeStartedAt, change.beforeEndedAt, child.originalZoneId),
                 structuralInterval(change.afterStartedAt, change.afterEndedAt, child.originalZoneId),
             )

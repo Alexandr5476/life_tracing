@@ -104,7 +104,7 @@ class LifeTracingThemeCompositionTest {
                 compose.runOnIdle {
                     requireNotNull(verify).invoke()
                     val colors = palette.toAccentPalette().let { if (case.expectedDark) it.dark else it.light }
-                    val onSurfaceVariant = if (case.expectedDark) Color(0xFFC0C7CF) else Color(0xFF40484E)
+                    val onSurfaceVariant = if (case.expectedDark) Color(0xFFC9C9C9) else Color(0xFF40484E)
                     assertEquals(colors.onPrimary, buttonText.getValue("primary"))
                     assertEquals(colors.primary, buttonText.getValue("secondary"))
                     assertEquals(colors.onPrimary, buttonText.getValue("selected"))
@@ -132,10 +132,10 @@ class LifeTracingThemeCompositionTest {
         assertEquals(colors.primaryFixedDim, scheme.primaryFixedDim)
         assertEquals(colors.onPrimaryFixed, scheme.onPrimaryFixed)
         assertEquals(colors.onPrimaryFixedVariant, scheme.onPrimaryFixedVariant)
-        assertEquals(if (dark) Color(0xFF101418) else Color(0xFFF7F9FF), scheme.background)
+        assertEquals(if (dark) Color.Black else Color(0xFFF7F9FF), scheme.background)
         assertEquals(scheme.background, scheme.surface)
-        assertEquals(if (dark) Color(0xFF899097) else Color(0xFF71787F), scheme.outline)
-        assertEquals(if (dark) Color(0xFF40484E) else Color(0xFFC0C7CF), scheme.outlineVariant)
+        assertEquals(if (dark) Color(0xFF929292) else Color(0xFF71787F), scheme.outline)
+        assertEquals(if (dark) Color(0xFF424242) else Color(0xFFC0C7CF), scheme.outlineVariant)
 
         assertTextContrast("primary action", scheme.onPrimary, scheme.primary)
         assertTextContrast("active content", scheme.onPrimaryContainer, scheme.primaryContainer)

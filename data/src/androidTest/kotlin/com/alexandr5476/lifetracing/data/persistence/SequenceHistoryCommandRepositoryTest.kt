@@ -83,6 +83,43 @@ class SequenceHistoryCommandRepositoryTest {
     fun tearDown() = database.close()
 
     @Test
+    fun commentsAreLocalToTheRootAndIndividualOccurrence() {
+        val read = HistoryReadRepository(database)
+
+        fun current() = requireNotNull(read.getSequenceDetail(SEQUENCE_ID))
+        val first = current()
+        repository.setComment(SEQUENCE_ID, null, first.updatedAt, "root note", second(45))
+        val root = current()
+        assertEquals("root note", root.root.shortComment)
+        val step = root.occurrences.first()
+        repository.setComment(SEQUENCE_ID, step.occurrenceId, root.updatedAt, "step note", second(46))
+        val changed = current()
+        assertEquals(
+            "step note",
+            changed.occurrences
+                .first()
+                .activity.shortComment,
+        )
+        assertEquals(first.occurrences.drop(1), changed.occurrences.drop(1))
+        assertEquals(
+            "root note",
+            read
+                .roots(
+                    root.root.primaryLocalDate,
+                ).filterIsInstance<com.alexandr5476.lifetracing.domain.CompletedSequenceHistoryRoot>()
+                .single()
+                .shortComment,
+        )
+        repository.setComment(SEQUENCE_ID, step.occurrenceId, changed.updatedAt, "", second(47))
+        assertNull(
+            current()
+                .occurrences
+                .first()
+                .activity.shortComment,
+        )
+    }
+
+    @Test
     fun leaveGapPersistsHiddenOccurrenceAndCanonicalHistoryOmitsIt() {
         val plan = linkFulfilledPlan("structural-leave-plan")
         val beforeRoot = requireNotNull(database.sequenceExecutionDao().getHistoryAggregate(SEQUENCE_ID.value))

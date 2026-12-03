@@ -17,7 +17,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.AnnotatedString
 import androidx.test.core.app.ApplicationProvider
@@ -50,6 +50,7 @@ import com.alexandr5476.lifetracing.launcher.StartActivityRoute
 import com.alexandr5476.lifetracing.launcher.StartActivityRouteSession
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.onLazyNode
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -220,7 +221,7 @@ class StartActivityAccessibilityPersistenceTest {
                 fixture.session.interaction.quickEditor!!
                     .targetId,
             )
-            val input = compose.onNode(hasText("Quantity") and hasSetTextAction()).performScrollTo()
+            val input = compose.onNode(hasText("Quantity") and hasSetTextAction()).revealInViewport()
             input.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
             assertTrue(fixture.writes.isEmpty())
             if (!unchanged) {
@@ -801,7 +802,20 @@ class StartActivityAccessibilityPersistenceTest {
         }
     }
 
-    private fun invoke(id: Int) = invoke(compose.activity.getString(id))
+    private fun invoke(id: Int) {
+        when (id) {
+            R.string.launcher_browse_back ->
+                androidx.test.espresso.Espresso
+                    .pressBack()
+            R.string.manual_history_save ->
+                compose
+                    .onNodeWithTag(
+                        "launcher-options-save",
+                    ).revealInViewport()
+                    .performSemanticsAction(SemanticsActions.OnClick)
+            else -> invoke(compose.activity.getString(id))
+        }
+    }
 
     private fun invoke(label: String) {
         compose.onLazyNode(launcherButton(label)).performSemanticsAction(SemanticsActions.OnClick)

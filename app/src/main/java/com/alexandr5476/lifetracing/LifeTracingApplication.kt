@@ -10,16 +10,12 @@ import android.util.Log
 import com.alexandr5476.lifetracing.daily.CoroutineLocalDateBoundaryScheduler
 import com.alexandr5476.lifetracing.daily.DailyController
 import com.alexandr5476.lifetracing.daily.DailyRuntimeCommand
+import com.alexandr5476.lifetracing.daily.SaveLiveDetails
 import com.alexandr5476.lifetracing.data.persistence.ActivityCommandRepository
-import com.alexandr5476.lifetracing.data.persistence.DailyReadRepository
-import com.alexandr5476.lifetracing.data.persistence.HistoryReadRepository
 import com.alexandr5476.lifetracing.data.persistence.LibraryRepository
+import com.alexandr5476.lifetracing.data.persistence.LifeTracingRepositories
 import com.alexandr5476.lifetracing.data.persistence.LiveSessionRepository
-import com.alexandr5476.lifetracing.data.persistence.PlanReadRepository
 import com.alexandr5476.lifetracing.data.persistence.PlanRepository
-import com.alexandr5476.lifetracing.data.persistence.SequenceHistoryCommandRepository
-import com.alexandr5476.lifetracing.data.persistence.StatisticsRepository
-import com.alexandr5476.lifetracing.data.persistence.TemplateAuthoringRepository
 import com.alexandr5476.lifetracing.domain.ActivityEntryFieldReference
 import com.alexandr5476.lifetracing.domain.ActivityEntrySource
 import com.alexandr5476.lifetracing.domain.ActivityEntryValueOverride
@@ -151,6 +147,11 @@ class LifeTracingRuntimeGraph internal constructor(
         StatisticsSeriesId,
         StatisticsPeriod,
     ) -> StatisticsSeriesDetailController = { _, _ -> error("Statistics detail is unavailable") },
+    internal val replaceActivity: suspend (
+        com.alexandr5476.lifetracing.domain.ActivityExecution,
+        LauncherDurableCommand,
+    ) -> LauncherCommit = { _, _ -> error("Replacement unavailable") },
+    internal val saveLiveDetails: SaveLiveDetails = { _, _, _, _ -> error("Live editing unavailable") },
 ) {
     internal val appearanceMutations by lazy { SettingsAppearanceMutations(scope) }
     internal val archivedRestores = ArchivedRestoreCoordinator()
@@ -240,31 +241,23 @@ class LifeTracingRuntimeGraph internal constructor(
                         exceptionHandler,
                 )
             val wallClock = AndroidWallClock()
-            val repository = LiveSessionRepository.create(context)
+            val repositories = LifeTracingRepositories(context)
+            val repository = repositories.live
             observeRuntimeRepository(repository)
-            val libraryRepository = LibraryRepository.create(context)
-            val templateAuthoringRepository = TemplateAuthoringRepository.create(context)
-            val activityCommandRepository = ActivityCommandRepository.create(context)
-            val planReadRepository = PlanReadRepository.create(context)
-            val planRepository = PlanRepository.create(context)
-            val historyReadRepository = HistoryReadRepository.create(context)
-            val sequenceHistoryCommandRepository = SequenceHistoryCommandRepository.create(context)
-            val statisticsRepository = StatisticsRepository.create(context)
-            val coordinator =
-                AndroidRuntimeCoordinator(
-                    repository,
-                    wallClock,
-                    AndroidMonotonicClock,
-                    AndroidRuntimeDeadlineScheduler(context),
-                    CoroutineInProcessRuntimeDeadlineDriver(scope, AndroidMonotonicClock),
-                    AndroidRuntimeFeedbackDispatcher.create(context, scope, notificationCue),
-                    AndroidRuntimeNotificationPublisher(context),
-                )
+            val libraryRepository = repositories.library
+            val templateAuthoringRepository = repositories.authoring
+            val activityCommandRepository = repositories.activityCommands
+            val planReadRepository = repositories.planReads
+            val planRepository = repositories.plans
+            val historyReadRepository = repositories.history
+            val sequenceHistoryCommandRepository = repositories.sequenceHistoryCommands
+            val statisticsRepository = repositories.statistics
+            val coordinator = runtimeCoordinator(context, repositories, scope, wallClock, notificationCue)
             return LifeTracingRuntimeGraph(
                 scope,
                 coordinator,
                 DailyControllerOwner {
-                    val dailyReadRepository = DailyReadRepository.create(context)
+                    val dailyReadRepository = repositories.daily
                     DailyController(
                         uiScope,
                         { query ->
@@ -730,6 +723,11 @@ class LifeTracingRuntimeGraph internal constructor(
                                 )
                             }
                         },
+                        correctPlanDetails = { id, correction, at ->
+                            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                activityCommandRepository.updateCompletedPlanDetails(id, correction, at)
+                            }
+                        },
                     )
                 },
                 { executionId ->
@@ -757,6 +755,11 @@ class LifeTracingRuntimeGraph internal constructor(
                             }
                         },
                         java.time.Instant::now,
+                        writeComment = { id, occurrence, expected, comment, at ->
+                            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                sequenceHistoryCommandRepository.setComment(id, occurrence, expected, comment, at)
+                            }
+                        },
                     )
                 },
                 { initialPeriod ->
@@ -771,6 +774,22 @@ class LifeTracingRuntimeGraph internal constructor(
                 { seriesId, initialPeriod ->
                     StatisticsSeriesDetailController(uiScope, seriesId, initialPeriod) { id, period ->
                         withContext(kotlinx.coroutines.Dispatchers.IO) { statisticsRepository.seriesDetail(id, period) }
+                    }
+                },
+                replaceActivity = { expected, command ->
+                    withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        executeReplacement(expected, command, activityCommandRepository)
+                    }
+                },
+                saveLiveDetails = { runtime, comment, values, pauseComment ->
+                    withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        activityCommandRepository.updateLiveDetails(
+                            runtime.execution,
+                            comment,
+                            values,
+                            java.time.Instant.now(),
+                            pauseComment,
+                        )
                     }
                 },
             )
@@ -892,6 +911,20 @@ internal fun executeExpandedSequenceCommand(
     when (command) {
         is ExpandedSequenceCommand.Pause -> repository.pauseActiveSequence(command.executionId, command.at)
         is ExpandedSequenceCommand.Resume -> repository.resumeActiveSequence(command.executionId, command.at)
+        is ExpandedSequenceCommand.Previous ->
+            repository.returnToPrevious(
+                command.executionId,
+                command.previous,
+                command.current,
+                command.expectedUpdate,
+                command.at,
+            )
+        is ExpandedSequenceCommand.PauseComment ->
+            repository.setSequencePauseComment(
+                command.executionId,
+                command.pause,
+                command.text,
+            )
         is ExpandedSequenceCommand.StartNext -> repository.startNextSequenceStep(command.executionId, command.at)
         is ExpandedSequenceCommand.Complete ->
             repository.completeCurrentSequenceStep(
@@ -970,6 +1003,7 @@ internal fun executeLauncherCommand(
                     proposal.zoneId,
                     proposal.values,
                     proposal.expectedRevision,
+                    overlapApproved = command.overlapApproved,
                 )
             LauncherCommit.Activity(execution.id, true)
         }
@@ -1087,3 +1121,67 @@ internal class RuntimeGraphOwner(
             instance ?: create(context).also { instance = it }
         }
 }
+
+private fun executeReplacement(
+    expected: com.alexandr5476.lifetracing.domain.ActivityExecution,
+    command: LauncherDurableCommand,
+    repo: ActivityCommandRepository,
+): LauncherCommit.Activity {
+    val result =
+        when (command) {
+            is LauncherDurableCommand.StartActivity ->
+                repo.replaceLive(
+                    expected,
+                    ActivityEntrySource.Template(command.templateId),
+                    command.at,
+                    command.expectedRevision,
+                )
+            is LauncherDurableCommand.OneOff ->
+                repo.replaceLive(
+                    expected,
+                    ActivityEntrySource.OneOff(command.draft),
+                    command.at,
+                )
+            is LauncherDurableCommand.CompleteNoLive -> {
+                val values =
+                    command.override
+                        ?.let {
+                            listOf(
+                                ActivityEntryValueOverride(
+                                    ActivityEntryFieldReference.Template(it.fieldId),
+                                    it.toEntryValue(),
+                                ),
+                            )
+                        }.orEmpty()
+                repo.replaceLive(
+                    expected,
+                    ActivityEntrySource.Template(command.templateId),
+                    command.at,
+                    command.expectedRevision,
+                    values,
+                )
+            }
+            else -> error("Select an activity to replace the current one")
+        }
+    return LauncherCommit.Activity(result.id, result.completedAt == null)
+}
+
+private fun runtimeCoordinator(
+    context: Context,
+    repositories: LifeTracingRepositories,
+    scope: kotlinx.coroutines.CoroutineScope,
+    wallClock: AndroidWallClock,
+    notificationCue: RuntimeNotificationCue?,
+): AndroidRuntimeCoordinator =
+    AndroidRuntimeCoordinator(
+        repositories.live,
+        wallClock,
+        AndroidMonotonicClock,
+        AndroidRuntimeDeadlineScheduler(context),
+        CoroutineInProcessRuntimeDeadlineDriver(scope, AndroidMonotonicClock),
+        AndroidRuntimeFeedbackDispatcher.create(context, scope, notificationCue),
+        AndroidRuntimeNotificationPublisher(context),
+    ).also {
+        it.preview = repositories.preview
+        it.lossTitle = { context.getString(R.string.continuous_loss) }
+    }

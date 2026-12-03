@@ -5,11 +5,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -44,6 +41,8 @@ import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.ui.revealInViewport
+import com.alexandr5476.lifetracing.ui.showHistoryDate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -244,11 +243,10 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         val deletion = completedSequence(context, "$suffix-route-delete", base.plusSeconds(30), listOf(10))
         val close = completedSequence(context, "$suffix-route-close", base.plusSeconds(60), listOf(10, 10))
 
-        enterHistory()
         openSequence(timing)
         val timingBefore = requireNotNull(history.getSequenceDetail(timing))
         composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:timing")
-        composeTestRule.onNodeWithTag("sequence-history-timing").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("sequence-history-timing").revealInViewport().performClick()
         replaceTimestamp(
             "sequence-history-timestamp-root-ended",
             timingBefore.root.completedAt.plusSeconds(1),
@@ -267,9 +265,9 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         scrollToHistoryOccurrence(deletionTarget.value)
         composeTestRule
             .onNodeWithTag("sequence-history-delete-child-${deletionTarget.value}")
-            .performScrollTo()
+            .revealInViewport()
             .performClick()
-        composeTestRule.onNodeWithTag("sequence-history-confirm-delete-child").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("sequence-history-confirm-delete-child").revealInViewport().performClick()
         composeTestRule.waitUntil(5_000) {
             history
                 .getSequenceDetail(deletion)
@@ -281,7 +279,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         scrollToHistoryOccurrence(deletionTarget.value)
         composeTestRule
             .onNodeWithTag("sequence-history-remove-occurrence-${deletionTarget.value}", useUnmergedTree = true)
-            .performScrollTo()
+            .revealInViewport()
             .performClick()
         composeTestRule.onNodeWithTag("sequence-history-leave-gap").assertIsDisplayed().performClick()
         composeTestRule.onNodeWithTag("sequence-history-confirm-structural").assertIsDisplayed().performClick()
@@ -297,7 +295,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         scrollToHistoryOccurrence(removed.occurrenceId.value)
         composeTestRule
             .onNodeWithTag("sequence-history-remove-occurrence-${removed.occurrenceId.value}", useUnmergedTree = true)
-            .performScrollTo()
+            .revealInViewport()
             .performClick()
         composeTestRule.onNodeWithTag("sequence-history-close-gap").assertIsDisplayed().performClick()
         resolveOwnerlessIntervals()
@@ -389,13 +387,12 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         val currentDayBefore = statistics.global(StatisticsPeriod.Day(utcDate)).topLevelExecutionCount
         val previousDayBefore = statistics.global(StatisticsPeriod.Day(utcDate.minusDays(1))).topLevelExecutionCount
 
-        enterHistory()
         openSequence(overlap)
         val overlapBefore = requireNotNull(history.getSequenceDetail(overlap))
         val later = overlapBefore.occurrences.last()
         val earlierStart = requireNotNull(later.enteredAt).minusSeconds(5)
         composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:timing")
-        composeTestRule.onNodeWithTag("sequence-history-timing").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("sequence-history-timing").revealInViewport().performClick()
         replaceTimestamp(
             "sequence-history-timestamp-occurrence-${later.occurrenceId.value}-entered",
             earlierStart,
@@ -433,7 +430,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         val movedBefore = requireNotNull(history.getSequenceDetail(moved))
         assertEquals(utcDate, movedBefore.root.primaryLocalDate)
         composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:timing")
-        composeTestRule.onNodeWithTag("sequence-history-timing").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("sequence-history-timing").revealInViewport().performClick()
         replaceTimestamp(
             "sequence-history-timestamp-root-started",
             midnight.minusSeconds(30),
@@ -479,7 +476,6 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
                 listOf(10, 10, 10),
             )
 
-        enterHistory()
         openSequence(execution)
         val original = requireNotNull(history.getSequenceDetail(execution))
         val second = original.occurrences[1]
@@ -487,7 +483,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         val overlappingStart = requireNotNull(second.enteredAt).plusSeconds(5)
         val thirdInterval = original.intervals.single { it.occurrenceId == third.occurrenceId }
         composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:timing")
-        composeTestRule.onNodeWithTag("sequence-history-timing").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("sequence-history-timing").revealInViewport().performClick()
         replaceTimestamp(
             "sequence-history-timestamp-occurrence-${third.occurrenceId.value}-entered",
             overlappingStart,
@@ -513,7 +509,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         scrollToHistoryOccurrence(target.occurrenceId.value)
         composeTestRule
             .onNodeWithTag("sequence-history-remove-occurrence-${target.occurrenceId.value}", useUnmergedTree = true)
-            .performScrollTo()
+            .revealInViewport()
             .performClick()
         composeTestRule.onNodeWithTag("sequence-history-close-gap").assertIsDisplayed().performClick()
         resolveOwnerlessIntervals()
@@ -524,7 +520,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         scrollToHistoryOccurrence(target.occurrenceId.value)
         composeTestRule
             .onNodeWithTag("sequence-history-remove-occurrence-${target.occurrenceId.value}", useUnmergedTree = true)
-            .performScrollTo()
+            .revealInViewport()
             .performClick()
         composeTestRule.onNodeWithTag("sequence-history-close-gap").assertIsDisplayed().performClick()
         resolveOwnerlessIntervals()
@@ -591,10 +587,9 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         val beforePlan = requireNotNull(plans.getPlan(plan.id))
         val before = requireNotNull(HistoryReadRepository.create(context).getSequenceDetail(executionId))
 
-        enterHistory()
         openSequence(executionId)
         composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:timing")
-        composeTestRule.onNodeWithTag("sequence-history-timing").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("sequence-history-timing").revealInViewport().performClick()
         replaceTimestamp(
             "sequence-history-timestamp-root-ended",
             before.root.completedAt.plusSeconds(1),
@@ -624,48 +619,11 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         }
     }
 
-    private fun enterHistory() {
-        val label = composeTestRule.activity.getString(R.string.daily_history)
-        composeTestRule.waitUntil(5_000) {
-            composeTestRule.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
-        }
-        composeTestRule.onNodeWithText(label).performClick()
-        awaitHistoryLoaded()
-    }
-
-    private fun awaitHistoryLoaded(): HistoryController {
-        val activity = composeTestRule.activity
-        val controller =
-            activity.historyControllerOwner.get {
-                LifeTracingRuntimeGraph.from(activity).createHistoryController()
-            }
-        composeTestRule.waitUntil(5_000) {
-            composeTestRule.onAllNodesWithTag("history-add-completed-activity").fetchSemanticsNodes().size == 1 &&
-                controller.state.value.load !is HistoryRootsLoad.Loading
-        }
-        val load = controller.state.value.load
-        check(load is HistoryRootsLoad.Content || load is HistoryRootsLoad.Empty) {
-            "History browse read did not succeed: $load"
-        }
-        return controller
-    }
-
     private fun openSequence(id: com.alexandr5476.lifetracing.domain.SequenceExecutionId) {
-        val controller = awaitHistoryLoaded()
-        val tag = "history-sequence-${id.value}"
-        val loadMoreLabel = composeTestRule.activity.getString(R.string.manual_history_load_more)
-        while (composeTestRule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) {
-            val loadMore = composeTestRule.onAllNodesWithText(loadMoreLabel).fetchSemanticsNodes()
-            check(loadMore.isNotEmpty()) { "History entry ${id.value} is not in the current browse window" }
-            val previousPage = controller.state.value.load
-            composeTestRule.onNodeWithText(loadMoreLabel).performScrollTo().performClick()
-            composeTestRule.waitUntil(5_000) {
-                controller.state.value.load !is HistoryRootsLoad.Loading &&
-                    controller.state.value.load != previousPage
-            }
-            awaitHistoryLoaded()
-        }
-        composeTestRule.onNodeWithTag(tag, useUnmergedTree = true).performScrollTo().performClick()
+        val activity = composeTestRule.activity
+        val root = requireNotNull(HistoryReadRepository.create(activity).getSequenceDetail(id)).root
+        composeTestRule.showHistoryDate(LifeTracingRuntimeGraph.from(activity).dailyController, root.primaryLocalDate)
+        composeTestRule.onNodeWithTag("daily-history-sequence-" + id.value).revealInViewport().performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.sequenceHistoryMutationRouteSessions.activeSession
                 ?.executionId == id &&
@@ -679,7 +637,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
             composeTestRule.onAllNodesWithTag("sequence-history-detail-list").fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("occurrence:$occurrenceId")
-        composeTestRule.onNodeWithTag(tag).performScrollTo()
+        composeTestRule.onNodeWithTag(tag).revealInViewport()
     }
 
     private fun backToHistory() {
@@ -694,14 +652,11 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
                 state.structuralTarget == null
         }
         assertNull(session.controller.state.value.issue)
-        composeTestRule
-            .onNodeWithText(composeTestRule.activity.getString(R.string.history_back))
-            .assertIsDisplayed()
-            .performClick()
+        androidx.test.espresso.Espresso
+            .pressBack()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.sequenceHistoryMutationRouteSessions.activeSession == null
         }
-        awaitHistoryLoaded()
     }
 
     private fun replaceTimestamp(
@@ -714,7 +669,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
             .performScrollToKey(tag.removePrefix("sequence-history-timestamp-"))
         composeTestRule
             .onNodeWithTag(tag)
-            .performScrollTo()
+            .revealInViewport()
             .performTextReplacement(
                 DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(LocalDateTime.ofInstant(instant, zoneId)),
             )
@@ -724,7 +679,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         composeTestRule.onNodeWithTag("sequence-structural-review-list").performScrollToKey("summary:result")
         composeTestRule
             .onNodeWithTag("sequence-structural-overlap-warning", useUnmergedTree = true)
-            .performScrollTo()
+            .revealInViewport()
             .assertIsDisplayed()
             .assertTextEquals(composeTestRule.activity.getString(R.string.sequence_history_overlap_warning))
     }
@@ -745,7 +700,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
                 ).performScrollToKey("choice:${id.value}")
             composeTestRule
                 .onNodeWithTag("sequence-history-ownerless-${id.value}-translated")
-                .performScrollTo()
+                .revealInViewport()
                 .performClick()
         }
     }

@@ -14,6 +14,7 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -71,25 +72,58 @@ import com.alexandr5476.lifetracing.domain.LibraryTrackable
 import com.alexandr5476.lifetracing.domain.LibraryTrackableKind
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.history.proposedNumber
+import com.alexandr5476.lifetracing.ui.components.CategoryCheckbox
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingLinearProgressIndicator
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import kotlinx.coroutines.delay
 import java.time.Duration
 import java.time.Instant
+
+private val LocalReplacingActivity = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+private fun <T> LauncherLoad<T>.mapLoaded(change: (T) -> T): LauncherLoad<T> =
+    if (this is LauncherLoad.Content) LauncherLoad.Content(change(value)) else this
+
+private fun StartActivityState.activitiesOnly() =
+    copy(
+        home =
+            home.mapLoaded {
+                it.copy(
+                    recent = it.recent.filter { item -> item.id is LibraryTemplateId.Activity },
+                    pinned = it.pinned.filter { item -> item.id is LibraryTemplateId.Activity },
+                )
+            },
+        search = search.mapLoaded { it.filter { item -> item.id is LibraryTemplateId.Activity } },
+        browse = browse.mapLoaded { it.copy(sequences = emptyList()) },
+    )
 
 @Composable
 internal fun StartActivityRoute(
     session: StartActivityRouteSession,
     onBack: () -> Unit,
     onCommitted: () -> Unit,
+    onManualEntry: () -> Unit = {},
+    onCreateTemplate: () -> Unit = {},
     isRouteVisible: Boolean = true,
 ) {
     val controller = session.controller
     val state by controller.state.collectAsState()
+    PendingScreenRead(
+        state.home == LauncherLoad.Loading ||
+            state.browse == LauncherLoad.Loading ||
+            state.search == LauncherLoad.Loading ||
+            state.options == LauncherLoad.Loading ||
+            state.selected == LauncherLoad.Loading ||
+            state.command is LauncherCommandState.Checking ||
+            state.command is LauncherCommandState.Committing ||
+            state.command is LauncherCommandState.Committed,
+    )
     val exitPolicy = session.exitPolicy
     val exitRoute = {
         exitPolicy.requestExit(controller::arbitrateRouteExit, onBack, onCommitted)
@@ -97,13 +131,19 @@ internal fun StartActivityRoute(
     LaunchedEffect(state.command) {
         exitPolicy.onCommand(state.command, onCommitted)
     }
-    StartActivityScreen(
-        state,
-        controller::dispatch,
-        session.interaction,
-        onRouteBack = exitRoute,
-        isRouteVisible = isRouteVisible,
-    )
+    val replacing = controller.replaceCommand != null
+    androidx.compose.runtime.CompositionLocalProvider(LocalReplacingActivity provides replacing) {
+        StartActivityScreen(
+            if (replacing) state.activitiesOnly() else state,
+            controller::dispatch,
+            session.interaction,
+            onCreateTemplate = onCreateTemplate,
+            onManualEntry = onManualEntry,
+            optionsFromLibrary = session.optionsFromLibrary,
+            onRouteBack = exitRoute,
+            isRouteVisible = isRouteVisible,
+        )
+    }
 }
 
 @Suppress("CyclomaticComplexMethod") // Launcher sections remain in their product order.
@@ -113,8 +153,12 @@ internal fun StartActivityScreen(
     onAction: (StartActivityAction) -> Unit,
     interaction: StartActivityRouteInteraction,
     isRouteVisible: Boolean = true,
+    optionsFromLibrary: Boolean = false,
+    onManualEntry: () -> Unit = {},
+    onCreateTemplate: () -> Unit = {},
     onRouteBack: () -> Unit = {},
 ) {
+    val replacementMode = LocalReplacingActivity.current
     val selected = state.selected
     val quickEditor = interaction.quickEditor
     val quickTarget =
@@ -138,14 +182,21 @@ internal fun StartActivityScreen(
                 state.command is LauncherCommandState.Committed ||
                 state.command is LauncherCommandState.CommittedCoordinationFailure -> onRouteBack()
             state.oneOff != null -> onAction(StartActivityAction.CloseOneOff)
-            state.options != LauncherLoad.Idle -> onAction(StartActivityAction.CloseOptions)
+            state.options != LauncherLoad.Idle ->
+                if (optionsFromLibrary) {
+                    onRouteBack()
+                } else {
+                    onAction(
+                        StartActivityAction.CloseOptions,
+                    )
+                }
             state.command != LauncherCommandState.Idle -> onRouteBack()
             interaction.browsePath.isNotEmpty() ->
                 onAction(StartActivityAction.Browse(interaction.browseBack()))
             else -> onRouteBack()
         }
     }
-    BackHandler(onBack = navigateBack)
+    BackHandler(enabled = isRouteVisible, onBack = navigateBack)
     val listState = rememberLazyListState()
     val editorKind =
         when {
@@ -178,14 +229,12 @@ internal fun StartActivityScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxSize().semantics { isTraversalGroup = true },
                 state = listState,
-                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.large),
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
                 contentPadding =
                     androidx.compose.foundation.layout
                         .PaddingValues(MaterialTheme.spacing.xLarge),
             ) {
-                item {
-                    LauncherHeader(onBack = navigateBack, backFocus = backFocus)
-                }
+                if (state.options == LauncherLoad.Idle) item { LauncherHeader(backFocus) }
                 item {
                     CommandPresentation(
                         state.command,
@@ -198,6 +247,7 @@ internal fun StartActivityScreen(
                     LauncherLoad.Idle
                 ) {
                     item { StartOptionsPanel(state.options, state.command, onAction) }
+                    return@LazyColumn
                 }
                 state.oneOff?.let { draft -> item { OneOffPanel(draft, state.command, onAction) } }
                 item { OrganizationFailure(state.organizationFailure) }
@@ -212,6 +262,31 @@ internal fun StartActivityScreen(
                             onComplete = { interaction.completeQuickEditor(target)?.let(onAction) },
                             enabled = state.command == LauncherCommandState.Idle && !state.organizationInFlight,
                         )
+                    }
+                }
+                item {
+                    SearchSection(
+                        query = state.searchQuery,
+                        state = state.search,
+                        enabled = state.canSelect(quickEditor != null),
+                        onSearch = { onAction(StartActivityAction.Search(it)) },
+                        onSelect = select,
+                        onOptions = options,
+                        onRetry = { onAction(StartActivityAction.Retry) },
+                    )
+                }
+                if (state.oneOff == null && state.options == LauncherLoad.Idle && quickTarget == null) {
+                    item {
+                        LifeTracingPrimaryButton(
+                            onClick = onCreateTemplate,
+                            enabled = isRouteVisible && state.canSelect(quickEditor != null),
+                            modifier = Modifier.testTag("launcher-create-template"),
+                        ) { Text(stringResource(R.string.launcher_create_template)) }
+                    }
+                }
+                if (!replacementMode && editorKind == null) {
+                    item {
+                        TextButton(onClick = onManualEntry) { Text(stringResource(R.string.manual_history_title)) }
                     }
                 }
                 when (val home = state.home) {
@@ -242,16 +317,16 @@ internal fun StartActivityScreen(
                     }
                     LauncherLoad.Idle -> Unit
                 }
-                item {
-                    SearchSection(
-                        query = state.searchQuery,
-                        state = state.search,
-                        enabled = state.canSelect(quickEditor != null),
-                        onSearch = { onAction(StartActivityAction.Search(it)) },
-                        onSelect = select,
-                        onOptions = options,
-                        onRetry = { onAction(StartActivityAction.Retry) },
-                    )
+                if (state.oneOff == null) {
+                    item {
+                        LauncherCard {
+                            LifeTracingSecondaryButton(
+                                onClick = { onAction(StartActivityAction.OpenOneOff) },
+                                enabled = state.canSelect(quickEditor != null),
+                                modifier = Modifier.testTag("launcher-new-one-off"),
+                            ) { Text(stringResource(R.string.launcher_new_one_off)) }
+                        }
+                    }
                 }
                 item {
                     BrowseSection(
@@ -270,17 +345,6 @@ internal fun StartActivityScreen(
                         onOptions = options,
                         onRetry = { onAction(StartActivityAction.Retry) },
                     )
-                }
-                if (state.oneOff == null) {
-                    item {
-                        LauncherCard {
-                            LifeTracingSecondaryButton(
-                                onClick = { onAction(StartActivityAction.OpenOneOff) },
-                                enabled = state.canSelect(quickEditor != null),
-                                modifier = Modifier.testTag("launcher-new-one-off"),
-                            ) { Text(stringResource(R.string.launcher_new_one_off)) }
-                        }
-                    }
                 }
             }
         }
@@ -391,22 +455,16 @@ private fun OneOffPanel(
 }
 
 @Composable
-private fun LauncherHeader(
-    onBack: () -> Unit,
-    backFocus: FocusRequester,
-) {
+private fun LauncherHeader(backFocus: FocusRequester) {
     FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(
-            stringResource(R.string.launcher_title),
+            stringResource(if (LocalReplacingActivity.current) R.string.live_replace else R.string.launcher_title),
             modifier =
-                Modifier.semantics {
+                Modifier.testTag("launcher-heading").focusRequester(backFocus).focusable().semantics {
                     heading()
                 },
             style = MaterialTheme.typography.headlineSmall,
         )
-        TextButton(onClick = onBack, modifier = Modifier.focusRequester(backFocus)) {
-            Text(stringResource(R.string.launcher_browse_back))
-        }
     }
 }
 
@@ -584,7 +642,8 @@ private fun TrackableSection(
     LauncherCard {
         SectionTitle(title)
         if (items.isEmpty()) Text(stringResource(empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        items.forEach { item ->
+        items.forEachIndexed { index, item ->
+            if (index > 0) androidx.compose.material3.HorizontalDivider()
             key(
                 item.key(),
             ) { TrackableRow(item, enabled, onSelect = { onSelect(item.id) }, onOptions = { onOptions(item.id) }) }
@@ -603,7 +662,6 @@ private fun SearchSection(
     onRetry: () -> Unit,
 ) {
     LauncherCard {
-        SectionTitle(R.string.launcher_search)
         LifeTracingOutlinedTextField(
             value = query,
             onValueChange = onSearch,
@@ -778,6 +836,7 @@ private fun PinnedRow(
     val moveDown = stringResource(R.string.launcher_move_down, item.name)
     Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
         TrackableRow(item, enabled, onSelect, onOptions)
+        if (LocalReplacingActivity.current) return@Column
         FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
             TextButton(
                 onClick = { onMove(-1) },
@@ -827,44 +886,41 @@ private fun TrackableRow(
     val shape = MaterialTheme.shapes.small
     val selectLabel = stringResource(R.string.launcher_select_template, item.name)
     val optionsLabel = stringResource(R.string.launcher_options_for, item.name)
-    Card(
-        modifier = modifier.fillMaxWidth().semantics { isTraversalGroup = true },
-        shape = shape,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    androidx.compose.foundation.layout.Row(
+        modifier.fillMaxWidth(),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
     ) {
         Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .clip(shape)
-                    .combinedClickable(
-                        enabled = enabled,
-                        role = Role.Button,
-                        onClickLabel = selectLabel,
-                        onClick = onSelect,
-                    ).heightIn(min = LocalMinimumInteractiveComponentSize.current)
-                    .padding(MaterialTheme.spacing.medium),
+            Modifier
+                .weight(1f)
+                .clip(shape)
+                .combinedClickable(
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClickLabel = selectLabel,
+                    onClick = onSelect,
+                ).heightIn(min = LocalMinimumInteractiveComponentSize.current)
+                .padding(vertical = 6.dp),
+            verticalArrangement = Arrangement.Center,
         ) {
             Text(item.name, style = MaterialTheme.typography.titleSmall)
             Text(
-                stringResource(
-                    if (item.kind ==
-                        LibraryTrackableKind.ACTIVITY
-                    ) {
-                        R.string.launcher_activity
-                    } else {
-                        R.string.launcher_sequence
-                    },
-                ),
+                item.shortComment
+                    ?: stringResource(
+                        if (item.kind ==
+                            LibraryTrackableKind.ACTIVITY
+                        ) {
+                            R.string.launcher_activity
+                        } else {
+                            R.string.launcher_sequence
+                        },
+                    ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.bodySmall,
             )
-            item.shortComment?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
-        if (item.kind == LibraryTrackableKind.ACTIVITY) {
-            TextButton(
+        if (item.kind == LibraryTrackableKind.ACTIVITY && !LocalReplacingActivity.current) {
+            androidx.compose.material3.IconButton(
                 onClick = onOptions,
                 enabled = enabled,
                 modifier =
@@ -872,9 +928,11 @@ private fun TrackableRow(
                         "launcher-options-${item.id.value}",
                     ),
             ) {
-                Text(stringResource(R.string.launcher_start_options))
+                Text("⋯", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        com.alexandr5476.lifetracing.ui.components
+            .PlayButton(selectLabel, onSelect, enabled = enabled)
     }
 }
 
@@ -980,14 +1038,6 @@ private fun StartOptionsPanel(
     onAction: (StartActivityAction) -> Unit,
 ) {
     LauncherCard {
-        Text(
-            stringResource(R.string.launcher_start_options),
-            modifier =
-                Modifier.semantics {
-                    heading()
-                },
-            style = MaterialTheme.typography.titleLarge,
-        )
         when (options) {
             LauncherLoad.Idle -> Unit
             LauncherLoad.Loading -> LauncherStatus(stringResource(R.string.launcher_target_loading))
@@ -1012,7 +1062,7 @@ private fun StartOptionsForm(
     onAction: (StartActivityAction) -> Unit,
 ) {
     val enabled = command == LauncherCommandState.Idle
-    Text(draft.template.name, style = MaterialTheme.typography.titleMedium)
+    Text(draft.template.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
     val initialFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { initialFocus.requestFocus() }
     if (draft.template.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING) {
@@ -1022,7 +1072,7 @@ private fun StartOptionsForm(
             modifier = Modifier.fillMaxWidth().focusRequester(initialFocus).testTag("launcher-options-start"),
             enabled = enabled,
             label = { Text(stringResource(R.string.manual_history_started)) },
-            supportingText = { Text(stringResource(R.string.manual_history_datetime_hint)) },
+            singleLine = true,
         )
         StartOptionsOffsets(R.string.manual_history_started, draft.startedOffsets, draft.startedOffset, enabled) {
             onAction(StartActivityAction.ChooseOptionStartOffset(it))
@@ -1057,7 +1107,7 @@ private fun StartOptionsForm(
                 ),
             )
         },
-        supportingText = { Text(stringResource(R.string.manual_history_datetime_hint)) },
+        singleLine = true,
     )
     StartOptionsOffsets(R.string.manual_history_completed, draft.completedOffsets, draft.completedOffset, enabled) {
         onAction(StartActivityAction.ChooseOptionEndOffset(it))
@@ -1097,10 +1147,19 @@ private fun StartOptionsForm(
             onClick = { onAction(StartActivityAction.SaveOptions) },
             enabled = enabled,
             modifier = Modifier.testTag("launcher-options-save"),
-        ) { Text(stringResource(R.string.manual_history_save)) }
-    }
-    LifeTracingSecondaryButton(onClick = { onAction(StartActivityAction.CloseOptions) }, enabled = enabled) {
-        Text(stringResource(R.string.launcher_cancel))
+        ) {
+            Text(
+                stringResource(
+                    if (draft.completedText.isBlank() &&
+                        draft.template.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING
+                    ) {
+                        R.string.launcher_one_off_start
+                    } else {
+                        R.string.activity_editor_done
+                    },
+                ),
+            )
+        }
     }
 }
 
@@ -1161,6 +1220,19 @@ private fun StartOptionsField(
     val missingAction = stringResource(R.string.launcher_field_action, field.name, missingLabel)
     val valueState =
         stringResource(if (draft.missing) R.string.launcher_value_missing else R.string.launcher_value_present)
+    if (field.type == CustomFieldType.CATEGORY &&
+        field.categoryOptions.filterNot { it.isArchived }.asCheckboxOptions { it.label } != null
+    ) {
+        FlowRow(verticalArrangement = Arrangement.Center) {
+            StartCategoryOptions(field, draft, enabled, onAction)
+            TextButton(
+                enabled = enabled,
+                onClick = { onAction(StartActivityAction.SetOptionMissing(field.id, !draft.missing)) },
+                modifier = Modifier.semantics { contentDescription = missingAction },
+            ) { Text(missingLabel) }
+        }
+        return
+    }
     Text(field.name, style = MaterialTheme.typography.titleSmall)
     when (field.type) {
         CustomFieldType.NUMBER ->
@@ -1189,21 +1261,7 @@ private fun StartOptionsField(
                 isError = invalidNumber,
                 label = { Text(stringResource(R.string.launcher_field_actual, field.name)) },
             )
-        CustomFieldType.CATEGORY ->
-            field.categoryOptions.filterNot { it.isArchived }.forEach { option ->
-                val optionLabel = stringResource(R.string.launcher_field_action, field.name, option.label)
-                TextButton(
-                    onClick = { onAction(StartActivityAction.ChooseOptionCategory(field.id, option.id)) },
-                    modifier =
-                        Modifier.semantics {
-                            selected = !draft.missing && draft.selectedOptionId == option.id
-                            contentDescription = optionLabel
-                        },
-                    enabled = enabled,
-                ) {
-                    Text(option.label + if (!draft.missing && draft.selectedOptionId == option.id) " \u2713" else "")
-                }
-            }
+        CustomFieldType.CATEGORY -> StartCategoryOptions(field, draft, enabled, onAction)
     }
     LifeTracingSecondaryButton(
         onClick = { onAction(StartActivityAction.SetOptionMissing(field.id, !draft.missing)) },
@@ -1219,6 +1277,49 @@ private fun StartOptionsField(
                 if (draft.missing) R.string.manual_history_restore_value else R.string.manual_history_set_missing,
             ),
         )
+    }
+}
+
+@Composable
+private fun StartCategoryOptions(
+    field: ActivityTemplateField,
+    draft: com.alexandr5476.lifetracing.history.ManualEntryFieldDraft,
+    enabled: Boolean,
+    onAction: (StartActivityAction) -> Unit,
+) {
+    val options = field.categoryOptions.filterNot { it.isArchived }
+    val checkbox = options.asCheckboxOptions { it.label }
+    if (checkbox != null) {
+        val answer = draft.selectedOptionId?.takeUnless { draft.missing }?.let { it == checkbox.yes.id }
+        CategoryCheckbox(field.name, answer, enabled) {
+            onAction(
+                StartActivityAction.ChooseOptionCategory(field.id, if (it) checkbox.yes.id else checkbox.no.id),
+            )
+        }
+    } else {
+        options.forEach { option ->
+            val optionLabel = stringResource(R.string.launcher_field_action, field.name, option.label)
+            TextButton(
+                onClick = { onAction(StartActivityAction.ChooseOptionCategory(field.id, option.id)) },
+                modifier =
+                    Modifier.semantics {
+                        selected = !draft.missing && draft.selectedOptionId == option.id
+                        contentDescription = optionLabel
+                    },
+                enabled = enabled,
+            ) {
+                Text(
+                    option.label +
+                        if (!draft.missing &&
+                            draft.selectedOptionId == option.id
+                        ) {
+                            " \u2713"
+                        } else {
+                            ""
+                        },
+                )
+            }
+        }
     }
 }
 

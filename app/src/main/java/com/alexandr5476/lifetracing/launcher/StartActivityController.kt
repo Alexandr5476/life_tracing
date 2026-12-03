@@ -309,6 +309,7 @@ internal sealed interface LauncherDurableCommand {
 
     data class StartOptionsLive(
         val proposal: StartOptionsProposal,
+        val overlapApproved: Boolean = false,
     ) : LauncherDurableCommand {
         override val at: Instant = proposal.commandAt
         override val zoneId: ZoneId = proposal.zoneId
@@ -395,6 +396,13 @@ class StartActivityController internal constructor(
     private val readActivityTemplate: suspend (ActivityTemplateId) -> ActivityTemplate? = { null },
     private val overlapsCompletedHistory: suspend (Instant, Instant) -> Boolean = { _, _ -> false },
 ) {
+    internal var replaceCommand: (suspend (LauncherDurableCommand) -> LauncherCommit)? = null
+        private set
+
+    internal fun useForReplacement(commit: suspend (LauncherDurableCommand) -> LauncherCommit) {
+        replaceCommand = commit
+    }
+
     private val homeGeneration = AtomicLong()
     private val searchGeneration = AtomicLong()
     private val browseGeneration = AtomicLong()
@@ -773,7 +781,7 @@ class StartActivityController internal constructor(
                     mutationGate.admit {
                         LauncherDurableCommand.OneOff(draft, wallClock.now(), zoneId())
                     }
-                requireNotNull(admission).turn.run { execute(admission.command) }
+                requireNotNull(admission).turn.run { (replaceCommand ?: execute)(admission.command) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (conflict: LiveSessionConflictException) {
@@ -783,7 +791,7 @@ class StartActivityController internal constructor(
                 publishCommitResult(attempt, LauncherCommandState.Rejected(failure.message()))
                 return
             }
-        if (committed.isLive) {
+        if (committed.isLive || replaceCommand != null) {
             try {
                 coordinateRuntimeStateChanged()
             } catch (failure: Exception) {
@@ -940,7 +948,7 @@ class StartActivityController internal constructor(
             }
             val interval = first.interval
             if (interval != null &&
-                (approved == null || approved.interval != interval || approved.draftVersion != draft.draftVersion) &&
+                approved?.approves(first) != true &&
                 overlapsCompletedHistory(interval.first, interval.second)
             ) {
                 synchronized(lifecycleLock) {
@@ -967,7 +975,7 @@ class StartActivityController internal constructor(
                 attempt,
                 draft,
                 zone,
-                approved != null && approved.interval == first.interval && approved.draftVersion == draft.draftVersion,
+                approved?.approves(first) == true,
             )
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -1047,7 +1055,11 @@ class StartActivityController internal constructor(
                             is StartOptionsValidation.Valid -> {
                                 val proposal = validated.proposal
                                 when {
-                                    proposal.isLive -> LauncherDurableCommand.StartOptionsLive(proposal)
+                                    proposal.isLive ->
+                                        LauncherDurableCommand.StartOptionsLive(
+                                            proposal,
+                                            overlapApproved,
+                                        )
                                     proposal.startedAt == null -> LauncherDurableCommand.StartOptionsNoLive(proposal)
                                     else -> LauncherDurableCommand.StartOptionsTimed(proposal, overlapApproved)
                                 }
@@ -1055,7 +1067,7 @@ class StartActivityController internal constructor(
                             is StartOptionsValidation.Invalid -> throw StartOptionsValidationException(validated)
                         }
                     }
-                requireNotNull(admission).turn.run { execute(admission.command) }
+                requireNotNull(admission).turn.run { (replaceCommand ?: execute)(admission.command) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (invalid: StartOptionsValidationException) {
@@ -1093,7 +1105,7 @@ class StartActivityController internal constructor(
                 optionIssue(attempt, StartOptionsValidation.Invalid(StartOptionsIssue.SAVE_FAILURE))
                 return
             }
-        if (!committed.isLive) {
+        if (!committed.isLive && replaceCommand == null) {
             publishCommitResult(attempt, LauncherCommandState.Committed(committed))
             return
         }
@@ -1142,6 +1154,11 @@ class StartActivityController internal constructor(
         override: QuickMainValueOverride?,
     ) {
         try {
+            if (replaceCommand != null) {
+                require(target is LibraryLaunchTarget.Activity)
+                beginDurable(attemptId, target, override, fromPreflight = false)
+                return
+            }
             val hasConflict = initialLiveConflict?.invoke(target) ?: (target.isLive && hasLiveSession())
             if (hasConflict) {
                 publishAttempt(
@@ -1250,7 +1267,7 @@ class StartActivityController internal constructor(
             }
         val committed =
             try {
-                requireNotNull(admission).turn.run { execute(admission.command) }
+                requireNotNull(admission).turn.run { (replaceCommand ?: execute)(admission.command) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (conflict: LiveSessionConflictException) {
@@ -1263,7 +1280,7 @@ class StartActivityController internal constructor(
                 publishCommitResult(attemptId, LauncherCommandState.Rejected(failure.message()))
                 return
             }
-        if (!committed.isLive) {
+        if (!committed.isLive && replaceCommand == null) {
             publishCommitResult(attemptId, LauncherCommandState.Committed(committed))
             return
         }

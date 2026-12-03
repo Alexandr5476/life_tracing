@@ -264,6 +264,13 @@ object SequenceExecutionValidator {
         val topLevelStepIds =
             snapshot.nodes.filterIsInstance<SequenceSnapshotActivityStep>().mapTo(hashSetOf()) { it.id }
         execution.occurrences.forEach { occurrence ->
+            require(
+                occurrence.status == RuntimeOccurrenceStatus.CURRENT ||
+                    (!occurrence.allowOvertime && occurrence.pendingValues == null),
+            ) {
+                "Only a current step may carry live settings or pending field values"
+            }
+
             require(occurrence.runtimePosition >= 0) { "Runtime position must not be negative" }
             requireOccurrenceState(occurrence)
             requireOccurrenceSource(occurrence, topLevelStepIds, sourceSteps, repeats, repeatOwners)

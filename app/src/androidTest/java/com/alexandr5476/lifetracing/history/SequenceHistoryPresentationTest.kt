@@ -56,7 +56,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
@@ -109,6 +108,7 @@ import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
 import com.alexandr5476.lifetracing.ui.exactHistoricalTimestamp
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -134,14 +134,14 @@ class SequenceHistoryPresentationTest {
     @get:Rule val keyboard = KeyboardInputFixture(compose)
 
     @Test
-    fun rootsExposeExecutionSnapshotPlanAndExactOverlapEndpoints() {
+    fun rootsShowTitleAndExactEndpointsWithoutStorageIdentifiers() {
         val current = mutableStateOf(detail(), referentialEqualityPolicy())
         compose.setContent { TestTheme { SequenceDetail(current.value) } }
         for (status in listOf(SequenceExecutionStatus.COMPLETED, SequenceExecutionStatus.ENDED_EARLY)) {
             compose.runOnIdle { current.value = current.value.copy(root = current.value.root.copy(status = status)) }
-            text(R.string.sequence_history_execution_id, "root").assertExists()
-            text(R.string.sequence_history_snapshot_id, "frozen-root").assertExists()
-            text(R.string.sequence_history_plan_id, "plan").assertExists()
+            text(R.string.sequence_history_execution_id, "root").assertDoesNotExist()
+            text(R.string.sequence_history_snapshot_id, "frozen-root").assertDoesNotExist()
+            text(R.string.sequence_history_plan_id, "plan").assertDoesNotExist()
             compose.onNodeWithText("Frozen root").assertExists()
             compose.onNodeWithText("Frozen comment").assertExists()
             text(
@@ -154,8 +154,9 @@ class SequenceHistoryPresentationTest {
                 },
             ).assertExists()
             val root = compose.onNodeWithTag("sequence-history-root")
-            root.assert(hasText("2026-10-25T02:30:12.123+02:00[Europe/Berlin]", substring = true))
-            root.assert(hasText("2026-10-25T02:30:12.124+01:00[Europe/Berlin]", substring = true))
+            root.assert(hasText("UTC+02:00", substring = true))
+            root.assert(hasText("UTC+01:00", substring = true))
+            root.assert(hasText("Europe/Berlin", substring = true))
             text(R.string.history_active_duration, "00:30").assertExists()
             text(R.string.history_pause_duration, "59:30").assertExists()
             text(R.string.history_wall_duration, "1:00:00").assertExists()
@@ -171,8 +172,16 @@ class SequenceHistoryPresentationTest {
             TestTheme { SequenceDetail(base.copy(root = base.root.copy(startedAt = first, completedAt = last))) }
         }
         val root = compose.onNodeWithTag("sequence-history-root")
-        root.assert(hasText(exactHistoricalTimestamp(first, zone), substring = true))
-        root.assert(hasText(exactHistoricalTimestamp(last, zone), substring = true))
+        val locale = compose.activity.resources.configuration.locales[0]
+        val formatter =
+            java.time.format.DateTimeFormatter
+                .ofLocalizedDate(
+                    java.time.format.FormatStyle.MEDIUM,
+                ).withLocale(locale)
+        for (endpoint in listOf(first, last)) {
+            root.assert(hasText(formatter.format(endpoint.atZone(zone)), substring = true))
+            root.assert(hasText("UTC" + endpoint.atZone(zone).offset.id, substring = true))
+        }
     }
 
     @Test
@@ -191,10 +200,10 @@ class SequenceHistoryPresentationTest {
             )
         reasons.indices.forEach { index ->
             scroll("occurrence:o$index")
-            text(R.string.sequence_history_occurrence_id, "o$index").assertExists()
-            text(R.string.sequence_history_activity_snapshot_id, "same-snapshot").assertExists()
-            text(R.string.sequence_history_source_id, "frozen-step").assertExists()
-            text(R.string.sequence_history_repeat_id, "frozen-repeat").assertExists()
+            text(R.string.sequence_history_occurrence_id, "o$index").assertDoesNotExist()
+            text(R.string.sequence_history_activity_snapshot_id, "same-snapshot").assertDoesNotExist()
+            text(R.string.sequence_history_source_id, "frozen-step").assertDoesNotExist()
+            text(R.string.sequence_history_repeat_id, "frozen-repeat").assertDoesNotExist()
             text(R.string.history_repeat_iteration, 1).assertExists()
             text(R.string.sequence_history_not_runtime_added).assertExists()
             text(R.string.sequence_history_completion_reason, compose.activity.getString(labels[index])).assertExists()
@@ -229,7 +238,7 @@ class SequenceHistoryPresentationTest {
                 scroll("occurrence:o0")
                 compose
                     .onNode(hasText(resources.getString(id, value)) and scope(), useUnmergedTree = true)
-                    .assertTextFullyVisible()
+                    .assertDoesNotExist()
             }
             scroll("occurrence:o1")
             compose
@@ -260,7 +269,7 @@ class SequenceHistoryPresentationTest {
             text(
                 R.string.sequence_history_source_id,
                 compose.activity.getString(R.string.history_missing_value),
-            ).assertExists()
+            ).assertDoesNotExist()
             description(R.string.history_configured_value, "0").assertExists()
             compose.onNodeWithContentDescription("actual:", substring = true).assertDoesNotExist()
             compose.onNodeWithTag("sequence-child-child-${occurrence.occurrenceId.value}").assertDoesNotExist()
@@ -329,15 +338,14 @@ class SequenceHistoryPresentationTest {
         val deleted = occurrence(2).copy(status = RuntimeOccurrenceStatus.DELETED_EXECUTION, child = null)
         compose.setContent { TestTheme { SequenceDetail(detail(listOf(noLive, zero, deleted, fractional))) } }
         scroll("occurrence:o0")
-        text(R.string.sequence_history_child_id, "child-o0").assertExists()
-        text(R.string.sequence_history_zone, "Asia/Tokyo").assertExists()
+        text(R.string.sequence_history_child_id, "child-o0").assertDoesNotExist()
         text(
             R.string.history_actual_duration,
             compose.activity.getString(R.string.history_missing_value),
         ).assertExists()
         compose
             .onNode(
-                hasText(exactHistoricalTimestamp(end, ZoneId.of("Asia/Tokyo")), substring = true) and scope(),
+                hasText("Asia/Tokyo", substring = true) and scope(),
             ).assertExists()
         scroll("occurrence:o1")
         text(R.string.history_actual_duration, "00:00").assertExists()
@@ -350,13 +358,13 @@ class SequenceHistoryPresentationTest {
             "Same field",
             compose.activity.getString(R.string.manual_history_present_empty),
         ).assertExists()
-        description(R.string.sequence_history_configured_option, "child-a").assertExists()
-        description(R.string.sequence_history_actual_option, "child-b").assertExists()
+        description(R.string.sequence_history_configured_option, "child-a").assertDoesNotExist()
+        description(R.string.sequence_history_actual_option, "child-b").assertDoesNotExist()
         description(R.string.history_actual_field, "Same field", "7").assertExists()
         scroll("occurrence:o2")
         text(R.string.history_deleted_child).assertExists()
         text(R.string.sequence_history_deleted_detail).assertExists()
-        text(R.string.sequence_history_deleted_child_id, "child-o2").assertExists()
+        text(R.string.sequence_history_deleted_child_id, "child-o2").assertDoesNotExist()
         compose.onNode(hasContentDescription("actual:", substring = true) and scope()).assertDoesNotExist()
         compose.onNodeWithTag("sequence-child-child-o2").assertDoesNotExist()
         scroll("occurrence:o3")
@@ -421,7 +429,7 @@ class SequenceHistoryPresentationTest {
         compose.setContent { TestTheme { SequenceDetail(detail().copy(fields = fields)) } }
         fields.forEach { field ->
             scroll("sequence-field:${field.id.value}")
-            description(R.string.sequence_history_field_id, "Same field", field.id.value).assertExists()
+            description(R.string.sequence_history_field_id, "Same field", field.id.value).assertDoesNotExist()
         }
         scroll("sequence-field:number")
         description(R.string.history_actual_field, "Same field", "0").assertExists()
@@ -458,10 +466,10 @@ class SequenceHistoryPresentationTest {
         description(R.string.history_actual_field, "Same field", "Recorded").assertExists()
         description(R.string.history_configured_value, "Default").assertExists()
         scroll("sequence-field:category")
-        description(R.string.sequence_history_configured_option, "a").assertExists()
-        description(R.string.sequence_history_actual_option, "b").assertExists()
-        description(R.string.sequence_history_option_id, "Same option", "a").assertExists()
-        description(R.string.sequence_history_option_id, "Same option", "b").assertExists()
+        description(R.string.sequence_history_configured_option, "a").assertDoesNotExist()
+        description(R.string.sequence_history_actual_option, "b").assertDoesNotExist()
+        description(R.string.sequence_history_option_id, "Same option", "a").assertDoesNotExist()
+        description(R.string.sequence_history_option_id, "Same option", "b").assertDoesNotExist()
     }
 
     @Test
@@ -518,14 +526,18 @@ class SequenceHistoryPresentationTest {
         intervals.forEachIndexed { index, interval ->
             scroll("interval:i$index")
             text(labels[index]).assertExists()
-            text(R.string.sequence_history_interval_id, "i$index").assertExists()
+            text(R.string.sequence_history_interval_id, "i$index").assertDoesNotExist()
             if (interval.occurrenceId == null) {
                 text(R.string.sequence_history_ownerless).assertExists()
             } else {
-                text(R.string.sequence_history_owner_id, requireNotNull(interval.occurrenceId).value).assertExists()
+                text(
+                    R.string.sequence_history_owner_id,
+                    requireNotNull(interval.occurrenceId).value,
+                ).assertDoesNotExist()
             }
-            text(R.string.history_interval_started, exactHistoricalTimestamp(start, zone)).assertExists()
-            text(R.string.history_interval_ended, exactHistoricalTimestamp(end, zone)).assertExists()
+            val summary = compose.onNodeWithTag("sequence-interval-summary-i$index")
+            summary.assert(hasText("UTC+02:00", substring = true))
+            summary.assert(hasText("UTC+01:00", substring = true))
         }
     }
 
@@ -562,8 +574,8 @@ class SequenceHistoryPresentationTest {
             compose.onNodeWithTag("history-interval-i4").assertDoesNotExist()
             for (index in listOf(0, 5_000, 9_999, 0)) {
                 scroll("occurrence:o$index")
-                text(R.string.sequence_history_occurrence_id, "o$index").assertExists()
-                compose.onNodeWithTag("sequence-history-delete-child-o$index").performScrollTo().performClick()
+                text(R.string.sequence_history_occurrence_id, "o$index").assertDoesNotExist()
+                compose.onNodeWithTag("sequence-history-delete-child-o$index").revealInViewport().performClick()
                 compose.runOnIdle {
                     assertEquals(
                         SequenceOccurrenceId("o$index"),
@@ -571,10 +583,10 @@ class SequenceHistoryPresentationTest {
                             ?.occurrenceId,
                     )
                 }
-                compose.onNodeWithTag("sequence-child-deletion-cancel").performScrollTo().performClick()
+                compose.onNodeWithTag("sequence-child-deletion-cancel").revealInViewport().performClick()
             }
             scroll("interval:i4")
-            text(R.string.sequence_history_interval_id, "i4").assertExists()
+            text(R.string.sequence_history_interval_id, "i4").assertDoesNotExist()
             compose.runOnIdle {
                 assertEquals(1, reads)
                 assertEquals(0, writes)
@@ -599,8 +611,8 @@ class SequenceHistoryPresentationTest {
                 }
             }
         }
-        keyboard.enter(text(R.string.history_back))
-        keyboard.awaitFocus(text(R.string.history_back))
+        keyboard.enter(compose.onNodeWithTag("history-heading"))
+        keyboard.awaitFocus(compose.onNodeWithTag("history-heading"))
         compose.onRoot().performKeyInput { pressKey(Key.Tab) }
         keyboard.awaitFocus(compose.onNodeWithTag("sequence-history-root"))
         scroll("occurrence:o0")
@@ -629,7 +641,7 @@ class SequenceHistoryPresentationTest {
                 )
         }
         selectedKey = null
-        keyboard.awaitFocus(text(R.string.history_back))
+        keyboard.awaitFocus(compose.onNodeWithTag("history-heading"))
         compose.onNodeWithTag("sequence-occurrence-summary-o0").assertDoesNotExist()
         scroll("sequence:root")
         compose.onNodeWithText("Reloaded root").assertExists()
@@ -661,12 +673,12 @@ class SequenceHistoryPresentationTest {
             )
         var actions = 0
         compose.setContent { TestTheme { CanonicalSurface(publication) { actions++ } } }
-        val back = compose.onNodeWithText(compose.activity.getString(R.string.history_back))
+        val back = compose.onNodeWithTag("history-heading")
         keyboard.enter(back)
         scroll("occurrence:o0")
-        val delete = compose.onNodeWithTag("sequence-history-delete-child-o0").performScrollTo()
+        val delete = compose.onNodeWithTag("sequence-history-delete-child-o0").revealInViewport()
         val staleAction = requireNotNull(delete.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
-        val target = compose.onNodeWithTag(tag).performScrollTo()
+        val target = compose.onNodeWithTag(tag).revealInViewport()
         target.performSemanticsAction(SemanticsActions.RequestFocus)
         keyboard.awaitFocus(target)
         compose.runOnIdle {
@@ -691,7 +703,7 @@ class SequenceHistoryPresentationTest {
         scroll("occurrence:o0")
         compose.onNodeWithTag("sequence-occurrence-summary-o0").assertExists()
         if (tag.startsWith("sequence-child")) {
-            compose.onNodeWithTag("sequence-deleted-o0").performScrollTo().assertExists()
+            compose.onNodeWithTag("sequence-deleted-o0").revealInViewport().assertExists()
         }
     }
 
@@ -734,7 +746,7 @@ class SequenceHistoryPresentationTest {
             }
         }
         scroll("occurrence:o0")
-        val child = compose.onNodeWithTag("sequence-child-child-o0").performScrollTo()
+        val child = compose.onNodeWithTag("sequence-child-child-o0").revealInViewport()
         keyboard.enter(child)
         child.performSemanticsAction(SemanticsActions.RequestFocus)
         keyboard.awaitFocus(child)
@@ -795,7 +807,7 @@ class SequenceHistoryPresentationTest {
         }
         compose.mainClock.autoAdvance = true
         selectedKey = null
-        val back = text(R.string.history_back)
+        val back = compose.onNodeWithTag("history-heading")
         keyboard.enter(back)
         back.performSemanticsAction(SemanticsActions.RequestFocus)
         keyboard.awaitFocus(back)
@@ -813,7 +825,7 @@ class SequenceHistoryPresentationTest {
         compose.setContent { TestTheme { SequenceDetail(selected) } }
         scroll("sequence:navigation")
         compose.onNodeWithTag("sequence-history-go-position").performTextReplacement("2")
-        val go = compose.onNodeWithTag("sequence-history-go").performScrollTo()
+        val go = compose.onNodeWithTag("sequence-history-go").revealInViewport()
         keyboard.enter(go)
         go.performSemanticsAction(SemanticsActions.OnClick)
         keyboard.awaitFocus(compose.onNodeWithTag("sequence-occurrence-summary-o10"))
@@ -848,8 +860,12 @@ class SequenceHistoryPresentationTest {
             selectedKey = null
             val section = text(R.string.history_intervals)
             val click = requireNotNull(section.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
-            compose.onNodeWithTag("sequence-history-go-interval-position").performScrollTo().performTextReplacement("5")
-            val intervalJump = compose.onNodeWithTag("sequence-history-go-interval").performScrollTo()
+            compose
+                .onNodeWithTag(
+                    "sequence-history-go-interval-position",
+                ).revealInViewport()
+                .performTextReplacement("5")
+            val intervalJump = compose.onNodeWithTag("sequence-history-go-interval").revealInViewport()
             val jumpClick = requireNotNull(intervalJump.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
             val inputFocus =
                 requireNotNull(
@@ -880,7 +896,7 @@ class SequenceHistoryPresentationTest {
                 assertEquals(1, reads)
                 assertEquals(0, writes)
             }
-            section.performScrollTo()
+            section.revealInViewport()
             keyboard.enter(section)
             section.performClick()
             keyboard.awaitFocus(
@@ -891,7 +907,7 @@ class SequenceHistoryPresentationTest {
             )
             scroll("sequence:navigation")
             compose.onNodeWithTag("sequence-history-go-interval-position").performTextReplacement("5")
-            val freshJump = compose.onNodeWithTag("sequence-history-go-interval").performScrollTo()
+            val freshJump = compose.onNodeWithTag("sequence-history-go-interval").revealInViewport()
             keyboard.enter(freshJump)
             freshJump.performSemanticsAction(SemanticsActions.OnClick)
             keyboard.awaitFocus(compose.onNodeWithTag("sequence-interval-summary-i4"))
@@ -926,8 +942,8 @@ class SequenceHistoryPresentationTest {
         try {
             compose.setContent { TestTheme { SequenceHistoryDetailRoute(session, {}, {}) } }
             compose.waitUntil { controller.state.value.load is HistoryDetailLoad.Content }
-            keyboard.enter(text(R.string.history_back))
-            keyboard.awaitFocus(text(R.string.history_back))
+            keyboard.enter(compose.onNodeWithTag("history-heading"))
+            keyboard.awaitFocus(compose.onNodeWithTag("history-heading"))
             compose.onRoot().performKeyInput { pressKey(Key.Tab) }
             keyboard.awaitFocus(compose.onNodeWithTag("sequence-history-root"))
             scroll("sequence:timing")
@@ -966,7 +982,7 @@ class SequenceHistoryPresentationTest {
         compose.setContent { TestTheme { SequenceDetail(detail) } }
         scroll("sequence:navigation")
         compose.onNodeWithTag("sequence-history-go-position").performTextReplacement("5001")
-        val go = compose.onNodeWithTag("sequence-history-go").performScrollTo()
+        val go = compose.onNodeWithTag("sequence-history-go").revealInViewport()
         keyboard.enter(go)
         go.performSemanticsAction(SemanticsActions.RequestFocus)
         keyboard.awaitFocus(go)
@@ -1008,7 +1024,7 @@ class SequenceHistoryPresentationTest {
             }
             compose.waitUntil { controller.state.value.load is HistoryDetailLoad.Unavailable }
             text(R.string.history_unavailable).assertExists()
-            text(R.string.history_back).assertIsDisplayed()
+            compose.onNodeWithTag("history-heading").assertIsDisplayed()
         } finally {
             scope.cancel()
         }
@@ -1043,7 +1059,7 @@ class SequenceHistoryPresentationTest {
             compose.waitUntil { controller.state.value.load is HistoryDetailLoad.Failure }
             compose.onNodeWithTag("history-retry").performClick()
             compose.waitUntil { controller.state.value.load is HistoryDetailLoad.Content }
-            text(R.string.sequence_history_execution_id, "root").assertExists()
+            text(R.string.sequence_history_execution_id, "root").assertDoesNotExist()
             compose.runOnIdle { assertEquals(2, reads) }
         } finally {
             scope.cancel()
@@ -1084,9 +1100,9 @@ class SequenceHistoryPresentationTest {
             keyboard.awaitFocus(root)
             keyboard.closeKeyboard(root)
             scroll("sequence:navigation")
-            val intervalPosition = compose.onNodeWithTag("sequence-history-go-interval-position").performScrollTo()
+            val intervalPosition = compose.onNodeWithTag("sequence-history-go-interval-position").revealInViewport()
             intervalPosition.performSemanticsAction(SemanticsActions.SetText) { assertTrue(it(AnnotatedString("5"))) }
-            val goInterval = compose.onNodeWithTag("sequence-history-go-interval").performScrollTo()
+            val goInterval = compose.onNodeWithTag("sequence-history-go-interval").revealInViewport()
             val goLabel = if (cases[index].first.language == "ru") "Перейти к интервалу" else "Go to interval"
             goInterval.assertIsDisplayed().assertIsEnabled().assert(hasText(goLabel))
             for ((key, tag) in listOf(
@@ -1119,7 +1135,7 @@ class SequenceHistoryPresentationTest {
             compose.runOnIdle { assertTrue(intervalReturn.action()) }
             keyboard.awaitFocus(intervalPosition)
             intervalPosition.assertIsDisplayed()
-            intervalsSection.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+            intervalsSection.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
             keyboard.awaitFocus(intervalsSection)
             keyboard.closeKeyboard(intervalsSection)
             scroll("occurrence:o0")
@@ -1215,7 +1231,7 @@ class SequenceHistoryPresentationTest {
             awaitTimingDestination("sequence-history-timestamp-child-o5000-started")
                 .assert(hasContentDescription("Europe/Berlin", substring = true))
                 .assert(hasContentDescription("Asia/Tokyo", substring = true))
-                .assert(hasContentDescription("child-o5000", substring = true))
+                .assert(hasContentDescription("5001. Same activity", substring = true))
                 .assert(
                     hasContentDescription(compose.activity.getString(R.string.history_runtime_added), substring = true),
                 )
@@ -1583,18 +1599,21 @@ class SequenceHistoryPresentationTest {
                                 },
                             ),
                             resources.getString(intervalKindResource(interval.kind)),
-                            resources.getString(R.string.sequence_timing_interval_id, interval.id.value),
-                            resources.getString(
-                                R.string.sequence_history_execution_id,
-                                selected.root.executionId.value,
-                            ),
+                            exactHistoricalTimestamp(interval.startedAt, selected.originalZoneId),
+                            selected.root.title,
                         )
                     val owner = interval.occurrenceId
                     expected +=
                         if (owner == null) {
                             resources.getString(R.string.sequence_history_ownerless)
                         } else {
-                            resources.getString(R.string.sequence_timing_occurrence_id, owner.value)
+                            selected.occurrences.single { it.occurrenceId == owner }.let {
+                                resources.getString(
+                                    R.string.history_occurrence,
+                                    it.runtimePosition + 1,
+                                    it.activity.title,
+                                )
+                            }
                         }
                     expected.forEach { text ->
                         node.assert(
@@ -1956,9 +1975,9 @@ class SequenceHistoryPresentationTest {
             scroll("sequence:navigation")
             compose
                 .onNodeWithTag("sequence-history-go-interval-position")
-                .performScrollTo()
+                .revealInViewport()
                 .performTextReplacement(ordinal.toString())
-            val go = compose.onNodeWithTag("sequence-history-go-interval").performScrollTo()
+            val go = compose.onNodeWithTag("sequence-history-go-interval").revealInViewport()
             keyboard.enter(go)
             if (useKeyboard) {
                 go.performSemanticsAction(SemanticsActions.RequestFocus)
@@ -1969,12 +1988,14 @@ class SequenceHistoryPresentationTest {
             }
             val summary = compose.onNodeWithTag("sequence-interval-summary-${expected.id.value}")
             keyboard.awaitFocus(summary)
-            val context = compose.activity
-            summary.assert(hasText(context.getString(R.string.sequence_history_interval_id, expected.id.value)))
-            val started = exactHistoricalTimestamp(expected.startedAt, zone)
-            val ended = exactHistoricalTimestamp(requireNotNull(expected.endedAt), zone)
-            summary.assert(hasText(context.getString(R.string.history_interval_started, started)))
-            summary.assert(hasText(context.getString(R.string.history_interval_ended, ended)))
+            val locale = compose.activity.resources.configuration.locales[0]
+            val time =
+                java.time.format.DateTimeFormatter
+                    .ofLocalizedTime(
+                        java.time.format.FormatStyle.SHORT,
+                    ).withLocale(locale)
+            summary.assert(hasText(time.format(expected.startedAt.atZone(zone)), substring = true))
+            summary.assert(hasText(time.format(requireNotNull(expected.endedAt).atZone(zone)), substring = true))
             val intervalSummary =
                 SemanticsMatcher("interval summary") {
                     it.config.contains(SemanticsProperties.TestTag) &&
@@ -2063,9 +2084,10 @@ class SequenceHistoryPresentationTest {
                     val isRussian = language == russian
                     compose.runOnIdle { locale.value = language }
                     scroll("sequence:root")
+                    compose.onNodeWithText(canonical.root.title).assertExists()
                     val executionLabel =
                         if (isRussian) "ID выполнения последовательности: root" else "Sequence execution ID: root"
-                    root.assert(hasText(executionLabel))
+                    root.assert(!hasText(executionLabel))
                     val status =
                         if (index == 0) {
                             if (isRussian) "Завершено" else "Completed"
@@ -2103,7 +2125,7 @@ class SequenceHistoryPresentationTest {
                     }
                     if (!hasOccurrences && hasIntervals) {
                         intervalOrdinal.performTextReplacement("1")
-                        val go = compose.onNodeWithTag("sequence-history-go-interval").performScrollTo()
+                        val go = compose.onNodeWithTag("sequence-history-go-interval").revealInViewport()
                         go.assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
                         val interval = compose.onNodeWithTag("sequence-interval-summary-ownerless")
                         keyboard.awaitFocus(interval)
@@ -2115,7 +2137,7 @@ class SequenceHistoryPresentationTest {
                     compose.onAllNodes(hasText("1–0", substring = true)).assertCountEquals(0)
                     scroll("sequence:timing")
                     compose.onNodeWithTag("sequence-history-timing").assertIsEnabled()
-                    compose.onNodeWithText(if (isRussian) "Назад" else "Back").assertIsEnabled()
+                    compose.onNodeWithTag("history-heading").assertIsEnabled()
                     compose.runOnIdle {
                         assertSame(publication, controller.state.value)
                         assertEquals(index + 1, reads)
@@ -2159,7 +2181,7 @@ class SequenceHistoryPresentationTest {
             buttonTag: String,
             summaryTag: String,
         ) {
-            ordinal.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+            ordinal.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
             keyboard.awaitFocus(ordinal)
             ordinal.performTextReplacement("1")
             compose.onRoot().performKeyInput { pressKey(Key.Tab) }
@@ -2171,7 +2193,7 @@ class SequenceHistoryPresentationTest {
         val topologies = listOf(false to true, true to false, false to false, true to true)
         for (language in listOf(Locale.US, russian)) {
             compose.runOnIdle { locale.value = language }
-            val back = compose.onNodeWithText(if (language == russian) "Назад" else "Back")
+            val back = compose.onNodeWithTag("history-heading")
             val occurrenceLabel =
                 if (language == russian) "Вхождение в списке (1–1)" else "Occurrence in the list (1–1)"
             val intervalLabel = if (language == russian) "Интервал в списке (1–1)" else "Interval in the list (1–1)"
@@ -2181,7 +2203,7 @@ class SequenceHistoryPresentationTest {
                 for ((hasOccurrences, hasIntervals) in topologies) {
                     replace(base)
                     scroll("sequence:navigation")
-                    target.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+                    target.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
                     keyboard.awaitFocus(target)
 
                     val replacement =
@@ -2241,7 +2263,7 @@ class SequenceHistoryPresentationTest {
         keyboard.enter(outside)
         for (tag in listOf("sequence-history-go-position", "sequence-history-go-interval-position")) {
             scroll("sequence:navigation")
-            val ordinal = compose.onNodeWithTag(tag).performScrollTo()
+            val ordinal = compose.onNodeWithTag(tag).revealInViewport()
             ordinal.performSemanticsAction(SemanticsActions.RequestFocus)
             keyboard.awaitFocus(ordinal)
             // An attached control outside History leaves the last History focus owner recorded.
@@ -2351,12 +2373,14 @@ class SequenceHistoryPresentationTest {
             if (useKeyboard) press(Key.Enter) else go.performSemanticsAction(SemanticsActions.OnClick)
             keyboard.awaitFocus(summary)
             summary.assertIsDisplayed()
-            val context = compose.activity
-            summary.assert(hasText(context.getString(R.string.sequence_history_interval_id, expected.id.value)))
-            val started = exactHistoricalTimestamp(expected.startedAt, zone)
-            val ended = exactHistoricalTimestamp(requireNotNull(expected.endedAt), zone)
-            summary.assert(hasText(context.getString(R.string.history_interval_started, started)))
-            summary.assert(hasText(context.getString(R.string.history_interval_ended, ended)))
+            val locale = compose.activity.resources.configuration.locales[0]
+            val time =
+                java.time.format.DateTimeFormatter
+                    .ofLocalizedTime(
+                        java.time.format.FormatStyle.SHORT,
+                    ).withLocale(locale)
+            summary.assert(hasText(time.format(expected.startedAt.atZone(zone)), substring = true))
+            summary.assert(hasText(time.format(requireNotNull(expected.endedAt).atZone(zone)), substring = true))
             val composed = compose.onAllNodes(intervalSummary).fetchSemanticsNodes().size
             assertTrue("Composed $composed of ${intervals.size} intervals", composed in 1..40)
         }
@@ -2512,13 +2536,13 @@ class SequenceHistoryPresentationTest {
             scroll("occurrence:${target.occurrenceId.value}")
             compose
                 .onNodeWithTag("sequence-history-remove-occurrence-${target.occurrenceId.value}")
-                .performScrollTo()
+                .revealInViewport()
                 .performSemanticsAction(SemanticsActions.OnClick)
             compose.onNodeWithTag("sequence-history-close-gap").performSemanticsAction(SemanticsActions.OnClick)
             compose.onNodeWithTag("sequence-structural-placements-list").performScrollToKey("choice:ownerless")
             compose
                 .onNodeWithTag("sequence-history-ownerless-ownerless-translated")
-                .performScrollTo()
+                .revealInViewport()
                 .performSemanticsAction(SemanticsActions.OnClick)
 
             val proposal = requireNotNull(controller.state.value.structuralProposal)
@@ -2554,7 +2578,11 @@ class SequenceHistoryPresentationTest {
                             context.getString(R.string.sequence_history_ownerless)
                         } else {
                             val ownerId =
-                                context.getString(R.string.sequence_history_owner_id, owner.occurrenceId.value)
+                                context.getString(
+                                    R.string.history_occurrence,
+                                    owner.runtimePosition + 1,
+                                    owner.activity.title,
+                                )
                             val status = context.getString(occurrenceStatusResource(owner.status))
                             val statusLabel = if (language == russian) "Статус владельца" else "Owner status"
                             "$ownerId. $statusLabel: $status"
@@ -2572,7 +2600,7 @@ class SequenceHistoryPresentationTest {
                                 } else {
                                     R.string.sequence_history_interval_ended
                                 },
-                                interval.id.value,
+                                exactHistoricalTimestamp(interval.startedAt, zone),
                             )
                         val expected =
                             context.getString(

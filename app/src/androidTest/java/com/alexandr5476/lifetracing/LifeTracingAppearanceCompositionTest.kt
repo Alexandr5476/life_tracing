@@ -8,9 +8,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
 import org.junit.Assert.assertEquals
@@ -20,6 +24,36 @@ import org.junit.Test
 class LifeTracingAppearanceCompositionTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun darkBackgroundStaysBlackForEveryAccentAndTabsShareOneCompactRow() {
+        val palette = mutableStateOf(com.alexandr5476.lifetracing.ui.theme.AccentPaletteId.DEFAULT)
+        var background = androidx.compose.ui.graphics.Color.Transparent
+        val pressed = mutableListOf<com.alexandr5476.lifetracing.ui.components.PrimaryTab>()
+        compose.setContent {
+            LifeTracingAppearance(AppearancePreferences(accentPaletteId = palette.value), systemIsDark = true) {
+                background = androidx.compose.material3.MaterialTheme.colorScheme.background
+                com.alexandr5476.lifetracing.ui.components.PrimaryTabs(
+                    com.alexandr5476.lifetracing.ui.components.PrimaryTab.DAY,
+                    onSelect = pressed::add,
+                )
+            }
+        }
+        for (id in com.alexandr5476.lifetracing.ui.theme.AccentPaletteId.entries) {
+            compose.runOnIdle { palette.value = id }
+            compose.runOnIdle { assertEquals(androidx.compose.ui.graphics.Color.Black, background) }
+        }
+        val bar = compose.onNodeWithTag("daily-shell-actions")
+        bar.assertHeightIsEqualTo(48.dp)
+        val label = compose.activity.getString(R.string.daily_library)
+        compose.onNodeWithText(label).performClick()
+        compose.runOnIdle {
+            assertEquals(
+                listOf(com.alexandr5476.lifetracing.ui.components.PrimaryTab.LIBRARY),
+                pressed,
+            )
+        }
+    }
 
     @Test
     fun inherited_system_components_survive_recomposition_and_preference_changes() {

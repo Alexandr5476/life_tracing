@@ -369,7 +369,7 @@ class HistoricalFrozenProductionMigrationTest {
                 }
                 if (version == 7) source.seedTerminalV7(instant.toEpochMilli())
                 assertForeignKeys(source)
-                source.historicalFacts()
+                source.historicalFacts().withLiveDetailDefaults()
             }
         // The source connection is closed. Every opening below uses the same physical file.
         var shape: Map<String, CurrentTableIntegrity>? = null

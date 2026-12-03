@@ -12,9 +12,11 @@ package com.alexandr5476.lifetracing.editor
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -39,6 +41,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -47,6 +50,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -67,11 +71,14 @@ import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
 import com.alexandr5476.lifetracing.launcher.parseLauncherNumber
+import com.alexandr5476.lifetracing.ui.components.CategoryCheckbox
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 @Composable
@@ -82,6 +89,7 @@ fun ActivityTemplateEditorRoute(
     onBack: () -> Unit,
 ) {
     val state by controller.state.collectAsState()
+    PendingScreenRead(state.load == ActivityTemplateEditorLoad.Loading)
     var committedDelivered by remember(controller) { mutableStateOf(false) }
     LaunchedEffect(state.save) {
         if (state.save is ActivityTemplateEditorSave.Committed && !committedDelivered) {
@@ -135,9 +143,8 @@ internal fun ActivityTemplateEditorScreen(
                     when (val load = state.load) {
                         ActivityTemplateEditorLoad.Loading ->
                             EditorPage {
-                                EditorHeading(title)
+                                EditorHeading(title, Modifier.focusRequester(focus.landing).focusable())
                                 EditorStatus(R.string.activity_editor_loading)
-                                EditorBack(controller, onBack, Modifier.focusRequester(focus.landing))
                             }
                         is ActivityTemplateEditorLoad.Failure ->
                             EditorPage {
@@ -147,7 +154,6 @@ internal fun ActivityTemplateEditorScreen(
                                     onClick = { actions.invoke(controller::retry) },
                                     modifier = editorFocusTarget().focusRequester(focus.landing),
                                 ) { Text(stringResource(R.string.activity_editor_retry)) }
-                                EditorBack(controller, onBack)
                             }
                         is ActivityTemplateEditorLoad.Ready ->
                             EditorForm(
@@ -156,7 +162,6 @@ internal fun ActivityTemplateEditorScreen(
                                 controller,
                                 actions,
                                 title,
-                                onBack,
                             )
                     }
                 }
@@ -169,37 +174,76 @@ internal fun ActivityTemplateEditorScreen(
 }
 
 @Composable
-private fun EditorBack(
-    controller: ActivityTemplateEditorController,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-) {
-    val visible = LocalEditorVisible.current
-    TextButton(
-        onClick = { if (visible) controller.requestBack(onBack) },
-        modifier = editorFocusTarget().then(modifier),
-        enabled = enabled,
-    ) { Text(stringResource(R.string.activity_editor_back)) }
-}
-
-@Composable
 private fun EditorForm(
     draft: ActivityTemplateDraft,
     state: ActivityTemplateEditorState,
     controller: ActivityTemplateEditorController,
     actions: ActivityTemplateEditorActions,
     title: String,
-    onBack: () -> Unit,
 ) = EditorPage {
     val editable =
         state.save !is ActivityTemplateEditorSave.Saving && state.save !is ActivityTemplateEditorSave.Committed
-    EditorHeading(title)
-    EditorBack(controller, onBack, enabled = editable)
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.foundation.layout
+            .Box(Modifier.weight(1f)) { EditorHeading(title) }
+        LifeTracingPrimaryButton(
+            onClick = {
+                actions.invoke {
+                    keyboard?.hide()
+                    controller.save()
+                }
+            },
+            modifier = editorFocusTarget().testTag("activity-editor-save"),
+            enabled =
+                editable &&
+                    !state.discardConfirmationVisible &&
+                    !state.timerTargetError &&
+                    state.invalidNumberFields.isEmpty(),
+        ) {
+            Text(
+                stringResource(
+                    if (state.save is ActivityTemplateEditorSave.Saving) {
+                        R.string.activity_editor_saving
+                    } else {
+                        R.string.activity_editor_done
+                    },
+                ),
+            )
+        }
+    }
+    when (val save = state.save) {
+        is ActivityTemplateEditorSave.Failure ->
+            EditorCard {
+                EditorStatus(
+                    if (save.isConflict) R.string.activity_editor_conflict else R.string.activity_editor_save_failure,
+                )
+                if (save.isConflict) {
+                    LifeTracingSecondaryButton(
+                        onClick = { actions.invoke(controller::retry) },
+                        modifier = editorFocusTarget(),
+                    ) {
+                        Text(stringResource(R.string.activity_editor_reload))
+                    }
+                }
+            }
+        ActivityTemplateEditorSave.Committed -> EditorStatus(R.string.activity_editor_committed)
+        ActivityTemplateEditorSave.Saving -> EditorStatus(R.string.activity_editor_saving)
+        ActivityTemplateEditorSave.Idle -> Unit
+    }
     LifeTracingOutlinedTextField(
         value = draft.name,
         onValueChange = { value -> actions.update { it.copy(name = value) } },
-        modifier = editorInputFocusTarget().focusRequester(LocalEditorFocus.current.landing).fillMaxWidth(),
+        modifier =
+            editorInputFocusTarget()
+                .testTag(
+                    "activity-editor-name",
+                ).focusRequester(LocalEditorFocus.current.landing)
+                .fillMaxWidth(),
         label = { Text(stringResource(R.string.activity_editor_name)) },
         enabled = editable,
     )
@@ -211,22 +255,23 @@ private fun EditorForm(
         enabled = editable,
     )
     EditorCard {
-        EditorHeading(stringResource(R.string.activity_editor_tracking))
-        TimeTrackingMode.entries.forEach { mode ->
-            val label =
-                stringResource(
-                    when (mode) {
-                        TimeTrackingMode.STOPWATCH -> R.string.activity_editor_stopwatch
-                        TimeTrackingMode.TIMER -> R.string.activity_editor_timer
-                        TimeTrackingMode.NO_LIVE_TRACKING -> R.string.activity_editor_none
-                    },
-                )
-            LifeTracingChoiceButton(
-                selected = draft.timeTrackingMode == mode,
-                onClick = { actions.invoke { controller.setTimeTrackingMode(mode) } },
-                modifier = editorFocusTarget().semantics { selected = draft.timeTrackingMode == mode },
-                enabled = editable,
-            ) { Text(label) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
+            TimeTrackingMode.entries.forEach { mode ->
+                val label =
+                    stringResource(
+                        when (mode) {
+                            TimeTrackingMode.STOPWATCH -> R.string.activity_editor_stopwatch
+                            TimeTrackingMode.TIMER -> R.string.activity_editor_timer
+                            TimeTrackingMode.NO_LIVE_TRACKING -> R.string.activity_editor_none
+                        },
+                    )
+                LifeTracingChoiceButton(
+                    selected = draft.timeTrackingMode == mode,
+                    onClick = { actions.invoke { controller.setTimeTrackingMode(mode) } },
+                    modifier = editorFocusTarget().semantics { selected = draft.timeTrackingMode == mode },
+                    enabled = editable,
+                ) { Text(label) }
+            }
         }
         if (draft.timeTrackingMode == TimeTrackingMode.TIMER) {
             LifeTracingOutlinedTextField(
@@ -249,6 +294,13 @@ private fun EditorForm(
                 },
             )
         }
+        TimerAlertOptions(
+            draft.timeTrackingMode,
+            draft.settings,
+            editable,
+            sound = { value -> actions.update { it.copy(settings = it.settings.copy(timerEndSound = value)) } },
+            vibration = { value -> actions.update { it.copy(settings = it.settings.copy(timerEndVibration = value)) } },
+        )
     }
     EditorCard {
         EditorHeading(stringResource(R.string.activity_editor_fields))
@@ -256,6 +308,19 @@ private fun EditorForm(
             key(field.identity) { FieldEditor(index, field, state, controller, actions, editable) }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
+            val yes = stringResource(R.string.field_yes)
+            val no = stringResource(R.string.field_no)
+            LifeTracingSecondaryButton(
+                onClick = {
+                    actions.update {
+                        val field =
+                            newCheckboxField(nextEditorPosition(it.fields.map(ActivityFieldDraft::position)), yes, no)
+                        it.copy(fields = it.fields + field)
+                    }
+                },
+                modifier = editorFocusTarget().testTag("editor-add-checkbox"),
+                enabled = editable,
+            ) { Text(stringResource(R.string.field_checkbox)) }
             CustomFieldType.entries.forEach { type ->
                 val description =
                     stringResource(R.string.activity_editor_add_field_context, stringResource(fieldTypeLabel(type)))
@@ -274,44 +339,6 @@ private fun EditorForm(
                 ) { Text(stringResource(fieldTypeLabel(type))) }
             }
         }
-    }
-    when (val save = state.save) {
-        is ActivityTemplateEditorSave.Failure ->
-            EditorCard {
-                EditorStatus(
-                    if (save.isConflict) R.string.activity_editor_conflict else R.string.activity_editor_save_failure,
-                )
-                if (save.isConflict) {
-                    LifeTracingSecondaryButton(
-                        onClick = { actions.invoke(controller::retry) },
-                        modifier = editorFocusTarget(),
-                    ) {
-                        Text(stringResource(R.string.activity_editor_reload))
-                    }
-                }
-            }
-        ActivityTemplateEditorSave.Committed -> EditorStatus(R.string.activity_editor_committed)
-        ActivityTemplateEditorSave.Saving -> EditorStatus(R.string.activity_editor_saving)
-        ActivityTemplateEditorSave.Idle -> Unit
-    }
-    LifeTracingPrimaryButton(
-        onClick = { actions.invoke(controller::save) },
-        modifier = editorFocusTarget().fillMaxWidth(),
-        enabled =
-            editable &&
-                !state.discardConfirmationVisible &&
-                !state.timerTargetError &&
-                state.invalidNumberFields.isEmpty(),
-    ) {
-        Text(
-            stringResource(
-                if (state.save is ActivityTemplateEditorSave.Saving) {
-                    R.string.activity_editor_saving
-                } else {
-                    R.string.activity_editor_done
-                },
-            ),
-        )
     }
 }
 
@@ -439,6 +466,27 @@ private fun CategoryFieldEditor(
     actions: ActivityTemplateEditorActions,
     editable: Boolean,
 ) {
+    val checkbox = field.categoryOptions.asCheckboxOptions { it.label }
+    if (checkbox != null) {
+        val selected = field.defaultCategoryOption
+        CategoryCheckbox(
+            stringResource(R.string.field_checkbox_default),
+            selected?.let {
+                it == checkbox.yes.identity
+            },
+            editable,
+        ) { checked ->
+            actions.field(
+                field,
+            ) { it.copy(defaultCategoryOption = if (checked) checkbox.yes.identity else checkbox.no.identity) }
+        }
+        TextButton(onClick = { actions.field(field) { it.copy(defaultCategoryOption = null) } }, enabled = editable) {
+            Text(stringResource(R.string.field_unanswered))
+        }
+        var showOptions by remember(field.identity) { mutableStateOf(false) }
+        TextButton(onClick = { showOptions = !showOptions }) { Text(stringResource(R.string.field_category_options)) }
+        if (!showOptions) return
+    }
     field.categoryOptions.forEachIndexed { ordinal, option ->
         key(option.identity) {
             val optionContext =
@@ -539,8 +587,10 @@ private fun editorDescription(
 ) = stringResource(R.string.activity_editor_control_context, stringResource(operation), context)
 
 @Composable
-private fun EditorHeading(title: String) =
-    Text(title, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+private fun EditorHeading(
+    title: String,
+    modifier: Modifier = Modifier,
+) = Text(title, modifier = modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
 
 @Composable
 private fun EditorStatus(message: Int) {
@@ -666,6 +716,18 @@ private fun newField(
     type: CustomFieldType,
     position: Int,
 ) = ActivityFieldDraft(DraftIdentity.New("field-${System.nanoTime()}"), position, "", type)
+
+internal fun newCheckboxField(
+    position: Int,
+    yes: String,
+    no: String,
+): ActivityFieldDraft {
+    val field = newField(CustomFieldType.CATEGORY, position)
+    val key = java.util.UUID.randomUUID()
+    val checked = ActivityCategoryOptionDraft(DraftIdentity.New("$key-yes"), 0, yes)
+    val unchecked = ActivityCategoryOptionDraft(DraftIdentity.New("$key-no"), 1, no)
+    return field.copy(categoryOptions = listOf(checked, unchecked), defaultCategoryOption = unchecked.identity)
+}
 
 internal fun nextEditorPosition(positions: Iterable<Int>): Int {
     val used = positions.toSet()

@@ -9,9 +9,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
-import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.data.persistence.RuntimeRecoveryStore
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
@@ -24,6 +22,7 @@ import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -155,15 +154,13 @@ class DailyHistoricalRangePersistenceTest {
                     presentation.value =
                         DailyPresentationState(primaryDate, DailyDateRelation.PAST, DailyLoadState.Content(read))
                 }
+                val offsetChanges = start.atZone(zone).offset != end.atZone(zone).offset
                 val expected =
-                    compose.activity.getString(
-                        R.string.daily_time_range,
-                        endpoint(start, zone, includeDate),
-                        endpoint(end, zone, includeDate),
-                    )
+                    endpoint(start, zone, false, offsetChanges) + " – " +
+                        endpoint(end, zone, includeDate, offsetChanges)
                 val rows = compose.onAllNodesWithText(expected)
                 rows.assertCountEquals(3)
-                repeat(3) { rows[it].performScrollTo().assertIsDisplayed() }
+                repeat(3) { rows[it].revealInViewport().assertIsDisplayed() }
                 assertEquals(completedActivity, store.activity(activity.id))
                 sequences.forEach { assertEquals(it, store.sequence(it.id)) }
                 assertEquals(beforeStatistics, store.statistics.overview(StatisticsPeriod.Day(primaryDate)))
@@ -180,20 +177,13 @@ class DailyHistoricalRangePersistenceTest {
         instant: Instant,
         zone: ZoneId,
         includeDate: Boolean,
+        showOffset: Boolean,
     ): String {
-        val zoned = instant.atZone(zone)
-        val formatter =
-            if (includeDate) {
-                DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
-            } else {
-                DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
-            }
+        val local = instant.atZone(zone)
         val locale = compose.activity.resources.configuration.locales[0]
-        return compose.activity.getString(
-            R.string.history_timestamp_context,
-            formatter.withLocale(locale).format(zoned),
-            zoned.offset.id,
-            zone.id,
-        )
+        val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).format(local)
+        val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(local)
+        return (if (includeDate) "$date · " else "") + time +
+            (if (showOffset) " (UTC" + local.offset.id + ")" else "")
     }
 }

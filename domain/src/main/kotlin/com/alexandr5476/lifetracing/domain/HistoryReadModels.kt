@@ -49,6 +49,14 @@ fun CompletedHistoryRoot.cursor(): CompletedHistoryCursor =
             CompletedHistoryCursor(primaryLocalDate, completedAt, CompletedHistoryRootKind.SEQUENCE, executionId.value)
     }
 
+data class CompletedActivityGroup(
+    val id: String,
+    val name: String,
+    val start: Instant,
+    val end: Instant,
+    val memberCount: Int,
+)
+
 data class CompletedActivityHistoryRoot(
     val executionId: ActivityExecutionId,
     val snapshotId: ActivitySnapshotId,
@@ -63,6 +71,7 @@ data class CompletedActivityHistoryRoot(
     val timerTarget: Duration?,
     override val originalZoneId: ZoneId,
     override val originalUtcOffsetMinutes: Int?,
+    val group: CompletedActivityGroup? = null,
 ) : CompletedHistoryRoot
 
 data class CompletedSequenceHistoryRoot(
@@ -88,6 +97,7 @@ data class ActivityHistoryDetail(
     val originalZoneId: ZoneId,
     val settings: ActivityTemplateSettings,
     val fields: List<ActivityHistoryField>,
+    val pauses: List<ActivityExecutionPause> = emptyList(),
 )
 
 data class ActivityHistoryField(

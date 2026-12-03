@@ -44,6 +44,7 @@ import com.alexandr5476.lifetracing.domain.StatisticsSeriesKind
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesSourceState
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesSummary
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
+import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 internal val DetailSeriesIdentity = SemanticsPropertyKey<StatisticsSeriesId>("Statistics Series identity")
@@ -59,6 +60,7 @@ internal fun StatisticsSeriesDetailRoute(
     onBack: () -> Unit,
 ) {
     val state by controller.state.collectAsState()
+    PendingScreenRead(state.load == StatisticsSeriesDetailLoadState.Loading)
     val admission = rememberStatisticsActionAdmission(state, { controller.state.value }, isRouteVisible, ownsRoute)
     val back = admission.action(onClick = onBack)
     BackHandler(enabled = admission.isCurrent()) { back() }
@@ -79,6 +81,7 @@ internal fun StatisticsSeriesDetailScreen(
     val periodFocus = remember { StatisticsPeriodFocus() }
     val focus = remember { StatisticsOverviewFocus() }
     val list = rememberLazyListState()
+    androidx.activity.compose.BackHandler(enabled = admission.isCurrent(), onBack = onBack)
     val detail = (state.load as? StatisticsSeriesDetailLoadState.Content)?.detail
     val rows = remember(detail?.let(::StatisticsIdentityKey)) { StatisticsDetailRows(detail) }
     RestoreStatisticsDetailFocus(state, rows, list, admission, focus)
@@ -96,7 +99,6 @@ internal fun StatisticsSeriesDetailScreen(
                         "statistics-detail",
                         admission,
                         onRefresh,
-                        onBack,
                         focus.target(DetailAnchor.HEADER).focusGroup(),
                     )
                 }

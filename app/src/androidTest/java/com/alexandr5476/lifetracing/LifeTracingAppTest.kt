@@ -1,9 +1,12 @@
 package com.alexandr5476.lifetracing
 
 import androidx.activity.ComponentActivity
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.alexandr5476.lifetracing.daily.DailyAction
@@ -12,11 +15,9 @@ import com.alexandr5476.lifetracing.daily.DailyLoadState
 import com.alexandr5476.lifetracing.daily.DailyPresentationState
 import com.alexandr5476.lifetracing.daily.DailyScreen
 import com.alexandr5476.lifetracing.domain.DailyRead
-import com.alexandr5476.lifetracing.ui.theme.LifeTracingMotion
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.time.LocalDate
@@ -31,7 +32,7 @@ class LifeTracingAppTest {
         composeTestRule.setContent { LifeTracingApp() }
 
         composeTestRule
-            .onNodeWithText(composeTestRule.activity.getString(R.string.daily_title))
+            .onNodeWithTag("primary-tab-day")
             .assertIsDisplayed()
         composeTestRule
             .onNodeWithText(composeTestRule.activity.getString(R.string.design_preview_heading))
@@ -39,11 +40,12 @@ class LifeTracingAppTest {
     }
 
     @Test
-    fun shell_starts_with_only_daily_root_and_uses_finite_lifetracing_motion() {
+    fun shellStartsAtDailyAndSwitchesWithoutFadingTheWholeWindow() {
         assertEquals(listOf(DailyRoot), dailyInitialBackStack)
         assertEquals(1, dailyInitialBackStack.size)
-        assertEquals(LifeTracingMotion.standardDurationMillis, dailyNavigationTransitionDurationMillis)
-        assertTrue(dailyNavigationTransitionDurationMillis > 0)
+        val transition = lifeTracingNavigationTransition()
+        assertEquals(EnterTransition.None, transition.targetContentEnter)
+        assertEquals(ExitTransition.None, transition.initialContentExit)
     }
 
     @Test

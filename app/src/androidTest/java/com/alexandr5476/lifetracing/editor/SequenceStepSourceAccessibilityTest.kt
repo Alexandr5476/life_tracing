@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -29,6 +30,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
@@ -179,7 +181,7 @@ class SequenceStepSourceAccessibilityTest {
         input().performTextReplacement(rejected)
         input().assertTextContains(rejected).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
         operations.forEach { native(it).assertIsNotEnabled() }
-        native(R.string.sequence_editor_done).assertIsNotEnabled()
+        compose.onNodeWithTag("step-editor-done").assertIsNotEnabled()
         compose.runOnIdle {
             retained.forEach { it() }
             controller.updateStepFromSource(STEP)
@@ -189,7 +191,9 @@ class SequenceStepSourceAccessibilityTest {
         }
         assertEquals(0, writes)
         assertEquals(0, deliveries)
-        activate(native(R.string.sequence_editor_back))
+        androidx.test.espresso.Espresso
+            .pressBack()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         assertTrue(controller.state.value.discardConfirmationVisible)
         activate(
             compose.onNode(
@@ -221,7 +225,12 @@ class SequenceStepSourceAccessibilityTest {
         val retained = click(button)
         activate(button)
         compose.waitUntil(5_000) { started.isCompleted }
-        native(operation).assertIsNotEnabled()
+        compose
+            .onAllNodes(
+                hasText(text(operation)) and
+                    androidx.compose.ui.test
+                        .isEnabled() and hasClickAction(),
+            ).assertCountEquals(0)
         compose.runOnIdle {
             retained()
             retained()
@@ -234,8 +243,14 @@ class SequenceStepSourceAccessibilityTest {
         compose.waitUntil(5_000) {
             (controller.state.value.save as? SequenceTemplateEditorSave.Failure)?.committedAwaitingReload == true
         }
-        native(operation).assertIsNotEnabled()
-        native(R.string.sequence_editor_back).assertIsNotEnabled()
+        compose
+            .onAllNodes(
+                hasText(text(operation)) and
+                    androidx.compose.ui.test
+                        .isEnabled() and hasClickAction(),
+            ).assertCountEquals(0)
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        assertTrue((controller.state.value.save as SequenceTemplateEditorSave.Failure).committedAwaitingReload)
         assertEquals(0, deliveries)
         compose.runOnIdle { attachment.value++ }
         compose.waitForIdle()
@@ -309,7 +324,7 @@ class SequenceStepSourceAccessibilityTest {
         val controller = present()
         open()
         val retained = operations.map { click(native(it)) }
-        activate(native(R.string.sequence_editor_close_step))
+        activate(compose.onNodeWithTag("step-editor-done"))
         open()
         compose.runOnIdle { retained.forEach { it() } }
         assertEquals(0, writes)
@@ -428,7 +443,7 @@ class SequenceStepSourceAccessibilityTest {
         val controller = present()
         open()
         val firstCallbacks = operations.map { click(native(it)) }
-        activate(native(R.string.sequence_editor_close_step))
+        activate(compose.onNodeWithTag("step-editor-done"))
         val child =
             text(
                 R.string.sequence_manipulation_child,

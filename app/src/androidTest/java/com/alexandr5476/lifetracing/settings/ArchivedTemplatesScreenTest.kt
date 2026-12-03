@@ -50,6 +50,7 @@ import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
 import com.alexandr5476.lifetracing.ui.assertTextFitsLayout
 import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
 import com.alexandr5476.lifetracing.ui.renderedTextLayout
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -199,11 +200,9 @@ class ArchivedTemplatesScreenTest {
             assertFalse(retry())
             state.value = state.value.copy(pending = null, readGeneration = 4)
         }
-        val back = nativeClick("archived-back")
         val sequenceRestore = nativeClick(sequenceTag)
         compose.runOnIdle {
             visible.value = false
-            assertFalse(back())
             assertFalse(sequenceRestore())
         }
         compose.waitForIdle()
@@ -213,11 +212,11 @@ class ArchivedTemplatesScreenTest {
             mounted.value = true
             visible.value = true
         }
-        val currentBack = nativeClick("archived-back")
+        compose.onNodeWithTag(ARCHIVE_HEADING).performSemanticsAction(SemanticsActions.RequestFocus).performKeyInput {
+            pressKey(Key.Escape)
+        }
         compose.runOnIdle {
-            assertFalse(back())
             assertFalse(sequenceRestore())
-            assertTrue(currentBack())
             assertEquals(listOf(activity, sequence), restores)
             assertEquals(1, reloads)
             assertEquals(1, backs)
@@ -236,12 +235,12 @@ class ArchivedTemplatesScreenTest {
     }
 
     @Test
-    fun english_restore_actions_include_ids_for_names_differing_only_by_case() {
+    fun english_restore_actions_distinguish_names_differing_only_by_case() {
         verifyCaseDistinctActions(Locale.ENGLISH)
     }
 
     @Test
-    fun russian_restore_actions_include_ids_for_names_differing_only_by_case() {
+    fun russian_restore_actions_distinguish_names_differing_only_by_case() {
         verifyCaseDistinctActions(Locale.forLanguageTag("ru"))
     }
 
@@ -266,7 +265,7 @@ class ArchivedTemplatesScreenTest {
         val lowerTag = "archived-restore-${lowerId.archivedRowKey()}"
         listOf(upper to upperTag, lower to lowerTag).forEach { (row, tag) ->
             scrollTo(tag)
-            val target = targetLabel(localized, row, includeId = true)
+            val target = targetLabel(localized, row, if (row == upper) 1 else 2)
             assertDescription(tag, localized.getString(R.string.archived_templates_restore_target, target))
         }
 
@@ -346,14 +345,20 @@ class ArchivedTemplatesScreenTest {
             showText(context.getString(R.string.archived_templates_reloading))
             compose.runOnIdle { state.value = ArchivedTemplatesState(rows, loading = false, readGeneration = 2) }
             showText(context.resources.getQuantityString(R.plurals.archived_templates_count, rows.size, rows.size))
-            val descriptions = rows.map { verifyRow(context, it, includeId = it.id != sequence) }
+            val descriptions =
+                rows.mapIndexed {
+                    i,
+                    row,
+                    ->
+                    verifyRow(context, row, (i + 1).takeIf { row.id != sequence })
+                }
             assertEquals(rows.size, descriptions.toSet().size)
             val restoreTag = "archived-restore-${activity.archivedRowKey()}"
             scrollTo(restoreTag)
             compose.onNodeWithTag(restoreTag).performClick().assertIsNotEnabled()
             assertEquals(activity, requests.last())
             compose.onNodeWithTag("archived-row-${activity.archivedRowKey()}").assertExists()
-            val label = targetLabel(context, rows.first(), includeId = true)
+            val label = targetLabel(context, rows.first(), 1)
             showText(context.getString(R.string.archived_templates_restoring_target, label))
             compose.runOnIdle { state.value = state.value.copy(reconcilingRestore = true) }
             showText(context.getString(R.string.archived_templates_reconciling))
@@ -400,7 +405,7 @@ class ArchivedTemplatesScreenTest {
         listOf(first, second).forEach { archived ->
             val key = archived.id.archivedRowKey()
             scrollTo("archived-details-$key")
-            val target = targetLabel(context, archived, includeId = true)
+            val target = targetLabel(context, archived, if (archived == first) 1 else 2)
             val name =
                 compose.onNode(
                     hasText(archived.name) and hasAnyAncestor(hasTestTag("archived-details-$key")),
@@ -409,16 +414,17 @@ class ArchivedTemplatesScreenTest {
             name.assertIsDisplayed().renderedTextLayout().assertTextFitsLayout()
             compose
                 .onNodeWithText(
-                    context.getString(R.string.archived_templates_id, archived.id.value),
+                    context.getString(R.string.archive_duplicate_number, if (archived == first) 1 else 2),
                     useUnmergedTree = true,
-                ).assertTextFullyVisible()
+                ).revealInViewport()
+                .assertTextFullyVisible()
             scrollTo("archived-restore-$key")
             assertDescription(
                 "archived-restore-$key",
                 context.getString(R.string.archived_templates_restore_target, target),
             )
         }
-        val failedTarget = targetLabel(context, second, includeId = true)
+        val failedTarget = targetLabel(context, second, 2)
         val feedback = context.getString(R.string.archived_templates_restore_failure, failedTarget)
         showText(feedback)
         val statusText = compose.onNodeWithText(feedback)
@@ -438,7 +444,11 @@ class ArchivedTemplatesScreenTest {
         }
         compose.onNodeWithTag("archived-restore-${second.id.archivedRowKey()}").assertIsDisplayed().performClick()
         compose.onNodeWithTag(ARCHIVE_RETRY).assertIsDisplayed().performClick()
-        compose.onNodeWithTag(ARCHIVE_BACK).assertIsDisplayed().performClick()
+        compose
+            .onNodeWithTag(ARCHIVE_HEADING)
+            .revealInViewport()
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.Escape) }
         compose.runOnIdle {
             assertEquals(listOf(second.id), requests)
             assertEquals(1, retries)
@@ -474,7 +484,7 @@ class ArchivedTemplatesScreenTest {
             }
         }
         keyboard.enter()
-        keyboard.awaitFocus(compose.onNodeWithTag(ARCHIVE_BACK))
+        keyboard.awaitFocus(compose.onNodeWithTag(ARCHIVE_HEADING))
         val restoreTag = "archived-restore-${activity.id.archivedRowKey()}"
         compose.onRoot().performKeyInput { pressKey(Key.Tab) }
         keyboard.awaitFocus(compose.onNodeWithTag(restoreTag))
@@ -507,7 +517,7 @@ class ArchivedTemplatesScreenTest {
         keyboard.awaitFocus(compose.onNodeWithTag(ARCHIVE_HEADING))
         compose.onNodeWithTag(restoreTag).assertDoesNotExist()
         val sequenceTag = "archived-restore-${sequence.id.archivedRowKey()}"
-        compose.onRoot().performKeyInput { repeat(2) { pressKey(Key.Tab) } }
+        compose.onRoot().performKeyInput { pressKey(Key.Tab) }
         enterFocused(sequenceTag)
         compose.runOnIdle {
             state.value =
@@ -553,7 +563,7 @@ class ArchivedTemplatesScreenTest {
             }
         }
         keyboard.enter()
-        keyboard.awaitFocus(compose.onNodeWithTag(ARCHIVE_BACK))
+        keyboard.awaitFocus(compose.onNodeWithTag(ARCHIVE_HEADING))
         val rowMatcher =
             SemanticsMatcher("archive row") {
                 it.config.getOrElse(SemanticsProperties.TestTag) { "" }.startsWith("archived-row-")
@@ -600,10 +610,10 @@ class ArchivedTemplatesScreenTest {
     private fun verifyRow(
         context: Context,
         row: LibraryTrackable,
-        includeId: Boolean,
+        ordinal: Int?,
     ): String {
         val key = row.id.archivedRowKey()
-        val label = targetLabel(context, row, includeId)
+        val label = targetLabel(context, row, ordinal)
         val description =
             row.shortComment?.let { context.getString(R.string.archived_templates_row_with_comment, label, it) }
                 ?: context.getString(R.string.archived_templates_row, label)
@@ -633,14 +643,19 @@ class ArchivedTemplatesScreenTest {
     private fun targetLabel(
         context: Context,
         row: LibraryTrackable,
-        includeId: Boolean = false,
+        ordinal: Int? = null,
     ): String {
         val kind =
             context.getString(
                 if (row.id is LibraryTemplateId.Activity) R.string.library_activity else R.string.library_sequence,
             )
-        return if (includeId) {
-            context.getString(R.string.archived_templates_target_with_id, kind, row.name, row.id.value)
+        return if (ordinal != null) {
+            context.getString(
+                R.string.archived_templates_numbered_target,
+                kind,
+                row.name,
+                ordinal,
+            )
         } else {
             context.getString(R.string.archived_templates_target, kind, row.name)
         }

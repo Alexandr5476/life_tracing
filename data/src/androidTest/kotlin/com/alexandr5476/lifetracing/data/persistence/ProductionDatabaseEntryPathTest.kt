@@ -99,15 +99,16 @@ class ProductionDatabaseEntryPathTest {
     @Test
     fun unsupportedVersionRefusesRepeatedOpeningWithoutReplacingCommittedFacts() {
         createHistoricalV1(names[2])
-        independent(names[2], writable = true).use { it.version = 11 }
+        val newerVersion = PREVIEW_GROUPS_VERSION + 1
+        independent(names[2], writable = true).use { it.version = newerVersion }
         val original = sourceState(names[2])
         repeat(2) {
             withDatabase(names[2]) { database ->
                 val failure = assertThrows(IllegalStateException::class.java) { database.openHelper.writableDatabase }
-                assertTrue(failure.message.orEmpty().contains("11 to 10"))
+                assertTrue(failure.message.orEmpty().contains("$newerVersion to $PREVIEW_GROUPS_VERSION"))
             }
             assertEquals(original, sourceState(names[2]))
-            assertSourceFacts(names[2], expectedVersion = 11)
+            assertSourceFacts(names[2], expectedVersion = newerVersion)
         }
     }
 

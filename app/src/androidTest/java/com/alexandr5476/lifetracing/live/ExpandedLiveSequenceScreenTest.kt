@@ -37,7 +37,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
@@ -80,6 +80,7 @@ import com.alexandr5476.lifetracing.domain.TimerZeroBehavior
 import com.alexandr5476.lifetracing.ui.PrimaryWorkflowAppearance
 import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
 import com.alexandr5476.lifetracing.ui.onLazyNode
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import com.alexandr5476.lifetracing.ui.theme.toAccentPalette
 import kotlinx.coroutines.CoroutineScope
@@ -120,22 +121,27 @@ class ExpandedLiveSequenceScreenTest {
         composeRule.onLazyNode(hasText("Activity 0")).assertIsDisplayed()
         composeRule
             .onNodeWithTag("expanded-sequence-value-occurrence-0-value", useUnmergedTree = true)
-            .performScrollTo()
+            .revealInViewport()
             .assertTextEquals(string(R.string.expanded_sequence_field_value, "Value", "0"))
             .assertIsDisplayed()
         composeRule.onLazyNode(hasText("Activity 1")).assertIsDisplayed()
         composeRule
             .onNodeWithText(string(R.string.expanded_sequence_repeat_iteration, 2))
-            .performScrollTo()
+            .revealInViewport()
             .assertIsDisplayed()
-        composeRule.onLazyNode(hasText("Activity 2")).assertIsDisplayed()
+        composeRule
+            .onNode(
+                androidx.compose.ui.test
+                    .hasScrollToIndexAction(),
+            ).performScrollToKey("occurrence-2")
+        composeRule.onNodeWithText("Activity 2", useUnmergedTree = true).revealInViewport().assertIsDisplayed()
         composeRule
             .onNodeWithText(string(R.string.expanded_sequence_runtime_added))
-            .performScrollTo()
+            .revealInViewport()
             .assertIsDisplayed()
         composeRule
             .onNodeWithTag("expanded-sequence-value-occurrence-2-value", useUnmergedTree = true)
-            .performScrollTo()
+            .revealInViewport()
             .assertTextEquals(string(R.string.expanded_sequence_field_value, "Value", "5"))
             .assertIsDisplayed()
         composeRule
@@ -144,7 +150,7 @@ class ExpandedLiveSequenceScreenTest {
         composeRule.onNodeWithText("Activity 3").assertIsDisplayed()
         composeRule
             .onNodeWithText(string(R.string.expanded_sequence_skipped))
-            .performScrollTo()
+            .revealInViewport()
             .assertIsDisplayed()
         composeRule
             .onNode(hasScrollAction())
@@ -152,7 +158,7 @@ class ExpandedLiveSequenceScreenTest {
         composeRule.onNodeWithText("Activity 4").assertIsDisplayed()
         composeRule
             .onNodeWithText(string(R.string.expanded_sequence_deleted))
-            .performScrollTo()
+            .revealInViewport()
             .assertIsDisplayed()
     }
 
@@ -954,25 +960,22 @@ class ExpandedLiveSequenceScreenTest {
                     .assertIsEnabled()
             val image = missing.captureToImage().toPixelMap()
             // The TextButton is transparent. Its padding shows the surface underneath the label.
-            assertEquals(if (dark) Color(0xFF191D21) else Color(0xFFF1F4F9), image[1, 1])
+            assertEquals(if (dark) Color(0xFF171717) else Color(0xFFF1F4F9), image[1, 1])
             composeRule
                 .onLazyNode(hasText(label(R.string.expanded_sequence_complete)) and hasClickAction())
                 .assertIsDisplayed()
                 .assertIsEnabled()
             composeRule
-                .onLazyNode(hasText(label(R.string.expanded_sequence_back)) and hasClickAction())
+                .onNodeWithTag("expanded-heading")
+                .revealInViewport()
                 .assertIsDisplayed()
-                .assertIsEnabled()
         }
         composeRule.runOnIdle {
             assertTrue(commands.isEmpty())
             assertEquals(0, backCalls)
         }
-        val back =
-            PrimaryWorkflowAppearance.RussianMaximum
-                .resourcesContext(baseContext)
-                .getString(R.string.expanded_sequence_back)
-        composeRule.onLazyNode(hasText(back) and hasClickAction()).performClick()
+        androidx.test.espresso.Espresso
+            .pressBack()
         composeRule.runOnIdle {
             assertTrue(commands.isEmpty())
             assertEquals(1, backCalls)
@@ -1058,7 +1061,7 @@ class ExpandedLiveSequenceScreenTest {
                 .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }
             composeRule
                 .onNodeWithText(context.getString(R.string.expanded_sequence_name))
-                .performScrollTo()
+                .revealInViewport()
                 .assertIsDisplayed()
             composeRule
                 .onNodeWithText(context.getString(R.string.expanded_sequence_cancel))
@@ -1085,7 +1088,7 @@ class ExpandedLiveSequenceScreenTest {
             assertConfirmationActions()
             composeRule
                 .onNodeWithText(context.getString(R.string.expanded_sequence_confirm_detail))
-                .performScrollTo()
+                .revealInViewport()
                 .assertIsDisplayed()
             assertConfirmationActions()
             composeRule
@@ -1116,7 +1119,7 @@ class ExpandedLiveSequenceScreenTest {
             assertConfirmationActions()
             composeRule
                 .onNodeWithText(context.getString(R.string.expanded_sequence_occurrence_identity, "Activity 2", 3))
-                .performScrollTo()
+                .revealInViewport()
                 .assertIsDisplayed()
             assertConfirmationActions()
             composeRule
@@ -1217,14 +1220,14 @@ class ExpandedLiveSequenceScreenTest {
         composeRule
             .onNodeWithText(
                 string(R.string.expanded_sequence_name),
-            ).performScrollTo()
+            ).revealInViewport()
             .performTextReplacement("One-off")
         composeRule.runOnIdle { state.value = state.value.copy(commandInFlight = true) }
         composeRule.onNodeWithText(string(R.string.expanded_sequence_add)).assertIsNotEnabled()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_name)).assertIsNotEnabled()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_to_end)).assertIsNotEnabled()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_stopwatch)).assertIsNotEnabled()
-        composeRule.onNodeWithTag("expanded-sequence-add-catalog").performScrollTo()
+        composeRule.onNodeWithTag("expanded-sequence-add-catalog").revealInViewport()
         composeRule.onNodeWithText("Reusable target").assertIsNotEnabled().performClick()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_cancel)).performClick()
         assertTrue(commands.isEmpty())
@@ -1683,15 +1686,12 @@ class ExpandedLiveSequenceScreenTest {
 
         fun assertOnlyNavigationAndFeedback(failed: Boolean) {
             for (unmerged in listOf(false, true)) {
-                assertEquals(
-                    if (failed) 2 else 1,
-                    composeRule
-                        .onAllNodes(
-                            hasClickAction() and isEnabled(),
-                            useUnmergedTree = unmerged,
-                        ).fetchSemanticsNodes()
-                        .size,
-                )
+                val retry =
+                    composeRule.onNodeWithText(
+                        string(R.string.expanded_sequence_retry),
+                        useUnmergedTree = unmerged,
+                    )
+                if (failed) retry.assertIsEnabled() else retry.assertDoesNotExist()
                 listOf(
                     R.string.expanded_sequence_pause,
                     R.string.expanded_sequence_resume,
@@ -1730,7 +1730,8 @@ class ExpandedLiveSequenceScreenTest {
             assertTrue(commands.isEmpty())
             assertEquals(null, controller.state.value.confirmation)
         }
-        focusAndSendEnter(composeRule.onNodeWithText(string(R.string.expanded_sequence_back)))
+        androidx.test.espresso.Espresso
+            .pressBack()
         composeRule.waitUntil(5_000) { composeRule.runOnIdle { backs == 1 } }
         composeRule.runOnIdle { assertEquals(1, backs) }
         val recovered = original.copy(state = ActiveSequenceState.PAUSED_CURRENT)
@@ -1952,7 +1953,7 @@ class ExpandedLiveSequenceScreenTest {
             val pending = fixture.beginRefresh { oldAdd() }
             composeRule.runOnIdle { pending.completeExceptionally(IllegalStateException("read failed")) }
             composeRule.onNodeWithText(string(R.string.expanded_sequence_read_failure)).assertExists()
-            composeRule.onAllNodes(hasClickAction() and isEnabled()).assertCountEquals(2)
+            composeRule.onAllNodes(hasClickAction() and isEnabled()).assertCountEquals(1)
             composeRule.onNodeWithText(string(R.string.expanded_sequence_name)).assertDoesNotExist()
             val retry = fixture.beginRefresh()
             fixture.finishRefresh(retry)
@@ -1966,7 +1967,7 @@ class ExpandedLiveSequenceScreenTest {
             fixture.finishRefresh(stale, ExpandedLiveSequenceRead.StaleOrInactive)
             composeRule.runOnIdle { staleAdd() }
             composeRule.onNodeWithText(string(R.string.expanded_sequence_stale)).assertExists()
-            composeRule.onAllNodes(hasClickAction() and isEnabled()).assertCountEquals(1)
+            composeRule.onAllNodes(hasClickAction() and isEnabled()).assertCountEquals(0)
             composeRule.onNodeWithText(string(R.string.expanded_sequence_name)).assertDoesNotExist()
             composeRule
                 .onNodeWithContentDescription(

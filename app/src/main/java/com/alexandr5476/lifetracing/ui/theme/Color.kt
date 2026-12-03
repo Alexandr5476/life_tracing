@@ -8,6 +8,13 @@ import androidx.compose.ui.graphics.Color
 enum class AccentPaletteId {
     DEFAULT,
     SLATE,
+    SAGE,
+    LILAC,
+    ROSE,
+    SAND,
+    TEAL,
+    CLAY,
+    CORNFLOWER,
     ;
 
     companion object {
@@ -40,6 +47,48 @@ internal fun AccentPaletteId.toAccentPalette(): AccentPalette =
     when (this) {
         AccentPaletteId.DEFAULT -> defaultAccentPalette
         AccentPaletteId.SLATE -> slateAccentPalette
+        AccentPaletteId.SAGE ->
+            mutedPalette(
+                Color(0xFF486353),
+                Color(0xFF9DBFA7),
+                Color(0xFFDFEBDD),
+                Color(0xFF22392D),
+                Color(0xFF314C3B),
+            )
+        AccentPaletteId.LILAC ->
+            mutedPalette(
+                Color(0xFF655577),
+                Color(0xFFB89DD2),
+                Color(0xFFECE3F2),
+                Color(0xFF35293F),
+                Color(0xFF4F405D),
+            )
+        AccentPaletteId.ROSE ->
+            mutedPalette(
+                Color(0xFF79535D),
+                Color(0xFFD7A0AF),
+                Color(0xFFF3E1E4),
+                Color(0xFF402A30),
+                Color(0xFF593D45),
+            )
+        AccentPaletteId.SAND ->
+            mutedPalette(
+                Color(0xFF715D43),
+                Color(0xFFD0B488),
+                Color(0xFFF0E6D6),
+                Color(0xFF3D3022),
+                Color(0xFF534431),
+            )
+        AccentPaletteId.CLAY -> clayPalette
+        AccentPaletteId.CORNFLOWER -> cornflowerPalette
+        AccentPaletteId.TEAL ->
+            mutedPalette(
+                Color(0xFF426663),
+                Color(0xFF92C5BD),
+                Color(0xFFDCEDE9),
+                Color(0xFF203A37),
+                Color(0xFF304E4B),
+            )
     }
 
 private val defaultAccentPalette =
@@ -102,4 +151,53 @@ private val slateAccentPalette =
                 onPrimaryFixed = Color(0xFF001E2F),
                 onPrimaryFixedVariant = Color(0xFF254B63),
             ),
+    )
+
+private fun AccentPaletteId.mutedPalette(
+    ink: Color,
+    accent: Color,
+    pale: Color,
+    deep: Color,
+    shade: Color,
+): AccentPalette {
+    val light =
+        AccentColors(
+            primary = ink,
+            surfaceTint = ink,
+            onPrimary = Color.White,
+            primaryContainer = pale,
+            onPrimaryContainer = deep,
+            inversePrimary = accent,
+            primaryFixed = pale,
+            primaryFixedDim = accent,
+            onPrimaryFixed = deep,
+            onPrimaryFixedVariant = shade,
+        )
+    val dark =
+        light.copy(
+            primary = accent,
+            surfaceTint = accent,
+            onPrimary = deep,
+            primaryContainer = shade,
+            onPrimaryContainer = pale,
+            inversePrimary = ink,
+        )
+    return AccentPalette(this, light, dark)
+}
+
+private val clayPalette =
+    AccentPaletteId.CLAY.mutedPalette(
+        Color(0xFF784F3F),
+        Color(0xFFD5A18B),
+        Color(0xFFF3DFD4),
+        Color(0xFF382619),
+        Color(0xFF554033),
+    )
+private val cornflowerPalette =
+    AccentPaletteId.CORNFLOWER.mutedPalette(
+        Color(0xFF505F86),
+        Color(0xFF9FAFDD),
+        Color(0xFFDFE6F5),
+        Color(0xFF222D45),
+        Color(0xFF37435E),
     )

@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
@@ -18,7 +19,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -97,6 +97,9 @@ import com.alexandr5476.lifetracing.launcher.StartActivityRouteSession
 import com.alexandr5476.lifetracing.library.LibraryLoad
 import com.alexandr5476.lifetracing.plan.PlanExecutionController
 import com.alexandr5476.lifetracing.ui.onLazyNode
+import com.alexandr5476.lifetracing.ui.planControl
+import com.alexandr5476.lifetracing.ui.revealInViewport
+import com.alexandr5476.lifetracing.ui.showHistoryDate
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -142,6 +145,57 @@ class MainActivityRouteSessionTest {
                     commands.softDeleteHistory(root.executionId, stale.updatedAt, commandNow.plusSeconds(1))
                 }
             }
+    }
+
+    private fun deviceBack() =
+        composeTestRule.runOnUiThread {
+            composeTestRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+
+    private fun openManualEntry() {
+        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_start_activity)).performClick()
+        composeTestRule
+            .onLazyNode(
+                androidx.compose.ui.test
+                    .hasText(composeTestRule.activity.getString(R.string.manual_history_title)) and
+                    androidx.compose.ui.test
+                        .hasClickAction(),
+            ).performClick()
+    }
+
+    private fun findManualTemplate(name: String) {
+        val rule = composeTestRule
+        rule.waitUntil(5_000) { rule.activity.manualActivityEntryRouteSessions.activeSession != null }
+        val controller = requireNotNull(rule.activity.manualActivityEntryRouteSessions.activeSession).controller
+        while (true) {
+            rule.waitUntil(5_000) {
+                controller.state.value.catalog is com.alexandr5476.lifetracing.history.ManualEntryLoad.Content
+            }
+            if (rule.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty()) return
+            val page = controller.state.value.catalogPageNumber
+            check(controller.state.value.canLoadMore) { "Template $name missing from catalog after page $page" }
+            rule.onNodeWithTag("manual-history-load-more").revealInViewport().performClick()
+            rule.waitUntil(5_000) { controller.state.value.catalogPageNumber > page }
+        }
+    }
+
+    private fun openLibraryCreation(resource: Int) {
+        composeTestRule
+            .onNodeWithContentDescription(
+                composeTestRule.activity.getString(R.string.library_create),
+            ).revealInViewport()
+            .performClick()
+        composeTestRule.onNodeWithText(composeTestRule.activity.getString(resource)).performClick()
+    }
+
+    private fun refreshToday() {
+        composeTestRule.runOnUiThread {
+            LifeTracingRuntimeGraph
+                .from(
+                    composeTestRule.activity,
+                ).dailyController
+                .dispatch(com.alexandr5476.lifetracing.daily.DailyAction.Today)
+        }
     }
 
     @Test
@@ -240,12 +294,12 @@ class MainActivityRouteSessionTest {
                     started.execution.id,
                 ) { controller }
             }
-            composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_history)).performClick()
-            val tag = "history-sequence-${started.execution.id.value}"
+            refreshToday()
+            val tag = "daily-history-sequence-${started.execution.id.value}"
             composeTestRule.waitUntil(
                 5_000,
             ) { composeTestRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
-            composeTestRule.onNodeWithTag(tag).performScrollTo().performClick()
+            composeTestRule.onNodeWithTag(tag).revealInViewport().performClick()
             composeTestRule.waitUntil(5_000) {
                 composeTestRule.activity.sequenceHistoryMutationRouteSessions.activeSession
                     ?.controller
@@ -262,7 +316,7 @@ class MainActivityRouteSessionTest {
                 composeTestRule
                     .onNodeWithTag(
                         "sequence-history-remove-occurrence-${occurrence.occurrenceId.value}",
-                    ).performScrollTo()
+                    ).revealInViewport()
                     .performClick()
                 composeTestRule.onNodeWithTag("sequence-history-leave-gap").assertIsDisplayed().performClick()
                 composeTestRule.onNodeWithTag("sequence-history-confirm-structural").assertIsDisplayed().performClick()
@@ -275,15 +329,15 @@ class MainActivityRouteSessionTest {
                 composeTestRule
                     .onNodeWithTag(
                         "sequence-history-delete-child-${occurrence.occurrenceId.value}",
-                    ).performScrollTo()
+                    ).revealInViewport()
                     .performClick()
-                composeTestRule.onNodeWithTag("sequence-history-confirm-delete-child").performScrollTo().performClick()
+                composeTestRule.onNodeWithTag("sequence-history-confirm-delete-child").revealInViewport().performClick()
             } else {
                 composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:timing")
-                composeTestRule.onNodeWithTag("sequence-history-timing").performScrollTo().performClick()
+                composeTestRule.onNodeWithTag("sequence-history-timing").revealInViewport().performClick()
                 composeTestRule
                     .onNodeWithTag("sequence-history-timestamp-root-ended")
-                    .performScrollTo()
+                    .revealInViewport()
                     .performTextReplacement(
                         canonical.root.completedAt
                             .plusMillis(1)
@@ -298,10 +352,8 @@ class MainActivityRouteSessionTest {
             val session = requireNotNull(composeTestRule.activity.sequenceHistoryMutationRouteSessions.activeSession)
             recreateActivity()
             assertSame(session, composeTestRule.activity.sequenceHistoryMutationRouteSessions.activeSession)
-            composeTestRule
-                .onNodeWithText(
-                    composeTestRule.activity.getString(R.string.history_back),
-                ).assertIsNotEnabled()
+            deviceBack()
+            assertSame(session, composeTestRule.activity.sequenceHistoryMutationRouteSessions.activeSession)
             release.complete(Unit)
             composeTestRule.waitUntil(5_000) {
                 controller.state.value.refreshGeneration == 1L &&
@@ -341,15 +393,12 @@ class MainActivityRouteSessionTest {
                     tombstone.status,
                 )
             }
-            composeTestRule
-                .onNodeWithText(
-                    composeTestRule.activity.getString(R.string.history_back),
-                ).performClick()
+            deviceBack()
             composeTestRule.waitUntil(5_000) {
                 composeTestRule.activity.sequenceHistoryMutationRouteSessions.activeSession ==
                     null
             }
-            composeTestRule.onNodeWithTag(tag).performScrollTo().performClick()
+            composeTestRule.onNodeWithTag(tag).revealInViewport().performClick()
             composeTestRule.waitUntil(5_000) {
                 composeTestRule.activity.sequenceHistoryMutationRouteSessions.activeSession
                     ?.controller
@@ -376,7 +425,7 @@ class MainActivityRouteSessionTest {
                 composeTestRule.onNodeWithTag("sequence-deleted-${occurrence.occurrenceId.value}").assertExists()
             }
             composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:timing")
-            composeTestRule.onNodeWithTag("sequence-history-timing").performScrollTo().performClick()
+            composeTestRule.onNodeWithTag("sequence-history-timing").revealInViewport().performClick()
             assertTrue(composeTestRule.activity.sequenceHistoryMutationRouteSessions.activeSession !== session)
             composeTestRule.onNodeWithTag("sequence-history-review-timing").assertIsDisplayed().assertIsEnabled()
         } finally {
@@ -556,13 +605,10 @@ class MainActivityRouteSessionTest {
                     createdAt = Instant.now(),
                 )
 
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_history)).performClick()
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.manual_history_title)).performClick()
-        composeTestRule.waitUntil(5_000) {
-            composeTestRule.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty()
-        }
-        composeTestRule.onNodeWithText(name).performClick()
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.history_back)).performClick()
+        openManualEntry()
+        findManualTemplate(name)
+        composeTestRule.onNodeWithText(name).revealInViewport().performSemanticsAction(SemanticsActions.OnClick)
+        deviceBack()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.manualActivityEntryRouteSessions.activeSession == null
         }
@@ -714,14 +760,9 @@ class MainActivityRouteSessionTest {
                 createdAt = Instant.now(),
             )
 
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_history)).performClick()
-        composeTestRule
-            .onNodeWithText(composeTestRule.activity.getString(R.string.manual_history_title))
-            .performClick()
-        composeTestRule.waitUntil(5_000) {
-            composeTestRule.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty()
-        }
-        composeTestRule.onNodeWithText(name).performClick()
+        openManualEntry()
+        findManualTemplate(name)
+        composeTestRule.onNodeWithText(name).revealInViewport().performSemanticsAction(SemanticsActions.OnClick)
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.manualActivityEntryRouteSessions.activeSession
                 ?.controller
@@ -733,9 +774,9 @@ class MainActivityRouteSessionTest {
 
         recreateActivity()
         assertSame(session, composeTestRule.activity.manualActivityEntryRouteSessions.activeSession)
-        composeTestRule.onNodeWithTag("manual-history-save").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("manual-history-save").revealInViewport().performClick()
         composeTestRule.waitUntil(5_000) {
-            composeTestRule.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty() &&
+            composeTestRule.onAllNodesWithTag("launcher-heading").fetchSemanticsNodes().isNotEmpty() &&
                 composeTestRule.activity.manualActivityEntryRouteSessions.activeSession == null
         }
 
@@ -807,12 +848,9 @@ class MainActivityRouteSessionTest {
             composeTestRule.activity.manualActivityEntryRouteSessions.acquire { controller }
         }
 
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_history)).performClick()
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.manual_history_title)).performClick()
-        composeTestRule.waitUntil(5_000) {
-            composeTestRule.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty()
-        }
-        composeTestRule.onNodeWithText(name).performClick()
+        openManualEntry()
+        findManualTemplate(name)
+        composeTestRule.onNodeWithText(name).revealInViewport().performSemanticsAction(SemanticsActions.OnClick)
         controller.dispatch(ManualActivityEntryAction.EditCompleted("2025-10-26 02:30"))
         controller.dispatch(ManualActivityEntryAction.Save)
         composeTestRule.waitUntil(5_000) {
@@ -830,7 +868,7 @@ class MainActivityRouteSessionTest {
             controller.state.value.completedAmbiguity
                 ?.selectedOffset,
         )
-        composeTestRule.onNodeWithTag("manual-history-save").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("manual-history-save").revealInViewport().performClick()
         composeTestRule.waitUntil(5_000) {
             enteredWriter.isCompleted && controller.state.value.command is ManualEntryCommand.Committing
         }
@@ -851,7 +889,7 @@ class MainActivityRouteSessionTest {
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.manualActivityEntryRouteSessions.activeSession == null &&
                 composeTestRule
-                    .onAllNodesWithText(composeTestRule.activity.getString(R.string.history_title))
+                    .onAllNodesWithTag("launcher-heading")
                     .fetchSemanticsNodes()
                     .isNotEmpty()
         }
@@ -883,11 +921,11 @@ class MainActivityRouteSessionTest {
             .create(composeTestRule.activity)
             .completeNoLiveActivityFromTemplate(template.id, now, now, ZoneId.systemDefault())
 
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_history)).performClick()
+        refreshToday()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty()
         }
-        composeTestRule.onNodeWithText(name).performScrollTo().performClick()
+        composeTestRule.onNodeWithText(name).revealInViewport().performClick()
         composeTestRule.onNodeWithText(name).assertIsDisplayed()
         val released = requireNotNull(composeTestRule.activity.activityHistoryMutationRouteSessions.activeSession)
         composeTestRule.runOnUiThread {
@@ -904,9 +942,8 @@ class MainActivityRouteSessionTest {
         assertNotSame(released, restored)
         assertNull(restored.controller.state.value.draft)
         composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.history_title)).assertIsDisplayed()
-        composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_library)).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("primary-tab-day").assertIsSelected()
+        composeTestRule.onNodeWithTag("primary-tab-library").assertIsDisplayed()
     }
 
     @Test
@@ -968,8 +1005,8 @@ class MainActivityRouteSessionTest {
                 correctionController
             }
         }
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_history)).performClick()
-        val correctionTag = "history-activity-${correctionExecution.id.value}"
+        refreshToday()
+        val correctionTag = "daily-history-activity-${correctionExecution.id.value}"
         composeTestRule.waitUntil(5_000) {
             composeTestRule
                 .onAllNodesWithTag(correctionTag, useUnmergedTree = true)
@@ -978,7 +1015,7 @@ class MainActivityRouteSessionTest {
         }
         composeTestRule
             .onNodeWithTag(correctionTag, useUnmergedTree = true)
-            .performScrollTo()
+            .revealInViewport()
             .performClick()
         composeTestRule.onNodeWithTag("history-correct").performClick()
         composeTestRule.onNodeWithTag("history-correction-comment").performTextReplacement("after")
@@ -986,7 +1023,7 @@ class MainActivityRouteSessionTest {
             requireNotNull(composeTestRule.activity.activityHistoryMutationRouteSessions.activeSession)
         recreateActivity()
         assertSame(correctionSession, composeTestRule.activity.activityHistoryMutationRouteSessions.activeSession)
-        composeTestRule.onNodeWithTag("history-correction-save").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("history-correction-save").revealInViewport().performClick()
         composeTestRule.waitUntil(5_000) { correctionEntered.isCompleted }
         correctionController.dispatch(ActivityHistoryMutationAction.Save)
         composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
@@ -999,8 +1036,12 @@ class MainActivityRouteSessionTest {
                 history.getActivityDetail(correctionExecution.id)?.root?.shortComment == "after"
         }
         assertEquals(1, correctionWrites.get())
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.history_back)).performClick()
-        val deleteTag = "history-activity-${deleteExecution.id.value}"
+        deviceBack()
+        composeTestRule.showHistoryDate(
+            LifeTracingRuntimeGraph.from(composeTestRule.activity).dailyController,
+            requireNotNull(history.getActivityDetail(deleteExecution.id)).root.primaryLocalDate,
+        )
+        val deleteTag = "daily-history-activity-${deleteExecution.id.value}"
         composeTestRule.waitUntil(5_000) {
             composeTestRule
                 .onAllNodesWithTag(deleteTag, useUnmergedTree = true)
@@ -1034,7 +1075,7 @@ class MainActivityRouteSessionTest {
         }
         composeTestRule
             .onNodeWithTag(deleteTag, useUnmergedTree = true)
-            .performScrollTo()
+            .revealInViewport()
             .performClick()
         composeTestRule.onNodeWithTag("history-delete").performClick()
         composeTestRule
@@ -1064,7 +1105,7 @@ class MainActivityRouteSessionTest {
     fun productionPlanAffordanceUsesOneDestinationBackAndFreshTransientRouteState() {
         val planLabel = composeTestRule.activity.getString(R.string.daily_plan)
         val planTitle = composeTestRule.activity.getString(R.string.plan_title)
-        val addLabel = composeTestRule.activity.getString(R.string.plan_add)
+
         val chooseLabel = composeTestRule.activity.getString(R.string.plan_choose_template)
         val closeLabel = composeTestRule.activity.getString(R.string.plan_close)
         val rescheduleLabel = composeTestRule.activity.getString(R.string.plan_reschedule)
@@ -1097,15 +1138,15 @@ class MainActivityRouteSessionTest {
             composeTestRule.activity.planControllerOwner.get { error("Plan controller must survive recreation") },
         )
         assertEquals(selected, controller.state.value.selectedDate)
-        composeTestRule.onNodeWithText(addLabel).performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("plan-add").revealInViewport().performClick()
         composeTestRule.onNodeWithText(chooseLabel).assertIsDisplayed()
         composeTestRule.onNodeWithText(closeLabel).performClick()
         composeTestRule.onNodeWithText(chooseLabel).assertDoesNotExist()
 
         // No dialog is present: this exercises the production route Back callback itself.
         composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_library)).assertIsDisplayed()
-        composeTestRule.onNodeWithText(addLabel).assertDoesNotExist()
+        composeTestRule.onNodeWithTag("primary-tab-library").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("plan-add").assertDoesNotExist()
 
         val suffix = System.nanoTime().toString()
         val authoring = TemplateAuthoringRepository.create(composeTestRule.activity)
@@ -1125,7 +1166,7 @@ class MainActivityRouteSessionTest {
         }
         assertEquals(selected, controller.state.value.selectedDate)
 
-        composeTestRule.onNodeWithText(addLabel).performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("plan-add").revealInViewport().performClick()
         composeTestRule.onNodeWithText(chooseLabel).assertIsDisplayed()
         val catalogContext = requireNotNull(controller.state.value.catalog).context
         composeTestRule.runOnUiThread {
@@ -1151,8 +1192,8 @@ class MainActivityRouteSessionTest {
         }
 
         composeTestRule
-            .onNodeWithTag("plan-reschedule-${plan.id.value}")
-            .performScrollTo()
+            .planControl("plan-reschedule-${plan.id.value}")
+            .revealInViewport()
             .assertIsDisplayed()
             .assertIsEnabled()
             .performClick()
@@ -1175,16 +1216,16 @@ class MainActivityRouteSessionTest {
         }
         composeTestRule.onNodeWithText(planLabel).performClick()
         composeTestRule.waitUntil(5_000) {
-            composeTestRule.onAllNodesWithText(rescheduleLabel).fetchSemanticsNodes().size == 1
+            composeTestRule.onAllNodesWithTag("plan-details-" + plan.id.value).fetchSemanticsNodes().size == 1
         }
-        composeTestRule.onAllNodesWithText(rescheduleLabel).assertCountEquals(1)
+        composeTestRule.planControl("plan-reschedule-" + plan.id.value).assertExists()
 
         assertNull(controller.state.value.form)
         composeTestRule.onNodeWithTag("plan-schedule-form").assertDoesNotExist()
 
         composeTestRule
             .onNodeWithText(cancelledLabel)
-            .performScrollTo()
+            .revealInViewport()
             .assertIsDisplayed()
             .performClick()
         composeTestRule.waitUntil(5_000) { controller.state.value.cancelledOpen }
@@ -1198,9 +1239,9 @@ class MainActivityRouteSessionTest {
 
         composeTestRule.onNodeWithText(chooseLabel).assertDoesNotExist()
         composeTestRule.waitUntil(5_000) {
-            composeTestRule.onAllNodesWithText(rescheduleLabel).fetchSemanticsNodes().size == 1
+            composeTestRule.onAllNodesWithTag("plan-details-" + plan.id.value).fetchSemanticsNodes().size == 1
         }
-        composeTestRule.onAllNodesWithText(rescheduleLabel).assertCountEquals(1)
+        composeTestRule.planControl("plan-reschedule-" + plan.id.value).assertExists()
         composeTestRule.onAllNodesWithText(cancelledLabel).assertCountEquals(1)
         assertFalse(controller.state.value.cancelledOpen)
         composeTestRule.onAllNodesWithText(planTitle).assertCountEquals(1)
@@ -1309,7 +1350,7 @@ class MainActivityRouteSessionTest {
 
         composeTestRule
             .onNodeWithTag("daily-plan-action-${plan.id.value}")
-            .performScrollTo()
+            .revealInViewport()
             .performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.planExecutionRouteSessions.activeSession
@@ -1328,10 +1369,10 @@ class MainActivityRouteSessionTest {
         assertEquals("Default $suffix", (draft.values[text.id] as TextExecutionValue).value)
 
         composeTestRule.onNodeWithTag("plan-value-${missing.id.value}").performTextReplacement("invalid")
-        composeTestRule.onNodeWithTag("plan-execution-submit").performScrollTo().assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("plan-execution-submit").revealInViewport().assertIsNotEnabled()
         composeTestRule.onNodeWithTag("plan-value-${missing.id.value}").performTextReplacement("7.5")
-        composeTestRule.onNodeWithTag("plan-missing-${main.id.value}").performScrollTo().performClick()
-        composeTestRule.onNodeWithTag("plan-value-${category.id.value}").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("plan-missing-${main.id.value}").revealInViewport().performClick()
+        composeTestRule.onNodeWithTag("plan-value-${category.id.value}").revealInViewport().performClick()
         val easyLabel =
             composeTestRule.activity.getString(
                 R.string.plan_execution_category_value,
@@ -1348,9 +1389,9 @@ class MainActivityRouteSessionTest {
         )
         composeTestRule
             .onNodeWithTag("plan-value-${text.id.value}")
-            .performScrollTo()
+            .revealInViewport()
             .performTextReplacement("Edited $suffix")
-        composeTestRule.onNodeWithTag("plan-execution-submit").performScrollTo().assertIsEnabled()
+        composeTestRule.onNodeWithTag("plan-execution-submit").revealInViewport().assertIsEnabled()
 
         recreateActivity()
         assertSame(retained, composeTestRule.activity.planExecutionRouteSessions.activeSession)
@@ -1360,7 +1401,7 @@ class MainActivityRouteSessionTest {
         assertEquals(easy.id, (recreatedDraft.values[category.id] as CategoryExecutionValue).optionId)
         assertEquals("Edited $suffix", (recreatedDraft.values[text.id] as TextExecutionValue).value)
 
-        composeTestRule.onNodeWithTag("plan-execution-submit").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("plan-execution-submit").revealInViewport().performClick()
         composeTestRule.runOnUiThread {
             retained.controller.launch(recreatedDraft.overrides(frozen.fields))
         }
@@ -1500,7 +1541,7 @@ class MainActivityRouteSessionTest {
         }
         composeTestRule
             .onNodeWithTag("daily-plan-action-${plan.id.value}")
-            .performScrollTo()
+            .revealInViewport()
             .performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.planExecutionRouteSessions.activeSession
@@ -1509,7 +1550,7 @@ class MainActivityRouteSessionTest {
                 ?.value
                 ?.prepared is com.alexandr5476.lifetracing.plan.PlanExecutionLoad.Content
         }
-        composeTestRule.onNodeWithTag("plan-execution-submit").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("plan-execution-submit").revealInViewport().performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.planExecutionRouteSessions.activeSession
                 ?.controller
@@ -1620,14 +1661,14 @@ class MainActivityRouteSessionTest {
             plans.createActivityPlanFromTemplate(noLive.id, PlanSchedule.FloatingDay(today), now.plusMillis(3))
         val expectedTimedIdentity = reads.getFocusedAction(timedPlan.id).identity
 
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_plan)).performClick()
+        composeTestRule.onNodeWithTag("primary-tab-plan").performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.onAllNodesWithText(timed.name).fetchSemanticsNodes().isNotEmpty()
         }
         val timedAction = composeTestRule.onNodeWithTag("plan-plan-action-${timedPlan.id.value}")
-        timedAction.performScrollTo()
+        timedAction.revealInViewport()
         composeTestRule.waitForIdle()
-        timedAction.performClick()
+        timedAction.performSemanticsAction(SemanticsActions.OnClick)
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.planExecutionRouteSessions.activeSession != null
         }
@@ -1641,7 +1682,7 @@ class MainActivityRouteSessionTest {
             composeTestRule.activity.planExecutionRouteSessions.activeSession == null
         }
 
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_title)).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("primary-tab-day").assertIsDisplayed()
         val active =
             requireNotNull(
                 live.getActiveRuntime(),
@@ -1653,12 +1694,12 @@ class MainActivityRouteSessionTest {
         assertTrue(library.getRecent(100).any { it.id == LibraryTemplateId.Activity(timed.id) })
         live.completeActiveActivity(Instant.now())
 
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_plan)).performClick()
+        composeTestRule.onNodeWithTag("primary-tab-plan").performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.onAllNodesWithText(noLive.name).fetchSemanticsNodes().isNotEmpty()
         }
         val noLiveAction = composeTestRule.onNodeWithTag("plan-plan-action-${noLivePlan.id.value}")
-        noLiveAction.performScrollTo()
+        noLiveAction.revealInViewport()
         composeTestRule.waitForIdle()
         noLiveAction.performClick()
         composeTestRule.waitUntil(5_000) {
@@ -1679,7 +1720,7 @@ class MainActivityRouteSessionTest {
 
         // The returned Plan retains the scroll used to reach the no-live action. Model completion
         // and removal of that row do not put the heading back in the viewport.
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.plan_title)).performScrollTo()
+        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.plan_title)).revealInViewport()
         composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.plan_title)).assertIsDisplayed()
         composeTestRule.onAllNodesWithText(composeTestRule.activity.getString(R.string.plan_title)).assertCountEquals(1)
         composeTestRule.onNodeWithTag("plan-plan-action-${noLivePlan.id.value}").assertDoesNotExist()
@@ -1893,7 +1934,7 @@ class MainActivityRouteSessionTest {
 
         composeTestRule
             .onNodeWithTag("daily-plan-action-${plan.id.value}")
-            .performScrollTo()
+            .revealInViewport()
             .performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.planExecutionRouteSessions.activeSession
@@ -1902,7 +1943,7 @@ class MainActivityRouteSessionTest {
                 ?.value
                 ?.prepared is com.alexandr5476.lifetracing.plan.PlanExecutionLoad.Content
         }
-        composeTestRule.onNodeWithTag("plan-execution-submit").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("plan-execution-submit").revealInViewport().performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.planExecutionRouteSessions.activeSession == null
         }
@@ -1969,7 +2010,7 @@ class MainActivityRouteSessionTest {
             composeTestRule.activity.expandedLiveSequenceRouteSessions.activeSession != null
         }
         composeTestRule
-            .onNodeWithText(composeTestRule.activity.getString(R.string.expanded_sequence_back))
+            .onNodeWithTag("expanded-heading")
             .assertIsDisplayed()
         val firstSession = requireNotNull(composeTestRule.activity.expandedLiveSequenceRouteSessions.activeSession)
         assertEquals(started.execution.id, firstSession.executionId)
@@ -1978,13 +2019,13 @@ class MainActivityRouteSessionTest {
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.expandedLiveSequenceRouteSessions.activeSession == null
         }
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_title)).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("primary-tab-day").assertIsDisplayed()
         expandSequence(started.execution.id)
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.expandedLiveSequenceRouteSessions.activeSession != null
         }
         composeTestRule
-            .onNodeWithText(composeTestRule.activity.getString(R.string.expanded_sequence_back))
+            .onNodeWithTag("expanded-heading")
             .assertIsDisplayed()
         val retained = requireNotNull(composeTestRule.activity.expandedLiveSequenceRouteSessions.activeSession)
         assertNotSame(firstSession, retained)
@@ -2047,19 +2088,18 @@ class MainActivityRouteSessionTest {
             composeTestRule.activity.expandedLiveSequenceRouteSessions.activeSession ==
                 null
         }
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_title)).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("primary-tab-day").assertIsDisplayed()
     }
 
     @Test
     fun pristineProductionNewSequenceDoneCreatesOnceAndReturnsToLibrary() {
         val library = LibraryRepository.create(composeTestRule.activity)
         val before = library.search("", LibraryKindFilter.SEQUENCES).map { it.id }.toSet()
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_library)).performClick()
+        composeTestRule.onNodeWithTag("primary-tab-library").performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule
-                .onAllNodesWithText(
-                    composeTestRule.activity.getString(R.string.library_new_sequence),
-                ).fetchSemanticsNodes()
+                .onAllNodesWithTag("library-heading")
+                .fetchSemanticsNodes()
                 .isNotEmpty()
         }
         val retainedLibrary =
@@ -2070,10 +2110,7 @@ class MainActivityRouteSessionTest {
             }
         composeTestRule.waitUntil(5_000) { retainedLibrary.state.value.browse is LibraryLoad.Content }
         val beforeRefresh = retainedLibrary.state.value.browseRequestId
-        composeTestRule
-            .onNodeWithText(composeTestRule.activity.getString(R.string.library_new_sequence))
-            .performScrollTo()
-            .performSemanticsAction(SemanticsActions.OnClick) { it() }
+        openLibraryCreation(R.string.library_new_sequence)
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.sequenceTemplateEditorRouteSessions.activeSession
                 ?.controller
@@ -2126,18 +2163,15 @@ class MainActivityRouteSessionTest {
         }
         assertEquals(beforeRefresh + 1, retainedLibrary.state.value.browseRequestId)
         composeTestRule
-            .onNodeWithText(composeTestRule.activity.getString(R.string.library_new_sequence))
-            .performScrollTo()
+            .onNodeWithTag("library-heading")
+            .revealInViewport()
             .assertIsDisplayed()
     }
 
     @Test
     fun productionSequenceEditorRetainsInvalidTextAcrossRecreationThenDiscardsOrCommitsCleanly() {
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_library)).performClick()
-        composeTestRule
-            .onNodeWithText(composeTestRule.activity.getString(R.string.library_new_sequence))
-            .performScrollTo()
-            .performClick()
+        composeTestRule.onNodeWithTag("primary-tab-library").performClick()
+        openLibraryCreation(R.string.library_new_sequence)
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.sequenceTemplateEditorRouteSessions.activeSession != null
         }
@@ -2176,10 +2210,7 @@ class MainActivityRouteSessionTest {
         }
 
         val name = "Sequence editor ${System.nanoTime()}"
-        composeTestRule
-            .onNodeWithText(composeTestRule.activity.getString(R.string.library_new_sequence))
-            .performScrollTo()
-            .performClick()
+        openLibraryCreation(R.string.library_new_sequence)
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.sequenceTemplateEditorRouteSessions.activeSession != null
         }
@@ -2288,7 +2319,7 @@ class MainActivityRouteSessionTest {
             .onNode(
                 hasText(composeTestRule.activity.getString(R.string.library_search_hint)) and hasSetTextAction(),
             ).performTextInput(name)
-        val sequenceRow = hasText(name) and hasText(composeTestRule.activity.getString(R.string.library_sequence))
+        val sequenceRow = hasText(name) and hasClickAction() and hasSetTextAction().not()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.onAllNodes(sequenceRow).fetchSemanticsNodes().isNotEmpty()
         }
@@ -2356,8 +2387,10 @@ class MainActivityRouteSessionTest {
 
         assertSame(first, composeTestRule.activity.startActivityRouteSessions.activeSession)
         assertEquals(pending, first.interaction.pendingSelectionId)
+        composeTestRule.onNodeWithTag("launcher-heading").assertExists()
+        val launcherHost = composeTestRule.activity
         composeTestRule.runOnUiThread {
-            composeTestRule.activity.onBackPressedDispatcher.onBackPressed()
+            launcherHost.onBackPressedDispatcher.onBackPressed()
         }
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.startActivityRouteSessions.activeSession == null
@@ -2375,7 +2408,8 @@ class MainActivityRouteSessionTest {
         assertNull(next.interaction.quickEditor)
         assertEquals(0, next.interaction.browsePath.size)
 
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.launcher_browse_back)).performClick()
+        composeTestRule.onNodeWithTag("launcher-heading").assertExists()
+        deviceBack()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.startActivityRouteSessions.activeSession == null
         }
@@ -2385,12 +2419,9 @@ class MainActivityRouteSessionTest {
     fun productionDirtyEditorSessionSurvivesActivityRecreationAndReleasesOnlyAfterRoutePop() {
         val name = "Dirty editor ${System.nanoTime()}"
         composeTestRule
-            .onNodeWithText(composeTestRule.activity.getString(R.string.daily_library))
+            .onNodeWithTag("primary-tab-library")
             .performClick()
-        composeTestRule
-            .onNodeWithText(composeTestRule.activity.getString(R.string.library_new_activity))
-            .performScrollTo()
-            .performClick()
+        openLibraryCreation(R.string.library_new_activity)
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.activityTemplateEditorRouteSessions.activeSession != null
         }
@@ -2430,7 +2461,7 @@ class MainActivityRouteSessionTest {
             ActivityTemplateDraft(name, null, TimeTrackingMode.STOPWATCH, null),
             createdAt = Instant.now(),
         )
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_library)).performClick()
+        composeTestRule.onNodeWithTag("primary-tab-library").performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty()
         }
@@ -2487,7 +2518,7 @@ class MainActivityRouteSessionTest {
                 ActivityTemplateDraft(oldName, null, TimeTrackingMode.STOPWATCH, null),
                 createdAt = Instant.now(),
             )
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_library)).performClick()
+        composeTestRule.onNodeWithTag("primary-tab-library").performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.onAllNodesWithText(oldName).fetchSemanticsNodes().isNotEmpty()
         }
@@ -2521,7 +2552,7 @@ class MainActivityRouteSessionTest {
 
     @Test
     fun productionLibraryEntersAndPopsOnTheExistingDailyStack() {
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_library)).performClick()
+        composeTestRule.onNodeWithTag("primary-tab-library").performClick()
         composeTestRule
             .onAllNodesWithText(composeTestRule.activity.getString(R.string.library_title))[0]
             .assertIsDisplayed()
@@ -2530,7 +2561,7 @@ class MainActivityRouteSessionTest {
             composeTestRule.activity.onBackPressedDispatcher.onBackPressed()
         }
 
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_library)).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("primary-tab-library").assertIsDisplayed()
     }
 
     @Test
@@ -2542,8 +2573,8 @@ class MainActivityRouteSessionTest {
         enterFilteredFolderSearch(fixture)
 
         composeTestRule
-            .onNodeWithText(composeTestRule.activity.getString(R.string.library_quick_start))
-            .performScrollTo()
+            .onNodeWithTag("library-quick-start")
+            .revealInViewport()
             .performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.startActivityRouteSessions.activeSession
@@ -2604,8 +2635,8 @@ class MainActivityRouteSessionTest {
                 .single { it.id == fixture.targetId }
 
         composeTestRule
-            .onNodeWithText(composeTestRule.activity.getString(R.string.library_quick_start))
-            .performScrollTo()
+            .onNodeWithTag("library-quick-start")
+            .revealInViewport()
             .performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.startActivityRouteSessions.activeSession
@@ -2625,7 +2656,7 @@ class MainActivityRouteSessionTest {
         )
         composeTestRule
             .onNodeWithText(composeTestRule.activity.getString(R.string.launcher_complete))
-            .performScrollTo()
+            .revealInViewport()
             .performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.startActivityRouteSessions.activeSession == null
@@ -2658,18 +2689,18 @@ class MainActivityRouteSessionTest {
         )
         assertNull(live.getActiveSession())
 
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.library_back)).performClick()
+        deviceBack()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.onAllNodesWithText("Library / ${fixture.folderName}").fetchSemanticsNodes().isEmpty()
         }
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.library_back)).performClick()
+        deviceBack()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.onAllNodesWithText(fixture.activity.name).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule
             .onNodeWithText(composeTestRule.activity.getString(R.string.daily_return_today))
             .assertDoesNotExist()
-        composeTestRule.onNodeWithText(fixture.activity.name).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(fixture.activity.name).revealInViewport().assertIsDisplayed()
     }
 
     @Test
@@ -2692,7 +2723,7 @@ class MainActivityRouteSessionTest {
             createdAt = createdAt.plusMillis(1),
         )
 
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_library)).performClick()
+        composeTestRule.onNodeWithTag("primary-tab-library").performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.onAllNodesWithText(activityName).fetchSemanticsNodes().isNotEmpty()
         }
@@ -2714,7 +2745,7 @@ class MainActivityRouteSessionTest {
         composeTestRule.onNode(hasText(activityName) and hasSetTextAction()).performTextReplacement(renamed)
         composeTestRule
             .onNodeWithText(composeTestRule.activity.getString(R.string.activity_editor_done))
-            .performScrollTo()
+            .revealInViewport()
             .performClick()
 
         composeTestRule.waitUntil(5_000) {
@@ -2728,16 +2759,13 @@ class MainActivityRouteSessionTest {
         composeTestRule.onNodeWithText(sequenceName).assertDoesNotExist()
         assertEquals(renamed, authoring.getActivityTemplate(activity.id)?.name)
 
-        composeTestRule
-            .onNodeWithText(composeTestRule.activity.getString(R.string.library_new_activity))
-            .performScrollTo()
-            .performClick()
+        openLibraryCreation(R.string.library_new_activity)
         composeTestRule
             .onNode(hasText(composeTestRule.activity.getString(R.string.activity_editor_name)) and hasSetTextAction())
             .performTextInput(newMatchingName)
         composeTestRule
             .onNodeWithText(composeTestRule.activity.getString(R.string.activity_editor_done))
-            .performScrollTo()
+            .revealInViewport()
             .performClick()
 
         composeTestRule.waitUntil(5_000) {
@@ -2801,7 +2829,7 @@ class MainActivityRouteSessionTest {
     }
 
     private fun enterFilteredFolderSearch(fixture: ReturnFixture) {
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_library)).performClick()
+        composeTestRule.onNodeWithTag("primary-tab-library").performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule
                 .onAllNodesWithText(fixture.folderName)
@@ -2810,7 +2838,7 @@ class MainActivityRouteSessionTest {
         }
         composeTestRule
             .onNodeWithText(fixture.folderName)
-            .performScrollTo()
+            .revealInViewport()
             .performClick()
         composeTestRule
             .onNode(hasText(composeTestRule.activity.getString(R.string.library_search_hint)) and hasSetTextAction())
@@ -2853,7 +2881,7 @@ class MainActivityRouteSessionTest {
         val previous = composeTestRule.activity
         val coordinator = LifeTracingRuntimeGraph.from(previous).coordinator
         val semanticGeneration = coordinator.semanticGeneration.value
-        composeTestRule.runOnUiThread(previous::recreate)
+        composeTestRule.activityRule.scenario.recreate()
         try {
             composeTestRule.waitUntil(5_000) {
                 runCatching {
@@ -2911,7 +2939,7 @@ class MainActivityRouteSessionTest {
         }
         composeTestRule
             .onNodeWithTag("daily-plan-action-${planId.value}")
-            .performScrollTo()
+            .revealInViewport()
             .performClick()
         composeTestRule.waitUntil(5_000) {
             val session = composeTestRule.activity.planExecutionRouteSessions.activeSession

@@ -8,7 +8,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.alexandr5476.lifetracing.data.persistence.ActivityCommandRepository
 import com.alexandr5476.lifetracing.data.persistence.DailyReadRepository
@@ -39,6 +38,7 @@ import com.alexandr5476.lifetracing.launcher.StartActivityController
 import com.alexandr5476.lifetracing.launcher.StartActivityRoute
 import com.alexandr5476.lifetracing.launcher.StartActivityRouteSession
 import com.alexandr5476.lifetracing.launcher.StartActivityRouteSessionOwner
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -116,7 +116,7 @@ class ComposedStartActivityRouteIntegrationTest {
             }
 
             composeTestRule.waitUntil(5_000) { fixture.session.interaction.quickEditor != null }
-            composeTestRule.onNodeWithText(fieldName).performScrollTo().assertIsDisplayed()
+            composeTestRule.onNodeWithText(fieldName).revealInViewport().assertIsDisplayed()
             assertEquals(1, fixture.selectCalls.get())
             assertEquals(0, fixture.writerCalls.get())
             assertEquals(0, fixture.commitCalls.get())
@@ -136,7 +136,7 @@ class ComposedStartActivityRouteIntegrationTest {
 
             composeTestRule
                 .onNodeWithText(composeTestRule.activity.getString(R.string.launcher_complete))
-                .performScrollTo()
+                .revealInViewport()
                 .performClick()
             composeTestRule.waitUntil(5_000) { fixture.commitCalls.get() == 1 }
 

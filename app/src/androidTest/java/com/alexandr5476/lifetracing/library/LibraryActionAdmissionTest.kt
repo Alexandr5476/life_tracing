@@ -14,7 +14,6 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import com.alexandr5476.lifetracing.R
@@ -27,6 +26,8 @@ import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
 import com.alexandr5476.lifetracing.domain.SequenceTemplateId
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
+import com.alexandr5476.lifetracing.ui.hasLongPressLabel
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -149,7 +150,7 @@ class LibraryActionAdmissionTest {
             val context = context(activity, R.string.library_all, 1)
             val openDescription = text(R.string.library_open_template, context)
             val openNode = compose.onNodeWithContentDescription(openDescription)
-            openNode.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+            openNode.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
             keyboard.awaitFocus(openNode)
             val oldOpen = retained(openDescription)
             val oldStart = retained(text(R.string.library_quick_start_template, context))
@@ -251,7 +252,7 @@ class LibraryActionAdmissionTest {
                         R.string.library_create_folder_here,
                         if (nested) "Library / Same" else "Library",
                     )
-                val entry = compose.onNodeWithContentDescription(create).performScrollTo().assertIsEnabled()
+                val entry = compose.onNodeWithContentDescription(create).revealInViewport().assertIsEnabled()
                 entry.performSemanticsAction(SemanticsActions.RequestFocus)
                 keyboard.awaitFocus(entry)
                 keyboard.sendKey(entry, android.view.KeyEvent.KEYCODE_ENTER)
@@ -263,13 +264,13 @@ class LibraryActionAdmissionTest {
                     confirm()
                     confirm()
                 }
-                val ordering = compose.onNodeWithText(text(R.string.library_reorder_pinned)).performScrollTo()
+                val ordering = compose.onNodeWithText(text(R.string.library_reorder_pinned)).revealInViewport()
                 ordering.performSemanticsAction(SemanticsActions.OnClick)
                 val context = context(sequence, R.string.library_pinned, 2)
                 val up =
                     compose
                         .onNodeWithContentDescription(text(R.string.library_pinned_move_up, context))
-                        .performScrollTo()
+                        .revealInViewport()
                         .assertIsEnabled()
                 up.performSemanticsAction(SemanticsActions.RequestFocus)
                 keyboard.awaitFocus(up)
@@ -287,7 +288,7 @@ class LibraryActionAdmissionTest {
                     ),
                     actions.takeLast(3),
                 )
-                ordering.performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+                ordering.revealInViewport().performSemanticsAction(SemanticsActions.OnClick)
             }
         }
         assertEquals(12, actions.size)
@@ -330,7 +331,7 @@ class LibraryActionAdmissionTest {
             val open = retained(create)
             compose
                 .onNodeWithText(text(R.string.library_reorder_pinned))
-                .performScrollTo()
+                .revealInViewport()
                 .performSemanticsAction(SemanticsActions.OnClick)
             val context = context(sequence, R.string.library_pinned, 2)
             val up = retained(text(R.string.library_pinned_move_up, context))
@@ -403,12 +404,17 @@ class LibraryActionAdmissionTest {
             LifeTracingTheme { LibraryScreen(state, actions::add, currentState = { state }) {} }
         }
         val context = context(activity, R.string.library_all, 1)
-        compose
-            .onNodeWithContentDescription(text(R.string.library_organize_template, context))
-            .performScrollTo()
-            .performSemanticsAction(SemanticsActions.OnClick)
+
+        fun openOrganization() {
+            compose
+                .onNode(hasLongPressLabel(text(R.string.library_organize_template, context)))
+                .revealInViewport()
+                .performSemanticsAction(SemanticsActions.OnLongClick)
+        }
+
         for (metadata in listOf(LibraryLoad.Loading, LibraryLoad.Failure("metadata"))) {
             compose.runOnIdle { state = catalog(emptyList()) }
+            openOrganization()
             val pin = retained(text(R.string.library_unpin_target, context))
             val move = retained(text(R.string.library_move_target_root, context))
             val tag = retained(text(R.string.library_create_tag_target, context))
@@ -426,6 +432,7 @@ class LibraryActionAdmissionTest {
             }
         }
         compose.runOnIdle { state = catalog(emptyList()) }
+        openOrganization()
         val pin = retained(text(R.string.library_unpin_target, context))
         val move = retained(text(R.string.library_move_target_root, context))
         val tag = retained(text(R.string.library_create_tag_target, context))
@@ -557,10 +564,7 @@ class LibraryActionAdmissionTest {
             return listOf(
                 retained(text(R.string.library_open_template, context)),
                 retained(text(R.string.library_quick_start_template, context)),
-                retainedText(R.string.library_new_activity),
-                retainedText(R.string.library_new_sequence),
                 retained(text(R.string.library_open_folder, folder.name, 1)),
-                retainedText(R.string.library_back),
             )
         }
         val hidden = callbacks()
@@ -612,7 +616,19 @@ class LibraryActionAdmissionTest {
                 it()
             }
         }
-        assertEquals(5, navigations)
+        for (label in listOf(R.string.library_new_activity, R.string.library_new_sequence)) {
+            compose
+                .onNodeWithContentDescription(
+                    text(R.string.library_create),
+                ).revealInViewport()
+                .performSemanticsAction(SemanticsActions.OnClick)
+            val create = retainedText(label)
+            compose.runOnIdle {
+                create()
+                create()
+            }
+        }
+        assertEquals(4, navigations)
         assertEquals(listOf(LibraryAction.OpenFolder(folder.id)), actions)
     }
 
@@ -621,7 +637,7 @@ class LibraryActionAdmissionTest {
             if (generateSequence(node.fetchSemanticsNode().parent) { it.parent }
                     .any { it.config.contains(SemanticsActions.ScrollBy) }
             ) {
-                node.performScrollTo()
+                node.revealInViewport()
             }
             node.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         }
@@ -629,7 +645,7 @@ class LibraryActionAdmissionTest {
     private fun retainedText(id: Int): () -> Boolean =
         compose
             .onNodeWithText(text(id))
-            .performScrollTo()
+            .revealInViewport()
             .fetchSemanticsNode()
             .config[SemanticsActions.OnClick]
             .action!!

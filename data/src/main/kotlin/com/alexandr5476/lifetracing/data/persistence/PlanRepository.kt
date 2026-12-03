@@ -589,8 +589,14 @@ class PlanRepository internal constructor(
             context: Context,
             zoneIdProvider: CurrentZoneIdProvider = CurrentZoneIdProvider(ZoneId::systemDefault),
         ): PlanRepository =
+            create(LifeTracingDatabase.builder(context.applicationContext, "lifetracing.db").build(), zoneIdProvider)
+
+        internal fun create(
+            database: LifeTracingDatabase,
+            zoneIdProvider: CurrentZoneIdProvider,
+        ): PlanRepository =
             PlanRepository(
-                LifeTracingDatabase.builder(context.applicationContext, "lifetracing.db").build(),
+                database,
                 { PlanEntryId(UUID.randomUUID().toString()) },
                 ActivitySnapshotFactory(
                     { ActivitySnapshotId(UUID.randomUUID().toString()) },

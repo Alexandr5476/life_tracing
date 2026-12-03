@@ -8,6 +8,7 @@ import com.alexandr5476.lifetracing.data.persistence.LibraryRepository
 import com.alexandr5476.lifetracing.data.persistence.TemplateAuthoringRepository
 import com.alexandr5476.lifetracing.domain.ActivityCategoryOptionDraft
 import com.alexandr5476.lifetracing.domain.ActivityFieldDraft
+import com.alexandr5476.lifetracing.domain.ActivityHistoryActualValue
 import com.alexandr5476.lifetracing.domain.ActivityHistoryConfiguredValue
 import com.alexandr5476.lifetracing.domain.ActivityTemplate
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
@@ -42,6 +43,41 @@ import java.time.ZoneOffset
 
 @RunWith(AndroidJUnit4::class)
 class ActivityTemplateEditorPersistenceTest {
+    @Test
+    fun checkboxDefaultsSurviveTemplateSnapshotAndHistoryReads() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val at = Instant.now()
+        val no = newCheckboxField(0, "Да", "Нет").copy(name = "Unchecked")
+        val checked = newCheckboxField(1, "Да", "Нет")
+        val yes = checked.copy(name = "Checked", defaultCategoryOption = checked.categoryOptions.first().identity)
+        val missing = newCheckboxField(2, "Да", "Нет").copy(name = "Unanswered", defaultCategoryOption = null)
+        val repository = TemplateAuthoringRepository.create(context)
+        val template =
+            repository.createActivityTemplate(
+                ActivityTemplateDraft(
+                    "Checkbox " + System.nanoTime(),
+                    null,
+                    TimeTrackingMode.NO_LIVE_TRACKING,
+                    null,
+                    fields = listOf(no, yes, missing),
+                ),
+                createdAt = at,
+            )
+        val execution =
+            LibraryRepository.create(context).completeNoLiveActivityFromTemplate(
+                template.id,
+                at.plusSeconds(1),
+                at.plusSeconds(1),
+                ZoneOffset.UTC,
+                expectedRevision = template.revision,
+            )
+        val detail = requireNotNull(HistoryReadRepository.create(context).getActivityDetail(execution.id))
+        val actual = detail.fields.associate { it.name to it.actualValue }
+        assertEquals("Нет", (actual.getValue("Unchecked") as ActivityHistoryActualValue.Category).label)
+        assertEquals("Да", (actual.getValue("Checked") as ActivityHistoryActualValue.Category).label)
+        assertEquals(ActivityHistoryActualValue.Missing, actual.getValue("Unanswered"))
+    }
+
     @Test
     fun retainedNewEditorCommitsOneDurableTemplateAcrossHostRecreation() =
         runBlocking {

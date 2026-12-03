@@ -90,6 +90,7 @@ fun LifeTracingOutlinedTextField(
     enabled: Boolean = true,
     isError: Boolean = false,
     supportingText: @Composable (() -> Unit)? = null,
+    singleLine: Boolean = false,
 ) {
     OutlinedTextField(
         value = value,
@@ -99,6 +100,7 @@ fun LifeTracingOutlinedTextField(
         readOnly = readOnly,
         enabled = enabled,
         isError = isError,
+        singleLine = singleLine,
         supportingText = supportingText,
         shape = MaterialTheme.shapes.small,
     )

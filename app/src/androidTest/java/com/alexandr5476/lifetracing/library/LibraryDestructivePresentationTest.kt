@@ -18,8 +18,8 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
@@ -30,6 +30,8 @@ import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
 import com.alexandr5476.lifetracing.domain.SequenceTemplateId
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
+import com.alexandr5476.lifetracing.ui.hasLongPressLabel
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -52,7 +54,11 @@ class LibraryDestructivePresentationTest {
         keyboard.enter()
         for ((index, item) in items.withIndex()) {
             val context = templateContext(item, index + 1)
-            click(text(R.string.library_organize_template, context))
+            compose
+                .onNode(
+                    hasLongPressLabel(text(R.string.library_organize_template, context)),
+                ).revealInViewport()
+                .performSemanticsAction(SemanticsActions.OnLongClick)
             val trigger = text(R.string.library_archive_target, context)
             click(trigger)
             compose
@@ -92,7 +98,11 @@ class LibraryDestructivePresentationTest {
         keyboard.enter()
         val context = templateContext(item, 1)
         val trigger = text(R.string.library_archive_target, context)
-        click(text(R.string.library_organize_template, context))
+        compose
+            .onNode(
+                hasLongPressLabel(text(R.string.library_organize_template, context)),
+            ).revealInViewport()
+            .performSemanticsAction(SemanticsActions.OnLongClick)
         click(trigger)
         val confirm = compose.onNodeWithContentDescription(text(R.string.library_archive_confirm, context))
         val old = confirm.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
@@ -101,7 +111,7 @@ class LibraryDestructivePresentationTest {
         compose.runOnIdle { old() }
         cancel()
         state = state.copy(isMutating = false, mutationFailure = "rejected")
-        compose.onNodeWithText(text(R.string.library_mutation_failure)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.library_mutation_failure)).revealInViewport().assertIsDisplayed()
         compose.onNodeWithText(text(R.string.library_organization_updated)).assertDoesNotExist()
         click(trigger)
         val refreshed = confirm.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
@@ -122,7 +132,7 @@ class LibraryDestructivePresentationTest {
         state = catalog(emptyList())
         compose.waitForIdle()
         compose.runOnIdle { removed() }
-        compose.onNodeWithText(text(R.string.library_back)).awaitKeyboardFocus()
+        compose.onNodeWithTag("library-heading").awaitKeyboardFocus()
         assertTrue(actions.isEmpty())
     }
 
@@ -164,7 +174,11 @@ class LibraryDestructivePresentationTest {
         val actions = mutableListOf<LibraryAction>()
         compose.setContent { screen(state, actions::add) }
         keyboard.enter()
-        click(text(R.string.library_organize_folder, source.name, 1))
+        compose
+            .onNode(
+                hasLongPressLabel(text(R.string.library_organize_folder, source.name, 1)),
+            ).revealInViewport()
+            .performSemanticsAction(SemanticsActions.OnLongClick)
         click(text(R.string.library_delete_folder_target, folderContext(source, 1)))
         assertEquals(listOf(LibraryAction.RequestFolderDeletion(source)), actions)
         state = state.copy(folderDeletion = inspected(source, true, 1))
@@ -187,7 +201,7 @@ class LibraryDestructivePresentationTest {
         assertEquals(4, actions.size)
         state = catalog().copy(isMutating = true)
         compose.waitForIdle()
-        compose.onNodeWithText(text(R.string.library_back)).awaitKeyboardFocus()
+        compose.onNodeWithTag("library-heading").awaitKeyboardFocus()
     }
 
     @Test
@@ -352,7 +366,7 @@ class LibraryDestructivePresentationTest {
                 }
                 val move = compose.onNodeWithText(label(R.string.library_move_contents))
                 val cancel = compose.onNodeWithText(label(R.string.library_cancel))
-                move.performScrollTo().assertIsDisplayed()
+                move.revealInViewport().assertIsDisplayed()
                 cancel.awaitKeyboardFocus()
                 val minPx = 48 * compose.activity.resources.displayMetrics.density
                 for ((name, node) in listOf("move" to move, "cancel" to cancel)) {
@@ -371,7 +385,7 @@ class LibraryDestructivePresentationTest {
                 )
                 move.enter()
                 val root = compose.onNode(hasText(label(R.string.library_root)) and hasClickAction())
-                root.performScrollTo().assertIsDisplayed()
+                root.revealInViewport().assertIsDisplayed()
                 cancel.enter()
                 assertTrue(actions.none { it is LibraryAction.DeleteFolderMovingContents })
             }
@@ -386,22 +400,30 @@ class LibraryDestructivePresentationTest {
         compose.setContent { screen(state, actions::add) }
         keyboard.enter()
         val context = templateContext(item, 1)
-        click(text(R.string.library_organize_template, context))
+        compose
+            .onNode(
+                hasLongPressLabel(text(R.string.library_organize_template, context)),
+            ).revealInViewport()
+            .performSemanticsAction(SemanticsActions.OnLongClick)
         click(text(R.string.library_archive_target, context))
         click(text(R.string.library_archive_confirm, context))
         val ready = state.browse
         state = state.copy(mutationSuccessGeneration = 1, browse = LibraryLoad.Loading)
         compose.onNodeWithText(text(R.string.library_archive_outcome, context)).assertDoesNotExist()
         state = state.copy(browse = ready)
-        compose.onNodeWithText(text(R.string.library_archive_outcome, context)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.library_archive_outcome, context)).revealInViewport().assertIsDisplayed()
         // The recreated row has its own expansion state.
-        click(text(R.string.library_organize_template, context))
+        compose
+            .onNode(
+                hasLongPressLabel(text(R.string.library_organize_template, context)),
+            ).revealInViewport()
+            .performSemanticsAction(SemanticsActions.OnLongClick)
         click(text(R.string.library_archive_target, context))
         click(text(R.string.library_archive_confirm, context))
         state = state.copy(mutationFailure = "writer rejected")
         compose.onNodeWithText(text(R.string.library_archive_outcome, context)).assertDoesNotExist()
         state = state.copy(mutationFailure = null, mutationSuccessGeneration = 2)
-        compose.onNodeWithText(text(R.string.library_organization_updated)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.library_organization_updated)).revealInViewport().assertIsDisplayed()
         compose.onNodeWithText(text(R.string.library_archive_outcome, context)).assertDoesNotExist()
         assertEquals(listOf(LibraryAction.ArchiveTemplate(item.id), LibraryAction.ArchiveTemplate(item.id)), actions)
     }
@@ -436,7 +458,7 @@ class LibraryDestructivePresentationTest {
                 assertTrue(actions.all { it == LibraryAction.DismissFolderDeletion })
                 state = state.copy(folderDeletion = null)
                 compose.waitForIdle()
-                compose.onNodeWithText(text(R.string.library_back)).awaitKeyboardFocus()
+                compose.onNodeWithTag("library-heading").awaitKeyboardFocus()
             }
         }
     }
@@ -455,7 +477,7 @@ class LibraryDestructivePresentationTest {
                 it.parent
             }.any { it.config.contains(SemanticsActions.ScrollBy) }
         ) {
-            node.performScrollTo()
+            node.revealInViewport()
         }
         node.assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
     }
@@ -465,7 +487,7 @@ class LibraryDestructivePresentationTest {
                 it.parent
             }.any { it.config.contains(SemanticsActions.ScrollBy) }
         ) {
-            performScrollTo()
+            revealInViewport()
         }
         keyboard.awaitWindowFocus(this)
         performSemanticsAction(SemanticsActions.RequestFocus)

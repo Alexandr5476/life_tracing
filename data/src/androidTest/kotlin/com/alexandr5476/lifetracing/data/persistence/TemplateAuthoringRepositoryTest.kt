@@ -82,6 +82,21 @@ class TemplateAuthoringRepositoryTest {
     fun tearDown() = database.close()
 
     @Test
+    fun runtimeCatalogReadsShareTheAuthoringTransaction() {
+        val repositories = LifeTracingRepositories(database)
+        database.runInTransaction {
+            val created = repositories.authoring.createActivityTemplate(activityDraft(), createdAt = at(1))
+            assertEquals(
+                created.id,
+                repositories.library
+                    .getReusableActivityCatalog(1)
+                    .single()
+                    .id,
+            )
+        }
+    }
+
+    @Test
     fun activityCreateNoOpPresentationSemanticAndReplacementFollowOneBoundary() {
         database.folderDao().insert(Folder(FolderId("folder"), "Folder", null, at(0), at(0)).toEntity())
         database.tagDao().insert(Tag(TagId("tag"), "Tag", at(0), at(0)).toEntity())

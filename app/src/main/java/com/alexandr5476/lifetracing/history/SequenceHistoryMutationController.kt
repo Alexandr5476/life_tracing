@@ -123,6 +123,13 @@ class SequenceHistoryMutationController internal constructor(
         Instant,
     ) -> Unit,
     private val now: () -> Instant = Instant::now,
+    private val writeComment: suspend (
+        SequenceExecutionId,
+        SequenceOccurrenceId?,
+        Instant,
+        String,
+        Instant,
+    ) -> Unit = { _, _, _, _, _ -> error("Comment writer unavailable") },
 ) {
     private val mutableState = MutableStateFlow(SequenceHistoryMutationState())
     val state: StateFlow<SequenceHistoryMutationState> = mutableState
@@ -175,6 +182,22 @@ class SequenceHistoryMutationController internal constructor(
                 placeOwnerless(action.intervalId, action.placement)
             SequenceHistoryMutationAction.ConfirmStructuralRemoval -> confirmStructural()
             SequenceHistoryMutationAction.Cancel -> cancelTransient()
+        }
+    }
+
+    internal suspend fun saveComment(
+        occurrence: SequenceOccurrenceId?,
+        expected: Instant,
+        comment: String,
+    ) {
+        check(!closed && !state.value.isMutating && detail()?.updatedAt == expected)
+        mutableState.update { it.copy(isMutating = true) }
+        try {
+            writeComment(executionId, occurrence, expected, comment, now())
+            mutableState.update { it.copy(refreshGeneration = it.refreshGeneration + 1) }
+            loadCanonical(null)
+        } finally {
+            mutableState.update { it.copy(isMutating = false) }
         }
     }
 

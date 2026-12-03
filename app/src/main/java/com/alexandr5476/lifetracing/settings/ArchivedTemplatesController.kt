@@ -32,6 +32,14 @@ internal data class ArchivedTemplatesState(
 ) {
     val canRestore: Boolean
         get() = items != null && !loading && !readFailed && pending == null
+
+    fun duplicateOrdinals(): Map<LibraryTemplateId, Int> =
+        buildMap {
+            val groups = items.orEmpty().groupBy { it.kind to it.name.lowercase() }
+            groups.values.filter { it.size > 1 }.forEach { group ->
+                group.sortedBy { it.id.value }.forEachIndexed { index, row -> put(row.id, index + 1) }
+            }
+        }
 }
 
 /** Rows only change through canonical reloads, including rejected or raced Restore commands. */

@@ -30,14 +30,16 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -53,6 +55,8 @@ import com.alexandr5476.lifetracing.domain.SequenceTemplateId
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
+import com.alexandr5476.lifetracing.ui.hasLongPressLabel
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -91,13 +95,11 @@ class LibraryScreenPresentationTest {
         composeTestRule.setContent { LifeTracingTheme { LibraryScreen(state, actions::add) { exits += 1 } } }
         val open = composeTestRule.onNodeWithContentDescription(text(R.string.library_open_folder, parent.name, 1))
         val organize =
-            composeTestRule.onNodeWithContentDescription(
-                text(R.string.library_organize_folder, parent.name, 1),
-            )
-        organize.performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            composeTestRule.onNode(hasLongPressLabel(text(R.string.library_organize_folder, parent.name, 1)))
+        organize.revealInViewport().performSemanticsAction(SemanticsActions.OnLongClick)
         assertTrue(actions.isEmpty())
         assertEquals(0, exits)
-        open.performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        open.revealInViewport().performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(listOf(LibraryAction.OpenFolder(parent.id)), actions)
         state =
             state.copy(
@@ -120,11 +122,13 @@ class LibraryScreenPresentationTest {
                 listOf(text(R.string.library_location, "Library / Projects / Nested")),
             ),
         )
-        composeTestRule.onNodeWithText(text(R.string.library_back)).performScrollTo().performClick()
+        androidx.test.espresso.Espresso
+            .pressBack()
         assertEquals(listOf(LibraryAction.OpenFolder(parent.id), LibraryAction.Back), actions)
         assertEquals(0, exits)
         state = state.copy(folderId = null)
-        composeTestRule.onNodeWithText(text(R.string.library_back)).performClick()
+        androidx.test.espresso.Espresso
+            .pressBack()
         assertEquals(1, exits)
     }
 
@@ -133,20 +137,16 @@ class LibraryScreenPresentationTest {
         var state by mutableStateOf(LibraryPresentationState())
         val actions = mutableListOf<LibraryAction>()
         composeTestRule.setContent { LifeTracingTheme { LibraryScreen(state, actions::add) {} } }
-        composeTestRule.onNodeWithText(text(R.string.library_loading)).performScrollTo().assertIsDisplayed()
-        composeTestRule
-            .onNodeWithText(
-                text(R.string.library_organization_loading),
-            ).performScrollTo()
-            .assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.library_loading)).revealInViewport().assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.library_organization_failure)).assertDoesNotExist()
         state = catalog(emptyList())
-        composeTestRule.onNodeWithText(text(R.string.library_empty)).performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText(text(R.string.library_organization_ready)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.library_empty)).revealInViewport().assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.library_organization_failure)).assertDoesNotExist()
         state = state.copy(browse = LibraryLoad.Failure("browse"), organization = LibraryLoad.Failure("organization"))
         for (failure in listOf(R.string.library_load_failure, R.string.library_organization_failure)) {
             composeTestRule
                 .onNodeWithText(text(failure))
-                .performScrollTo()
+                .revealInViewport()
                 .assert(
                     SemanticsMatcher.expectValue(
                         SemanticsProperties.LiveRegion,
@@ -157,39 +157,39 @@ class LibraryScreenPresentationTest {
         composeTestRule
             .onNodeWithContentDescription(
                 text(R.string.library_retry_for, text(R.string.library_load_failure)),
-            ).performScrollTo()
+            ).revealInViewport()
             .performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(listOf(LibraryAction.Retry), actions)
         state = state.copy(browse = LibraryLoad.Loading, organization = LibraryLoad.Loading)
         composeTestRule.waitForIdle()
         state = catalog(emptyList())
-        composeTestRule.onNodeWithText(text(R.string.library_retry_success)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.library_retry_success)).revealInViewport().assertIsDisplayed()
         state = state.copy(query = "query", search = LibraryLoad.Loading)
         composeTestRule.onNodeWithText(text(R.string.library_retry_success)).assertDoesNotExist()
         composeTestRule
             .onNodeWithText(text(R.string.library_search_loading))
-            .performScrollTo()
+            .revealInViewport()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
         state = state.copy(search = LibraryLoad.Content(emptyList()))
-        composeTestRule.onNodeWithText(text(R.string.library_search_empty)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.library_search_empty)).revealInViewport().assertIsDisplayed()
         state = state.copy(search = LibraryLoad.Failure("search"))
-        composeTestRule.onNodeWithText(text(R.string.library_search_failure)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.library_search_failure)).revealInViewport().assertIsDisplayed()
         composeTestRule
             .onNodeWithContentDescription(
                 text(R.string.library_retry_for, text(R.string.library_search_failure)),
-            ).performScrollTo()
+            ).revealInViewport()
             .performClick()
         assertEquals(listOf(LibraryAction.Retry, LibraryAction.Retry), actions)
         state = state.copy(search = LibraryLoad.Content(listOf(trackable("Found", false))))
         composeTestRule
             .onNodeWithText(text(R.string.library_search_results))
-            .performScrollTo()
+            .revealInViewport()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        composeTestRule.onNodeWithText(text(R.string.library_retry_success)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.library_retry_success)).revealInViewport().assertIsDisplayed()
         state = state.copy(isMutating = true)
         composeTestRule.waitForIdle()
         assertEquals(2, actions.size)
-        composeTestRule.onNodeWithText("Found").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Found").revealInViewport().assertIsDisplayed()
     }
 
     @Test
@@ -245,7 +245,7 @@ class LibraryScreenPresentationTest {
                 val openLabel = text(R.string.library_open_template, context)
                 descriptions.add(openLabel)
                 val open = composeTestRule.onNodeWithContentDescription(openLabel, substring = true)
-                open.performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+                open.revealInViewport().performSemanticsAction(SemanticsActions.OnClick)
                 val expectedDescription =
                     item.shortComment?.let {
                         text(R.string.library_template_details, openLabel, it)
@@ -260,12 +260,13 @@ class LibraryScreenPresentationTest {
                     composeTestRule.onNodeWithContentDescription(
                         text(R.string.library_quick_start_template, context),
                     )
-                quick.performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+                quick.revealInViewport().performSemanticsAction(SemanticsActions.OnClick)
                 val organize =
-                    composeTestRule.onNodeWithContentDescription(
-                        text(R.string.library_organize_template, context),
-                    )
-                organize.performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+                    composeTestRule.onNode(hasLongPressLabel(text(R.string.library_organize_template, context)))
+                organize.revealInViewport().performSemanticsAction(SemanticsActions.OnLongClick)
+                composeTestRule
+                    .onNodeWithText(text(R.string.library_close_menu))
+                    .performSemanticsAction(SemanticsActions.OnClick)
                 assertEquals(item.id, opened.last())
                 assertEquals(item.id, started.last())
                 assertTrue(commands.isEmpty())
@@ -304,20 +305,28 @@ class LibraryScreenPresentationTest {
         }
         keyboardInput.enter()
         val open = composeTestRule.onNodeWithText(item.name)
-        open.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+        open.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
         open.awaitKeyboardFocus()
         open.performKeyInput { pressKey(Key.Tab) }
-        val quick = composeTestRule.onNodeWithText(text(R.string.library_quick_start))
+        val quick = composeTestRule.onNodeWithTag("library-quick-start")
+        val options = composeTestRule.onNodeWithContentDescription(text(R.string.launcher_options_for, item.name))
+        options.awaitKeyboardFocus()
+        options.performKeyInput { pressKey(Key.Tab) }
         quick.awaitKeyboardFocus()
         assertTrue(started.isEmpty())
         assertTrue(opened.isEmpty())
         assertTrue(actions.isEmpty())
         quick.performKeyInput { pressKey(Key.Enter) }
         assertEquals(listOf(item.id), started)
-        quick.performKeyInput { pressKey(Key.Tab) }
-        val organize = composeTestRule.onNodeWithText(text(R.string.library_organize))
-        organize.awaitKeyboardFocus()
-        organize.performKeyInput { pressKey(Key.Enter) }
+        open.performSemanticsAction(SemanticsActions.RequestFocus)
+        open.performKeyInput { pressKey(Key.Menu) }
+        composeTestRule
+            .onNode(
+                androidx.compose.ui.test
+                    .isDialog(),
+            ).assertExists()
+        androidx.test.espresso.Espresso
+            .pressBack()
         assertTrue(opened.isEmpty())
         assertTrue(actions.isEmpty())
         open.performSemanticsAction(SemanticsActions.RequestFocus)
@@ -325,7 +334,7 @@ class LibraryScreenPresentationTest {
         assertEquals(listOf((item.id as LibraryTemplateId.Activity).id), opened)
         assertEquals(listOf(item.id), started)
         val search = composeTestRule.onNode(hasSetTextAction())
-        search.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+        search.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
         assertTrue(actions.isEmpty())
         search.performKeyInput { pressKey(Key.A) }
         assertEquals(listOf(LibraryAction.Search("a")), actions)
@@ -362,10 +371,10 @@ class LibraryScreenPresentationTest {
             )
         filter.awaitKeyboardFocus()
         val result = composeTestRule.onNodeWithText(item.name)
-        result.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+        result.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
         state = state.copy(search = LibraryLoad.Content(listOf(item.copy(shortComment = "Refreshed detail"))))
         result.awaitKeyboardFocus()
-        result.performScrollTo()
+        result.revealInViewport()
         composeTestRule.onNodeWithText("Refreshed detail", useUnmergedTree = true).assertExists()
         assertTrue(actions.isEmpty())
         assertEquals(0, opens)
@@ -392,7 +401,7 @@ class LibraryScreenPresentationTest {
             }
         }
         keyboardInput.enter()
-        val back = composeTestRule.onNodeWithText(text(R.string.library_back))
+        val back = composeTestRule.onNodeWithTag("library-heading")
         val replacements =
             listOf(
                 baseline.copy(filter = LibraryKindFilter.SEQUENCES),
@@ -403,13 +412,13 @@ class LibraryScreenPresentationTest {
         for (replacement in replacements) {
             state = baseline
             val row = composeTestRule.onNodeWithText(item.name)
-            row.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+            row.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
             row.awaitKeyboardFocus()
             state = replacement
             back.awaitKeyboardFocus()
         }
         val retry = composeTestRule.onNodeWithText(text(R.string.library_retry))
-        retry.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+        retry.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
         retry.awaitKeyboardFocus()
         state = baseline
         back.awaitKeyboardFocus()
@@ -427,14 +436,14 @@ class LibraryScreenPresentationTest {
             )
         composeTestRule
             .onNodeWithText(folder.name)
-            .performScrollTo()
+            .revealInViewport()
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .awaitKeyboardFocus()
         state = baseline.copy(folderId = folder.id, browse = LibraryLoad.Loading)
         back.awaitKeyboardFocus()
         state = baseline
         val row = composeTestRule.onNodeWithText(item.name)
-        row.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+        row.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
         row.awaitKeyboardFocus()
         visible = false
         val foreground = composeTestRule.onNodeWithText("Foreground route control")
@@ -499,18 +508,25 @@ class LibraryScreenPresentationTest {
                     small = minimum
                 }
 
-                fun label(id: Int): String {
+                fun label(
+                    id: Int,
+                    vararg args: Any,
+                ): String {
                     val config = android.content.res.Configuration(composeTestRule.activity.resources.configuration)
                     config.setLocale(language)
-                    return composeTestRule.activity.createConfigurationContext(config).getString(id)
+                    return composeTestRule.activity.createConfigurationContext(config).getString(id, *args)
                 }
                 val open = composeTestRule.onNodeWithText(item.name)
-                val quick = composeTestRule.onNodeWithText(label(R.string.library_quick_start))
-                val organize = composeTestRule.onNodeWithText(label(R.string.library_organize))
-                val nodes = listOf(open, quick, organize)
+                val quick = composeTestRule.onNodeWithTag("library-quick-start")
+                val nodes =
+                    listOf(
+                        open,
+                        quick,
+                        composeTestRule.onNodeWithContentDescription(label(R.string.launcher_options_for, item.name)),
+                    )
                 val minimumPixels = 48 * composeTestRule.activity.resources.displayMetrics.density
                 nodes.forEach { node ->
-                    node.performScrollTo().assertIsDisplayed()
+                    node.revealInViewport().assertIsDisplayed()
                     val bounds = node.fetchSemanticsNode().touchBoundsInRoot
                     assertTrue(bounds.height >= minimumPixels - 1)
                     assertTrue(bounds.width >= minimumPixels - 1)
@@ -523,7 +539,14 @@ class LibraryScreenPresentationTest {
                 quick.performSemanticsAction(SemanticsActions.RequestFocus)
                 quick.awaitKeyboardFocus()
                 quick.performKeyInput { pressKey(Key.Enter) }
-                organize.performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+                open.revealInViewport().performSemanticsAction(SemanticsActions.OnLongClick)
+                composeTestRule
+                    .onNode(
+                        androidx.compose.ui.test
+                            .isDialog(),
+                    ).assertExists()
+                androidx.test.espresso.Espresso
+                    .pressBack()
                 assertEquals(0, opens)
                 assertEquals(0, commands)
             }
@@ -578,8 +601,7 @@ class LibraryScreenPresentationTest {
         }
         composeTestRule
             .onNodeWithContentDescription(text(R.string.library_location, text(R.string.library_root)))
-            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
-            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
+            .assertDoesNotExist()
         composeTestRule
             .onNode(hasText(text(R.string.library_all)) and hasClickAction().not())
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
@@ -624,7 +646,7 @@ class LibraryScreenPresentationTest {
         composeTestRule.onAllNodesWithText("Sequence")[0].assertIsDisplayed()
         composeTestRule.onAllNodesWithText("Catalog activity alpha")[0].assertIsDisplayed()
         composeTestRule.onNodeWithText("Archived").assertDoesNotExist()
-        composeTestRule.onNodeWithText("Projects").performScrollTo().performClick()
+        composeTestRule.onNodeWithText("Projects").revealInViewport().performClick()
         assertEquals(LibraryAction.OpenFolder(folder.id), actions.last())
         composeTestRule.onNodeWithText(text(R.string.library_filter_sequences)).performClick()
         assertEquals(LibraryAction.SetFilter(LibraryKindFilter.SEQUENCES), actions.last())
@@ -643,6 +665,7 @@ class LibraryScreenPresentationTest {
         val actions = mutableListOf<LibraryAction>()
         val state =
             LibraryPresentationState(
+                folderId = nested.id,
                 browse =
                     LibraryLoad.Content(
                         LibraryBrowse(
@@ -699,30 +722,44 @@ class LibraryScreenPresentationTest {
             }
         }
 
+        composeTestRule.onNodeWithContentDescription(text(R.string.library_create)).performClick()
         composeTestRule.onNodeWithText(text(R.string.library_new_activity)).performClick()
+        composeTestRule.onNodeWithContentDescription(text(R.string.library_create)).performClick()
         composeTestRule.onNodeWithText(text(R.string.library_new_sequence)).performClick()
         assertEquals(1, createdActivities)
         assertEquals(1, createdSequences)
         composeTestRule
             .onNodeWithText("Ordinary row content")
-            .performScrollTo()
+            .revealInViewport()
             .assertIsDisplayed()
             .performClick()
         composeTestRule
             .onNodeWithText("Editable sequence")
-            .performScrollTo()
+            .revealInViewport()
             .assertIsDisplayed()
             .performClick()
 
         assertEquals(listOf((activity.id as LibraryTemplateId.Activity).id), opened)
         assertEquals(listOf((sequence.id as LibraryTemplateId.Sequence).id), openedSequences)
-        composeTestRule.onAllNodesWithText(text(R.string.library_quick_start))[0].performScrollTo().performClick()
-        composeTestRule.onAllNodesWithText(text(R.string.library_quick_start))[1].performScrollTo().performClick()
+        composeTestRule
+            .onAllNodes(
+                androidx.compose.ui.test
+                    .hasTestTag("library-quick-start"),
+            )[0]
+            .revealInViewport()
+            .performClick()
+        composeTestRule
+            .onAllNodes(
+                androidx.compose.ui.test
+                    .hasTestTag("library-quick-start"),
+            )[1]
+            .revealInViewport()
+            .performClick()
 
         assertEquals(listOf(activity.id, sequence.id), quickStarts)
         assertEquals(listOf((activity.id as LibraryTemplateId.Activity).id), opened)
         assertEquals(listOf((sequence.id as LibraryTemplateId.Sequence).id), openedSequences)
-        composeTestRule.onAllNodesWithText(text(R.string.library_organize))[0].performScrollTo().performClick()
+        composeTestRule.onNodeWithText("Editable activity").revealInViewport().performTouchInput { longClick() }
         composeTestRule.onNodeWithText(text(R.string.library_pin)).performClick()
         assertEquals(LibraryAction.SetPinned(activity.id, true), actions.last())
         assertEquals(listOf((activity.id as LibraryTemplateId.Activity).id), opened)
@@ -756,7 +793,7 @@ class LibraryScreenPresentationTest {
             }
         }
 
-        composeTestRule.onNodeWithText(text(R.string.library_quick_start)).performClick()
+        composeTestRule.onNodeWithTag("library-quick-start").performClick()
         state =
             state.copy(
                 browse =
@@ -770,10 +807,10 @@ class LibraryScreenPresentationTest {
                     ),
             )
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText(text(R.string.library_quick_start)).performClick()
+        composeTestRule.onNodeWithTag("library-quick-start").performClick()
         state = state.copy(query = "Search", search = LibraryLoad.Content(listOf(search)))
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText(text(R.string.library_quick_start)).performClick()
+        composeTestRule.onNodeWithTag("library-quick-start").performClick()
 
         assertEquals(listOf(pinned.id, inFolder.id, search.id), quickStarts)
     }
@@ -938,31 +975,43 @@ class LibraryScreenPresentationTest {
             }
         }
         val widthPixels = 320 * context.resources.displayMetrics.density
-        val organize = context.getString(R.string.library_organize)
         val unpin = context.getString(R.string.library_unpin)
         val moveRoot = context.getString(R.string.library_move_to_root)
         val moveDestination = context.getString(R.string.library_move_to_folder, destination.name)
-        val quickStart = context.getString(R.string.library_quick_start)
 
         clickInside(composeTestRule.onNodeWithText("Compact body"), widthPixels)
         assertEquals(listOf((activity.id as LibraryTemplateId.Activity).id), opened)
-        clickInside(composeTestRule.onAllNodesWithText(quickStart)[0], widthPixels)
-        clickInside(composeTestRule.onAllNodesWithText(quickStart)[1], widthPixels)
+        clickInside(
+            composeTestRule.onAllNodes(
+                androidx.compose.ui.test
+                    .hasTestTag("library-quick-start"),
+            )[0],
+            widthPixels,
+        )
+        clickInside(
+            composeTestRule.onAllNodes(
+                androidx.compose.ui.test
+                    .hasTestTag("library-quick-start"),
+            )[1],
+            widthPixels,
+        )
         assertEquals(listOf(activity.id, sequence.id), quickStarts)
-        clickInside(composeTestRule.onAllNodesWithText(organize)[0], widthPixels)
+        longPressRow(activity.name, widthPixels)
         assertEquals(listOf((activity.id as LibraryTemplateId.Activity).id), opened)
         clickInside(composeTestRule.onAllNodesWithText(unpin)[0], widthPixels)
         assertEquals(LibraryAction.SetPinned(activity.id, false), actions.last())
         assertEquals(listOf((activity.id as LibraryTemplateId.Activity).id), opened)
+        longPressRow(activity.name, widthPixels)
         clickInside(composeTestRule.onAllNodesWithText(moveRoot)[0], widthPixels)
         assertEquals(LibraryAction.MoveTemplate(activity.id, null), actions.last())
+        longPressRow(activity.name, widthPixels)
         clickInside(composeTestRule.onAllNodesWithText(moveDestination)[0], widthPixels)
         assertEquals(LibraryAction.MoveTemplate(activity.id, destination.id), actions.last())
 
         clickInside(composeTestRule.onNodeWithText(sequence.name), widthPixels)
         assertEquals(listOf((sequence.id as LibraryTemplateId.Sequence).id), openedSequences)
-        clickInside(composeTestRule.onAllNodesWithText(organize)[1], widthPixels)
-        clickInside(composeTestRule.onAllNodesWithText(unpin)[1], widthPixels)
+        longPressRow(sequence.name, widthPixels)
+        clickInside(composeTestRule.onNodeWithText(unpin), widthPixels)
         assertEquals(LibraryAction.SetPinned(sequence.id, false), actions.last())
 
         clickInside(composeTestRule.onNodeWithText(context.getString(R.string.library_reorder_pinned)), widthPixels)
@@ -977,7 +1026,7 @@ class LibraryScreenPresentationTest {
         )
         assertEquals(LibraryAction.ReorderPinned(listOf(sequence.id, activity.id)), actions.last())
 
-        clickInside(composeTestRule.onAllNodesWithText(organize)[3], widthPixels)
+        longPressRow(unpinned.name, widthPixels)
         clickInside(composeTestRule.onNodeWithText(context.getString(R.string.library_pin)), widthPixels)
         assertEquals(LibraryAction.SetPinned(unpinned.id, true), actions.last())
         assertEquals(listOf((activity.id as LibraryTemplateId.Activity).id), opened)
@@ -1024,7 +1073,7 @@ class LibraryScreenPresentationTest {
             }
         }
         val widthPixels = 320 * context.resources.displayMetrics.density
-        clickInside(composeTestRule.onNodeWithText(context.getString(R.string.library_organize)), widthPixels)
+        longPressRow(source.name, widthPixels)
         assertActionInside(
             composeTestRule.onNodeWithText(context.getString(R.string.library_rename_folder)),
             widthPixels,
@@ -1077,11 +1126,10 @@ class LibraryScreenPresentationTest {
             }
         }
         val widthPixels = 320 * context.resources.displayMetrics.density
-        val organize = context.getString(R.string.library_organize)
         val delete = context.getString(R.string.library_delete)
         val dialogContext = context
 
-        clickInside(composeTestRule.onAllNodesWithText(organize)[1], widthPixels)
+        longPressRow(activity.name, widthPixels)
         clickInside(composeTestRule.onNodeWithText(delete), widthPixels)
         composeTestRule
             .onNodeWithText(dialogContext.getString(R.string.library_archive_template_title))
@@ -1092,7 +1140,7 @@ class LibraryScreenPresentationTest {
         )
         assertEquals(LibraryAction.ArchiveTemplate(activity.id), actions.last())
 
-        clickInside(composeTestRule.onAllNodesWithText(organize)[0], widthPixels)
+        longPressRow(source.name, widthPixels)
         clickInside(composeTestRule.onAllNodesWithText(delete)[0], widthPixels)
         assertEquals(LibraryAction.RequestFolderDeletion(source), actions.last())
         state =
@@ -1153,6 +1201,15 @@ class LibraryScreenPresentationTest {
         assertEquals(LibraryAction.DeleteFolderAndArchiveContents(source.id), actions.last())
     }
 
+    private fun longPressRow(
+        name: String,
+        widthPixels: Float,
+    ) {
+        val row = composeTestRule.onNodeWithText(name)
+        assertActionInside(row, widthPixels)
+        row.performSemanticsAction(SemanticsActions.OnLongClick)
+    }
+
     private fun clickInside(
         node: SemanticsNodeInteraction,
         widthPixels: Float,
@@ -1177,7 +1234,7 @@ class LibraryScreenPresentationTest {
         node: SemanticsNodeInteraction,
         widthPixels: Float,
     ) {
-        node.performScrollTo()
+        node.revealInViewport()
         node.assertIsDisplayed()
         val bounds = node.fetchSemanticsNode().boundsInRoot
         assertTrue(bounds.left >= 0f)

@@ -34,6 +34,7 @@ data class ActivityExecutionPause(
     val id: ActivityExecutionPauseId,
     val startedAt: Instant,
     val endedAt: Instant?,
+    val comment: String? = null,
 )
 
 sealed interface ActivityExecutionFieldValue {

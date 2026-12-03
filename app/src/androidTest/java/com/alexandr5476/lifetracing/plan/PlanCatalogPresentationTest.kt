@@ -22,7 +22,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -38,6 +37,7 @@ import com.alexandr5476.lifetracing.domain.WeekPlanRead
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -82,10 +82,13 @@ class PlanCatalogPresentationTest {
     @Test
     fun nativeEntryLocalizedDuplicatesAndEnterKeepExactTypedSourceWithoutFocusSelection() {
         val fixture = launch()
-        // The real route has no calendar cells in this fixture: Back, Previous, Next, Today, Add.
-        var current = compose.onNodeWithText(context.getString(R.string.plan_back))
-        keyboard.awaitFocus(current)
-        repeat(4) {
+        val previous = compose.onNodeWithTag("plan-previous-week")
+        keyboard.awaitFocus(previous)
+        val add = compose.onNodeWithTag("plan-add")
+        val visited = mutableSetOf<Int>()
+        var current = previous
+        while (current.fetchSemanticsNode().id != add.fetchSemanticsNode().id) {
+            check(visited.add(current.fetchSemanticsNode().id)) { "Tab traversal cycled before Add to plan" }
             keyboard.sendKey(current, KeyEvent.KEYCODE_TAB)
             current =
                 compose.onNode(
@@ -93,8 +96,7 @@ class PlanCatalogPresentationTest {
                         .isFocused(),
                 )
         }
-        keyboard.awaitFocus(compose.onNodeWithTag("plan-add"))
-        keyboard.sendKey(current, KeyEvent.KEYCODE_ENTER)
+        keyboard.sendKey(add, KeyEvent.KEYCODE_ENTER)
         awaitSearch()
         for (language in listOf("en", "ru")) {
             compose.runOnIdle { fixture.language.value = language }
@@ -375,7 +377,7 @@ class PlanCatalogPresentationTest {
         compose
             .onNodeWithText(
                 context.getString(R.string.plan_catalog_append_failed),
-            ).performScrollTo()
+            ).revealInViewport()
             .assertIsDisplayed()
         focus("plan-catalog-retry")
         keyboard.sendKey(retry, KeyEvent.KEYCODE_ENTER)
@@ -491,7 +493,7 @@ class PlanCatalogPresentationTest {
                         listOf("plan-catalog-retry", "plan-catalog-more", "plan-catalog-close")
                 for ((index, tag) in tags.withIndex()) {
                     val node = compose.onNodeWithTag(tag)
-                    if (tag != "plan-catalog-close") node.performScrollTo()
+                    if (tag != "plan-catalog-close") node.revealInViewport()
                     node.assertIsDisplayed().assertIsEnabled()
                     if (tag != "plan-catalog-search") {
                         val semantics = node.fetchSemanticsNode()
@@ -565,7 +567,7 @@ class PlanCatalogPresentationTest {
     private fun focus(tag: String) {
         val node = compose.onNodeWithTag(tag)
         keyboard.awaitWindowFocus(node)
-        if (tag != "plan-catalog-close") node.performScrollTo()
+        if (tag != "plan-catalog-close") node.revealInViewport()
         node.performSemanticsAction(SemanticsActions.RequestFocus) { assertTrue(it()) }
         keyboard.awaitFocus(node)
     }

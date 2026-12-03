@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.text.format.DateUtils
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,11 +82,15 @@ import com.alexandr5476.lifetracing.domain.RuntimeInsertionPlacement
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceStatus
 import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.domain.previousCompletedStep
+import com.alexandr5476.lifetracing.ui.components.CategoryCheckbox
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -99,6 +104,7 @@ internal fun ExpandedLiveSequenceRoute(
     isRouteVisible: Boolean = true,
 ) {
     val state by controller.state.collectAsState()
+    PendingScreenRead(state.loading || state.catalogLoading)
     LaunchedEffect(state.stale) {
         if (state.stale) onStale()
     }
@@ -158,6 +164,7 @@ private fun ExpandedSequenceContent(
     val suspended by rememberUpdatedState(sequence == null || !isRouteVisible)
     val backFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
+    androidx.activity.compose.BackHandler(enabled = isRouteVisible, onBack = onBack)
     val pane = stringResource(R.string.expanded_sequence_pane)
     LaunchedEffect(runtime?.execution?.id, state.stale, isRouteVisible) {
         if (isRouteVisible && !state.stale) {
@@ -167,7 +174,7 @@ private fun ExpandedSequenceContent(
     }
     Surface(modifier = Modifier.semantics { paneTitle = pane }, color = MaterialTheme.colorScheme.background) {
         if (sequence == null) {
-            SequenceRecoveryContent(state, controller, onBack, backFocus)
+            SequenceRecoveryContent(state, controller, backFocus)
             return@Surface
         }
         val actions = expandedActions(sequence.state)
@@ -177,7 +184,7 @@ private fun ExpandedSequenceContent(
             verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
         ) {
             item {
-                SequenceHeader(sequence, state.displayBaseline, elapsedNow, onBack, backFocus)
+                SequenceHeader(sequence, state.displayBaseline, elapsedNow, backFocus)
             }
             item { RouteFeedback(state, controller) }
             state.commandFailure?.let { failure ->
@@ -234,16 +241,16 @@ private fun ExpandedSequenceContent(
 private fun SequenceRecoveryContent(
     state: ExpandedLiveSequenceState,
     controller: ExpandedLiveSequenceController,
-    onBack: () -> Unit,
     backFocus: FocusRequester,
 ) {
     Column(
-        Modifier.fillMaxSize().padding(MaterialTheme.spacing.xLarge),
+        Modifier
+            .fillMaxSize()
+            .focusRequester(backFocus)
+            .focusable()
+            .padding(MaterialTheme.spacing.xLarge),
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
     ) {
-        TextButton(onClick = onBack, modifier = Modifier.focusRequester(backFocus)) {
-            Text(stringResource(R.string.expanded_sequence_back))
-        }
         FeedbackText(
             if (state.stale) {
                 stringResource(R.string.expanded_sequence_stale)
@@ -388,7 +395,6 @@ private fun SequenceHeader(
     sequence: ExpandedLiveSequence,
     baseline: RuntimeDisplayBaseline?,
     elapsedNow: Long,
-    onBack: () -> Unit,
     backFocus: FocusRequester,
 ) {
     val runtimeState = sequenceState(sequence.state)
@@ -400,13 +406,10 @@ private fun SequenceHeader(
         Modifier.fillMaxWidth().padding(MaterialTheme.spacing.xLarge),
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
     ) {
-        TextButton(onClick = onBack, modifier = Modifier.focusRequester(backFocus)) {
-            Text(stringResource(R.string.expanded_sequence_back))
-        }
         Text(
             sequence.runtime.snapshot.name,
             modifier =
-                Modifier.semantics {
+                Modifier.testTag("expanded-heading").focusRequester(backFocus).focusable().semantics {
                     heading()
                     stateDescription = runtimeState
                 },
@@ -418,6 +421,7 @@ private fun SequenceHeader(
             TimingText(R.string.expanded_sequence_active_time, baseline?.activeElapsed(elapsedNow))
             TimingText(R.string.expanded_sequence_pause_time, baseline?.pauseElapsed(elapsedNow))
         }
+        baseline?.currentPauseElapsed(elapsedNow)?.let { TimingText(R.string.live_pause_clock, it) }
         if (sequence.state == ActiveSequenceState.RUNNING_TRANSITION_COUNTDOWN ||
             sequence.state == ActiveSequenceState.PAUSED_TRANSITION_COUNTDOWN
         ) {
@@ -457,6 +461,31 @@ private fun PrimaryControls(
                 LifeTracingPrimaryButton(onClick = controller::resume, enabled = !inFlight) {
                     Text(stringResource(R.string.expanded_sequence_resume))
                 }
+        }
+        if (sequence.runtime.execution.previousCompletedStep() != null) {
+            LifeTracingSecondaryButton(onClick = controller::previous, enabled = !inFlight) {
+                Text(stringResource(R.string.live_previous))
+            }
+        }
+        val pause =
+            sequence.runtime.execution.intervals.singleOrNull {
+                it.endedAt == null &&
+                    it.kind == com.alexandr5476.lifetracing.domain.SequenceIntervalKind.EXPLICIT_PAUSE
+            }
+        pause?.let {
+            var text by remember(it.id, it.comment) { mutableStateOf(it.comment.orEmpty()) }
+            Column {
+                androidx.compose.material3.OutlinedTextField(text, { value -> text = value }, label = {
+                    Text(stringResource(R.string.live_pause_comment))
+                })
+                if (text != it.comment.orEmpty()) {
+                    LifeTracingSecondaryButton(onClick = {
+                        controller.savePauseComment(it.id, text.trim().ifEmpty { null })
+                    }, enabled = !inFlight) {
+                        Text(stringResource(R.string.activity_editor_done))
+                    }
+                }
+            }
         }
         if (actions.pause) {
             LifeTracingSecondaryButton(onClick = controller::pause, enabled = !inFlight) {
@@ -697,6 +726,13 @@ private fun CategoryEditor(
     val window = sequenceWindowPresentation()
     var open by remember(field.id, inFlight) { mutableStateOf(false) }
     val selected = (value as? CategoryExecutionValue)?.optionId
+    val checkbox = field.categoryOptions.asCheckboxOptions { it.label() }
+    if (checkbox != null) {
+        CategoryCheckbox(field.label(), selected?.let { it == checkbox.yes.id }, !inFlight) {
+            controller.editCategory(field.id, if (it) checkbox.yes.id else checkbox.no.id)
+        }
+        return
+    }
     val valueLabel =
         field.categoryOptions.singleOrNull { it.id == selected }?.label()
             ?: stringResource(R.string.expanded_sequence_missing)

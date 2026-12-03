@@ -34,7 +34,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
@@ -60,6 +59,7 @@ import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.onLazyNode
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -81,6 +81,23 @@ class StartActivityScreenPresentationTest {
     val keyboardInput = KeyboardInputFixture(composeTestRule)
 
     @Test
+    fun emptyLauncherOffersReusableTemplateAndOneOffSeparately() {
+        var opened = 0
+        val actions = mutableListOf<StartActivityAction>()
+        val state = homeState(emptyList(), emptyList())
+        val interaction = StartActivityRouteInteraction()
+        composeTestRule.setContent {
+            LifeTracingTheme {
+                StartActivityScreen(state, actions::add, interaction, onCreateTemplate = { opened++ })
+            }
+        }
+        composeTestRule.onNodeWithTag("launcher-create-template").performClick()
+        composeTestRule.runOnIdle { assertEquals(1, opened) }
+        composeTestRule.onNodeWithTag("launcher-new-one-off").performClick()
+        composeTestRule.runOnIdle { assertEquals(listOf(StartActivityAction.OpenOneOff), actions) }
+    }
+
+    @Test
     fun launcherHeadingsAndOneOffSelectedModeExposeNativeSemantics() {
         val actions = mutableListOf<StartActivityAction>()
         val interaction = StartActivityRouteInteraction()
@@ -92,7 +109,6 @@ class StartActivityScreenPresentationTest {
             R.string.launcher_title,
             R.string.launcher_recent,
             R.string.launcher_pinned,
-            R.string.launcher_search,
             R.string.launcher_browse,
         ).forEach { id ->
             composeTestRule
@@ -241,7 +257,7 @@ class StartActivityScreenPresentationTest {
             .assertIsDisplayed()
         composeTestRule
             .onLazyNode(hasText(text(R.string.launcher_browse_loading)))
-            .performScrollTo()
+            .revealInViewport()
             .assertIsDisplayed()
 
         state = state.copy(search = LauncherLoad.Content(listOf(trackable("Search result"))))
@@ -262,7 +278,7 @@ class StartActivityScreenPresentationTest {
             .assertIsDisplayed()
         composeTestRule
             .onLazyNode(hasText(text(R.string.launcher_browse_failure)))
-            .performScrollTo()
+            .revealInViewport()
             .assertIsDisplayed()
     }
 
@@ -281,22 +297,25 @@ class StartActivityScreenPresentationTest {
             }
         }
 
-        composeTestRule.onNodeWithText(text(com.alexandr5476.lifetracing.R.string.launcher_browse_open)).performClick()
+        composeTestRule
+            .onLazyNode(
+                hasText(text(com.alexandr5476.lifetracing.R.string.launcher_browse_open)),
+            ).performClick()
         assertEquals(StartActivityAction.Browse(null), actions.last())
         state = state.copy(browse = LauncherLoad.Content(LibraryContents(listOf(folder), emptyList(), emptyList())))
-        composeTestRule.onNodeWithText("Nested").performClick()
+        composeTestRule.onLazyNode(hasText("Nested")).performClick()
         assertEquals(StartActivityAction.Browse(folder.id), actions.last())
         state = state.copy(browseFolderId = folder.id, browse = LauncherLoad.Content(emptyContents()))
         hostGeneration++
-        composeTestRule.onNodeWithText("Nested").assertIsDisplayed()
+        composeTestRule.onLazyNode(hasText("Nested")).assertIsDisplayed()
         composeTestRule
             .onNodeWithText(text(com.alexandr5476.lifetracing.R.string.launcher_browse_open))
             .assertDoesNotExist()
-        composeTestRule.onNodeWithText(text(com.alexandr5476.lifetracing.R.string.launcher_browse_back)).performClick()
+        composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
         assertEquals(StartActivityAction.Browse(null), actions.last())
         assertEquals(0, routeBacks)
 
-        composeTestRule.onNodeWithText("Run sequence").performClick()
+        composeTestRule.onLazyNode(hasText("Run sequence")).performClick()
         assertEquals(StartActivityAction.Select(sequence.id), actions.last())
         state = state.copy(selected = LauncherLoad.Loading)
         hostGeneration++
@@ -454,7 +473,7 @@ class StartActivityScreenPresentationTest {
 
         state = state.copy(organizationInFlight = true)
         composeTestRule
-            .onNodeWithContentDescription("Move Pinned activity up")
+            .onLazyNode(hasContentDescription("Move Pinned activity up"))
             .assertIsDisplayed()
             .assertIsNotEnabled()
         state = state.copy(organizationInFlight = false, organizationFailure = "failed")
@@ -638,8 +657,8 @@ class StartActivityScreenPresentationTest {
                 com.alexandr5476.lifetracing.R.string.manual_history_second_occurrence,
                 offsets[1].id,
             )
-        composeTestRule.onNodeWithText(secondLabel + " \u2713").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText(firstLabel).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(secondLabel + " \u2713").revealInViewport().assertIsDisplayed()
+        composeTestRule.onNodeWithText(firstLabel).revealInViewport().assertIsDisplayed()
         composeTestRule.onNodeWithText(firstLabel + " \u2713").assertDoesNotExist()
         composeTestRule.onNodeWithText(secondLabel).assertDoesNotExist()
         composeTestRule.onAllNodesWithText("\u2713", substring = true).assertCountEquals(1)
@@ -656,8 +675,8 @@ class StartActivityScreenPresentationTest {
                         ),
                     ),
             )
-        composeTestRule.onNodeWithText(firstLabel + " \u2713").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText(secondLabel).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(firstLabel + " \u2713").revealInViewport().assertIsDisplayed()
+        composeTestRule.onNodeWithText(secondLabel).revealInViewport().assertIsDisplayed()
         composeTestRule.onNodeWithText(secondLabel + " \u2713").assertDoesNotExist()
         composeTestRule.onNodeWithText(firstLabel).assertDoesNotExist()
         composeTestRule.onAllNodesWithText("\u2713", substring = true).assertCountEquals(1)
@@ -686,8 +705,8 @@ class StartActivityScreenPresentationTest {
         val interaction = StartActivityRouteInteraction()
         composeTestRule.setContent { LifeTracingTheme { StartActivityScreen(state, {}, interaction) } }
 
-        composeTestRule.onNodeWithText(chosen.label + " \u2713").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText(other.label).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(chosen.label + " \u2713").revealInViewport().assertIsDisplayed()
+        composeTestRule.onNodeWithText(other.label).revealInViewport().assertIsDisplayed()
         composeTestRule.onNodeWithText(other.label + " \u2713").assertDoesNotExist()
         composeTestRule.onNodeWithText(chosen.label).assertDoesNotExist()
         composeTestRule.onAllNodesWithText("\u2713", substring = true).assertCountEquals(1)
@@ -699,8 +718,8 @@ class StartActivityScreenPresentationTest {
                         draft.copy(values = mapOf(field.id to draft.values.getValue(field.id).copy(missing = true))),
                     ),
             )
-        composeTestRule.onNodeWithText(chosen.label).performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText(other.label).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(chosen.label).revealInViewport().assertIsDisplayed()
+        composeTestRule.onNodeWithText(other.label).revealInViewport().assertIsDisplayed()
         composeTestRule.onAllNodesWithText("\u2713", substring = true).assertCountEquals(0)
     }
 
@@ -739,6 +758,11 @@ class StartActivityScreenPresentationTest {
             state.copy(command = LauncherCommandState.Committing(1)),
         )) {
             state = blocked
+            if (blocked.options != LauncherLoad.Idle) {
+                composeTestRule.onAllNodes(activityAction or sequenceAction).assertCountEquals(0)
+                composeTestRule.onNodeWithContentDescription(options).assertDoesNotExist()
+                continue
+            }
             composeTestRule
                 .onLazyNode(activityAction)
                 .assertIsNotEnabled()
@@ -776,7 +800,7 @@ class StartActivityScreenPresentationTest {
         composeTestRule.onLazyNode(hasContentDescription("Move Last up")).assertIsNotEnabled()
         composeTestRule
             .onAllNodesWithContentDescription(text(R.string.launcher_drag_handle))[0]
-            .performScrollTo()
+            .revealInViewport()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
             .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnLongClick))
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility))
@@ -838,7 +862,7 @@ class StartActivityScreenPresentationTest {
         composeTestRule.waitUntil { interaction.quickEditor != null }
         composeTestRule.onNodeWithText(text(R.string.launcher_cancel)).performSemanticsAction(SemanticsActions.OnClick)
         state = state.copy(searchQuery = "recomposition")
-        composeTestRule.onNodeWithText(text(R.string.launcher_browse_back)).assertIsFocused()
+        composeTestRule.onNodeWithTag("launcher-heading").assertIsFocused()
         composeTestRule.runOnIdle {
             assertEquals(1, actions.count { it is StartActivityAction.Launch })
             assertEquals(null, interaction.quickEditor)
@@ -958,7 +982,7 @@ class StartActivityScreenPresentationTest {
         composeTestRule.onLazyNode(hasText(other.label) and hasClickAction()).assertIsNotEnabled()
         composeTestRule
             .onLazyNode(
-                hasText(text(R.string.manual_history_save)) and hasClickAction(),
+                hasTestTag("launcher-options-save"),
             ).assertIsNotEnabled()
     }
 
@@ -1215,9 +1239,8 @@ class StartActivityScreenPresentationTest {
                             composeTestRule.activity.onBackPressedDispatcher.onBackPressed()
                         }
                     } else {
-                        composeTestRule
-                            .onLazyNode(hasText(text(R.string.launcher_browse_back)) and hasClickAction())
-                            .performSemanticsAction(SemanticsActions.OnClick)
+                        androidx.test.espresso.Espresso
+                            .pressBack()
                     }
                     composeTestRule.waitForIdle()
                 }
@@ -1300,9 +1323,8 @@ class StartActivityScreenPresentationTest {
         composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
         assertEquals(StartActivityAction.CloseOneOff, actions.last())
         state = state.copy(oneOff = null, options = LauncherLoad.Loading)
-        composeTestRule
-            .onLazyNode(hasText(text(R.string.launcher_browse_back)) and hasClickAction())
-            .performSemanticsAction(SemanticsActions.OnClick)
+        composeTestRule.waitForIdle()
+        composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
         assertEquals(StartActivityAction.CloseOptions, actions.last())
         assertEquals(0, exits)
     }
@@ -1405,7 +1427,7 @@ class StartActivityScreenPresentationTest {
                 val cancel = composeTestRule.onLazyNode(hasText(label(R.string.launcher_cancel)) and hasClickAction())
                 assertSeparateTargets(complete, cancel)
                 cancel.performSemanticsAction(SemanticsActions.OnClick)
-                composeTestRule.onNodeWithText(label(R.string.launcher_browse_back)).assertIsFocused()
+                composeTestRule.onNodeWithTag("launcher-heading").assertIsFocused()
 
                 val zone = ZoneId.of("Europe/Berlin")
                 val now = Instant.parse("2026-11-01T12:00:00Z")
@@ -1436,9 +1458,9 @@ class StartActivityScreenPresentationTest {
                 assertSeparateTargets(firstOffset, secondOffset)
                 secondOffset.performSemanticsAction(SemanticsActions.OnClick)
                 assertEquals(StartActivityAction.ChooseOptionStartOffset(offsets[1]), actions.last())
-                val save = composeTestRule.onLazyNode(hasText(label(R.string.manual_history_save)) and hasClickAction())
-                val close = composeTestRule.onLazyNode(hasText(label(R.string.launcher_cancel)) and hasClickAction())
-                assertSeparateTargets(save, close)
+                val save = composeTestRule.onLazyNode(hasTestTag("launcher-options-save"))
+                save.revealInViewport().assertIsDisplayed()
+                assertSeparateTargets(save, secondOffset)
                 val reviewed = draft.copy(startedOffset = offsets[1], completedText = "2026-10-25 03:00")
                 val proposal = (reviewed.validate(now, zone) as StartOptionsValidation.Valid).proposal
                 state = state.copy(options = LauncherLoad.Content(reviewed.copy(overlap = proposal)))
@@ -1474,7 +1496,7 @@ class StartActivityScreenPresentationTest {
     ) {
         val minimum = 48 * composeTestRule.activity.resources.displayMetrics.density
         for (target in listOf(first, second)) {
-            target.performScrollTo().assertIsDisplayed()
+            target.revealInViewport().assertIsDisplayed()
             val touch = target.fetchSemanticsNode().touchBoundsInRoot
             assertTrue(touch.height >= minimum - 1)
             assertTrue(touch.width >= minimum - 1)

@@ -14,6 +14,7 @@ package com.alexandr5476.lifetracing.history
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -27,7 +28,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -66,7 +66,7 @@ import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
-import com.alexandr5476.lifetracing.ui.historicalTimestamp
+import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.Duration
 import java.time.Instant
@@ -89,6 +89,7 @@ fun HistoryRoute(
         if (isRouteVisible && ownsRoute()) controller.onRouteEntered()
     }
     val state by controller.state.collectAsState()
+    PendingScreenRead(state.load == HistoryRootsLoad.Loading)
     HistoryScreen(
         state,
         controller::dispatch,
@@ -114,6 +115,7 @@ internal fun ActivityHistoryDetailRoute(
     key(session.controller) {
         val controller = session.controller
         val state by controller.state.collectAsState()
+        PendingScreenRead(state.load == HistoryDetailLoad.Loading)
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         val lifecycleState by lifecycle.currentStateFlow.collectAsState()
         val interactive = isRouteVisible && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
@@ -150,7 +152,14 @@ internal fun ActivityHistoryDetailRoute(
             ) {
                 ActivityHistoryMutationSurface(
                     state,
-                    onBack = admission.back { if (!controller.handleBack()) onBack() },
+                    onBack = {
+                        if (ownsRoute() &&
+                            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                            !controller.handleBack()
+                        ) {
+                            onBack()
+                        }
+                    },
                 )
             }
         }
@@ -168,6 +177,7 @@ internal fun SequenceHistoryDetailRoute(
     key(session) {
         val controller = session.controller
         val state by controller.state.collectAsState()
+        PendingScreenRead(state.load == HistoryDetailLoad.Loading)
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         val lifecycleState by lifecycle.currentStateFlow.collectAsState()
         val interactive = isRouteVisible && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
@@ -209,13 +219,20 @@ internal fun SequenceHistoryDetailRoute(
             }
         LifeTracingAccessibleTargets {
             CompositionLocalProvider(
+                LocalSequenceCommentEditor provides
+                    (load as? HistoryDetailLoad.Content)?.value?.let { detail ->
+                        { occurrence, text ->
+                            check(owner())
+                            controller.saveComment(occurrence, detail.updatedAt, text)
+                        }
+                    },
                 LocalSequenceHistoryAdmission provides admission,
                 LocalHistoryFocus provides focus,
             ) {
                 SequenceHistoryDetailSurface(
                     state = state,
                     onAction = { action -> admission.action(action)() },
-                    onBack = admission.back { if (!controller.handleBack()) onBack() },
+                    onBack = { if (owner() && !controller.handleBack()) onBack() },
                     load = load,
                     onRetry = admission.action(SequenceHistoryMutationAction.Retry),
                     backEnabled = admission.isCurrent(),
@@ -302,19 +319,13 @@ private fun HistoryScreenContent(
             ) {
                 Text(
                     stringResource(R.string.history_title),
-                    modifier = Modifier.semantics { heading() },
+                    modifier =
+                        historyFocusTarget(
+                            focus.back,
+                            enabled,
+                        ).testTag("history-heading").focusable().semantics { heading() },
                     style = MaterialTheme.typography.headlineSmall,
                 )
-                TextButton(
-                    onClick = back,
-                    enabled = enabled,
-                    modifier =
-                        historyFocusTarget(focus.back, enabled)
-                            .historyActionSemantics(back)
-                            .testTag("history-back"),
-                ) {
-                    Text(stringResource(R.string.history_back))
-                }
             }
             LifeTracingPrimaryButton(
                 onClick = add,
@@ -402,7 +413,6 @@ private fun HistoryRootRow(
     onOpenActivity: (CompletedActivityHistoryRoot) -> Unit,
     onOpenSequence: (CompletedSequenceHistoryRoot) -> Unit,
 ) {
-    val identity = root.identity()
     val enabled = LocalHistoryAdmission.current.canFocus()
     val record =
         stringResource(
@@ -411,7 +421,7 @@ private fun HistoryRootRow(
             } else {
                 R.string.history_sequence_record
             },
-            identity.executionId,
+            root.primaryLocalDate.toString(),
         )
     val open =
         LocalHistoryAdmission.current.callback {
@@ -516,8 +526,17 @@ internal fun historyRootDescription(
 }
 
 @Composable
-internal fun ActivityDetail(detail: ActivityHistoryDetail) {
-    Text(detail.root.title, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+internal fun ActivityDetail(
+    detail: ActivityHistoryDetail,
+    showTitle: Boolean = true,
+) {
+    if (showTitle) {
+        Text(
+            detail.root.title,
+            Modifier.semantics { heading() },
+            style = MaterialTheme.typography.headlineSmall,
+        )
+    }
     detail.root.shortComment?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
     Text(
         historyRootTimingInZone(
@@ -526,17 +545,37 @@ internal fun ActivityDetail(detail: ActivityHistoryDetail) {
             detail.originalZoneId,
         ),
     )
-    Text(stringResource(R.string.history_active_duration, durationOrMissing(detail.root.activeDuration)))
+    Text(detail.originalZoneId.id, style = MaterialTheme.typography.bodySmall)
+    detail.root.activeDuration?.let { Text(stringResource(R.string.history_active_duration, durationText(it))) }
     Text(
         historyTracking(detail.root.timeTrackingMode, detail.root.timerTarget),
         style = MaterialTheme.typography.labelLarge,
     )
-    Text(
-        stringResource(R.string.history_fields),
-        modifier = Modifier.semantics { heading() },
-        style = MaterialTheme.typography.titleMedium,
-    )
-    if (detail.fields.isEmpty()) Text(stringResource(R.string.history_no_fields))
+    if (detail.fields.isNotEmpty()) {
+        Text(
+            stringResource(R.string.history_fields),
+            modifier = Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleMedium,
+        )
+    }
+    detail.pauses.forEach { pause ->
+        pause.comment?.let { text ->
+            Text(
+                stringResource(
+                    R.string.live_pause_detail,
+                    compactHistoryRange(
+                        pause.startedAt,
+                        pause.endedAt ?: pause.startedAt,
+                        detail.originalZoneId,
+                        LocalConfiguration.current.locales[0],
+                        includeDate = false,
+                        includeZone = false,
+                    ),
+                    text,
+                ),
+            )
+        }
+    }
     detail.fields.forEach { HistoryField(it) }
 }
 
@@ -550,21 +589,24 @@ private fun ActivityHistoryMutationSurface(
             androidx.compose.ui.focus
                 .FocusRequester()
         }
+    BackHandler(enabled = LocalActivityCorrectionAdmission.current.canFocus(), onBack = onBack)
     ActivityDeletionReturnFocus(state, deleteFocus)
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(MaterialTheme.spacing.large),
             verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
         ) {
-            TextButton(
-                onClick = onBack,
-                enabled = !state.isMutating && LocalActivityCorrectionAdmission.current.canFocus(),
-                modifier =
-                    historyFocusTarget(
-                        LocalHistoryFocus.current.back,
-                        !state.isMutating,
-                    ).historyActionSemantics(onBack),
-            ) { Text(stringResource(R.string.history_back)) }
+            Text(
+                (state.load as? HistoryDetailLoad.Content)?.value?.root?.title
+                    ?: stringResource(R.string.daily_completed),
+                historyFocusTarget(
+                    LocalHistoryFocus.current.back,
+                    !state.isMutating,
+                ).testTag("history-heading").focusable().semantics {
+                    heading()
+                },
+                style = MaterialTheme.typography.headlineSmall,
+            )
             when (val load = state.load) {
                 HistoryDetailLoad.Loading ->
                     HistoryCard {
@@ -600,16 +642,10 @@ private fun ActivityHistoryMutationSurface(
                             ActivityDeletionConfirmation(load.value, state)
                         else -> {
                             state.issue?.let { MutationIssue(it) }
-                            HistoryReadStatus(
-                                if (state.correctionCommitted) {
-                                    R.string.history_correction_reloaded
-                                } else {
-                                    R.string.history_detail_ready
-                                },
-                            )
-                            ActivityDetail(load.value)
+                            if (state.correctionCommitted) HistoryReadStatus(R.string.history_correction_reloaded)
+                            ActivityDetail(load.value, showTitle = false)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-                                if (load.value.root.planEntryId == null) {
+                                if (load.value.root.planEntryId == null || state.supportsPlanDetails) {
                                     CorrectionButton(
                                         ActivityHistoryMutationAction.BeginCorrection,
                                         stringResource(R.string.history_correct),
@@ -887,21 +923,44 @@ private fun historyDate(date: LocalDate): String {
 }
 
 @Composable
-private fun historyRootTimingInZone(
+internal fun historyRootTimingInZone(
     start: Instant?,
     end: Instant,
     zoneId: ZoneId,
-): String {
-    val endText = historyInstant(end, zoneId)
-    return start?.let { stringResource(R.string.history_timed_range, historyInstant(it, zoneId), endText) }
-        ?: stringResource(R.string.history_completion_time, endText)
-}
+): String = compactHistoryRange(start, end, zoneId, LocalConfiguration.current.locales[0])
 
-@Composable
-private fun historyInstant(
-    instant: Instant,
+internal fun compactHistoryRange(
+    start: Instant?,
+    end: Instant,
     zoneId: ZoneId,
-): String = historicalTimestamp(instant, zoneId, includeDate = true)
+    locale: java.util.Locale,
+    includeDate: Boolean = true,
+    includeZone: Boolean = true,
+): String {
+    val first = start?.atZone(zoneId)
+    val last = end.atZone(zoneId)
+    val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
+    val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)
+    val offsetChange = first != null && first.offset != last.offset
+
+    fun offsetText(offset: java.time.ZoneOffset) = if (offset.totalSeconds == 0) "+00:00" else offset.id
+
+    fun endpoint(
+        at: java.time.ZonedDateTime,
+        withDate: Boolean,
+    ): String =
+        (if (withDate) date.format(at) + " · " else "") + time.format(at) +
+            (if (offsetChange) " (UTC" + offsetText(at.offset) + ")" else "")
+    val times =
+        if (first == null) {
+            endpoint(last, includeDate)
+        } else {
+            endpoint(first, includeDate) + " – " + endpoint(last, first.toLocalDate() != last.toLocalDate())
+        }
+    if (!includeZone) return times
+    val ambiguous = listOfNotNull(first, last).any { zoneId.rules.getValidOffsets(it.toLocalDateTime()).size > 1 }
+    return if (ambiguous && !offsetChange) "$times · UTC" + offsetText(last.offset) else times
+}
 
 @Suppress("UnusedParameter")
 internal fun mutationPreviewInstantText(

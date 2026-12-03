@@ -75,21 +75,6 @@ internal fun SequenceEditorStatus(message: Int) {
 }
 
 @Composable
-internal fun SequenceEditorBack(
-    controller: SequenceTemplateEditorController,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-) {
-    val actions = LocalSequenceEditorActions.current
-    TextButton(
-        onClick = { actions.invoke { controller.requestBack(onBack) } },
-        modifier = editorFocusTarget().then(modifier),
-        enabled = enabled,
-    ) { Text(stringResource(R.string.sequence_editor_back)) }
-}
-
-@Composable
 internal fun SequenceEditorDiscard(
     controller: SequenceTemplateEditorController,
     onBack: () -> Unit,

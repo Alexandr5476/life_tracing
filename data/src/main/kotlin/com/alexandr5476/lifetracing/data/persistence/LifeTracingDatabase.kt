@@ -8,6 +8,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
+        HistoryGroupEntity::class,
+        HistoryGroupMember::class,
+        ContinuousState::class,
         FolderEntity::class,
         TagEntity::class,
         StatisticsSeriesEntity::class,
@@ -39,17 +42,20 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SequenceSnapshotNodeEntity::class,
         SequenceSnapshotStepOverrideEntity::class,
         SequenceExecutionEntity::class,
+        SequenceHistoryComment::class,
         SequenceOccurrenceEntity::class,
         SequenceIntervalEntity::class,
         SequenceExecutionFieldValueEntity::class,
         ActiveSessionEntity::class,
         PlanEntryEntity::class,
     ],
-    version = HISTORY_DISCOVERY_INDEX_SCHEMA_VERSION,
+    version = PREVIEW_GROUPS_VERSION,
     exportSchema = true,
 )
 @Suppress("TooManyFunctions")
 internal abstract class LifeTracingDatabase : RoomDatabase() {
+    abstract fun previewDao(): PreviewDao
+
     abstract fun folderDao(): FolderDao
 
     abstract fun tagDao(): TagDao
@@ -91,6 +97,9 @@ internal abstract class LifeTracingDatabase : RoomDatabase() {
                     MIGRATION_7_8,
                     MIGRATION_8_9,
                     MIGRATION_9_10,
+                    MIGRATION_10_11,
+                    MIGRATION_11_12,
+                    MIGRATION_12_13,
                 )
 
         fun builder(
@@ -110,6 +119,9 @@ internal abstract class LifeTracingDatabase : RoomDatabase() {
                     MIGRATION_7_8,
                     MIGRATION_8_9,
                     MIGRATION_9_10,
+                    MIGRATION_10_11,
+                    MIGRATION_11_12,
+                    MIGRATION_12_13,
                 )
 
         private val FRESH_SCHEMA_CALLBACK =
@@ -131,6 +143,8 @@ internal abstract class LifeTracingDatabase : RoomDatabase() {
                     ActiveSessionSchemaV8.create(db)
                     PlanEntrySchemaV9.migrate(db)
                     HistoryDiscoveryIndexSchemaV10.create(db)
+                    MIGRATION_11_12.migrate(db)
+                    installContinuousTriggers(db)
                 }
             }
     }

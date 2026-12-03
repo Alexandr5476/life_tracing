@@ -123,7 +123,11 @@ internal class SettingsBackGesture {
         startedOnSettings = false
     }
 
-    fun allows(presentation: SettingsPresentation): Boolean = start == null || start === presentation
+    fun allows(presentation: SettingsPresentation): Boolean {
+        val allowed = start == null || start === presentation
+        end()
+        return allowed
+    }
 }
 
 @Composable

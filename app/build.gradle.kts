@@ -27,6 +27,7 @@ plugins {
 }
 
 // This invocation uses the framework-selected Application in a disposable installation.
+val previewInstall = providers.gradleProperty("lifetracing.preview").orNull == "true"
 val productionStartup = providers.gradleProperty("lifetracing.compatibility.productionStartup").orNull == "true"
 val startupSources =
     listOf(
@@ -48,10 +49,11 @@ android {
 
     defaultConfig {
         applicationId = "com.alexandr5476.lifetracing"
+        manifestPlaceholders["lifeTracingLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = if (previewInstall) 5 else 1
+        versionName = if (previewInstall) "0.3.2-preview" else "0.1.0"
         testInstrumentationRunner =
             if (productionStartup) {
                 "androidx.test.runner.AndroidJUnitRunner"
@@ -63,7 +65,13 @@ android {
     buildTypes {
         debug {
             // Never acquire the ordinary installation's database or platform resources.
-            applicationIdSuffix = if (productionStartup) ".debug.startup" else ".debug"
+            applicationIdSuffix =
+                when {
+                    productionStartup -> ".debug.startup"
+                    previewInstall -> ".preview"
+                    else -> ".debug"
+                }
+            if (previewInstall && !productionStartup) manifestPlaceholders["lifeTracingLabel"] = "LifeTracing Preview"
             versionNameSuffix = "-debug"
         }
         release {

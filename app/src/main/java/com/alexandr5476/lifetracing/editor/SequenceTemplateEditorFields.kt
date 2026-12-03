@@ -105,6 +105,29 @@ internal fun SequenceFields(
         }
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
+        val yesLabel = stringResource(R.string.field_yes)
+        val noLabel = stringResource(R.string.field_no)
+        LifeTracingSecondaryButton(
+            onClick = {
+                parentActions.update { current ->
+                    val position = nextEditorPosition(current.fields.map(SequenceFieldDraft::position))
+                    val yes = SequenceCategoryOptionDraft(controller.newKey("yes"), 0, yesLabel)
+                    val no = SequenceCategoryOptionDraft(controller.newKey("no"), 1, noLabel)
+                    val field =
+                        SequenceFieldDraft(
+                            controller.newKey("field"),
+                            position,
+                            "",
+                            CustomFieldType.CATEGORY,
+                            defaultCategoryOption = no.identity,
+                            categoryOptions = listOf(yes, no),
+                        )
+                    current.copy(fields = current.fields + field)
+                }
+            },
+            modifier = editorFocusTarget(stringResource(R.string.field_checkbox)),
+            enabled = editable,
+        ) { Text(stringResource(R.string.field_checkbox)) }
         CustomFieldType.entries.forEach { type ->
             LifeTracingSecondaryButton(
                 onClick = {

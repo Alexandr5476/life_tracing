@@ -109,6 +109,8 @@ internal data class SequenceOccurrenceEntity(
     @ColumnInfo(name = "completion_reason") val completionReason: String?,
     @ColumnInfo(name = "is_runtime_added", defaultValue = "0") val isRuntimeAdded: Boolean = false,
     @ColumnInfo(name = "is_deleted_from_history", defaultValue = "0") val isDeletedFromHistory: Boolean = false,
+    @ColumnInfo(name = "allow_overtime", defaultValue = "0") val allowOvertime: Boolean = false,
+    @ColumnInfo(name = "pending_values") val pendingValues: String? = null,
 )
 
 @Entity(
@@ -143,6 +145,7 @@ internal data class SequenceIntervalEntity(
     @ColumnInfo(name = "started_at_ms") val startedAtMs: Long,
     @ColumnInfo(name = "ended_at_ms") val endedAtMs: Long?,
     @ColumnInfo(name = "occurrence_id") val occurrenceId: String?,
+    val comment: String? = null,
 )
 
 @Entity(

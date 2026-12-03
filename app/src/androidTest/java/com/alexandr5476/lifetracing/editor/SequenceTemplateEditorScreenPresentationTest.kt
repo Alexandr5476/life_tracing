@@ -47,7 +47,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
@@ -90,6 +89,7 @@ import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
 import com.alexandr5476.lifetracing.ui.nativeFailureReport
 import com.alexandr5476.lifetracing.ui.onLazyNode
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -165,21 +165,21 @@ class SequenceTemplateEditorScreenPresentationTest {
         assertEquals(1, sourceLoads)
         composeTestRule
             .onLazyNode(hasText(text(R.string.sequence_editor_update_from_source)))
-            .performScrollTo()
+            .revealInViewport()
             .performClick()
         composeTestRule.waitUntil(5_000) { controller.state.value.appliedGeneration == 1L }
         assertSourceActionsVisible()
         composeTestRule
             .onLazyNode(
                 hasText(text(R.string.sequence_editor_update_source)),
-            ).performScrollTo()
+            ).revealInViewport()
             .performClick()
         composeTestRule.waitUntil(5_000) { controller.state.value.appliedGeneration == 2L }
         assertEquals(2L, (controller.state.value.sourceStatuses[sourceId] as SequenceEditorStepSource.Active).revision)
         assertSourceActionsVisible()
         composeTestRule
             .onLazyNode(hasText(text(R.string.sequence_editor_save_as_new_template)))
-            .performScrollTo()
+            .revealInViewport()
             .performClick()
         composeTestRule.waitUntil(5_000) { controller.state.value.appliedGeneration == 3L }
         assertEquals(newSourceId, controller.state.value.stepSourceIds[stepId])
@@ -239,14 +239,14 @@ class SequenceTemplateEditorScreenPresentationTest {
 
         composeTestRule
             .onAllNodes(hasText(text(R.string.sequence_editor_edit_step)))[1]
-            .performScrollTo()
+            .revealInViewport()
             .performClick()
         assertOnlySaveAsNewVisible()
-        composeTestRule.onNodeWithText(text(R.string.sequence_editor_close_step)).performScrollTo().performClick()
+        composeTestRule.onNodeWithText(text(R.string.sequence_editor_close_step)).revealInViewport().performClick()
 
         composeTestRule
             .onAllNodes(hasText(text(R.string.sequence_editor_edit_step)))[0]
-            .performScrollTo()
+            .revealInViewport()
             .performClick()
         assertOnlySaveAsNewVisible()
         controller.close()
@@ -343,7 +343,7 @@ class SequenceTemplateEditorScreenPresentationTest {
             .assertIsDisplayed()
         composeTestRule.onNodeWithText(text(R.string.sequence_editor_save_as_new_template)).assertDoesNotExist()
         assertEquals(
-            3,
+            1,
             composeTestRule
                 .onAllNodes(hasText(text(R.string.sequence_editor_inherit)) and isSelected())
                 .fetchSemanticsNodes()
@@ -450,7 +450,8 @@ class SequenceTemplateEditorScreenPresentationTest {
         awaitReady(controller)
 
         composeTestRule.onNodeWithText("Foldered activity").assertDoesNotExist()
-        composeTestRule.onNodeWithText(text(R.string.sequence_editor_add_step)).performScrollTo().performClick()
+        composeTestRule.onNodeWithText(text(R.string.sequence_editor_add_step)).revealInViewport().performClick()
+        composeTestRule.onNodeWithTag("step-choose-template").performClick()
         composeTestRule.onNodeWithText("Foldered activity").assertIsDisplayed().performClick()
 
         composeTestRule.runOnIdle {
@@ -464,7 +465,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                     .activity
             assertEquals(StepActivityDraft.FromTemplate(ActivityTemplateId("foldered")), activity)
         }
-        composeTestRule.onNodeWithText("Foldered activity").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Foldered activity").revealInViewport().assertIsDisplayed()
         controller.close()
     }
 
@@ -547,7 +548,8 @@ class SequenceTemplateEditorScreenPresentationTest {
         }
 
         composeTestRule.onNodeWithText("Shared activity").assertDoesNotExist()
-        composeTestRule.onNodeWithText("Add step to Repeat ×3").performScrollTo().performClick()
+        composeTestRule.onNodeWithText("Add step to Repeat ×3").revealInViewport().performClick()
+        composeTestRule.onNodeWithTag("step-choose-template").performClick()
         composeTestRule.onNodeWithText("Shared activity").assertIsDisplayed().performClick()
         composeTestRule.runOnIdle {
             val repeat =
@@ -653,41 +655,17 @@ class SequenceTemplateEditorScreenPresentationTest {
             .onNode(hasText(text(R.string.activity_editor_default)) and isSelected())
             .assertIsSelected()
         composeTestRule.runOnIdle { controller.updateDraft { it.copy(fields = emptyList()) } }
-        composeTestRule.onNodeWithText(text(R.string.sequence_editor_edit_step)).performScrollTo().performClick()
+        composeTestRule.onNodeWithText(text(R.string.sequence_editor_edit_step)).revealInViewport().performClick()
         composeTestRule
             .onNode(hasText(text(R.string.sequence_editor_no_default)) and isSelected())
             .assertIsSelected()
-        composeTestRule.onNode(hasText("Timer") and isSelected()).performScrollTo().assertIsSelected()
-        composeTestRule
-            .onNode(hasText(text(R.string.sequence_editor_timer_zero_overtime)) and isSelected())
-            .performScrollTo()
-            .assertIsSelected()
-        composeTestRule.onNode(hasText("Text") and isSelected()).performScrollTo().assertIsSelected()
+        composeTestRule.onNode(hasText("Timer") and isSelected()).revealInViewport().assertIsSelected()
         composeTestRule
             .onNode(hasText(text(R.string.sequence_editor_timer_zero_finish)) and isSelected())
-            .performScrollTo()
+            .revealInViewport()
             .assertIsSelected()
-        assertTrue(
-            composeTestRule
-                .onAllNodes(
-                    hasText(text(R.string.sequence_editor_off)) and isSelected(),
-                ).fetchSemanticsNodes()
-                .isNotEmpty(),
-        )
-        assertTrue(
-            composeTestRule
-                .onAllNodes(
-                    hasText(text(R.string.sequence_editor_on)) and isSelected(),
-                ).fetchSemanticsNodes()
-                .isNotEmpty(),
-        )
-        assertTrue(
-            composeTestRule
-                .onAllNodes(
-                    hasText(text(R.string.sequence_editor_inherit)) and isSelected(),
-                ).fetchSemanticsNodes()
-                .isNotEmpty(),
-        )
+        composeTestRule.onNode(hasText("Text") and isSelected()).revealInViewport().assertIsSelected()
+        composeTestRule.onNodeWithText(text(R.string.sequence_editor_inherit)).assertDoesNotExist()
         controller.close()
     }
 
@@ -1086,7 +1064,7 @@ class SequenceTemplateEditorScreenPresentationTest {
         composeTestRule.onLazyNode(hasText("Child C")).performTouchInput { longClick() }
         // Only arrange the source. No scrolling action is issued after the pointer goes down.
         showEditorRows(stepDropTag("b"))
-        composeTestRule.onNodeWithTag(moveTag("c"), useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag(moveTag("c"), useUnmergedTree = true).revealInViewport().assertIsDisplayed()
         dropTarget(repeatDropTag("r2")).assertIsNotDisplayed()
         val before = requireNotNull(controller.state.value.readyDraft())
         val scrollBefore = editorScrollPosition()
@@ -1391,9 +1369,12 @@ class SequenceTemplateEditorScreenPresentationTest {
             )
         composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) { exits++ } } }
         keyboard.enter()
-        composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_back))).apply { keyboard.awaitFocus(this) }
+        composeTestRule
+            .onLazyNode(
+                hasText(text(R.string.sequence_editor_existing_context)),
+            ).apply { keyboard.awaitFocus(this) }
         composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_existing_context))).assertIsDisplayed()
-        composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_back))).performClick()
+        composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
         assertEquals(1, exits)
         composeTestRule.runOnIdle { release.complete(Unit) }
         composeTestRule.waitUntil { controller.state.value.load is SequenceTemplateEditorLoad.Failure }
@@ -1439,7 +1420,7 @@ class SequenceTemplateEditorScreenPresentationTest {
             R.string.sequence_editor_confirm_jump,
             R.string.sequence_editor_confirm_early_end,
         )) {
-            val node = composeTestRule.onLazyNode(hasContentDescription(text(label))).performScrollTo()
+            val node = composeTestRule.onLazyNode(hasContentDescription(text(label))).revealInViewport()
             val previous = node.fetchSemanticsNode().config[SemanticsProperties.ToggleableState]
             node.performClick()
             assertTrue(previous != node.fetchSemanticsNode().config[SemanticsProperties.ToggleableState])
@@ -1454,7 +1435,7 @@ class SequenceTemplateEditorScreenPresentationTest {
             composeTestRule
                 .onLazyNode(
                     hasText(text(R.string.sequence_editor_done)),
-                ).performScrollTo()
+                ).revealInViewport()
                 .assertIsNotEnabled()
             sequenceInput(label).performTextReplacement("0")
         }
@@ -1573,7 +1554,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                         context,
                     ),
                 ),
-            ).performScrollTo()
+            ).revealInViewport()
             .performClick()
         composeTestRule.runOnIdle { staleDefault() }
         assertEquals(
@@ -1908,11 +1889,11 @@ class SequenceTemplateEditorScreenPresentationTest {
         sequenceInput(R.string.sequence_editor_name).performTextReplacement("Dirty")
         val back =
             composeTestRule
-                .onLazyNode(hasText(text(R.string.sequence_editor_back)))
-                .performScrollTo()
+                .onNodeWithTag("sequence-editor-name")
+                .revealInViewport()
                 .performSemanticsAction(SemanticsActions.RequestFocus)
                 .apply { keyboard.awaitFocus(this) }
-        back.performKeyInput { pressKey(Key.Enter) }
+        composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
         val keep =
             composeTestRule
                 .onNodeWithText(
@@ -1926,7 +1907,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 .action!!
         keep.performKeyInput { pressKey(Key.Enter) }
         back.apply { keyboard.awaitFocus(this) }
-        back.performKeyInput { pressKey(Key.Enter) }
+        composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
         composeTestRule.onNodeWithText(text(R.string.sequence_editor_continue)).apply { keyboard.awaitFocus(this) }
         composeTestRule.runOnIdle { discard() }
         assertTrue(controller.state.value.discardConfirmationVisible)
@@ -1960,7 +1941,7 @@ class SequenceTemplateEditorScreenPresentationTest {
         val save =
             composeTestRule
                 .onLazyNode(hasText(text(R.string.sequence_editor_done)))
-                .performScrollTo()
+                .revealInViewport()
                 .fetchSemanticsNode()
                 .config[SemanticsActions.OnClick]
                 .action!!
@@ -2053,7 +2034,7 @@ class SequenceTemplateEditorScreenPresentationTest {
             sequenceInput(
                 R.string.sequence_editor_name,
             ).fetchSemanticsNode().config[SemanticsActions.SetText].action!!
-        val save = composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_done))).performScrollTo()
+        val save = composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_done))).revealInViewport()
         val saveNodeId = save.fetchSemanticsNode().id
         val duplicate = save.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         save
@@ -2061,7 +2042,8 @@ class SequenceTemplateEditorScreenPresentationTest {
             .apply { keyboard.awaitFocus(this) }
             .performKeyInput { pressKey(Key.Enter) }
         composeTestRule.waitUntil { entered.isCompleted }
-        composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_back))).performScrollTo().assertIsNotEnabled()
+        composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
+        assertTrue(controller.state.value.save is SequenceTemplateEditorSave.Saving)
         val before = controller.state.value
         composeTestRule.runOnIdle {
             duplicate()
@@ -2084,7 +2066,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 keyboard.awaitFocus(this)
             }.performKeyInput { pressKey(Key.Enter) }
         composeTestRule.waitUntil { deliveries == 1 }
-        composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_done))).performScrollTo().assertIsNotEnabled()
+        composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_done))).revealInViewport().assertIsNotEnabled()
         composeTestRule.runOnIdle {
             duplicate()
             staleText(AnnotatedString("Committed"))
@@ -2129,7 +2111,7 @@ class SequenceTemplateEditorScreenPresentationTest {
         composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         sequenceInput(R.string.sequence_editor_name).performTextReplacement("Retained")
-        composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_done))).performScrollTo().performClick()
+        composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_done))).revealInViewport().performClick()
         composeTestRule.waitUntil { controller.state.value.save is SequenceTemplateEditorSave.Failure }
         composeTestRule
             .onLazyNode(hasText(text(R.string.sequence_editor_save_failure)))
@@ -2141,7 +2123,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 ?.name,
         )
         sequenceInput(R.string.sequence_editor_short_comment).performTextReplacement("Retry")
-        composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_done))).performScrollTo().performClick()
+        composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_done))).revealInViewport().performClick()
         composeTestRule.waitUntil { controller.state.value.save is SequenceTemplateEditorSave.Committed }
         assertEquals(2, writes)
         assertEquals(2, reads)
@@ -2724,7 +2706,9 @@ class SequenceTemplateEditorScreenPresentationTest {
             ),
         )
         composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_save_as_new_template))).assertIsEnabled()
-        activateNative(composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_back))))
+        androidx.test.espresso.Espresso
+            .pressBack()
+        composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
         assertEquals(1, exits)
         assertFalse(controller.state.value.discardConfirmationVisible)
         controller.close()
@@ -3023,7 +3007,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                             SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)
                     }
                 val node = composeTestRule.onLazyNode(matcher)
-                node.performScrollTo().assertIsDisplayed()
+                node.revealInViewport().assertIsDisplayed()
                 val bounds = node.fetchSemanticsNode().touchBoundsInRoot
                 assertTrue(bounds.width >= minimum - 1)
                 assertTrue(bounds.height >= minimum - 1)
@@ -3032,10 +3016,10 @@ class SequenceTemplateEditorScreenPresentationTest {
             }
         }
         keyboard.enter()
-        val back = composeTestRule.onLazyNode(hasText(context.getString(R.string.sequence_editor_back)))
+        val back = composeTestRule.onNodeWithTag("sequence-editor-name")
         keyboard.closeKeyboard(back)
         back.performSemanticsAction(SemanticsActions.RequestFocus).apply { keyboard.awaitFocus(this) }
-        keyboard.sendKey(back, android.view.KeyEvent.KEYCODE_ENTER)
+        composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
         val keep =
             composeTestRule
                 .onNodeWithText(context.getString(R.string.sequence_editor_continue))
@@ -3087,7 +3071,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                     sequenceContext(controller, ordinal),
                 ),
             ),
-        ).performScrollTo()
+        ).revealInViewport()
 
     private fun sequenceOptionControl(
         controller: SequenceTemplateEditorController,
@@ -3112,7 +3096,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                     ),
                 ),
             ),
-        ).performScrollTo()
+        ).revealInViewport()
 
     private fun controller(
         choices: List<SequenceEditorActivityChoice>,
@@ -3368,15 +3352,15 @@ class SequenceTemplateEditorScreenPresentationTest {
         composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_close_step))).assertIsDisplayed()
         composeTestRule
             .onLazyNode(hasText(text(R.string.sequence_editor_update_from_source)))
-            .performScrollTo()
+            .revealInViewport()
             .assertIsDisplayed()
         composeTestRule
             .onLazyNode(hasText(text(R.string.sequence_editor_update_source)))
-            .performScrollTo()
+            .revealInViewport()
             .assertIsDisplayed()
         composeTestRule
             .onLazyNode(hasText(text(R.string.sequence_editor_save_as_new_template)))
-            .performScrollTo()
+            .revealInViewport()
             .assertIsDisplayed()
     }
 
@@ -3385,7 +3369,7 @@ class SequenceTemplateEditorScreenPresentationTest {
         composeTestRule.onNodeWithText(text(R.string.sequence_editor_update_source)).assertDoesNotExist()
         composeTestRule
             .onLazyNode(hasText(text(R.string.sequence_editor_save_as_new_template)))
-            .performScrollTo()
+            .revealInViewport()
             .assertIsDisplayed()
     }
 

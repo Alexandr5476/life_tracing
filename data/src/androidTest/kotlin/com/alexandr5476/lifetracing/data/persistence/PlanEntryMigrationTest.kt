@@ -123,7 +123,7 @@ class PlanEntryMigrationTest {
     fun freshAndMigratedDatabaseKeepV10PlanChronology() {
         val fresh = LifeTracingDatabase.builder(context, names[2]).allowMainThreadQueries().build()
         val freshDb = fresh.openHelper.readableDatabase
-        assertEquals(10L, freshDb.long("PRAGMA user_version"))
+        assertEquals(PREVIEW_GROUPS_VERSION.toLong(), freshDb.long("PRAGMA user_version"))
         val freshSql = freshDb.text("SELECT sql FROM sqlite_master WHERE name = 'plan_entries'")
         assertTrue(freshSql.contains("fulfilled_at_ms") && freshSql.contains("created_at_ms"))
         fresh.close()

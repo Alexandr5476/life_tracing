@@ -503,23 +503,54 @@ object EffectiveSequenceStepSettingsResolver {
         isFirstStep: Boolean,
     ): EffectiveSequenceStepSettings {
         require(activitySnapshotId == activitySnapshot.id) { "ActivitySnapshot must belong to the Step" }
+        return effective(
+            overrides,
+            activitySnapshot.timeTrackingMode,
+            activitySnapshot.settings,
+            if (isFirstStep) sequenceStartCountdown else beforeEachStepCountdown,
+            transitionSound,
+            transitionVibration,
+            keepScreenAwake,
+        )
+    }
+
+    fun resolveLocalDraft(
+        step: ActivityStepDraft,
+        activity: ActivitySnapshotDraft,
+        sequence: SequenceTemplateSettings,
+        first: Boolean,
+    ): EffectiveSequenceStepSettings =
+        effective(
+            step.overrides,
+            activity.timeTrackingMode,
+            activity.settings,
+            if (first) sequence.sequenceStartCountdown else sequence.beforeEachStepCountdown,
+            sequence.transitionSound,
+            sequence.transitionVibration,
+            sequence.keepScreenAwake,
+        )
+
+    @Suppress("LongParameterList")
+    private fun effective(
+        overrides: SequenceStepOverrides,
+        mode: TimeTrackingMode,
+        activity: ActivityTemplateSettings,
+        countdown: Duration,
+        transitionSound: Boolean,
+        transitionVibration: Boolean,
+        keepScreenAwake: Boolean,
+    ): EffectiveSequenceStepSettings {
         require(overrides.startCountdown?.isNegative != true) { "Step start countdown must not be negative" }
         require(
-            activitySnapshot.timeTrackingMode == TimeTrackingMode.TIMER || overrides.timerZeroBehavior == null,
+            mode == TimeTrackingMode.TIMER || overrides.timerZeroBehavior == null,
         ) {
             "Timer zero behavior override requires a TIMER Step"
         }
         return EffectiveSequenceStepSettings(
-            startCountdown =
-                overrides.startCountdown
-                    ?: if (isFirstStep) {
-                        sequenceStartCountdown
-                    } else {
-                        beforeEachStepCountdown
-                    },
+            startCountdown = overrides.startCountdown ?: countdown,
             timerZeroBehavior =
-                if (activitySnapshot.timeTrackingMode == TimeTrackingMode.TIMER) {
-                    overrides.timerZeroBehavior ?: activitySnapshot.settings.timerZeroBehavior
+                if (mode == TimeTrackingMode.TIMER) {
+                    overrides.timerZeroBehavior ?: activity.timerZeroBehavior
                 } else {
                     null
                 },

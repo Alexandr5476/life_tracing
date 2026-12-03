@@ -672,6 +672,86 @@ internal abstract class ActivityExecutionDao {
         }
     }
 
+    @Query(
+        "UPDATE activity_executions SET snapshot_id = :snapshot, updated_at_ms = :editedAt " +
+            "WHERE id = :id AND snapshot_id = :previous AND updated_at_ms = :expected " +
+            "AND context_type = 'STANDALONE' AND deleted_at_ms IS NULL AND (" +
+            "(status IN ('RUNNING', 'PAUSED') AND EXISTS " +
+            "(SELECT 1 FROM active_session WHERE activity_execution_id = :id)) OR " +
+            "(status = 'COMPLETED' AND EXISTS (SELECT 1 FROM plan_entries " +
+            "WHERE id = activity_executions.plan_entry_id " +
+            "AND status = 'FULFILLED' AND fulfilled_activity_execution_id = :id)))",
+    )
+    protected abstract fun updateActualDetailsRow(
+        id: String,
+        previous: String,
+        expected: Long,
+        snapshot: String,
+        editedAt: Long,
+    ): Int
+
+    @Transaction
+    open fun updateActualDetails(
+        before: ActivityExecutionEntity,
+        after: ActivityExecutionAggregateEntity,
+    ) {
+        val row = after.execution
+        check(row.copy(snapshotId = before.snapshotId, updatedAtMs = before.updatedAtMs) == before)
+        requireValidAggregate(after)
+        check(
+            updateActualDetailsRow(row.id, before.snapshotId, before.updatedAtMs, row.snapshotId, row.updatedAtMs) == 1,
+        )
+        deleteValuesUnchecked(row.id)
+        if (after.values.isNotEmpty()) insertValuesUnchecked(after.values)
+    }
+
+    @androidx.room.Update
+    protected abstract fun updateReplacement(row: ActivityExecutionEntity): Int
+
+    @Query("DELETE FROM activity_execution_pauses WHERE activity_execution_id = :id")
+    protected abstract fun deleteOwnedPauses(id: String)
+
+    @Query(
+        "UPDATE activity_execution_pauses SET comment = :text " +
+            "WHERE id = :id AND activity_execution_id = :owner AND ended_at_ms IS NULL",
+    )
+    abstract fun updateOpenPauseComment(
+        owner: String,
+        id: String,
+        text: String?,
+    ): Int
+
+    @Query(
+        "DELETE FROM activity_executions WHERE id = :id AND context_type = 'SEQUENCE_CHILD' " +
+            "AND sequence_execution_id = :owner",
+    )
+    abstract fun discardSequenceChild(
+        owner: String,
+        id: String,
+    ): Int
+
+    @Transaction
+    open fun replaceLiveActivity(after: ActivityExecutionAggregateEntity) {
+        val id = after.execution.id
+        requireValidAggregate(after)
+        deleteValuesUnchecked(id)
+        val pausesChanged = getPauses(id) != after.pauses
+        if (pausesChanged) deleteOwnedPauses(id)
+        check(updateReplacement(after.execution) == 1)
+        if (pausesChanged && after.pauses.isNotEmpty()) insertPausesUnchecked(after.pauses)
+        if (after.values.isNotEmpty()) insertValuesUnchecked(after.values)
+    }
+
+    fun matchingActivityConfiguration(
+        original: String,
+        edited: String,
+    ): Boolean =
+        original == edited ||
+            ActivityHistoricalSnapshotPolicy.isCommentOnlyReplacement(
+                loadSnapshotForCorrectionValidation(original),
+                loadSnapshotForCorrectionValidation(edited),
+            )
+
     @Transaction
     open fun correctCompletedStandalone(
         expectedUpdatedAtMs: Long,
@@ -1103,12 +1183,16 @@ internal abstract class ActivityExecutionDao {
             plan.activitySnapshotId?.let { frozenSnapshotId ->
                 frozenSnapshotId == execution.snapshotId ||
                     (
-                        plan.status == "FULFILLED" &&
-                            plan.fulfilledActivityExecutionId == execution.id &&
-                            ActivityHistoricalSnapshotPolicy.isCommentOnlyReplacement(
-                                loadSnapshotForCorrectionValidation(frozenSnapshotId),
-                                loadSnapshotForCorrectionValidation(execution.snapshotId),
-                            )
+                        (
+                            (plan.status == "FULFILLED" && plan.fulfilledActivityExecutionId == execution.id) ||
+                                (
+                                    plan.status == "PLANNED" &&
+                                        getById(
+                                            execution.id,
+                                        )?.planEntryId == execution.planEntryId
+                                )
+                        ) &&
+                            matchingActivityConfiguration(frozenSnapshotId, execution.snapshotId)
                     )
             } == true
 

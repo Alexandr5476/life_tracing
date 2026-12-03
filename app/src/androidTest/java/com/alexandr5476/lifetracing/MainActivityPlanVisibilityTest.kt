@@ -5,9 +5,7 @@ package com.alexandr5476.lifetracing
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import com.alexandr5476.lifetracing.daily.LocalDateBoundaryScheduler
 import com.alexandr5476.lifetracing.data.persistence.PlanReadRepository
@@ -21,6 +19,7 @@ import com.alexandr5476.lifetracing.domain.WeekPlanQuery
 import com.alexandr5476.lifetracing.plan.PlanAction
 import com.alexandr5476.lifetracing.plan.PlanController
 import com.alexandr5476.lifetracing.plan.PlanLoad
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -112,13 +111,13 @@ class MainActivityPlanVisibilityTest {
             )
         try {
             compose.runOnUiThread { activity.planControllerOwner.get { controller } }
-            compose.onNodeWithText(activity.getString(R.string.daily_plan)).performClick()
+            compose.onNodeWithTag("primary-tab-plan").performClick()
             compose.waitUntil(5_000) { controller.state.value.week is PlanLoad.Content }
             val selected = controller.state.value.selectedDate
             val captured = requireNotNull(boundary)
             compose
                 .onNodeWithTag("plan-plan-action-${plan.id.value}")
-                .performScrollTo()
+                .revealInViewport()
                 .performSemanticsAction(SemanticsActions.OnClick) { click ->
                     // Admit a deferred read in the same navigation callback, before Compose commits the new route.
                     click()
@@ -142,7 +141,8 @@ class MainActivityPlanVisibilityTest {
             assertEquals(hiddenArms, arms)
             assertFalse(controller.state.value.week is PlanLoad.Content)
             compose.runOnUiThread { deferRead = false }
-            compose.onNodeWithText(activity.getString(R.string.plan_back)).performClick()
+            androidx.test.espresso.Espresso
+                .pressBack()
             compose.waitUntil(5_000) { controller.state.value.week is PlanLoad.Content }
             assertEquals(hiddenReads + 1, queries.size)
             assertEquals(selected, controller.state.value.selectedDate)
@@ -151,7 +151,11 @@ class MainActivityPlanVisibilityTest {
             assertEquals(zone, requireNotNull(read.temporalContext).zoneId)
             val beforeCompletion = queries.size
             val cancelsBeforeExecution = cancels
-            compose.onNodeWithTag("plan-plan-action-${plan.id.value}").performScrollTo().performClick()
+            compose
+                .onNodeWithTag(
+                    "plan-plan-action-${plan.id.value}",
+                ).revealInViewport()
+                .performSemanticsAction(SemanticsActions.OnClick)
             compose.waitUntil(5_000) {
                 cancels > cancelsBeforeExecution &&
                     activity.planExecutionRouteSessions.activeSession
@@ -165,7 +169,7 @@ class MainActivityPlanVisibilityTest {
             compose.waitForIdle()
             assertEquals(beforeCompletion, queries.size)
             compose.runOnUiThread { deferCompletionRead = true }
-            compose.onNodeWithTag("plan-execution-submit").performScrollTo().performClick()
+            compose.onNodeWithTag("plan-execution-submit").revealInViewport().performClick()
             compose.waitUntil(5_000) {
                 activity.planExecutionRouteSessions.activeSession == null &&
                     completionReadStarted.isCompleted
@@ -187,7 +191,8 @@ class MainActivityPlanVisibilityTest {
                     .single { it.plan.id == plan.id }
                     .plan.status,
             )
-            compose.onNodeWithText(activity.getString(R.string.plan_back)).performClick()
+            androidx.test.espresso.Espresso
+                .pressBack()
             compose.waitForIdle()
             val afterBack = queries.size
             compose.runOnUiThread {

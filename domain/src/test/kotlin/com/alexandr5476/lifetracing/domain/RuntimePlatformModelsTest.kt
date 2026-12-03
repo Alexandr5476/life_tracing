@@ -134,6 +134,24 @@ class RuntimePlatformModelsTest {
     }
 
     @Test
+    fun standalonePauseClockStartsAgainForEachPauseWhileActiveTimeStaysFrozen() {
+        val watch = activity("watch", TimeTrackingMode.STOPWATCH)
+        val started =
+            ActivityExecutionFactory { ActivityExecutionId("clock") }
+                .startTimed(watch, instant(0), instant(0), ZoneOffset.UTC)
+        val first = ActivityExecutionTransitions.pause(started, ActivityExecutionPauseId("first"), instant(10))
+        val resumed = ActivityExecutionTransitions.resume(first, instant(15))
+        val second = ActivityExecutionTransitions.pause(resumed, ActivityExecutionPauseId("second"), instant(20))
+        val session = activitySession(second).copy(state = ActiveSessionState.PAUSED)
+        val runtime = ActiveActivityRuntime(session, second, watch)
+        val baseline = RuntimeDisplayBaseline.capture(runtime, WallMonotonicAnchor(instant(23), 500), 500)
+
+        assertEquals(Duration.ofSeconds(3), baseline.currentPauseElapsed(500))
+        assertEquals(Duration.ofSeconds(5), baseline.currentPauseElapsed(2_500))
+        assertEquals(Duration.ofSeconds(15), baseline.activeElapsed(2_500))
+    }
+
+    @Test
     fun delayedStandaloneStartUsesTheBaselineCaptureObservationAsItsTimeOrigin() {
         val stopwatch = activity("watch", TimeTrackingMode.STOPWATCH)
         val execution =
@@ -227,6 +245,7 @@ class RuntimePlatformModelsTest {
         assertEquals(Duration.ofSeconds(12), baseline.activeElapsed(1_000_000))
         assertEquals(Duration.ofSeconds(2), baseline.currentStepStopwatchElapsed(1_000_000))
         assertEquals(Duration.ofSeconds(999), baseline.pauseElapsed(1_000_000))
+        assertEquals(Duration.ofSeconds(999), baseline.currentPauseElapsed(1_000_000))
     }
 
     @Test

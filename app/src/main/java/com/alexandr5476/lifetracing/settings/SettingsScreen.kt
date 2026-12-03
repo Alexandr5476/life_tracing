@@ -44,6 +44,7 @@ import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferencesRepositor
 import com.alexandr5476.lifetracing.ui.appearance.AppearanceScalePolicy
 import com.alexandr5476.lifetracing.ui.appearance.ThemeMode
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
+import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
 import com.alexandr5476.lifetracing.ui.theme.AccentPaletteId
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
@@ -71,6 +72,7 @@ internal fun SettingsRoute(
     val configuration = LocalConfiguration.current
     LaunchedEffect(configuration) { controller.refreshLanguage() }
     val state by controller.state.collectAsState()
+    PendingScreenRead(!state.ready && !state.readFailed)
     SettingsScreen(
         state,
         controller::change,
@@ -119,13 +121,9 @@ internal fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.large),
             ) {
                 SettingsHeading(focus)
-                SettingsActionButton(
-                    presentation::isCurrent,
-                    onBack,
-                    focus.target(SETTINGS_BACK).testTag(SETTINGS_BACK),
-                ) {
-                    Text(stringResource(R.string.settings_back))
-                }
+                com.alexandr5476.lifetracing.daily
+                    .ContinuousSwitch()
+
                 SettingsActionButton(
                     presentation::isCurrent,
                     onClick = {
@@ -276,6 +274,13 @@ internal fun AccentPaletteId.labelResource(): Int =
     when (this) {
         AccentPaletteId.DEFAULT -> R.string.settings_accent_default
         AccentPaletteId.SLATE -> R.string.settings_accent_slate
+        AccentPaletteId.SAGE -> R.string.settings_accent_sage
+        AccentPaletteId.LILAC -> R.string.settings_accent_lilac
+        AccentPaletteId.ROSE -> R.string.settings_accent_rose
+        AccentPaletteId.SAND -> R.string.settings_accent_sand
+        AccentPaletteId.CLAY -> R.string.live_accent_clay
+        AccentPaletteId.CORNFLOWER -> R.string.live_accent_cornflower
+        AccentPaletteId.TEAL -> R.string.settings_accent_teal
     }
 
 internal fun AppLanguage.labelResource(): Int =

@@ -25,7 +25,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.printToString
@@ -61,6 +60,8 @@ import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
 import com.alexandr5476.lifetracing.ui.nativeFailureReport
+import com.alexandr5476.lifetracing.ui.planControl
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -180,7 +181,7 @@ class PlanScheduleAccessibilityTest {
             compose
                 .onNodeWithText(
                     context.getString(R.string.plan_nonexistent_time),
-                ).performScrollTo()
+                ).revealInViewport()
                 .assertIsDisplayed()
             assertTrue(
                 compose
@@ -471,8 +472,8 @@ class PlanScheduleAccessibilityTest {
             listOf("plan-previous-week", "plan-next-week", "plan-day-${selected.plusDays(1)}", "plan-add")
                 .map { tag ->
                     compose
-                        .onNodeWithTag(tag)
-                        .performScrollTo()
+                        .planControl(tag)
+                        .revealInViewport()
                         .fetchSemanticsNode()
                         .config[SemanticsActions.OnClick]
                         .action!!
@@ -485,7 +486,7 @@ class PlanScheduleAccessibilityTest {
         val catalogState = f.controller.state.value
         compose.runOnIdle { stale.forEach { it() } }
         assertEquals(catalogState, f.controller.state.value)
-        val result = compose.onNodeWithTag(catalogResultTag(f.activitySource.id)).performScrollTo()
+        val result = compose.onNodeWithTag(catalogResultTag(f.activitySource.id)).revealInViewport()
         result.performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         compose.waitUntil(10_000) { f.controller.state.value.form != null }
         assertEquals(selected.toString(), f.form.date)
@@ -549,12 +550,12 @@ class PlanScheduleAccessibilityTest {
         f: Fixture,
         source: ReusablePlanCatalogItem,
     ) {
-        compose.onNodeWithTag("plan-add").performScrollTo().performClick()
+        compose.onNodeWithTag("plan-add").revealInViewport().performClick()
         compose.waitUntil(10_000) {
             f.controller.state.value.catalog
                 ?.loading == false
         }
-        val result = compose.onNodeWithTag(catalogResultTag(source.id)).performScrollTo()
+        val result = compose.onNodeWithTag(catalogResultTag(source.id)).revealInViewport()
         keyboard.enter(result)
         result.performSemanticsAction(SemanticsActions.RequestFocus)
         keyboard.sendKey(result, KeyEvent.KEYCODE_ENTER)
@@ -596,7 +597,7 @@ class PlanScheduleAccessibilityTest {
         field: String,
         value: String,
     ) {
-        compose.onNodeWithTag("plan-schedule-$field").performScrollTo().performTextReplacement(value)
+        compose.onNodeWithTag("plan-schedule-$field").revealInViewport().performTextReplacement(value)
         assertEquals(
             value,
             compose
@@ -609,9 +610,9 @@ class PlanScheduleAccessibilityTest {
     }
 
     private fun focus(tag: String) {
-        val node = compose.onNodeWithTag(tag)
+        val node = compose.planControl(tag)
         keyboard.awaitWindowFocus(node)
-        if (tag != "plan-schedule-close" && tag != "plan-schedule-save") node.performScrollTo()
+        if (tag != "plan-schedule-close" && tag != "plan-schedule-save") node.revealInViewport()
         node.performSemanticsAction(SemanticsActions.RequestFocus) { assertTrue(it()) }
         keyboard.awaitFocus(node)
     }
@@ -621,12 +622,12 @@ class PlanScheduleAccessibilityTest {
         accessibility: Boolean = false,
     ) {
         if (accessibility) {
-            val node = compose.onNodeWithTag(tag)
-            if (tag != "plan-schedule-close" && tag != "plan-schedule-save") node.performScrollTo()
+            val node = compose.planControl(tag)
+            if (tag != "plan-schedule-close" && tag != "plan-schedule-save") node.revealInViewport()
             node.performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         } else {
             focus(tag)
-            keyboard.sendKey(compose.onNodeWithTag(tag), KeyEvent.KEYCODE_ENTER)
+            keyboard.sendKey(compose.planControl(tag), KeyEvent.KEYCODE_ENTER)
         }
     }
 
@@ -644,7 +645,7 @@ class PlanScheduleAccessibilityTest {
     }
 
     private fun shiftTab(tag: String) {
-        val node = compose.onNodeWithTag(tag)
+        val node = compose.planControl(tag)
         keyboard.awaitWindowFocus(node)
         val view = (node.fetchSemanticsNode().root as ViewRootForTest).view
         onView(isRoot()).inRoot(withDecorView(sameInstance(view.rootView))).perform(
@@ -671,7 +672,7 @@ class PlanScheduleAccessibilityTest {
         keyboard.closeKeyboard(compose.onNodeWithTag("plan-schedule-close"))
         val text = compose.onNodeWithText(expected)
         try {
-            text.performScrollTo().assertIsDisplayed()
+            text.revealInViewport().assertIsDisplayed()
         } catch (failure: AssertionError) {
             val evidence =
                 runCatching {
@@ -697,7 +698,7 @@ class PlanScheduleAccessibilityTest {
     }
 
     private fun assertPhysicalTarget(tag: String) {
-        val bounds = compose.onNodeWithTag(tag).fetchSemanticsNode().touchBoundsInRoot
+        val bounds = compose.planControl(tag).fetchSemanticsNode().touchBoundsInRoot
         val minimum = 48f * context.resources.displayMetrics.density
         assertTrue("$tag $bounds", bounds.height + 1 >= minimum && bounds.width + 1 >= minimum)
     }

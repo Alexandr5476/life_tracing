@@ -51,6 +51,7 @@ import com.alexandr5476.lifetracing.domain.StatisticsSeriesPeriodSummary
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesSourceState
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesSummary
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
+import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.io.Serializable
 
@@ -64,6 +65,7 @@ internal fun StatisticsRoute(
     onBack: () -> Unit,
 ) {
     val state by controller.state.collectAsState()
+    PendingScreenRead(state.load == StatisticsLoadState.Loading)
     val admission = rememberStatisticsActionAdmission(state, { controller.state.value }, isRouteVisible, ownsRoute)
     val exit = {
         onBack()
@@ -129,15 +131,27 @@ internal fun StatisticsScreen(
             else -> null
         }
     RestoreStatisticsOverviewFocus(state, overview, admission, listState, focus, returnFocus)
+    androidx.activity.compose.BackHandler(enabled = admission.isCurrent(), onBack = onBack)
     val periodDescription = statisticsPeriodDescription(appliedPeriod)
     val oneOffName = stringResource(R.string.statistics_kind_one_off)
-    val seriesNameCounts =
-        remember(StatisticsIdentityKey(state), oneOffName) {
-            overview
-                ?.series
-                .orEmpty()
-                .groupingBy { it.series.overviewDisplayName(oneOffName) }
-                .eachCount()
+    val duplicateOrdinals =
+        remember(overview, oneOffName) {
+            buildMap {
+                overview
+                    ?.series
+                    .orEmpty()
+                    .groupBy { it.series.overviewDisplayName(oneOffName) }
+                    .values
+                    .filter { it.size > 1 }
+                    .forEach { group ->
+                        group.sortedBy { it.series.id.value }.forEachIndexed { index, row ->
+                            put(
+                                row.series.id,
+                                index + 1,
+                            )
+                        }
+                    }
+            }
         }
     LifeTracingAccessibleTargets {
         Surface(color = MaterialTheme.colorScheme.background) {
@@ -153,7 +167,6 @@ internal fun StatisticsScreen(
                         "statistics",
                         admission,
                         onRefresh,
-                        onBack,
                         focus.otherTarget().focusGroup(),
                     )
                 }
@@ -182,11 +195,9 @@ internal fun StatisticsScreen(
                     items(overview.series, key = { StatisticsSeriesItemKey(it.series.id) }) { row ->
                         val name = row.series.overviewDisplayName(oneOffName)
                         val title =
-                            if (seriesNameCounts.getValue(name) > 1) {
-                                stringResource(R.string.statistics_detail_duplicate_name, name, row.series.id.value)
-                            } else {
-                                name
-                            }
+                            duplicateOrdinals[row.series.id]?.let { ordinal ->
+                                stringResource(R.string.statistics_detail_duplicate_name, name, ordinal)
+                            } ?: name
                         SeriesRow(row, title, appliedPeriod, periodDescription, admission, focus, onOpenSeries)
                     }
                 }
@@ -201,7 +212,6 @@ internal fun StatisticsHeader(
     tag: String,
     admission: StatisticsActionAdmission,
     onRefresh: () -> Unit,
-    onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
@@ -213,9 +223,6 @@ internal fun StatisticsHeader(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
             StatisticsTextButton(admission, onRefresh, Modifier.testTag("$tag-refresh")) {
                 Text(stringResource(R.string.statistics_refresh))
-            }
-            StatisticsTextButton(admission, onBack, Modifier.testTag("$tag-back")) {
-                Text(stringResource(R.string.statistics_back))
             }
         }
     }

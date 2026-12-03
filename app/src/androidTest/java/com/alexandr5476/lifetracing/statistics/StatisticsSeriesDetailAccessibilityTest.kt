@@ -457,7 +457,17 @@ class StatisticsSeriesDetailAccessibilityTest {
             val description =
                 context.getString(
                     R.string.statistics_category_recorded_share,
-                    context.getString(R.string.statistics_detail_duplicate_name, optionLabel, option.value),
+                    context.getString(
+                        R.string.statistics_detail_duplicate_name,
+                        optionLabel,
+                        if (option ==
+                            source
+                        ) {
+                            1
+                        } else {
+                            2
+                        },
+                    ),
                     count.toString(),
                     ratio(count, 3, count / 3.0),
                 )
@@ -471,7 +481,7 @@ class StatisticsSeriesDetailAccessibilityTest {
                         context.getString(
                             R.string.statistics_detail_duplicate_name,
                             category.displayName,
-                            category.id.value,
+                            2,
                         ),
                         context.getString(provenance),
                     ),
@@ -483,7 +493,11 @@ class StatisticsSeriesDetailAccessibilityTest {
             type: Int,
         ) = context.getString(
             R.string.statistics_detail_field_context,
-            context.getString(R.string.statistics_detail_duplicate_name, field.displayName, field.id.value),
+            context.getString(
+                R.string.statistics_detail_duplicate_name,
+                field.displayName,
+                listOf(number, category, unitless, text.field).indexOfFirst { it.id == field.id } + 1,
+            ),
             context.getString(type),
         )
 

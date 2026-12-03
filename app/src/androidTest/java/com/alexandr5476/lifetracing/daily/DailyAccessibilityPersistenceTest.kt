@@ -13,7 +13,6 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import com.alexandr5476.lifetracing.R
@@ -40,6 +39,7 @@ import com.alexandr5476.lifetracing.runtime.RuntimeDeadlineScheduler
 import com.alexandr5476.lifetracing.runtime.RuntimeFeedbackDispatcher
 import com.alexandr5476.lifetracing.runtime.RuntimeNotificationPublisher
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -255,7 +255,7 @@ class DailyAccessibilityPersistenceTest {
     private fun invoke(resource: Int) {
         compose
             .onNode(hasText(compose.activity.getString(resource)) and hasClickAction())
-            .performScrollTo()
+            .revealInViewport()
             .assertIsEnabled()
             .performSemanticsAction(SemanticsActions.OnClick)
     }

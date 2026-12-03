@@ -85,7 +85,8 @@ internal class ActivityCorrectionAdmission(
             ActivityHistoryMutationAction.Cancel -> return state.draft != null || state.deleteConfirmation
             else -> Unit
         }
-        if (detail.root.planEntryId != null || state.deleteConfirmation) return false
+        if (detail.root.planEntryId != null && (!state.supportsPlanDetails || action.editsTime())) return false
+        if (state.deleteConfirmation) return false
         if (action == ActivityHistoryMutationAction.BeginCorrection) return state.draft == null && !state.overlapWarning
         if (state.draft?.executionId != executionId) return false
         if (action == ActivityHistoryMutationAction.ProceedOverlap ||

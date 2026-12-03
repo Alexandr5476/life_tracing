@@ -1,6 +1,7 @@
 package com.alexandr5476.lifetracing.ui.appearance
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import com.alexandr5476.lifetracing.ui.theme.AccentPaletteId
 import com.alexandr5476.lifetracing.ui.theme.toAccentPalette
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -10,6 +11,52 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class AppearanceFoundationTest {
+    @Test
+    fun darkLilacPrimaryIsVisiblyTinted() {
+        val color =
+            AccentPaletteId.LILAC
+                .toAccentPalette()
+                .dark.primary
+        assertTrue(color.blue - color.green > 0.15f)
+        assertTrue(color.luminance() < 0.55f)
+    }
+
+    @Test
+    fun ordinaryDayOmitsZoneAndMidnightRetainsBothDates() {
+        val start = java.time.Instant.parse("2026-11-29T22:15:00Z")
+        val utc = java.time.ZoneId.of("UTC")
+
+        fun range(seconds: Long) =
+            com.alexandr5476.lifetracing.history.compactHistoryRange(
+                start,
+                start.plusSeconds(seconds),
+                utc,
+                java.util.Locale.US,
+            )
+        assertEquals(1, Regex("2026").findAll(range(900)).count())
+        assertEquals(0, Regex("UTC").findAll(range(900)).count())
+        assertEquals(2, Regex("2026").findAll(range(7200)).count())
+    }
+
+    @Test
+    fun accentLabelsAndContainersStayReadableInBothThemes() {
+        val ids = AccentPaletteId.entries
+        assertEquals(ids.size, ids.map { it.toAccentPalette().light.primary }.distinct().size)
+        for (id in ids) {
+            assertEquals(id, AccentPaletteId.fromStorage(id.name))
+            val palette = id.toAccentPalette()
+            for (colors in listOf(palette.light, palette.dark)) {
+                for ((a, b) in listOf(
+                    colors.primary to colors.onPrimary,
+                    colors.primaryContainer to colors.onPrimaryContainer,
+                )) {
+                    val luminance = listOf(a.luminance(), b.luminance()).sorted()
+                    assertTrue((luminance.last() + 0.05) / (luminance.first() + 0.05) >= 4.5, id.name)
+                }
+            }
+        }
+    }
+
     @Test
     fun system_theme_follows_system_and_explicit_modes_override_it() {
         assertFalse(resolveDarkTheme(ThemeMode.SYSTEM, systemIsDark = false))

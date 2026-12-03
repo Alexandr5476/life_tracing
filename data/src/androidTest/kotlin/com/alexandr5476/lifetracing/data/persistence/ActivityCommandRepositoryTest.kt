@@ -106,6 +106,161 @@ class ActivityCommandRepositoryTest {
     fun tearDown() = database.close()
 
     @Test
+    fun replacePausedPlanKeepsClockAndNotesButUsesNewDefaultsAndSeries() {
+        template("first", TimeTrackingMode.STOPWATCH)
+        template("second", TimeTrackingMode.STOPWATCH, fields = true, shortComment = "replacement")
+        val writer = repository("replace")
+        val live = liveRepository("commands")
+        val plans = planRepository()
+        val day = instant(1000).atZone(ZoneOffset.UTC).toLocalDate()
+        val plan =
+            plans.createActivityPlanFromTemplate(
+                ActivityTemplateId("first"),
+                PlanTarget.FloatingDay(day),
+                instant(900),
+            )
+        val first = writer.startLiveFromPlan(plan.actionIdentity(), instant(1000), instant(1000), ZoneOffset.UTC)
+        live.pauseActiveActivity(ActivityExecutionPauseId("first-pause"), instant(1100))
+        val paused = (live.getActiveRuntime() as ActiveActivityRuntime).execution
+        writer.updateLiveDetails(paused, "original note", emptyList(), instant(1120), "phone call")
+        val current = (live.getActiveRuntime() as ActiveActivityRuntime).execution
+        val source = ActivityEntrySource.Template(ActivityTemplateId("second"))
+        assertThrows(ConcurrentModificationException::class.java) { writer.replaceLive(paused, source, instant(1150)) }
+        val changed = writer.replaceLive(current, source, instant(1200))
+        assertEquals(first.id, changed.id)
+        assertEquals(first.startedAt, changed.startedAt)
+        assertEquals(current.pauses, changed.pauses)
+        assertNull(changed.planEntryId)
+        assertEquals(PlanEntryStatus.PLANNED, plans.getPlan(plan.id)?.status)
+        assertEquals("second-series", changed.statisticsSeriesId?.value)
+        assertTrue(changed.values.any { it is NumberExecutionValue && it.scaledValue == 5L })
+        live.resumeActiveActivity(instant(1300))
+        live.pauseActiveActivity(ActivityExecutionPauseId("second-pause"), instant(1400))
+        val second = (live.getActiveRuntime() as ActiveActivityRuntime).execution
+        writer.updateLiveDetails(second, "replacement", second.values, instant(1450), "second note")
+        live.completeActiveActivity(instant(1500))
+        val detail = requireNotNull(HistoryReadRepository(database).getActivityDetail(first.id))
+        assertEquals("replacement", detail.root.shortComment)
+        assertEquals(listOf("phone call", "second note"), detail.pauses.map { it.comment })
+        assertEquals(200_000L, detail.root.activeDuration?.toMillis())
+        assertEquals(1, count("activity_executions"))
+    }
+
+    @Test
+    fun replacementAppliesPastTimerDeadlineAndInstantaneousNoLiveAtOriginalStart() {
+        template("work", TimeTrackingMode.STOPWATCH)
+        template("alarm", TimeTrackingMode.TIMER, targetMs = 100_000)
+        template("flag", TimeTrackingMode.NO_LIVE_TRACKING)
+        val writer = repository("replace")
+        val live = liveRepository("commands")
+
+        fun run(
+            name: String,
+            at: Long,
+        ): ActivityExecution {
+            val old =
+                writer.startLive(
+                    ActivityEntrySource.Template(ActivityTemplateId("work")),
+                    instant(at),
+                    instant(at),
+                    ZoneOffset.UTC,
+                )
+            return writer.replaceLive(old, ActivityEntrySource.Template(ActivityTemplateId(name)), instant(at + 200))
+        }
+        assertEquals(instant(1100), run("alarm", 1000).completedAt)
+        assertNull(live.getActiveRuntime())
+        val flag = run("flag", 2000)
+        assertEquals(instant(2000), flag.completedAt)
+        assertNull(flag.startedAt)
+        assertNull(flag.activeDuration)
+        assertNull(live.getActiveRuntime())
+    }
+
+    @Test
+    fun editingActivePlanPreservesItsSnapshotAndCarriesActualValuesThroughPauseAndCompletion() {
+        template("live-edit", TimeTrackingMode.STOPWATCH, fields = true, shortComment = "template")
+        val writer = repository("edit")
+        val plans = planRepository()
+        val date = instant(1_000).atZone(ZoneOffset.UTC).toLocalDate()
+        val plan =
+            plans.createActivityPlanFromTemplate(
+                ActivityTemplateId("live-edit"),
+                PlanTarget.FloatingDay(date),
+                instant(900),
+            )
+        val execution = writer.startLiveFromPlan(plan.actionIdentity(), instant(1_000), instant(1_000), ZoneOffset.UTC)
+        val live = liveRepository("test")
+        val original = live.getActiveRuntime() as ActiveActivityRuntime
+        val text = original.snapshot.fields.single { it.type == CustomFieldType.TEXT }
+        writer.updateLiveDetails(
+            original.execution,
+            "during",
+            listOf(TextExecutionValue(text.id, "actual")),
+            instant(1_100),
+        )
+        val changed = live.getActiveRuntime() as ActiveActivityRuntime
+        assertEquals("during", changed.snapshot.shortComment)
+        assertEquals("actual", (changed.execution.values.single() as TextExecutionValue).value)
+        assertEquals(execution.startedAt, changed.execution.startedAt)
+        assertEquals(
+            true,
+            DailyReadRepository(database, CurrentZoneIdProvider { ZoneOffset.UTC })
+                .getDaily(DailyQuery(date, instant(1_105), 10))
+                .dayPlans
+                .single()
+                .engaged,
+        )
+        assertThrows(ConcurrentModificationException::class.java) {
+            writer.updateLiveDetails(original.execution, "stale", emptyList(), instant(1_115))
+        }
+        live.pauseActiveActivity(ActivityExecutionPauseId("pause-edit"), instant(1_200))
+        val paused = live.getActiveRuntime() as ActiveActivityRuntime
+        writer.updateLiveDetails(paused.execution, "paused", emptyList(), instant(1_250))
+        assertEquals(paused.execution.pauses, (live.getActiveRuntime() as ActiveActivityRuntime).execution.pauses)
+        live.completeActiveActivity(instant(1_300))
+        val history = requireNotNull(writer.getHistory(execution.id))
+        assertEquals("paused", history.snapshot.shortComment)
+        val completed = requireNotNull(history.execution.completedAt)
+        val correction =
+            ActivityHistoryCorrection(
+                expectedUpdatedAt = history.execution.updatedAt,
+                time = ActivityHistoryTimeCorrection.Timed(requireNotNull(execution.startedAt), completed),
+                eventZoneId = ZoneOffset.UTC,
+                shortComment = "afterwards",
+                values =
+                    listOf(
+                        TextExecutionValue(
+                            history.snapshot.fields
+                                .single { it.type == CustomFieldType.TEXT }
+                                .id,
+                            "edited",
+                        ),
+                    ),
+            )
+        assertThrows(IllegalArgumentException::class.java) {
+            writer.updateCompletedPlanDetails(
+                execution.id,
+                correction.copy(time = ActivityHistoryTimeCorrection.NoLive(completed)),
+                instant(1_400),
+            )
+        }
+        writer.updateCompletedPlanDetails(execution.id, correction, instant(1_400))
+        val edited = requireNotNull(writer.getHistory(execution.id))
+        assertEquals("afterwards", edited.snapshot.shortComment)
+        assertEquals("edited", (edited.execution.values.single() as TextExecutionValue).value)
+        assertEquals(completed, edited.execution.completedAt)
+        assertEquals(completed, requireNotNull(plans.getPlan(plan.id)).fulfilledAt)
+        assertTrue(history.execution.values.isEmpty())
+        assertEquals(PlanEntryStatus.FULFILLED, requireNotNull(plans.getPlan(plan.id)).status)
+        assertEquals(
+            "template",
+            requireNotNull(
+                database.activitySnapshotDao().getAggregate(plan.activitySnapshotId!!.value),
+            ).toDomain().shortComment,
+        )
+    }
+
+    @Test
     fun selectedPlanCompletionRespectsCreationBoundary() {
         template("chronology", TimeTrackingMode.STOPWATCH)
         val plans = planRepository()

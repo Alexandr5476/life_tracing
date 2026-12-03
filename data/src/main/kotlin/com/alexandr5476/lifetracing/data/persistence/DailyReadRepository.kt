@@ -17,6 +17,7 @@ import com.alexandr5476.lifetracing.domain.ActivityHistoricalSnapshotPolicy
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
 import com.alexandr5476.lifetracing.domain.CalendarTemporalContext
 import com.alexandr5476.lifetracing.domain.CompletedHistoryQuery
+import com.alexandr5476.lifetracing.domain.CompletedHistoryRoot
 import com.alexandr5476.lifetracing.domain.CurrentZoneIdProvider
 import com.alexandr5476.lifetracing.domain.DailyActive
 import com.alexandr5476.lifetracing.domain.DailyPlan
@@ -39,6 +40,7 @@ import com.alexandr5476.lifetracing.domain.PlanTrackableKind
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrence
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotId
 import com.alexandr5476.lifetracing.domain.SequenceTemplateId
+import com.alexandr5476.lifetracing.domain.cursor
 import com.alexandr5476.lifetracing.domain.nextRemainingOccurrence
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -58,7 +60,28 @@ class DailyReadRepository internal constructor(
             Callable {
                 val zone = query.zoneId ?: zoneIdProvider.currentZoneId()
                 val today = query.now.atZone(zone).toLocalDate()
-                val activeRuntime = liveSessionRepository.getActiveRuntimeLocked()
+                val activeRuntime =
+                    liveSessionRepository.getActiveRuntimeLocked().let { runtime ->
+                        if (runtime is com.alexandr5476.lifetracing.domain.ActiveSequenceRuntime) {
+                            val note =
+                                database
+                                    .sequenceExecutionDao()
+                                    .rootComments(
+                                        listOf(runtime.execution.id.value),
+                                    ).firstOrNull()
+                            if (note !=
+                                null
+                            ) {
+                                runtime.copy(
+                                    snapshot = runtime.snapshot.copy(shortComment = note.text.ifBlank { null }),
+                                )
+                            } else {
+                                runtime
+                            }
+                        } else {
+                            runtime
+                        }
+                    }
                 val plans = loadPlans(query.selectedDate, query.now, zone, activeRuntime)
                 DailyRead(
                     dayPlans =
@@ -71,18 +94,26 @@ class DailyReadRepository internal constructor(
                             it.plan.target.precision ==
                                 com.alexandr5476.lifetracing.domain.PlanningPrecision.WEEK
                         },
-                    completedHistory =
-                        history.getCompletedRootsLocked(
-                            CompletedHistoryQuery(
-                                HistoryDateRange(query.selectedDate, query.selectedDate),
-                                query.completedHistoryLimit,
-                            ),
-                        ),
+                    completedHistory = database.withHistoryGroups(historyForDay(query), query.selectedDate),
                     active = activeRuntime?.takeIf { query.selectedDate == today }?.toDailyActive(),
                     temporalContext = CalendarTemporalContext(query.now, zone),
                 )
             },
         )
+
+    private fun historyForDay(query: DailyQuery): List<CompletedHistoryRoot> =
+        buildList {
+            val dates = HistoryDateRange(query.selectedDate, query.selectedDate)
+            while (size < query.completedHistoryLimit) {
+                val pageSize = minOf(query.completedHistoryLimit - size, HistoryReadRepository.MAXIMUM_RESULT_LIMIT)
+                val page =
+                    history.getCompletedRootsLocked(
+                        CompletedHistoryQuery(dates, pageSize, lastOrNull()?.cursor()),
+                    )
+                addAll(page)
+                if (page.size < pageSize) break
+            }
+        }
 
     internal fun loadPlans(
         selectedDate: LocalDate,
@@ -345,7 +376,12 @@ class DailyReadRepository internal constructor(
             require(
                 plan.status == PlanEntryStatus.PLANNED &&
                     plan.kind == link.kind &&
-                    (plan.activitySnapshotId?.value ?: plan.sequenceSnapshotId?.value) == link.snapshotId &&
+                    (
+                        plan.activitySnapshotId?.let {
+                            database.activityExecutionDao().matchingActivityConfiguration(it.value, link.snapshotId)
+                        }
+                            ?: (plan.sequenceSnapshotId?.value == link.snapshotId)
+                    ) &&
                     isCanonicalActive(link),
             ) { "Engaged Daily Plan is inconsistent with the canonical active session" }
         }

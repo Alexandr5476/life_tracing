@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,14 +44,13 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.data.persistence.LibraryRepository
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
-import com.alexandr5476.lifetracing.domain.LibraryTrackableKind
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
+import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -82,6 +80,7 @@ internal fun ArchivedTemplatesRoute(
             )
         }
     val state by controller.state.collectAsState()
+    PendingScreenRead(state.loading)
     val restoreStatus by restores.status.collectAsState()
     ArchivedTemplatesScreen(
         state,
@@ -118,9 +117,9 @@ internal fun ArchivedTemplatesScreen(
         admission.isCurrent() && readRestoreStatus().allowsRestore(id, archiveCompletion)
     }
     val rows = state.items.orEmpty()
-    val duplicateNames = remember(rows) { rows.groupingBy { it.archiveNameKey }.eachCount() }
-    val failed = rows.findArchiveTarget(state.failedRestore, duplicateNames)
-    val pending = rows.findArchiveTarget(state.pending ?: restoreStatus.pending.singleOrNull(), duplicateNames)
+    val duplicateOrdinals = remember(rows) { state.duplicateOrdinals() }
+    val failed = rows.findArchiveTarget(state.failedRestore, duplicateOrdinals)
+    val pending = rows.findArchiveTarget(state.pending ?: restoreStatus.pending.singleOrNull(), duplicateOrdinals)
     val list = rememberLazyListState()
     val focus = rememberArchiveFocus(state, restoreStatus, presentation, admission, list)
     val pageSemantics =
@@ -132,7 +131,7 @@ internal fun ArchivedTemplatesScreen(
     LifeTracingAccessibleTargets {
         Surface(color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().then(pageSemantics).settingsKeyboardBack(presentation, onBack)) {
-                ArchivedHeader(focus, presentation, onBack)
+                ArchivedHeader(focus)
                 BoxWithConstraints(Modifier.weight(1f)) {
                     val statusMaxHeight = maxHeight / STATUS_HEIGHT_DIVISOR
                     Column(Modifier.fillMaxSize()) {
@@ -140,7 +139,7 @@ internal fun ArchivedTemplatesScreen(
                             Modifier.weight(1f),
                             list,
                             rows,
-                            duplicateNames,
+                            duplicateOrdinals,
                             state.pending,
                             restoreStatus,
                             restoreEnabled,
@@ -174,7 +173,7 @@ private fun ArchivedList(
     modifier: Modifier,
     list: LazyListState,
     rows: List<LibraryTrackable>,
-    duplicateNames: Map<Pair<LibraryTrackableKind, String>, Int>,
+    duplicateOrdinals: Map<LibraryTemplateId, Int>,
     pending: LibraryTemplateId?,
     restoreStatus: ArchivedRestoreStatus,
     restoreEnabled: Boolean,
@@ -196,7 +195,7 @@ private fun ArchivedList(
             val restoring = pending == row.id || row.id in restoreStatus.pending
             ArchivedRow(
                 row,
-                includeIdentity = duplicateNames.getValue(row.archiveNameKey) > 1,
+                ordinal = duplicateOrdinals[row.id],
                 restoring = restoring,
                 enabled = restoreEnabled && !restoring,
                 focus = focus,
@@ -208,11 +207,7 @@ private fun ArchivedList(
 }
 
 @Composable
-private fun ArchivedHeader(
-    focus: ArchiveFocus,
-    presentation: SettingsPresentation,
-    onBack: () -> Unit,
-) {
+private fun ArchivedHeader(focus: ArchiveFocus) {
     Column(
         modifier =
             Modifier.padding(
@@ -234,13 +229,6 @@ private fun ArchivedHeader(
                     .focusable(interactionSource = interactions),
             style = MaterialTheme.typography.headlineSmall,
         )
-        SettingsActionButton(
-            presentation::isCurrent,
-            onBack,
-            focus.target(ARCHIVE_BACK).testTag(ARCHIVE_BACK),
-        ) {
-            Text(stringResource(R.string.archived_templates_back))
-        }
     }
 }
 
@@ -349,99 +337,11 @@ private data class ArchiveTarget(
     val label: String,
 )
 
-private val LibraryTrackable.archiveNameKey: Pair<LibraryTrackableKind, String>
-    get() = kind to name.lowercase()
-
 @Composable
 private fun List<LibraryTrackable>.findArchiveTarget(
     id: LibraryTemplateId?,
-    duplicateNames: Map<Pair<LibraryTrackableKind, String>, Int>,
+    duplicateOrdinals: Map<LibraryTemplateId, Int>,
 ): ArchiveTarget? =
     id?.let { firstOrNull { row -> row.id == id } }?.let { row ->
-        ArchiveTarget(row.id, row.archiveTarget(duplicateNames.getValue(row.archiveNameKey) > 1))
+        ArchiveTarget(row.id, row.archiveTarget(duplicateOrdinals[row.id]))
     }
-
-@Composable
-private fun ArchivedRow(
-    row: LibraryTrackable,
-    includeIdentity: Boolean,
-    restoring: Boolean,
-    enabled: Boolean,
-    focus: ArchiveFocus,
-    ownsRestore: (LibraryTemplateId) -> Boolean,
-    onRestore: (LibraryTemplateId) -> Unit,
-) {
-    val id = row.id
-    val rowKey = id.archivedRowKey()
-    val target = row.archiveTarget(includeIdentity)
-    val details =
-        row.shortComment?.let { stringResource(R.string.archived_templates_row_with_comment, target, it) }
-            ?: stringResource(R.string.archived_templates_row, target)
-    val action = stringResource(R.string.archived_templates_restore_target, target)
-    val pending = stringResource(R.string.archived_templates_restoring_row)
-    Card(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .testTag("archived-row-$rowKey"),
-    ) {
-        Column(
-            modifier = Modifier.padding(MaterialTheme.spacing.large),
-            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-        ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .testTag("archived-details-$rowKey")
-                    .clearAndSetSemantics { contentDescription = details },
-                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-            ) {
-                Text(
-                    stringResource(id.archiveKindResource),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(row.name, style = MaterialTheme.typography.titleMedium)
-                if (includeIdentity) {
-                    Text(
-                        stringResource(R.string.archived_templates_id, id.value),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-                row.shortComment?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            }
-            SettingsActionButton(
-                { ownsRestore(id) },
-                onClick = { onRestore(id) },
-                enabled = enabled,
-                modifier =
-                    focus
-                        .target(rowKey, enabled)
-                        .testTag("archived-restore-$rowKey")
-                        .semantics {
-                            contentDescription = action
-                            if (restoring) stateDescription = pending
-                        },
-            ) {
-                Text(if (restoring) pending else stringResource(R.string.archived_templates_restore))
-            }
-        }
-    }
-}
-
-@Composable
-private fun LibraryTrackable.archiveTarget(includeIdentity: Boolean): String {
-    val kind = stringResource(id.archiveKindResource)
-    return if (includeIdentity) {
-        stringResource(R.string.archived_templates_target_with_id, kind, name, id.value)
-    } else {
-        stringResource(R.string.archived_templates_target, kind, name)
-    }
-}
-
-private val LibraryTemplateId.archiveKindResource: Int
-    get() =
-        when (this) {
-            is LibraryTemplateId.Activity -> R.string.library_activity
-            is LibraryTemplateId.Sequence -> R.string.library_sequence
-        }

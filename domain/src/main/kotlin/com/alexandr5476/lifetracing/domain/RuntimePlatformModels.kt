@@ -156,6 +156,8 @@ object ActiveSequenceStateResolver {
 }
 
 enum class RuntimeDeadlineKind {
+    CONTINUOUS_IDLE,
+    CONTINUOUS_LIMIT,
     ACTIVITY_TIMER_ZERO,
     SEQUENCE_TIMER_ZERO,
     SEQUENCE_TRANSITION_COUNTDOWN,
@@ -217,7 +219,13 @@ object NextRuntimeDeadlineResolver {
                 TimerDeadlineCalculator.deadline(
                     child,
                     requireNotNull(activity.timerTarget),
-                    requireNotNull(settings.timerZeroBehavior),
+                    if (occurrence.allowOvertime) {
+                        TimerZeroBehavior.OVERTIME
+                    } else {
+                        requireNotNull(
+                            settings.timerZeroBehavior,
+                        )
+                    },
                 ) ?: return null
             return RuntimeDeadline(
                 deadline,
@@ -395,6 +403,7 @@ sealed interface RuntimeDisplayIdentity {
 class RuntimeDisplayBaseline private constructor(
     val identity: RuntimeDisplayIdentity,
     private val anchorElapsedRealtimeMs: Long,
+    private val currentPauseAtAnchor: Duration?,
     private val activeElapsedAtAnchor: Duration,
     private val activeProgresses: Boolean,
     private val pauseElapsedAtAnchor: Duration?,
@@ -416,6 +425,9 @@ class RuntimeDisplayBaseline private constructor(
         } else {
             activeElapsedAtAnchor
         }
+
+    fun currentPauseElapsed(elapsedRealtimeNowMs: Long): Duration? =
+        currentPauseAtAnchor?.plusMillis(monotonicDelta(elapsedRealtimeNowMs))
 
     fun pauseElapsed(elapsedRealtimeNowMs: Long): Duration? =
         pauseElapsedAtAnchor?.let {
@@ -469,6 +481,17 @@ class RuntimeDisplayBaseline private constructor(
             return RuntimeDisplayBaseline(
                 RuntimeDisplayIdentity.capture(runtime),
                 elapsedRealtimeNowMs,
+                when (runtime) {
+                    is ActiveActivityRuntime ->
+                        runtime.execution.pauses
+                            .singleOrNull { it.endedAt == null }
+                            ?.startedAt
+                    is ActiveSequenceRuntime ->
+                        runtime.execution.intervals
+                            .singleOrNull {
+                                it.kind == SequenceIntervalKind.EXPLICIT_PAUSE && it.endedAt == null
+                            }?.startedAt
+                }?.let { Duration.between(it, observedWall).coerceAtLeast(Duration.ZERO) },
                 when (runtime) {
                     is ActiveActivityRuntime -> activityElapsed(runtime.execution, observedWall)
                     is ActiveSequenceRuntime -> requireNotNull(sequenceTimeline).active
@@ -525,7 +548,15 @@ class RuntimeDisplayBaseline private constructor(
                             child,
                             requireNotNull(activity.timerTarget),
                             requireNotNull(
-                                NextRuntimeDeadlineResolver.effectiveSettings(runtime, occurrence).timerZeroBehavior,
+                                if (occurrence.allowOvertime) {
+                                    TimerZeroBehavior.OVERTIME
+                                } else {
+                                    NextRuntimeDeadlineResolver
+                                        .effectiveSettings(
+                                            runtime,
+                                            occurrence,
+                                        ).timerZeroBehavior
+                                },
                             ),
                         )
                     } else {
@@ -590,3 +621,6 @@ class RuntimeDisplayBaseline private constructor(
 }
 
 private fun Duration.coerceAtLeastZero(): Duration = if (isNegative) Duration.ZERO else this
+
+fun RuntimeDisplayBaseline.wallElapsed(now: Long): Duration =
+    activeElapsed(now).plus(pauseElapsed(now) ?: Duration.ZERO)

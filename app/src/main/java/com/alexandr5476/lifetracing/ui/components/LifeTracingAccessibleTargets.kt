@@ -4,6 +4,7 @@ import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -37,4 +38,21 @@ internal fun LifeTracingAccessibleTargets(content: @Composable () -> Unit) {
         LocalViewConfiguration provides targetConfiguration,
         content = content,
     )
+}
+
+/** Dialog windows create their own view; retain the screen's language, text scale and touch targets. */
+@Composable
+internal fun dialogPresentation(): @Composable (@Composable () -> Unit) -> Unit {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val density = LocalDensity.current
+    return { content ->
+        CompositionLocalProvider(
+            LocalContext provides context,
+            LocalConfiguration provides configuration,
+            LocalDensity provides density,
+        ) {
+            LifeTracingAccessibleTargets(content)
+        }
+    }
 }

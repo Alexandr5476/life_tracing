@@ -23,6 +23,16 @@ class StartOptionsTest {
     private val berlin = ZoneId.of("Europe/Berlin")
 
     @Test
+    fun androidClockNanosecondsAreAcceptedByStartOptions() {
+        val clock = Instant.parse("2026-11-30T10:14:36.560119123Z")
+        val generated = template().initialStartOptions(clock, ZoneOffset.UTC)
+        val draft = generated.copy(startedText = clock.toString().removeSuffix("Z"))
+        val result = draft.validate(clock.plusSeconds(10), ZoneOffset.UTC) as StartOptionsValidation.Valid
+        assertTrue(result.proposal.isLive)
+        assertEquals(clock, result.proposal.startedAt)
+    }
+
+    @Test
     fun nonexistentAmbiguousFutureAndReversedTimesDoNotProduceCommands() {
         val template = template()
         val gap = template.initialStartOptions(now, berlin).copy(startedText = "2026-03-29T02:30", startedOffset = null)

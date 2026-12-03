@@ -81,7 +81,8 @@ class StatisticsSeriesDetailScreenTest {
         compose.scrollToTag("statistics-detail-period-all_time").performClick()
         assertEquals(2, refreshes)
         assertEquals(StatisticsPeriod.AllTime, selected)
-        compose.scrollToText(compose.activity.getString(R.string.statistics_back)).performClick()
+        androidx.test.espresso.Espresso
+            .pressBack()
         assertEquals(1, back)
     }
 

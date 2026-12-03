@@ -32,6 +32,7 @@ import com.alexandr5476.lifetracing.domain.SequenceChildHistoryDeletionCommand
 import com.alexandr5476.lifetracing.domain.SequenceHistoryDetail
 import com.alexandr5476.lifetracing.domain.SequenceHistoryOccurrence
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
+import com.alexandr5476.lifetracing.ui.exactHistoricalTimestamp
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 /** Selected canonical facts only; mutation facts never become displayed historical results. */
@@ -83,27 +84,20 @@ internal fun SequenceChildDeletionConfirmation(
                 stringResource(
                     R.string.sequence_child_deletion_parent,
                     detail.root.title,
-                    detail.root.executionId.value,
                 ),
             )
             Text(stringResource(R.string.history_occurrence, target.runtimePosition + 1, target.activity.title))
-            Text(stringResource(R.string.sequence_history_occurrence_id, target.occurrenceId.value))
-            Text(stringResource(R.string.sequence_history_activity_snapshot_id, target.activitySnapshotId.value))
-            target.sourceSequenceSnapshotNodeId?.let {
-                Text(
-                    stringResource(R.string.sequence_history_source_id, it.value),
-                )
-            }
-            target.repeatSourceSnapshotNodeId?.let {
-                Text(
-                    stringResource(R.string.sequence_history_repeat_id, it.value),
-                )
-            }
             target.repeatIteration?.let { Text(stringResource(R.string.history_repeat_iteration, it)) }
             if (target.isRuntimeAdded) Text(stringResource(R.string.history_runtime_added))
         }
         DeletionSummary("sequence-child-deletion-child", lease) {
-            Text(stringResource(R.string.sequence_child_deletion_child, proposal.childExecutionId.value))
+            val child = requireNotNull(target.childMutationFacts)
+            Text(
+                stringResource(
+                    R.string.history_interval_ended,
+                    exactHistoricalTimestamp(child.completedAt, detail.originalZoneId),
+                ),
+            )
         }
         DeletionSummary("sequence-child-deletion-consequences", lease) {
             Text(stringResource(R.string.sequence_history_delete_child_message, detail.root.title))
@@ -134,7 +128,7 @@ internal fun SequenceChildDeletionConfirmation(
                     stringResource(
                         R.string.sequence_child_deletion_confirm,
                         target.activity.title,
-                        proposal.childExecutionId.value,
+                        target.runtimePosition + 1,
                     ),
                 )
             }

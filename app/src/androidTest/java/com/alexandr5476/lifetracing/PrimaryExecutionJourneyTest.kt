@@ -44,7 +44,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
@@ -72,6 +71,7 @@ import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateSettings
 import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.CompletedHistoryQuery
+import com.alexandr5476.lifetracing.domain.CompletedSequenceHistoryRoot
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DailyQuery
 import com.alexandr5476.lifetracing.domain.DraftIdentity
@@ -123,6 +123,8 @@ import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferencesRepositor
 import com.alexandr5476.lifetracing.ui.appearance.ThemeMode
 import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
 import com.alexandr5476.lifetracing.ui.onLazyNode
+import com.alexandr5476.lifetracing.ui.revealInViewport
+import com.alexandr5476.lifetracing.ui.showHistoryDate
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -130,6 +132,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -345,10 +348,68 @@ class PrimaryExecutionJourneyTest {
     private fun reachable(node: SemanticsNodeInteraction): SemanticsNodeInteraction {
         val parent = node.fetchSemanticsNode().parent
         if (generateSequence(parent) { it.parent }.any { it.config.contains(SemanticsActions.ScrollBy) }) {
-            node.performScrollTo()
+            node.revealInViewport()
         }
         return node.assertIsDisplayed()
     }
+
+    @Test
+    fun dailyHeadingAndLauncherStayBelowTheSystemStatusBar() =
+        journey { f ->
+            f.launch()
+
+            fun assertSafeTop(matcher: SemanticsMatcher) {
+                val node = compose.onNode(matcher).fetchSemanticsNode()
+                val view = f.host().window.decorView
+                val insets =
+                    requireNotNull(
+                        androidx.core.view.ViewCompat
+                            .getRootWindowInsets(view),
+                    )
+                val top =
+                    insets
+                        .getInsets(
+                            androidx.core.view.WindowInsetsCompat.Type
+                                .statusBars(),
+                        ).top
+                assertTrue(
+                    "Heading at ${node.boundsInWindow.top}, status bar ends at $top",
+                    node.boundsInWindow.top >= top,
+                )
+            }
+            assertSafeTop(hasContentDescription(f.text(R.string.daily_previous_day)))
+            f.invoke(R.string.daily_start_activity)
+            assertSafeTop(hasTestTag("launcher-heading"))
+        }
+
+    @Test
+    fun createFromLauncherReturnsWithSavedTemplateReadyToStart() =
+        journey { f ->
+            val name = "Launcher-created activity"
+            f.launch()
+            f.invoke(R.string.daily_start_activity)
+            compose.onLazyNode(hasTestTag("launcher-create-template")).performClick()
+            val nameField = hasText(f.text(R.string.activity_editor_name)) and hasSetTextAction()
+            compose.onNode(nameField).performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString(name)) }
+            f.invoke(R.string.activity_editor_done)
+            f.await {
+                f.host().activityTemplateEditorRouteSessions.activeSession == null &&
+                    f
+                        .host()
+                        .startActivityRouteSessions.activeSession
+                        ?.controller
+                        ?.state
+                        ?.value
+                        ?.searchQuery == name
+            }
+            assertNull(f.store.live.getActiveSession())
+            val result = hasText(name) and hasText(f.text(R.string.launcher_activity)) and hasClickAction()
+            compose.onLazyNode(result).performClick()
+            f.awaitDailyRuntime()
+            val runtime = f.store.live.getActiveRuntime() as ActiveActivityRuntime
+            assertEquals(name, runtime.snapshot.name)
+            assertNotNull(runtime.snapshot.sourceTemplateId)
+        }
 
     @Test
     fun dailyLauncherActivityPauseResumeFinishHistoryAndBackPreserveFrozenIdentityAfterReopen() =
@@ -375,8 +436,8 @@ class PrimaryExecutionJourneyTest {
                     .getActiveSession()!!
                     .activityExecutionId,
             )
-            f.invoke(R.string.daily_history)
-            f.invoke(R.string.history_back)
+            compose.onNodeWithTag("primary-tab-library").performClick()
+            f.systemBack()
             f.dailyLanding()
             assertEquals(original.snapshot.id, (f.store.live.getActiveRuntime() as ActiveActivityRuntime).snapshot.id)
             f.invoke(R.string.daily_resume)
@@ -391,7 +452,6 @@ class PrimaryExecutionJourneyTest {
             f.dailyLanding()
             f.openHistoryFact(template.name)
             f.await { compose.onAllNodes(hasText(template.name)).fetchSemanticsNodes().isNotEmpty() }
-            f.systemBack()
             f.systemBack()
             f.dailyLanding()
             f.noRuntimeActions()
@@ -505,7 +565,6 @@ class PrimaryExecutionJourneyTest {
                 assertTrue(occurrence.sourceSequenceSnapshotNodeId != null)
             }
             f.openHistoryFact(template.name)
-            f.systemBack()
             f.systemBack()
             f.noRuntimeActions()
             f.reopen {
@@ -629,7 +688,7 @@ class PrimaryExecutionJourneyTest {
             }
             compose
                 .onNode(hasContentDescription(runtimeSource.name, substring = true) and hasClickAction())
-                .performScrollTo()
+                .revealInViewport()
                 .performSemanticsAction(SemanticsActions.OnClick)
             f.await {
                 (f.store.live.getActiveRuntime() as? ActiveSequenceRuntime)?.execution?.occurrences?.any {
@@ -667,7 +726,6 @@ class PrimaryExecutionJourneyTest {
             f.planAction(source.name, false).assertDoesNotExist()
             f.invoke(R.string.plan_back)
             f.openHistoryFact(source.name)
-            f.systemBack()
             f.systemBack()
             f.reopen {
                 val savedPlan = plans.getPlan(plan.id)!!
@@ -748,7 +806,7 @@ class PrimaryExecutionJourneyTest {
             assertTrue(session.quickDraft!!.changed.isEmpty())
             val label = f.text(R.string.plan_execution_main_value, "Journey amount")
             val input = compose.onNode(hasText(label) and hasSetTextAction())
-            input.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            input.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
             input.performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString("0")) }
             compose.waitForIdle()
             assertEquals("0", session.quickDraft!!.numberTexts[field.id])
@@ -769,7 +827,6 @@ class PrimaryExecutionJourneyTest {
             f.dailyLanding()
             f.openHistoryFact(source.name)
             f.systemBack()
-            f.systemBack()
             f.reopen {
                 assertEquals(completed, activity(completed.id))
                 assertEquals(plan.id, completed.planEntryId)
@@ -786,17 +843,15 @@ class PrimaryExecutionJourneyTest {
         }
 
     @Test
-    fun idleLauncherToolbarAndSystemBackReturnKeyboardFocusWithoutWriting() =
+    fun idleLauncherKeyboardAndSystemBackReturnFocusWithoutWriting() =
         journey { f ->
             f.launch()
             val before = f.store.durableFacts()
             repeat(2) { attempt ->
                 f.invoke(R.string.daily_start_activity)
-                f.action(f.text(R.string.launcher_browse_back)).assertIsFocused()
+                compose.onNodeWithTag("launcher-heading").assertIsFocused()
                 if (attempt == 0) {
-                    f.action(f.text(R.string.launcher_browse_back)).performKeyInput {
-                        pressKey(androidx.compose.ui.input.key.Key.Enter)
-                    }
+                    keyboard.sendKey(compose.onNodeWithTag("launcher-heading"), android.view.KeyEvent.KEYCODE_BACK)
                 } else {
                     f.systemBack()
                 }
@@ -833,7 +888,7 @@ class PrimaryExecutionJourneyTest {
             assertNull(f.host().startActivityRouteSessions.activeSession)
             assertEquals(before, f.store.durableFacts())
             f.invoke(R.string.daily_start_activity)
-            f.action(f.text(R.string.launcher_browse_back)).assertIsFocused()
+            compose.onNodeWithTag("launcher-heading").assertIsFocused()
             assertEquals(
                 LauncherCommandState.Idle,
                 f
@@ -861,8 +916,8 @@ class PrimaryExecutionJourneyTest {
             val before = f.store.durableFacts()
             f.openPlan(source.name, false, PlanExecutionOrigin.PLAN)
             f.invoke(R.string.plan_time_entry_action)
-            f.invoke(R.string.plan_time_entry_back)
-            f.action(f.text(R.string.plan_back)).assertIsFocused()
+            f.systemBack()
+            compose.onNodeWithTag("plan-execution-heading").assertIsFocused()
             assertNull(
                 f
                     .host()
@@ -1023,7 +1078,7 @@ class PrimaryExecutionJourneyTest {
                 f.awaitDailyRuntime()
                 assertTrue(controller.state.value.command is LauncherCommandState.CommittedCoordinationFailure)
                 compose.onNodeWithText(f.text(R.string.daily_command_coordinating)).assertExists()
-                f.invoke(R.string.daily_history)
+                compose.onNodeWithTag("primary-tab-library").performClick()
                 f.systemBack()
                 f.dailyLanding()
                 compose.onNodeWithText(f.text(R.string.daily_command_coordinating)).assertExists()
@@ -1086,7 +1141,7 @@ class PrimaryExecutionJourneyTest {
             f.awaitDailyRuntime()
             f.invoke(R.string.daily_finish)
             f.awaitDailyTerminal()
-            compose.onNodeWithTag("daily-settings").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("primary-tab-settings").assertIsDisplayed()
             assertEquals(1L to 0L, f.store.executionCounts())
         }
 
@@ -1151,7 +1206,7 @@ class PrimaryExecutionJourneyTest {
             compose
                 .onNodeWithContentDescription(
                     name,
-                ).performScrollTo()
+                ).revealInViewport()
                 .performSemanticsAction(SemanticsActions.RequestFocus)
             assertEquals(before, f.store.durableFacts())
             compose.onNodeWithContentDescription(name).performSemanticsAction(SemanticsActions.OnClick)
@@ -1225,7 +1280,7 @@ class PrimaryExecutionJourneyTest {
             f.awaitDailyRuntime()
             val node = f.action(f.text(id))
             f.await { compose.onAllNodes(hasText(f.text(id)) and hasClickAction()).fetchSemanticsNodes().size == 1 }
-            node.performScrollTo()
+            node.revealInViewport()
             val bounds = node.fetchSemanticsNode().touchBoundsInRoot
             val minimum =
                 48 *
@@ -1237,7 +1292,6 @@ class PrimaryExecutionJourneyTest {
         }
         f.awaitDailyTerminal()
         f.openHistoryFact(template.name)
-        f.systemBack()
         f.systemBack()
         f.dailyLanding()
         f.reopen {
@@ -1543,26 +1597,8 @@ class PrimaryExecutionJourneyTest {
                         },
                     )
                 compose.runOnIdle { f.host().activityHistoryMutationRouteSessions.acquire(entry.id) { controller } }
-                f.invoke(R.string.daily_history)
-                f.await { compose.onAllNodes(hasTestTag("history-back")).fetchSemanticsNodes().size == 1 }
-                val history =
-                    compose.runOnIdle {
-                        f.host().historyControllerOwner.get {
-                            error(
-                                "Production History required",
-                            )
-                        }
-                    }
-                f.await { history.state.value.load !is HistoryRootsLoad.Loading }
-                f.await {
-                    tryInvokeCurrent(
-                        hasContentDescription(
-                            f.text(R.string.history_activity_record, entry.id.value),
-                            substring = true,
-                        ) and
-                            hasClickAction(),
-                    )
-                }
+                f.selectHistoryDay(entry.primaryLocalDate)
+                f.openDailyRecord("daily-history-activity-" + entry.id.value)
                 f.await {
                     controller.state.value.load is HistoryDetailLoad.Content
                 }
@@ -1832,39 +1868,12 @@ class PrimaryExecutionJourneyTest {
                         .snapshot
                 f.systemBack()
                 f.await { f.host().activityHistoryMutationRouteSessions.activeSession == null }
-                compose.onNodeWithTag("history-back").assertIsFocused()
-                f.await { history.state.value.load !is HistoryRootsLoad.Loading }
-                val correctedDay = (saved.startedAt ?: saved.completedAt!!).atZone(zone).toLocalDate()
-                var olderPages = 0
-                while (history.state.value.window.startDate > correctedDay && olderPages++ < 32) {
-                    f.await { tryInvokeCurrent(hasTestTag("history-older")) }
-                    f.await {
-                        history.state.value.load !is HistoryRootsLoad.Loading
-                    }
-                }
-                assertTrue(
-                    correctedDay >= history.state.value.window.startDate &&
-                        correctedDay <= history.state.value.window.endDate,
-                )
-                compose
-                    .onNode(
-                        hasContentDescription(
-                            f.text(R.string.history_activity_record, entry.id.value),
-                            substring = true,
-                        ) and
-                            hasClickAction(),
-                    ).performScrollTo()
-                    .assertIsDisplayed()
+                val correctedDay = saved.primaryLocalDate
+                f.selectHistoryDay(correctedDay)
+                compose.onNodeWithTag("daily-history-activity-" + entry.id.value).revealInViewport().assertIsDisplayed()
                 if (case == CorrectionCase.TIMED) {
-                    f.await {
-                        tryInvokeCurrent(
-                            hasContentDescription(
-                                f.text(R.string.history_activity_record, sibling.id.value),
-                                substring = true,
-                            ) and
-                                hasClickAction(),
-                        )
-                    }
+                    f.selectHistoryDay(sibling.primaryLocalDate)
+                    f.await { tryInvokeCurrent(hasTestTag("daily-history-activity-" + sibling.id.value)) }
                     f.await {
                         f
                             .host()
@@ -2102,7 +2111,6 @@ class PrimaryExecutionJourneyTest {
             val fields = source.fields.sortedBy { it.position }
             val before = f.store.durableFacts()
             f.launch()
-            f.invoke(R.string.daily_history)
             f.invoke(R.string.manual_history_title)
             f.await { f.host().manualActivityEntryRouteSessions.activeSession != null }
             val controller =
@@ -2276,7 +2284,6 @@ class PrimaryExecutionJourneyTest {
             val before = f.store.durableFacts()
             f.launch()
             f.applyAppearance(language, 1f, 100, 100)
-            f.invoke(R.string.daily_history)
             f.invoke(R.string.manual_history_title)
             f.await { f.host().manualActivityEntryRouteSessions.activeSession != null }
             val controller =
@@ -2531,7 +2538,6 @@ class PrimaryExecutionJourneyTest {
                 f.useProductionAppearance(if (language == "en") 90 else 120, if (language == "en") 90 else 130)
                 f.launch()
                 if (language != "en") f.applyAppearance(language, font, 120, 130)
-                f.invoke(R.string.daily_history)
                 f.invoke(R.string.manual_history_title)
                 f.await { f.host().manualActivityEntryRouteSessions.activeSession != null }
                 val entryController =
@@ -2543,7 +2549,7 @@ class PrimaryExecutionJourneyTest {
                     entryController.state.value.catalog is ManualEntryLoad.Content
                 }
                 compose.waitForIdle()
-                val landing = compose.onNodeWithTag("manual-history-back")
+                val landing = compose.onNodeWithTag("manual-entry-heading")
                 landing.assertIsFocused()
                 // Native Tab moves away from the route landing without selecting or writing.
                 landing.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Tab) }
@@ -2675,7 +2681,7 @@ class PrimaryExecutionJourneyTest {
                     retainedSave()
                     retainedSave()
                 }
-                compose.onNodeWithTag("history-back").assertIsFocused()
+                keyboard.awaitFocus(compose.onNodeWithTag("launcher-heading"))
                 val day =
                     if (mode ==
                         TimeTrackingMode.NO_LIVE_TRACKING
@@ -2872,7 +2878,6 @@ class PrimaryExecutionJourneyTest {
                     },
                 )
             f.host().manualActivityEntryRouteSessions.acquire { controller }
-            f.invoke(R.string.daily_history)
             f.invoke(R.string.manual_history_title)
             f.await { catalogReads.get() == 1 }
             compose.onNodeWithText(f.text(R.string.manual_history_loading)).assertExists()
@@ -3033,69 +3038,12 @@ class PrimaryExecutionJourneyTest {
         if (language == "en") f.useProductionAppearance(interfaceScale, textScale)
         f.launch()
         if (language != "en") f.applyAppearance(language, font, interfaceScale, textScale)
-        val entry = f.action(f.text(R.string.daily_history))
-        entry.performScrollTo()
-        keyboard.awaitFocus(compose.onNodeWithContentDescription(f.text(R.string.daily_previous_day)))
-        var remainingTabs = 32
-        while (!entry.fetchSemanticsNode().config.getOrElse(
-                androidx.compose.ui.semantics.SemanticsProperties.Focused,
-            ) { false } &&
-            remainingTabs-- > 0
-        ) {
-            keyboard.sendKey(entry, android.view.KeyEvent.KEYCODE_TAB)
-        }
-        entry.assertIsFocused()
-        entry.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
-        // NavDisplay creates the production owner during composition, after the key handler returns.
-        f.await {
-            compose
-                .onAllNodes(hasTestTag("history-back"))
-                .fetchSemanticsNodes()
-                .size == 1
-        }
-        keyboard.awaitFocus(compose.onNodeWithTag("history-back"))
-        val history =
-            compose.runOnIdle {
-                f.host().historyControllerOwner.get { error("Production History required") }
-            }
-        f.await { history.state.value.load is com.alexandr5476.lifetracing.history.HistoryRootsLoad.Content }
-        val retainedOlder =
-            compose
-                .onNodeWithTag("history-older")
-                .fetchSemanticsNode()
-                .config[SemanticsActions.OnClick]
-                .action!!
-        val retainedBack =
-            compose
-                .onNodeWithTag("history-back")
-                .fetchSemanticsNode()
-                .config[SemanticsActions.OnClick]
-                .action!!
-        val retainedAdd =
-            compose
-                .onNodeWithTag("history-add-completed-activity")
-                .fetchSemanticsNode()
-                .config[SemanticsActions.OnClick]
-                .action!!
-        val firstRecord = f.text(R.string.history_activity_record, activities.first().id.value)
-        val immediateOpen =
-            compose
-                .onNode(hasContentDescription(firstRecord, substring = true))
-                .fetchSemanticsNode()
-                .config[SemanticsActions.OnClick]
-                .action!!
-        compose.runOnIdle {
-            immediateOpen()
-            f.host().onBackPressedDispatcher.onBackPressed()
-            retainedOlder()
-        }
-        compose.waitForIdle()
-        compose.onNodeWithTag("history-back").assertExists()
-        assertNull(f.host().activityHistoryMutationRouteSessions.activeSession)
+        f.selectHistoryDay(activities.first().primaryLocalDate)
+        val landing = compose.onNodeWithContentDescription(f.text(R.string.daily_previous_day))
+        keyboard.awaitFocus(landing)
         for (execution in activities) {
-            val record = f.text(R.string.history_activity_record, execution.id.value)
-            val row = compose.onNode(hasContentDescription(record, substring = true) and hasClickAction())
-            row.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+            val row = compose.onNodeWithTag("daily-history-activity-" + execution.id.value)
+            row.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
             keyboard.awaitFocus(row)
             val retained = row.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
             row.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
@@ -3106,46 +3054,23 @@ class PrimaryExecutionJourneyTest {
                     ?.controller
                     ?.state
                     ?.value
-                    ?.load is
-                    com.alexandr5476.lifetracing.history.HistoryDetailLoad.Content
+                    ?.load is HistoryDetailLoad.Content
             }
-            val session = f.host().activityHistoryMutationRouteSessions.activeSession!!
+            val session = requireNotNull(f.host().activityHistoryMutationRouteSessions.activeSession)
             assertEquals(execution.id, session.executionId)
-            val detailBack = f.action(f.text(R.string.history_back))
-            keyboard.awaitFocus(detailBack)
-            val window = history.state.value.window
-            compose.runOnIdle {
-                retained()
-                retainedOlder()
-                retainedBack()
-                retainedAdd()
-            }
+            keyboard.awaitFocus(compose.onNodeWithTag("history-heading"))
+            compose.runOnIdle { retained() }
             assertSame(session, f.host().activityHistoryMutationRouteSessions.activeSession)
             assertNull(f.host().manualActivityEntryRouteSessions.activeSession)
-            assertEquals(window, history.state.value.window)
-            detailBack.assertIsFocused()
-            // A legitimate background refresh remains admitted under an exact detail route.
-            compose.runOnIdle { history.dispatch(com.alexandr5476.lifetracing.history.HistoryAction.Refresh) }
-            f.await { history.state.value.load is com.alexandr5476.lifetracing.history.HistoryRootsLoad.Content }
-            detailBack.assertIsFocused()
             if (language == "en") f.recreate()
             assertSame(session, f.host().activityHistoryMutationRouteSessions.activeSession)
-            keyboard.awaitFocus(f.action(f.text(R.string.history_back)))
-            f.action(f.text(R.string.history_back)).performKeyInput {
-                pressKey(androidx.compose.ui.input.key.Key.Enter)
-            }
-            keyboard.awaitFocus(compose.onNodeWithTag("history-back"))
-            // Outgoing composition must not reacquire the session released by native Back.
-            compose.runOnIdle { assertNull(f.host().activityHistoryMutationRouteSessions.activeSession) }
+            f.systemBack()
+            f.dailyLanding()
             compose.runOnIdle { retained() }
             assertNull(f.host().activityHistoryMutationRouteSessions.activeSession)
         }
-        val sequenceRow =
-            compose.onNode(
-                hasContentDescription(f.text(R.string.history_sequence_record, sequence.id.value), substring = true)
-                    and hasClickAction(),
-            )
-        sequenceRow.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+        val sequenceRow = compose.onNodeWithTag("daily-history-sequence-" + sequence.id.value)
+        sequenceRow.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
         keyboard.awaitFocus(sequenceRow)
         sequenceRow.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
         f.await {
@@ -3155,8 +3080,7 @@ class PrimaryExecutionJourneyTest {
                 ?.controller
                 ?.state
                 ?.value
-                ?.load is
-                com.alexandr5476.lifetracing.history.HistoryDetailLoad.Content
+                ?.load is HistoryDetailLoad.Content
         }
         assertEquals(
             sequence.id,
@@ -3165,24 +3089,10 @@ class PrimaryExecutionJourneyTest {
                 .sequenceHistoryMutationRouteSessions.activeSession!!
                 .executionId,
         )
-        keyboard.awaitFocus(f.action(f.text(R.string.history_back)))
+        keyboard.awaitFocus(compose.onNodeWithTag("history-heading"))
         f.systemBack()
-        keyboard.awaitFocus(compose.onNodeWithTag("history-back"))
-        compose.runOnIdle { assertNull(f.host().sequenceHistoryMutationRouteSessions.activeSession) }
-        val exit =
-            compose
-                .onNodeWithTag(
-                    "history-back",
-                ).fetchSemanticsNode()
-                .config[SemanticsActions.OnClick]
-                .action!!
-        // Both calls run before outgoing Compose content can be disposed.
-        compose.runOnIdle {
-            exit()
-            retainedOlder()
-            exit()
-        }
         f.dailyLanding()
+        assertNull(f.host().sequenceHistoryMutationRouteSessions.activeSession)
         assertEquals(before, f.store.durableFacts())
         f.reopen { assertEquals(before, durableFacts()) }
     }
@@ -3232,117 +3142,48 @@ class PrimaryExecutionJourneyTest {
                         }
                     },
                 )
-            compose.runOnIdle { f.host().historyControllerOwner.get { history } }
             try {
-                f.invoke(R.string.daily_history)
-                f.await { history.state.value.load is com.alexandr5476.lifetracing.history.HistoryRootsLoad.Failure }
+                // Exercise the bounded repository reads, including retry and late commands after exit.
+                compose.runOnIdle { history.onRouteEntered() }
+                f.await { history.state.value.load is HistoryRootsLoad.Failure }
                 assertEquals(1, reads.get())
                 assertEquals(
                     "Injected bounded read failure",
-                    (history.state.value.load as com.alexandr5476.lifetracing.history.HistoryRootsLoad.Failure).message,
+                    (history.state.value.load as HistoryRootsLoad.Failure).message,
                 )
-                val retry = compose.onNodeWithTag("history-retry")
-                val oldRetry = retry.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-                retry.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
-                keyboard.awaitFocus(retry)
-                retry.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
-                f.await { history.state.value.load is com.alexandr5476.lifetracing.history.HistoryRootsLoad.Content }
-                assertEquals(
-                    100,
-                    (history.state.value.load as com.alexandr5476.lifetracing.history.HistoryRootsLoad.Content)
-                        .roots.size,
-                )
-                val first =
-                    (history.state.value.load as com.alexandr5476.lifetracing.history.HistoryRootsLoad.Content)
-                        .roots
-                        .first()
-                val record =
-                    f.text(
-                        R.string.history_activity_record,
-                        (first as com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot).executionId.value,
-                    )
-                val oldRoot =
-                    compose
-                        .onNode(hasContentDescription(record, substring = true))
-                        .fetchSemanticsNode()
-                        .config[SemanticsActions.OnClick]
-                        .action!!
-                val more = compose.onNodeWithTag("history-load-more")
-                val oldMore = more.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-                more.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
-                keyboard.awaitFocus(more)
-                more.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
-                f.await {
-                    !history.state.value.canLoadMore &&
-                        history.state.value.load is com.alexandr5476.lifetracing.history.HistoryRootsLoad.Content
-                }
-                keyboard.awaitFocus(compose.onNodeWithTag("history-back"))
-                assertEquals(
-                    1,
-                    (history.state.value.load as com.alexandr5476.lifetracing.history.HistoryRootsLoad.Content)
-                        .roots.size,
-                )
-                val count = reads.get()
-                compose.runOnIdle {
-                    oldRoot()
-                    oldMore()
-                    oldRetry()
-                }
-                assertEquals(count, reads.get())
-                assertNull(f.host().activityHistoryMutationRouteSessions.activeSession)
-                for (tag in listOf("history-older", "history-newer")) {
-                    val control = compose.onNodeWithTag(tag)
-                    control.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
-                    keyboard.awaitFocus(control)
-                    control.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
-                    f.await {
-                        history.state.value.load !is com.alexandr5476.lifetracing.history.HistoryRootsLoad.Loading
-                    }
-                    if (tag == "history-newer" && !history.state.value.canNavigateNewer) {
-                        keyboard.awaitFocus(compose.onNodeWithTag("history-back"))
-                    } else {
-                        control.assertIsFocused()
-                    }
-                }
-                assertEquals(
-                    100,
-                    (history.state.value.load as com.alexandr5476.lifetracing.history.HistoryRootsLoad.Content)
-                        .roots.size,
-                )
+                compose.runOnIdle { history.dispatch(com.alexandr5476.lifetracing.history.HistoryAction.Retry) }
+                f.await { history.state.value.load is HistoryRootsLoad.Content }
+                assertEquals(100, (history.state.value.load as HistoryRootsLoad.Content).roots.size)
+                compose.runOnIdle { history.dispatch(com.alexandr5476.lifetracing.history.HistoryAction.LoadMore) }
+                f.await { !history.state.value.canLoadMore && history.state.value.load is HistoryRootsLoad.Content }
+                assertEquals(1, (history.state.value.load as HistoryRootsLoad.Content).roots.size)
                 assertTrue(queries.all { it.limit == 101 })
                 assertEquals(queries[0], queries[1])
                 assertTrue(queries[2].continuation != null)
-                val older =
-                    compose
-                        .onNodeWithTag(
-                            "history-older",
-                        ).fetchSemanticsNode()
-                        .config[SemanticsActions.OnClick]
-                        .action!!
-                val newer =
-                    compose
-                        .onNodeWithTag(
-                            "history-newer",
-                        ).fetchSemanticsNode()
-                        .config[SemanticsActions.OnClick]
-                        .action!!
-                val exit =
-                    compose
-                        .onNodeWithTag(
-                            "history-back",
-                        ).fetchSemanticsNode()
-                        .config[SemanticsActions.OnClick]
-                        .action!!
-                val beforeExit = reads.get()
+                val count = reads.get()
                 compose.runOnIdle {
-                    exit()
-                    older()
-                    newer()
-                    oldMore()
-                    oldRetry()
+                    history.onRouteExited()
+                    history.dispatch(com.alexandr5476.lifetracing.history.HistoryAction.Older)
+                    history.dispatch(com.alexandr5476.lifetracing.history.HistoryAction.LoadMore)
                 }
-                f.dailyLanding()
-                assertEquals(beforeExit, reads.get())
+                assertEquals(count, reads.get())
+                // The current public paging control belongs to the Day timeline.
+                val day = LifeTracingRuntimeGraph.from(f.host()).dailyController
+                f.await { day.state.value.mayHaveMoreHistory }
+                val firstPage =
+                    (day.state.value.load as com.alexandr5476.lifetracing.daily.DailyLoadState.Content)
+                        .daily.completedHistory
+                val more = compose.onNodeWithText(f.text(R.string.daily_more_records))
+                more.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
+                keyboard.awaitFocus(more)
+                more.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
+                f.await {
+                    val current =
+                        (day.state.value.load as? com.alexandr5476.lifetracing.daily.DailyLoadState.Content)
+                            ?.daily
+                            ?.completedHistory
+                    current != null && current.size > firstPage.size && current.take(firstPage.size) == firstPage
+                }
                 assertEquals(before, f.store.durableFacts())
             } finally {
                 history.close()
@@ -3533,61 +3374,45 @@ class PrimaryExecutionJourneyTest {
                     .AtomicBoolean(case == DeletionCase.READ_FAILURE)
             if (case == DeletionCase.READ_FAILURE) {
                 compose.runOnIdle {
-                    f.host().historyControllerOwner.get {
-                        com.alexandr5476.lifetracing.history.HistoryController(
-                            f.historyUiScope(),
-                            { query ->
-                                if (controller.state.value.deleted &&
-                                    failHistory.get()
-                                ) {
-                                    error("History read after commit")
-                                }
-                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    f.store.history.getCompletedRoots(query)
-                                }
-                            },
-                            readLatestDate = { context ->
-                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    f.store.history.getLatestCompletedPrimaryLocalDate(context.now, context.zoneId)
-                                }
-                            },
-                        )
-                    }
+                    f
+                        .host()
+                        .historyControllerOwner
+                        .get {
+                            com.alexandr5476.lifetracing.history.HistoryController(
+                                f.historyUiScope(),
+                                { query ->
+                                    if (controller.state.value.deleted &&
+                                        failHistory.get()
+                                    ) {
+                                        error("History read after commit")
+                                    }
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        f.store.history.getCompletedRoots(query)
+                                    }
+                                },
+                                readLatestDate = { context ->
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        f.store.history.getLatestCompletedPrimaryLocalDate(context.now, context.zoneId)
+                                    }
+                                },
+                            )
+                        }.onRouteEntered()
                 }
             }
-            f.invoke(R.string.daily_history)
-            f.await { compose.onAllNodes(hasTestTag("history-back")).fetchSemanticsNodes().size == 1 }
-            val history =
-                compose.runOnIdle {
-                    f.host().historyControllerOwner.get {
-                        error(
-                            "Production History required",
-                        )
-                    }
-                }
-            f.await { history.state.value.load is HistoryRootsLoad.Content }
-            f.await {
-                tryInvokeCurrent(
-                    hasContentDescription(
-                        f.text(R.string.history_activity_record, entry.id.value),
-                        substring = true,
-                    ) and
-                        hasClickAction(),
-                )
-            }
+            f.selectHistoryDay(entry.primaryLocalDate)
+            val entryTag = "daily-history-activity-" + entry.id.value
+            f.openDailyRecord(entryTag)
             f.await { controller.state.value.load is HistoryDetailLoad.Content }
             assertEquals(entry.id, (controller.state.value.load as HistoryDetailLoad.Content).value.root.executionId)
             if (plan != null) compose.onNodeWithTag("history-correct").assertDoesNotExist()
             val delete = reachable(compose.onNodeWithTag("history-delete"))
-            assertTrue(
+            val description =
                 delete
                     .fetchSemanticsNode()
                     .config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription]
                     .single()
-                    .contains(
-                        entry.id.value,
-                    ),
-            )
+            assertTrue(description.contains(originalSnapshot.name))
+            assertFalse(description.contains(entry.id.value))
             delete.performSemanticsAction(SemanticsActions.RequestFocus)
             delete.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
             compose.waitForIdle()
@@ -3613,7 +3438,7 @@ class PrimaryExecutionJourneyTest {
                     .onNodeWithText(
                         f.text(R.string.history_delete_plan_preserved),
                         substring = true,
-                    ).performScrollTo()
+                    ).revealInViewport()
                     .assertIsDisplayed()
             }
             f.await { tryInvokeCurrent(hasTestTag("history-delete-cancel")) }
@@ -3621,9 +3446,7 @@ class PrimaryExecutionJourneyTest {
             compose.runOnIdle { retained() }
             assertEquals(before, f.store.durableFacts())
             f.await { tryInvokeCurrent(hasTestTag("history-delete")) }
-            val nativeBack = compose.onNodeWithText(f.text(R.string.history_back))
-            reachable(nativeBack).performSemanticsAction(SemanticsActions.RequestFocus)
-            nativeBack.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
+            f.systemBack()
             keyboard.awaitFocus(compose.onNodeWithTag("history-delete"))
             assertEquals(before, f.store.durableFacts())
             f.await { tryInvokeCurrent(hasTestTag("history-delete")) }
@@ -3695,19 +3518,17 @@ class PrimaryExecutionJourneyTest {
                 if (case == DeletionCase.UNAVAILABLE) {
                     assertTrue(controller.state.value.load is HistoryDetailLoad.Unavailable)
                     compose.onNodeWithTag("history-delete").assertDoesNotExist()
-                    keyboard.awaitFocus(compose.onNodeWithText(f.text(R.string.history_back)))
+                    keyboard.awaitFocus(compose.onNodeWithTag("history-heading"))
                 } else {
                     assertEquals(competing, f.store.activity(entry.id))
                 }
                 f.systemBack()
-                f.await { history.state.value.load !is HistoryRootsLoad.Loading }
-                assertTrue(
-                    (history.state.value.load as HistoryRootsLoad.Content).roots.none {
-                        case == DeletionCase.UNAVAILABLE &&
-                            it is CompletedActivityHistoryRoot &&
-                            it.executionId == entry.id
-                    },
-                )
+                f.selectHistoryDay(original.primaryLocalDate)
+                if (case == DeletionCase.UNAVAILABLE) {
+                    compose.onNodeWithTag(entryTag).assertDoesNotExist()
+                } else {
+                    compose.onNodeWithTag(entryTag).assertExists()
+                }
                 f.reopen(
                     historyDay = original.primaryLocalDate,
                     expectedAllTimeCount =
@@ -3715,19 +3536,17 @@ class PrimaryExecutionJourneyTest {
                 ) { assertEquals(competingFacts, durableFacts()) }
             } else {
                 f.await { f.host().activityHistoryMutationRouteSessions.activeSession == null }
-                f.await { history.state.value.load !is HistoryRootsLoad.Loading }
+                f.selectHistoryDay(original.primaryLocalDate)
                 if (case == DeletionCase.READ_FAILURE) {
+                    val history = f.host().historyControllerOwner.get { error("Missing injected history reader") }
+                    f.await { history.state.value.load is HistoryRootsLoad.Failure }
                     assertTrue(controller.state.value.deleted)
-                    assertTrue(history.state.value.load is HistoryRootsLoad.Failure)
                     assertEquals(1, attempts.get())
-                    val retry = reachable(compose.onNodeWithTag("history-retry"))
-                    retry.performSemanticsAction(SemanticsActions.RequestFocus)
-                    keyboard.awaitFocus(retry)
                     failHistory.set(false)
-                    retry.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
+                    compose.runOnIdle { history.dispatch(com.alexandr5476.lifetracing.history.HistoryAction.Retry) }
                     f.await { history.state.value.load is HistoryRootsLoad.Content }
                 }
-                keyboard.awaitFocus(compose.onNodeWithTag("history-back"))
+                compose.onNodeWithTag(entryTag).assertDoesNotExist()
                 compose.runOnIdle {
                     confirm()
                     retained()
@@ -3746,12 +3565,11 @@ class PrimaryExecutionJourneyTest {
                     },
                 )
                 assertEquals(counts, f.store.executionCounts())
-                assertTrue(
-                    (history.state.value.load as? HistoryRootsLoad.Content)?.roots.orEmpty().none {
-                        it is CompletedActivityHistoryRoot && it.executionId == entry.id
-                    },
-                )
-                if (case == DeletionCase.LAST) assertEquals(HistoryRootsLoad.Empty, history.state.value.load)
+                if (case ==
+                    DeletionCase.LAST
+                ) {
+                    compose.onNodeWithText(f.text(R.string.daily_no_completed)).assertExists()
+                }
                 f.reopen(
                     historyDay = original.primaryLocalDate,
                     expectedAllTimeCount = originalGlobal.topLevelExecutionCount - 1,
@@ -3963,7 +3781,7 @@ class PrimaryExecutionJourneyTest {
                 compose
                     .onNodeWithTag(
                         "sequence-history-remove-occurrence-${target.occurrenceId.value}",
-                    ).performScrollTo()
+                    ).revealInViewport()
                     .performSemanticsAction(SemanticsActions.OnClick) {
                         it()
                     }
@@ -4039,7 +3857,7 @@ class PrimaryExecutionJourneyTest {
                 compose
                     .onNodeWithTag(
                         "history-retry",
-                    ).performScrollTo()
+                    ).revealInViewport()
                     .performSemanticsAction(SemanticsActions.OnClick) {
                         it()
                     }
@@ -4392,7 +4210,7 @@ class PrimaryExecutionJourneyTest {
                 val displayed =
                     compose
                         .onNodeWithTag("sequence-child-${childBefore.id.value}")
-                        .performScrollTo()
+                        .revealInViewport()
                         .fetchSemanticsNode()
                         .config[SemanticsProperties.Text]
                 assertTrue(
@@ -4412,7 +4230,7 @@ class PrimaryExecutionJourneyTest {
                 compose
                     .onNodeWithTag(
                         "sequence-history-delete-child-${target.occurrenceId.value}",
-                    ).performScrollTo()
+                    ).revealInViewport()
                     .performSemanticsAction(SemanticsActions.OnClick) {
                         it()
                     }
@@ -4421,12 +4239,15 @@ class PrimaryExecutionJourneyTest {
             compose
                 .onNodeWithText(
                     f.text(R.string.sequence_history_occurrence_id, target.occurrenceId.value),
-                ).assertExists()
-            compose.onNodeWithText(f.text(R.string.sequence_child_deletion_child, childBefore.id.value)).assertExists()
+                ).assertDoesNotExist()
+            compose
+                .onNodeWithText(
+                    f.text(R.string.sequence_child_deletion_child, childBefore.id.value),
+                ).assertDoesNotExist()
             compose
                 .onNodeWithText(
                     f.text(R.string.sequence_history_activity_snapshot_id, childBefore.snapshotId.value),
-                ).assertExists()
+                ).assertDoesNotExist()
             f.systemBack()
             assertEquals(0, writes.get())
             assertEquals(factsBefore, f.store.durableFacts())
@@ -4435,7 +4256,7 @@ class PrimaryExecutionJourneyTest {
                 compose
                     .onNodeWithTag(
                         "sequence-history-confirm-delete-child",
-                    ).performScrollTo()
+                    ).revealInViewport()
                     .assertIsEnabled()
             val oldConfirm = confirm.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
             keyboard.enter(confirm)
@@ -4472,7 +4293,7 @@ class PrimaryExecutionJourneyTest {
                 compose
                     .onNodeWithTag(
                         "history-retry",
-                    ).performScrollTo()
+                    ).revealInViewport()
                     .performSemanticsAction(SemanticsActions.OnClick) { it() }
                 f.await { controller.state.value.load is HistoryDetailLoad.Content }
             }
@@ -4882,13 +4703,9 @@ class PrimaryExecutionJourneyTest {
             val second =
                 compose.onNode(
                     hasText(f.text(R.string.sequence_history_root_ended), substring = true) and
-                        hasText(
-                            f.text(R.string.sequence_history_execution_id, runtime.execution.id.value),
-                            substring = true,
-                        ) and
                         hasText(f.text(R.string.manual_history_second_occurrence, "UTC+01:00")),
                 )
-            second.performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            second.revealInViewport().performSemanticsAction(SemanticsActions.OnClick)
             second.assertIsSelected()
             val draftAfterOffsetChoice = requireNotNull(controller.state.value.timingDraft)
             assertEquals(
@@ -5079,12 +4896,24 @@ class PrimaryExecutionJourneyTest {
         fun action(label: String) = compose.onNode(hasText(label) and hasClickAction())
 
         fun invoke(id: Int) {
+            if (id in
+                setOf(
+                    R.string.plan_back,
+                    R.string.history_back,
+                    R.string.expanded_sequence_back,
+                    R.string.launcher_browse_back,
+                )
+            ) {
+                systemBack()
+                return
+            }
             if (id == R.string.manual_history_title) {
-                // Add is publication-owned. Its native OnClick may return true while rejecting
-                // a callback superseded by the initial History read, before a session exists.
-                val history = host().historyControllerOwner.get { error("History route must already exist") }
-                await { history.state.value.load !is HistoryRootsLoad.Loading }
-                compose.waitForIdle()
+                if (host().startActivityRouteSessions.activeSession == null) invoke(R.string.daily_start_activity)
+                compose
+                    .onLazyNode(
+                        hasText(text(id)) and hasClickAction(),
+                    ).performSemanticsAction(SemanticsActions.OnClick)
+                return
             }
             await {
                 tryInvokeCurrent(
@@ -5115,7 +4944,16 @@ class PrimaryExecutionJourneyTest {
         }
 
         fun dailyLanding() {
-            await { compose.onAllNodesWithText(text(R.string.daily_title)).fetchSemanticsNodes().size == 1 }
+            await {
+                compose
+                    .onAllNodes(
+                        hasTestTag("primary-tab-day") and
+                            androidx.compose.ui.test
+                                .isSelected(),
+                    ).fetchSemanticsNodes()
+                    .size ==
+                    1
+            }
             compose.waitForIdle()
             compose.onNodeWithContentDescription(text(R.string.daily_previous_day)).assertIsFocused()
         }
@@ -5143,7 +4981,7 @@ class PrimaryExecutionJourneyTest {
 
         fun selectPinned(name: String) {
             invoke(R.string.daily_start_activity)
-            action(text(R.string.launcher_browse_back)).assertIsFocused()
+            compose.onNodeWithTag("launcher-heading").assertIsFocused()
             await {
                 host()
                     .startActivityRouteSessions.activeSession
@@ -5213,10 +5051,10 @@ class PrimaryExecutionJourneyTest {
         fun expand() {
             // Daily's header/focus survives Loading; wait for the refreshed active card after Back.
             awaitDailyRuntime()
-            invoke(R.string.daily_expand_sequence)
+            compose.onNodeWithTag("daily-expand-sequence").performSemanticsAction(SemanticsActions.OnClick)
             await { host().expandedLiveSequenceRouteSessions.activeSession != null }
             compose.waitForIdle()
-            action(text(R.string.expanded_sequence_back)).assertIsFocused()
+            compose.onNodeWithTag("expanded-heading").assertIsFocused()
         }
 
         fun planAction(
@@ -5252,7 +5090,7 @@ class PrimaryExecutionJourneyTest {
                             .isEnabled(),
                 )
             }
-            await { compose.onAllNodesWithText(text(R.string.plan_execution_title)).fetchSemanticsNodes().size == 1 }
+            await { compose.onAllNodes(hasTestTag("plan-execution-heading")).fetchSemanticsNodes().size == 1 }
             if (waitForContent) {
                 await {
                     host()
@@ -5266,7 +5104,7 @@ class PrimaryExecutionJourneyTest {
             }
             compose.waitForIdle()
             assertEquals(origin, host().planExecutionRouteSessions.activeSession!!.origin)
-            action(text(R.string.plan_back)).assertIsFocused()
+            compose.onNodeWithTag("plan-execution-heading").assertIsFocused()
         }
 
         fun activityTemplate(countdown: Duration = Duration.ZERO) =
@@ -5303,25 +5141,38 @@ class PrimaryExecutionJourneyTest {
             )
         }
 
+        fun selectHistoryDay(target: LocalDate = day) {
+            val controller = LifeTracingRuntimeGraph.from(app).dailyController
+            compose.showHistoryDate(controller, target)
+        }
+
+        fun openDailyRecord(tag: String) {
+            val daily =
+                LifeTracingRuntimeGraph
+                    .from(app)
+                    .dailyController.state.value
+            val page =
+                when (val load = daily.load) {
+                    is com.alexandr5476.lifetracing.daily.DailyLoadState.Content -> load.daily
+                    is com.alexandr5476.lifetracing.daily.DailyLoadState.Empty -> load.daily
+                    else -> error("Day " + daily.selectedDate + " has " + load)
+                }
+            val titles =
+                page.completedHistory.map { root ->
+                    when (root) {
+                        is CompletedActivityHistoryRoot -> "daily-history-activity-" + root.executionId.value
+                        is CompletedSequenceHistoryRoot -> "daily-history-sequence-" + root.executionId.value
+                    }
+                }
+            assertTrue("Expected " + tag + " on " + daily.selectedDate + " with roots " + titles, tag in titles)
+            compose.onNodeWithTag(tag).revealInViewport().performSemanticsAction(SemanticsActions.OnClick)
+        }
+
         fun openHistoryFact(
             name: String,
             historyDay: LocalDate? = null,
         ) {
-            invoke(R.string.daily_history)
-            if (historyDay != null) {
-                val history = host().historyControllerOwner.get { error("History must already exist") }
-                await { history.state.value.load !is HistoryRootsLoad.Loading }
-                while (historyDay < history.state.value.window.startDate) {
-                    val previousEnd = history.state.value.window.endDate
-                    await {
-                        if (history.state.value.window.endDate == previousEnd) {
-                            tryInvokeCurrent(hasTestTag("history-older") and hasClickAction())
-                        }
-                        history.state.value.window.endDate < previousEnd &&
-                            history.state.value.load !is HistoryRootsLoad.Loading
-                    }
-                }
-            }
+            selectHistoryDay(historyDay ?: day)
             await { tryInvokeCurrent(hasText(name) and hasClickAction()) }
             await {
                 host()

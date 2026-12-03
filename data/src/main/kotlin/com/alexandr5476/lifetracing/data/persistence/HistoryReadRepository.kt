@@ -116,13 +116,26 @@ class HistoryReadRepository internal constructor(
             require(sequenceSnapshots.keys.containsAll(sequenceRows.map(SequenceHistoryRootEntity::snapshotId))) {
                 "History Sequence root references a missing snapshot"
             }
+            val comments = rootComments(sequenceRows)
             (
                 activityRows.map { row -> row.toDomain(activitySnapshots.getValue(row.snapshotId)) } +
-                    sequenceRows.map { row -> row.toDomain(sequenceSnapshots.getValue(row.snapshotId)) }
+                    sequenceRows.map { row ->
+                        row.toDomain(sequenceSnapshots.getValue(row.snapshotId), comments[row.id])
+                    }
             ).sortedWith(HISTORY_ORDER)
                 .take(query.limit)
         }
     }
+
+    private fun rootComments(rows: List<SequenceHistoryRootEntity>): Map<String, String> =
+        if (rows.isEmpty()) {
+            emptyMap()
+        } else {
+            database
+                .sequenceExecutionDao()
+                .rootComments(rows.map { it.id })
+                .associate { it.executionId to it.text }
+        }
 
     fun getActivityDetail(id: ActivityExecutionId): ActivityHistoryDetail? =
         transaction {
@@ -144,6 +157,7 @@ class HistoryReadRepository internal constructor(
                 originalZoneId = execution.originalZoneId,
                 settings = snapshot.settings,
                 fields = snapshot.toHistoryFields(execution.values),
+                pauses = execution.pauses,
             )
         }
 
@@ -200,8 +214,16 @@ class HistoryReadRepository internal constructor(
                     }
                 }
             SequenceHistoricalTimingGraphValidator.requireValid(execution, snapshot, historyChildren)
+            val comments = database.sequenceExecutionDao().historyComments(id.value).associate { it.target to it.text }
             SequenceHistoryDetail(
-                root = execution.toHistoryRoot(snapshot),
+                root =
+                    execution.toHistoryRoot(snapshot).copy(
+                        shortComment =
+                            (
+                                comments[ROOT_COMMENT]
+                                    ?: snapshot.shortComment
+                            )?.ifEmpty { null },
+                    ),
                 updatedAt = execution.updatedAt,
                 originalZoneId = execution.originalZoneId,
                 settings = snapshot.settings,
@@ -228,7 +250,13 @@ class HistoryReadRepository internal constructor(
                                 SequenceHistoryOccurrenceActivity(
                                     activity.id,
                                     activity.name,
-                                    activity.shortComment,
+                                    (
+                                        comments[
+                                            stepCommentKey(
+                                                occurrence.id.value,
+                                            ),
+                                        ] ?: activity.shortComment
+                                    )?.ifEmpty { null },
                                     activity.timeTrackingMode,
                                     activity.timerTarget,
                                     activity.settings,
@@ -452,26 +480,28 @@ class HistoryReadRepository internal constructor(
             originalUtcOffsetMinutes = originalUtcOffsetMinutes,
         )
 
-    private fun SequenceHistoryRootEntity.toDomain(snapshot: SequenceSnapshotSummaryEntity) =
-        CompletedSequenceHistoryRoot(
-            executionId = SequenceExecutionId(id),
-            snapshotId = SequenceSnapshotId(snapshotId),
-            primaryLocalDate = LocalDate.parse(primaryLocalDate),
-            completedAt = Instant.ofEpochMilli(endedAtMs),
-            startedAt = Instant.ofEpochMilli(startedAtMs),
-            status =
-                SequenceExecutionStatus.valueOf(status).also {
-                    require(it == SequenceExecutionStatus.COMPLETED || it == SequenceExecutionStatus.ENDED_EARLY)
-                },
-            activeDuration = terminalDuration(activeDurationMs, "active"),
-            pauseDuration = terminalDuration(pauseDurationMs, "pause"),
-            wallDuration = terminalDuration(wallDurationMs, "wall"),
-            planEntryId = planEntryId?.let(::PlanEntryId),
-            title = snapshot.name,
-            shortComment = snapshot.shortComment,
-            originalZoneId = historicalZone(originalZoneId, originalUtcOffsetMinutes, startedAtMs),
-            originalUtcOffsetMinutes = originalUtcOffsetMinutes,
-        )
+    private fun SequenceHistoryRootEntity.toDomain(
+        snapshot: SequenceSnapshotSummaryEntity,
+        comment: String?,
+    ) = CompletedSequenceHistoryRoot(
+        executionId = SequenceExecutionId(id),
+        snapshotId = SequenceSnapshotId(snapshotId),
+        primaryLocalDate = LocalDate.parse(primaryLocalDate),
+        completedAt = Instant.ofEpochMilli(endedAtMs),
+        startedAt = Instant.ofEpochMilli(startedAtMs),
+        status =
+            SequenceExecutionStatus.valueOf(status).also {
+                require(it == SequenceExecutionStatus.COMPLETED || it == SequenceExecutionStatus.ENDED_EARLY)
+            },
+        activeDuration = terminalDuration(activeDurationMs, "active"),
+        pauseDuration = terminalDuration(pauseDurationMs, "pause"),
+        wallDuration = terminalDuration(wallDurationMs, "wall"),
+        planEntryId = planEntryId?.let(::PlanEntryId),
+        title = snapshot.name,
+        shortComment = (comment ?: snapshot.shortComment)?.ifEmpty { null },
+        originalZoneId = historicalZone(originalZoneId, originalUtcOffsetMinutes, startedAtMs),
+        originalUtcOffsetMinutes = originalUtcOffsetMinutes,
+    )
 
     // Same anchor-offset invariant as full execution validation; dates remain stored selector facts.
     private fun historicalZone(

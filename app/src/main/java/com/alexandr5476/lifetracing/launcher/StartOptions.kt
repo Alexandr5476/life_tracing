@@ -65,14 +65,15 @@ data class StartOptionsProposal(
     val draftVersion: Long,
 ) {
     val isLive: Boolean get() = startedAt != null && completedAt == null
-    val interval: Pair<Instant, Instant>? get() =
-        if (startedAt != null &&
-            completedAt != null
-        ) {
-            startedAt to completedAt
-        } else {
-            null
-        }
+    val interval: Pair<Instant, Instant>? get() = startedAt?.let { it to (completedAt ?: commandAt) }
+
+    fun approves(other: StartOptionsProposal): Boolean =
+        source == other.source &&
+            expectedRevision == other.expectedRevision &&
+            zoneId == other.zoneId &&
+            startedAt == other.startedAt &&
+            completedAt == other.completedAt &&
+            draftVersion == other.draftVersion
 }
 
 internal sealed interface StartOptionsValidation {
@@ -90,7 +91,7 @@ internal fun ActivityTemplate.initialStartOptions(
     now: Instant,
     zone: ZoneId,
 ): StartOptionsDraft {
-    val local = now.toHistoricalLocalDateTime(zone)
+    val local = now.truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toHistoricalLocalDateTime(zone)
     return StartOptionsDraft(
         template = this,
         startedText = local.text,
@@ -110,7 +111,7 @@ internal fun StartOptionsDraft.validate(
         offset: ZoneOffset?,
         start: Boolean,
     ): Pair<Instant?, StartOptionsValidation.Invalid?> =
-        when (val result = resolveHistoricalLocalDateTime(text, zone, offset)) {
+        when (val result = resolveHistoricalLocalDateTime(text, zone, offset, allowClockPrecision = true)) {
             is HistoricalLocalDateTimeResolution.Resolved -> result.instant to null
             HistoricalLocalDateTimeResolution.Invalid ->
                 null to

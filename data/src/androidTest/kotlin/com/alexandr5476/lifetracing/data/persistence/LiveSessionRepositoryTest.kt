@@ -84,6 +84,119 @@ class LiveSessionRepositoryTest {
     fun tearDown() = database.close()
 
     @Test
+    fun noLiveUndoRemovesItsCompletionAndRecreatesOneFactAtTheCorrectedBoundary() {
+        val initial = startRecoverySequence("sequence-no-live-navigation")
+        val first = requireNotNull(initial.execution.currentOccurrenceId)
+        val next = repository.completeCurrentSequenceStep(first, instant(3))
+        repository.returnToPrevious(
+            next.execution.id,
+            first,
+            next.execution.currentOccurrenceId,
+            next.execution.updatedAt,
+            instant(5),
+        )
+        assertNull(activeSequence().currentChild)
+        assertEquals(0, count("activity_executions"))
+        assertEquals(
+            emptyList<Any>(),
+            activeSequence()
+                .execution.occurrences
+                .single { it.id == first }
+                .pendingValues,
+        )
+        val resumed = repository.completeCurrentSequenceStep(first, instant(10))
+        val child = database.activityExecutionDao().getAggregateByOccurrence(first.value)!!.toDomain()
+        assertEquals(instant(10), child.completedAt)
+        assertNull(child.startedAt)
+        assertNull(
+            resumed.execution.occurrences
+                .single { it.id == first }
+                .pendingValues,
+        )
+    }
+
+    @Test
+    fun undoAdvanceReopensSameChildAndReattributesTimeWithoutKeepingAbandonedFacts() {
+        val initial = startRecoverySequence("sequence-navigation")
+        val first = requireNotNull(initial.execution.currentOccurrenceId)
+        val originalChild = requireNotNull(initial.currentChild)
+        val next = repository.completeCurrentSequenceStep(first, instant(10))
+        val second = requireNotNull(next.execution.currentOccurrenceId)
+        val discarded = requireNotNull(next.currentChild)
+        repository.pauseActiveSequence(instant(15))
+        val pause = activeSequence().execution.intervals.single { it.endedAt == null }
+        repository.setSequencePauseComment(initial.execution.id, pause.id, "water")
+        val root = activeSequence().execution
+        repository.returnToPrevious(root.id, first, second, root.updatedAt, instant(20))
+        val rewound = activeSequence()
+        assertEquals(first, rewound.execution.currentOccurrenceId)
+        assertEquals(originalChild.id, rewound.currentChild?.id)
+        assertEquals(originalChild.startedAt, rewound.currentChild?.startedAt)
+        assertEquals(
+            "water",
+            rewound.currentChild
+                ?.pauses
+                ?.single()
+                ?.comment,
+        )
+        assertNull(database.activityExecutionDao().getById(discarded.id.value))
+        assertEquals(
+            RuntimeOccurrenceStatus.NOT_STARTED,
+            rewound.execution.occurrences
+                .single { it.id == second }
+                .status,
+        )
+        assertThrows(StaleSequenceTargetException::class.java) {
+            repository.returnToPrevious(root.id, first, second, root.updatedAt, instant(21))
+        }
+        repository.resumeActiveSequence(instant(25))
+        val again = repository.completeCurrentSequenceStep(first, instant(40))
+        assertEquals(second, again.execution.currentOccurrenceId)
+        assertEquals(30_000L, repositoryExecution(originalChild.id.value).activeDuration?.toMillis())
+        assertEquals(instant(40), again.currentChild?.startedAt)
+    }
+
+    @Test
+    fun continuousMeasurementWaitsForEntireSequenceEvenWhileWaitingForNextStep() {
+        val preview = PreviewRepository(database)
+        val root = startRecoverySequence("sequence-waiting")
+        preview.setMeasurement(true, instant(5), "Lost time", ZoneOffset.UTC)
+        repository.reconcileActiveSession(instant(65))
+        assertNull(activeSequence().execution.currentOccurrenceId)
+        preview.reconcileMeasurement(instant(20000), "Lost time", ZoneOffset.UTC)
+        assertEquals(root.execution.id, activeSequence().execution.id)
+        assertTrue(preview.measurementEnabled())
+        repository.endSequenceEarly(instant(20010))
+        preview.reconcileMeasurement(instant(20069), "Lost time", ZoneOffset.UTC)
+        assertNull(repository.getActiveRuntime())
+        preview.reconcileMeasurement(instant(20070), "Lost time", ZoneOffset.UTC)
+        val loss = repository.getActiveRuntime() as com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
+        assertEquals(instant(20010), loss.execution.startedAt)
+    }
+
+    @Test
+    fun returnDuringWaitingAndCountdownCanContinueAnExpiredTimer() {
+        for (name in listOf("sequence-waiting", "sequence-timer")) {
+            val initial = startRecoverySequence(name)
+            val first = requireNotNull(initial.execution.currentOccurrenceId)
+            repository.reconcileActiveSession(instant(65))
+            val root = activeSequence().execution
+            assertNull(root.currentOccurrenceId)
+            repository.returnToPrevious(root.id, first, null, root.updatedAt, instant(66))
+            repository.reconcileActiveSession(instant(90))
+            assertEquals(first, activeSequence().execution.currentOccurrenceId)
+            assertTrue(
+                activeSequence()
+                    .execution.occurrences
+                    .single { it.id == first }
+                    .allowOvertime,
+            )
+            repository.endSequenceEarly(instant(100))
+            assertFalse(repositorySequence(root.id.value).occurrences.single { it.id == first }.allowOvertime)
+        }
+    }
+
+    @Test
     fun standaloneStartPauseResumeCompleteIsOneCoordinatedState() {
         val execution =
             repository.startStandaloneTimedActivityFromSnapshot(

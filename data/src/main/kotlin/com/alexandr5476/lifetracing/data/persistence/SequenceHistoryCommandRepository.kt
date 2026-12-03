@@ -22,6 +22,34 @@ import java.util.concurrent.Callable
 class SequenceHistoryCommandRepository internal constructor(
     private val database: LifeTracingDatabase,
 ) {
+    fun setComment(
+        id: SequenceExecutionId,
+        occurrence: com.alexandr5476.lifetracing.domain.SequenceOccurrenceId?,
+        expected: Instant,
+        comment: String,
+        at: Instant,
+    ) = transaction {
+        val dao = database.sequenceExecutionDao()
+        val stamp = expected.toEpochMilli()
+        if (dao.claimHistoryCommentEdit(id.value, stamp, maxOf(stamp + 1, at.toEpochMilli())) != 1) {
+            throw ConcurrentModificationException("Sequence entry changed")
+        }
+        val key =
+            if (occurrence == null) {
+                ROOT_COMMENT
+            } else {
+                require(
+                    dao.getHistoryAggregate(id.value)?.occurrences?.any {
+                        it.id == occurrence.value &&
+                            !it.isDeletedFromHistory
+                    } ==
+                        true,
+                )
+                stepCommentKey(occurrence.value)
+            }
+        dao.setHistoryComment(SequenceHistoryComment(id.value, key, comment.trim()))
+    }
+
     fun deleteChildHistory(
         id: SequenceExecutionId,
         command: SequenceChildHistoryDeletionCommand,

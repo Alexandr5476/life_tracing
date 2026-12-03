@@ -84,7 +84,7 @@ class AppearanceProductionRootTest {
         compose.waitUntil(timeoutMillis = 5_000) {
             val effective =
                 compose
-                    .onAllNodesWithTag("daily-settings")
+                    .onAllNodesWithTag("primary-tab-settings")
                     .fetchSemanticsNodes()
                     .singleOrNull()
                     ?.layoutInfo

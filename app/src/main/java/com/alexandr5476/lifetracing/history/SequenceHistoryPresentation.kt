@@ -59,14 +59,10 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
-import com.alexandr5476.lifetracing.domain.ActivityHistoryActualValue
-import com.alexandr5476.lifetracing.domain.ActivityHistoryConfiguredValue
 import com.alexandr5476.lifetracing.domain.ActivityHistoryField
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.OccurrenceCompletionReason
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceStatus
-import com.alexandr5476.lifetracing.domain.SequenceHistoryActualValue
-import com.alexandr5476.lifetracing.domain.SequenceHistoryConfiguredValue
 import com.alexandr5476.lifetracing.domain.SequenceHistoryDetail
 import com.alexandr5476.lifetracing.domain.SequenceHistoryField
 import com.alexandr5476.lifetracing.domain.SequenceHistoryOccurrence
@@ -74,7 +70,6 @@ import com.alexandr5476.lifetracing.domain.SequenceInterval
 import com.alexandr5476.lifetracing.domain.SequenceOccurrenceId
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
-import com.alexandr5476.lifetracing.ui.exactHistoricalTimestamp
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.isActive
@@ -93,6 +88,7 @@ internal fun SequenceHistoryDetailSurface(
     retryEnabled: Boolean,
     mutationContent: @Composable (SequenceHistoryDetail) -> Unit,
 ) {
+    androidx.activity.compose.BackHandler(enabled = backEnabled, onBack = onBack)
     val listState = rememberLazyListState()
     val focus = LocalHistoryFocus.current
     LaunchedEffect(state.hasSequenceTransient()) {
@@ -108,13 +104,16 @@ internal fun SequenceHistoryDetailSurface(
     }
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(MaterialTheme.spacing.large)) {
-            TextButton(
-                onClick = onBack,
-                enabled = backEnabled,
-                modifier =
-                    historyFocusTarget(LocalHistoryFocus.current.back, backEnabled)
-                        .then(if (backEnabled) Modifier.historyActionSemantics(onBack) else Modifier),
-            ) { Text(stringResource(R.string.history_back)) }
+            Text(
+                (load as? HistoryDetailLoad.Content)?.value?.root?.title ?: stringResource(R.string.daily_completed),
+                historyFocusTarget(
+                    LocalHistoryFocus.current.back,
+                    backEnabled,
+                ).testTag("history-heading").focusable().semantics {
+                    heading()
+                },
+                style = MaterialTheme.typography.headlineSmall,
+            )
             if (state.committedMutation != null) {
                 SequenceCommittedStatus(state)
             }
@@ -128,6 +127,7 @@ internal fun SequenceHistoryDetailSurface(
                     onDeleteChild = { onAction(SequenceHistoryMutationAction.RequestChildDeletion(it)) },
                     onRemoveOccurrence = { onAction(SequenceHistoryMutationAction.BeginStructuralRemoval(it)) },
                     listState = listState,
+                    showTitle = false,
                     issue = state.issue,
                     onTiming = { onAction(SequenceHistoryMutationAction.BeginTiming) },
                 )
@@ -167,6 +167,7 @@ internal fun SequenceDetail(
     listState: LazyListState = rememberLazyListState(),
     issue: SequenceHistoryMutationIssue? = null,
     onTiming: (() -> Unit)? = null,
+    showTitle: Boolean = true,
 ) {
     val focus = LocalHistoryFocus.current
     val lease = rememberSequenceHistoryNavigation(detail, onTiming != null, issue != null)
@@ -200,6 +201,7 @@ internal fun SequenceDetail(
                 }
             if (!retained) focus.removed = focus.owner
         }
+        val occurrenceById = remember(detail.occurrences) { detail.occurrences.associateBy { it.occurrenceId } }
         LazyColumn(
             state = listState,
             modifier =
@@ -218,7 +220,7 @@ internal fun SequenceDetail(
             item("sequence:root", contentType = "root") {
                 CompositionLocalProvider(
                     LocalHistoryLazyIdentity provides "sequence:root",
-                ) { SequenceRootSummary(detail) }
+                ) { SequenceRootSummary(detail, showTitle) }
             }
             item(SEQUENCE_NAVIGATION_KEY, contentType = "navigation") {
                 CompositionLocalProvider(LocalHistoryLazyIdentity provides SEQUENCE_NAVIGATION_KEY) {
@@ -255,7 +257,15 @@ internal fun SequenceDetail(
             }
             items(detail.occurrences, key = { "occurrence:${it.occurrenceId.value}" }, contentType = { "occurrence" }) {
                 CompositionLocalProvider(LocalHistoryLazyIdentity provides "occurrence:${it.occurrenceId.value}") {
-                    SequenceOccurrence(detail.originalZoneId, it, onDeleteChild, onRemoveOccurrence)
+                    SequenceOccurrence(
+                        detail.originalZoneId,
+                        detail.root.startedAt
+                            .atZone(detail.originalZoneId)
+                            .toLocalDate(),
+                        it,
+                        onDeleteChild,
+                        onRemoveOccurrence,
+                    )
                 }
             }
             item("sequence:intervals-heading", contentType = "heading") {
@@ -265,7 +275,14 @@ internal fun SequenceDetail(
             }
             items(detail.intervals, key = { "interval:${it.id.value}" }, contentType = { "interval" }) {
                 CompositionLocalProvider(LocalHistoryLazyIdentity provides "interval:${it.id.value}") {
-                    SequenceHistoryInterval(detail.originalZoneId, it)
+                    SequenceHistoryInterval(
+                        detail.originalZoneId,
+                        detail.root.startedAt
+                            .atZone(detail.originalZoneId)
+                            .toLocalDate(),
+                        it,
+                        occurrenceById[it.occurrenceId],
+                    )
                 }
             }
         }
@@ -497,36 +514,33 @@ private fun SequenceOrdinalNavigation(
 }
 
 @Composable
-private fun SequenceRootSummary(detail: SequenceHistoryDetail) {
+private fun SequenceRootSummary(
+    detail: SequenceHistoryDetail,
+    showTitle: Boolean,
+) {
     SequenceReadOnlySummary("sequence-history-root") {
-        Text(detail.root.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-        detail.root.shortComment?.let { Text(it) }
-        Text(stringResource(R.string.sequence_history_execution_id, detail.root.executionId.value))
-        Text(stringResource(R.string.sequence_history_snapshot_id, detail.root.snapshotId.value))
+        if (showTitle) {
+            Text(
+                detail.root.title,
+                Modifier.semantics { heading() },
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        }
+        SequenceComment(null, detail.root.shortComment)
         Text(stringResource(sequenceStatusResource(detail.root.status)))
-        Text(stringResource(R.string.sequence_history_zone, detail.originalZoneId.id))
-        Text(
-            stringResource(
-                R.string.sequence_history_root_start,
-                exactHistoricalTimestamp(detail.root.startedAt, detail.originalZoneId),
-            ),
-        )
-        Text(
-            stringResource(
-                R.string.sequence_history_root_end,
-                exactHistoricalTimestamp(detail.root.completedAt, detail.originalZoneId),
-            ),
-        )
+        Text(historyRootTimingInZone(detail.root.startedAt, detail.root.completedAt, detail.originalZoneId))
+        Text(detail.originalZoneId.id, style = MaterialTheme.typography.bodySmall)
         Text(stringResource(R.string.history_active_duration, sequenceDurationText(detail.root.activeDuration)))
         Text(stringResource(R.string.history_pause_duration, sequenceDurationText(detail.root.pauseDuration)))
         Text(stringResource(R.string.history_wall_duration, sequenceDurationText(detail.root.wallDuration)))
-        detail.root.planEntryId?.let { Text(stringResource(R.string.sequence_history_plan_id, it.value)) }
+        if (detail.root.planEntryId != null) Text(stringResource(R.string.history_from_plan))
     }
 }
 
 @Composable
 private fun SequenceOccurrence(
     zoneId: ZoneId,
+    rootDate: java.time.LocalDate,
     occurrence: SequenceHistoryOccurrence,
     onDeleteChild: ((SequenceOccurrenceId) -> Unit)?,
     onRemoveOccurrence: ((SequenceOccurrenceId) -> Unit)?,
@@ -546,26 +560,8 @@ private fun SequenceOccurrence(
                     Modifier.semantics { heading() },
                     style = MaterialTheme.typography.titleMedium,
                 )
-                occurrence.activity.shortComment?.let { Text(it) }
-                Text(stringResource(R.string.sequence_history_occurrence_id, occurrence.occurrenceId.value))
-                Text(stringResource(R.string.sequence_history_runtime_position, occurrence.runtimePosition))
-                Text(
-                    stringResource(R.string.sequence_history_activity_snapshot_id, occurrence.activitySnapshotId.value),
-                )
+                SequenceComment(occurrence.occurrenceId, occurrence.activity.shortComment)
                 Text(stringResource(occurrenceStatusResource(occurrence.status)))
-                Text(
-                    stringResource(
-                        R.string.sequence_history_source_id,
-                        occurrence.sourceSequenceSnapshotNodeId?.value ?: stringResource(
-                            R.string.history_missing_value,
-                        ),
-                    ),
-                )
-                occurrence.repeatSourceSnapshotNodeId?.let {
-                    Text(
-                        stringResource(R.string.sequence_history_repeat_id, it.value),
-                    )
-                }
                 occurrence.repeatIteration?.let { Text(stringResource(R.string.history_repeat_iteration, it)) }
                 Text(
                     stringResource(
@@ -582,14 +578,8 @@ private fun SequenceOccurrence(
                         stringResource(completionReasonResource(occurrence.completionReason)),
                     ),
                 )
-                occurrence.enteredAt?.let {
-                    Text(
-                        stringResource(R.string.history_entered, exactHistoricalTimestamp(it, zoneId)),
-                    )
-                }
-                occurrence.completedAt?.let {
-                    Text(stringResource(R.string.history_occurrence_completed, exactHistoricalTimestamp(it, zoneId)))
-                }
+                val end = occurrence.completedAt ?: occurrence.enteredAt
+                if (end != null) Text(occurrenceRange(occurrence.enteredAt, end, zoneId, rootDate))
                 if (occurrence.child == null || occurrence.status == RuntimeOccurrenceStatus.DELETED_EXECUTION) {
                     Text(historyTracking(occurrence.activity.timeTrackingMode, occurrence.activity.timerTarget))
                 }
@@ -610,31 +600,28 @@ private fun SequenceOccurrence(
                 SequenceReadOnlySummary("sequence-deleted-${occurrence.occurrenceId.value}") {
                     Text(stringResource(R.string.history_deleted_child))
                     Text(stringResource(R.string.sequence_history_deleted_detail))
-                    occurrence.childMutationFacts?.let {
-                        Text(stringResource(R.string.sequence_history_deleted_child_id, it.executionId.value))
-                    }
                 }
             }
         } else {
             occurrence.child?.let { child ->
                 SequenceOccurrenceFocus(occurrence, SequenceHistoryFocusElement.Child(child.executionId)) {
                     SequenceReadOnlySummary("sequence-child-${child.executionId.value}") {
-                        Text(stringResource(R.string.sequence_history_child_id, child.executionId.value))
-                        Text(stringResource(R.string.sequence_history_zone, child.originalZoneId.id))
                         Text(historyTracking(occurrence.activity.timeTrackingMode, occurrence.activity.timerTarget))
-                        child.startedAt?.let {
-                            Text(
-                                stringResource(
-                                    R.string.history_child_started,
-                                    exactHistoricalTimestamp(it, child.originalZoneId),
-                                ),
+                        val end = child.completedAt ?: child.startedAt
+                        if (end != null &&
+                            (
+                                child.startedAt != occurrence.enteredAt ||
+                                    end != occurrence.completedAt ||
+                                    child.originalZoneId != zoneId
                             )
-                        }
-                        child.completedAt?.let {
+                        ) {
                             Text(
-                                stringResource(
-                                    R.string.history_child_completed,
-                                    exactHistoricalTimestamp(it, child.originalZoneId),
+                                occurrenceRange(
+                                    child.startedAt,
+                                    end,
+                                    child.originalZoneId,
+                                    rootDate,
+                                    child.originalZoneId != zoneId,
                                 ),
                             )
                         }
@@ -689,8 +676,7 @@ private fun SequenceOccurrence(
                         stringResource(
                             R.string.sequence_structural_entry,
                             occurrence.activity.title,
-                            occurrence.occurrenceId.value,
-                            occurrence.childMutationFacts!!.executionId.value,
+                            occurrence.runtimePosition + 1,
                         )
                     SequenceSecondaryButton(
                         { onRemoveOccurrence(occurrence.occurrenceId) },
@@ -725,28 +711,47 @@ private fun SequenceOccurrenceFocus(
 }
 
 @Composable
+private fun occurrenceRange(
+    start: java.time.Instant?,
+    end: java.time.Instant,
+    zone: ZoneId,
+    rootDate: java.time.LocalDate,
+    includeZone: Boolean = false,
+): String =
+    compactHistoryRange(
+        start,
+        end,
+        zone,
+        androidx.compose.ui.platform.LocalConfiguration.current.locales[0],
+        includeDate = (start ?: end).atZone(zone).toLocalDate() != rootDate,
+        includeZone = true,
+    ) + if (includeZone) " · " + zone.id else ""
+
+@Composable
 private fun SequenceHistoryInterval(
     zoneId: ZoneId,
+    rootDate: java.time.LocalDate,
     interval: SequenceInterval,
+    owner: SequenceHistoryOccurrence?,
 ) {
     HistoryCard(Modifier.testTag("history-interval-${interval.id.value}")) {
         SequenceReadOnlySummary("sequence-interval-summary-${interval.id.value}", SequenceDetailOrdinal.INTERVAL) {
+            interval.comment?.let { Text(it) }
             Text(stringResource(intervalKindResource(interval.kind)))
-            Text(stringResource(R.string.sequence_history_interval_id, interval.id.value))
             Text(
-                interval.occurrenceId?.let { stringResource(R.string.sequence_history_owner_id, it.value) }
-                    ?: stringResource(R.string.sequence_history_ownerless),
+                if (owner ==
+                    null
+                ) {
+                    stringResource(R.string.sequence_history_ownerless)
+                } else {
+                    stringResource(
+                        R.string.history_occurrence,
+                        owner.runtimePosition + 1,
+                        owner.activity.title,
+                    )
+                },
             )
-            Text(
-                stringResource(R.string.history_interval_started, exactHistoricalTimestamp(interval.startedAt, zoneId)),
-            )
-            Text(
-                stringResource(
-                    R.string.history_interval_ended,
-                    interval.endedAt?.let { exactHistoricalTimestamp(it, zoneId) }
-                        ?: stringResource(R.string.history_missing_value),
-                ),
-            )
+            Text(occurrenceRange(interval.startedAt, interval.endedAt ?: interval.startedAt, zoneId, rootDate))
         }
     }
 }
@@ -759,7 +764,6 @@ private fun SequenceField(field: SequenceHistoryField) {
         field.type,
         field.displayPrecision,
         field.isMainValue,
-        field.categoryOptions.map { it.id.value to it.label },
         field.configuredValue,
         field.actualValue,
         field.categoryOptions.associate { it.id to it.label },
@@ -778,7 +782,6 @@ private fun SequenceActivityField(
         field.type,
         field.displayPrecision,
         field.isMainValue,
-        field.categoryOptions.map { it.id.value to it.label },
         field.configuredValue,
         field.actualValue,
         field.categoryOptions.associate {
@@ -797,7 +800,6 @@ private fun SequenceFieldValues(
     type: CustomFieldType,
     precision: Int?,
     main: Boolean,
-    options: List<Pair<String, String>>,
     configured: Any,
     actual: Any,
     labels: Map<*, String>,
@@ -808,7 +810,7 @@ private fun SequenceFieldValues(
     val actualText = historyAccessibleValue(actual, historyActual(actual, precision, unit))
     val facts =
         buildList {
-            add(stringResource(R.string.sequence_history_field_id, name, id))
+            add(name)
             add(
                 stringResource(
                     R.string.sequence_history_field_type,
@@ -826,25 +828,6 @@ private fun SequenceFieldValues(
             if (main) add(stringResource(R.string.activity_editor_main_value))
             add(stringResource(R.string.history_configured_value, configuredText))
             if (!configuredOnly) add(stringResource(R.string.history_actual_field, name, actualText))
-            options.forEach { (optionId, label) ->
-                add(stringResource(R.string.sequence_history_option_id, label, optionId))
-            }
-            val configuredId =
-                when (configured) {
-                    is ActivityHistoryConfiguredValue.Category -> configured.optionId.value
-                    is SequenceHistoryConfiguredValue.Category -> configured.optionId.value
-                    else -> null
-                }
-            configuredId?.let { add(stringResource(R.string.sequence_history_configured_option, it)) }
-            if (!configuredOnly) {
-                val actualId =
-                    when (actual) {
-                        is ActivityHistoryActualValue.Category -> actual.optionId.value
-                        is SequenceHistoryActualValue.Category -> actual.optionId.value
-                        else -> null
-                    }
-                actualId?.let { add(stringResource(R.string.sequence_history_actual_option, it)) }
-            }
         }
     Column(
         sequenceNavigationTarget(

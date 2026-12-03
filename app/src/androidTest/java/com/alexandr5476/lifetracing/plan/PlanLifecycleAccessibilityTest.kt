@@ -25,7 +25,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -60,6 +59,8 @@ import com.alexandr5476.lifetracing.executePlanMutation
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
+import com.alexandr5476.lifetracing.ui.planControl
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -121,7 +122,7 @@ class PlanLifecycleAccessibilityTest {
                 native(tag)
                 descriptions +=
                     compose
-                        .onNodeWithTag(tag)
+                        .planControl(tag)
                         .fetchSemanticsNode()
                         .config
                         .getOrNull(SemanticsProperties.ContentDescription)!!
@@ -211,7 +212,7 @@ class PlanLifecycleAccessibilityTest {
         compose.runOnIdle { fail = false }
         activate("plan-cancelled-retry", semantics = true)
         compose.waitUntil { f.controller.state.value.cancelled is PlanLoad.Content }
-        compose.onNodeWithText(context.getString(R.string.plan_cancelled_empty)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.plan_cancelled_empty)).revealInViewport().assertIsDisplayed()
         focus("plan-cancelled-close")
         keyboard.sendKey(compose.onNodeWithTag("plan-cancelled-close"), KeyEvent.KEYCODE_BACK)
         keyboard.awaitFocus(compose.onNodeWithTag("plan-cancelled-entry"))
@@ -278,8 +279,8 @@ class PlanLifecycleAccessibilityTest {
                 keyboard.awaitFocus(compose.onNodeWithTag("plan-cancelled-close"))
                 val tags = (0..29).map { "plan-restore-scale-$it" } + "plan-cancelled-more"
                 for ((index, tag) in tags.withIndex()) {
-                    val node = compose.onNodeWithTag(tag)
-                    node.performScrollTo().assertIsDisplayed().assertIsEnabled()
+                    val node = compose.planControl(tag)
+                    node.revealInViewport().assertIsDisplayed().assertIsEnabled()
                     native(tag)
                     val bounds = node.fetchSemanticsNode().touchBoundsInRoot
                     val minimum = 48f * context.resources.displayMetrics.density
@@ -301,7 +302,7 @@ class PlanLifecycleAccessibilityTest {
                 for (tag in listOf("plan-cancelled-retry", "plan-cancelled-close")) {
                     focus(tag)
                     native(tag)
-                    val bounds = compose.onNodeWithTag(tag).fetchSemanticsNode().touchBoundsInRoot
+                    val bounds = compose.planControl(tag).fetchSemanticsNode().touchBoundsInRoot
                     val minimum = 48f * context.resources.displayMetrics.density
                     assertTrue(
                         "$language $scale $tag $bounds",
@@ -580,7 +581,7 @@ class PlanLifecycleAccessibilityTest {
         compose.onNodeWithTag("plan-cancelled-close").assertIsEnabled()
         compose
             .onNodeWithTag("plan-restore-two")
-            .performScrollTo()
+            .revealInViewport()
             .assertIsNotEnabled()
         compose.runOnIdle {
             f.controller.dispatch(PlanAction.Restore(f.rows.first(), old))
@@ -721,8 +722,8 @@ class PlanLifecycleAccessibilityTest {
             f.visible.value = true
         }
         awaitIdle(f)
-        keyboard.enter(compose.onNodeWithText(context.getString(R.string.plan_back)))
-        keyboard.awaitFocus(compose.onNodeWithText(context.getString(R.string.plan_back)))
+        keyboard.enter(compose.onNodeWithTag("plan-previous-week"))
+        keyboard.awaitFocus(compose.onNodeWithTag("plan-previous-week"))
     }
 
     private fun awaitIdle(f: Harness) {
@@ -748,9 +749,9 @@ class PlanLifecycleAccessibilityTest {
     }
 
     private fun focus(tag: String) {
-        val node = compose.onNodeWithTag(tag)
+        val node = compose.planControl(tag)
         keyboard.awaitWindowFocus(node)
-        if (tag != "plan-cancelled-close") node.performScrollTo()
+        if (tag != "plan-cancelled-close") node.revealInViewport()
         node.performSemanticsAction(SemanticsActions.RequestFocus) { assertTrue(it()) }
         keyboard.awaitFocus(node)
     }
@@ -760,7 +761,7 @@ class PlanLifecycleAccessibilityTest {
         semantics: Boolean = false,
     ) {
         focus(tag)
-        val node = compose.onNodeWithTag(tag)
+        val node = compose.planControl(tag)
         if (semantics) {
             node.performSemanticsAction(SemanticsActions.OnClick) { it() }
         } else {
@@ -804,7 +805,7 @@ class PlanLifecycleAccessibilityTest {
             }
         }
         keyboard.enter()
-        keyboard.awaitFocus(compose.onNodeWithText(context.getString(R.string.plan_back)))
+        keyboard.awaitFocus(compose.onNodeWithTag("plan-previous-week"))
         return f
     }
 

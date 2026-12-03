@@ -25,7 +25,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
@@ -51,6 +50,7 @@ import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.PrimaryWorkflowAppearance
 import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -137,7 +137,7 @@ class ManualActivityEntryScreenTest {
             )
         for (tag in tags) {
             for (unmerged in listOf(false, true)) {
-                val node = compose.onNodeWithTag(tag, useUnmergedTree = unmerged).performScrollTo()
+                val node = compose.onNodeWithTag(tag, useUnmergedTree = unmerged).revealInViewport()
                 val input = node.fetchSemanticsNode().config[SemanticsActions.SetText].action!!
                 compose.runOnIdle {
                     assertTrue(input(AnnotatedString("1")))
@@ -183,7 +183,7 @@ class ManualActivityEntryScreenTest {
             )
         }
         keyboard.enter()
-        val started = compose.onNodeWithTag("manual-history-started").performScrollTo()
+        val started = compose.onNodeWithTag("manual-history-started").revealInViewport()
         started.performSemanticsAction(SemanticsActions.RequestFocus)
         keyboard.awaitFocus(started)
         started.performKeyInput { pressKey(Key.Tab) }
@@ -243,10 +243,10 @@ class ManualActivityEntryScreenTest {
             ),
         )
 
-        compose.onNodeWithText("First occurrence (UTC+02:00)").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Second occurrence (UTC+01:00)").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("manual-history-started-offset-0").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("manual-history-started-offset-1").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("First occurrence (UTC+02:00)").revealInViewport().assertIsDisplayed()
+        compose.onNodeWithText("Second occurrence (UTC+01:00)").revealInViewport().assertIsDisplayed()
+        compose.onNodeWithTag("manual-history-started-offset-0").revealInViewport().assertIsDisplayed()
+        compose.onNodeWithTag("manual-history-started-offset-1").revealInViewport().assertIsDisplayed()
     }
 
     @Test
@@ -285,16 +285,17 @@ class ManualActivityEntryScreenTest {
                     resources.getString(R.string.manual_history_second_occurrence, "UTC-05:00"),
                 )
             labels.forEach { compose.onNodeWithText(it, useUnmergedTree = true).assertTextFullyVisible() }
-            compose.onNodeWithTag("manual-history-save").performScrollTo().assertIsEnabled()
-            compose.onNodeWithTag("manual-history-back").performScrollTo().assertIsEnabled()
+            compose.onNodeWithTag("manual-history-save").revealInViewport().assertIsEnabled()
+            compose.onNodeWithTag("manual-entry-heading").revealInViewport().assertIsDisplayed()
         }
         compose.runOnIdle {
             assertTrue(actions.isEmpty())
             assertEquals(0, backs)
         }
-        compose.onNodeWithTag("manual-history-started-offset-1").performScrollTo().performClick()
+        compose.onNodeWithTag("manual-history-started-offset-1").revealInViewport().performClick()
         compose.runOnIdle { assertEquals(listOf(ManualActivityEntryAction.SelectStartedOffset(offset)), actions) }
-        compose.onNodeWithTag("manual-history-back").performScrollTo().performClick()
+        androidx.test.espresso.Espresso
+            .pressBack()
         compose.runOnIdle { assertEquals(1, backs) }
     }
 
@@ -308,7 +309,7 @@ class ManualActivityEntryScreenTest {
             ),
         )
         compose.onAllNodesWithText("Started (YYYY-MM-DD HH:MM)").assertCountEquals(0)
-        compose.onNodeWithText("Completed (YYYY-MM-DD HH:MM)").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Completed (YYYY-MM-DD HH:MM)").revealInViewport().assertIsDisplayed()
     }
 
     @Test
@@ -321,7 +322,7 @@ class ManualActivityEntryScreenTest {
                 completedText = "2026-09-16 10:00",
             ),
         )
-        compose.onNodeWithText("Configured timer target: 01:30").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Configured timer target: 01:30").revealInViewport().assertIsDisplayed()
     }
 
     @Test
@@ -374,25 +375,25 @@ class ManualActivityEntryScreenTest {
 
         compose.onAllNodesWithText("Missing").assertCountEquals(0)
         compose.onNodeWithTag("manual-history-field-number-actual").assertTextContains("0")
-        compose.onNodeWithTag("manual-history-field-number-missing").performScrollTo().performClick()
+        compose.onNodeWithTag("manual-history-field-number-missing").revealInViewport().performClick()
         compose.onAllNodesWithText("Missing").assertCountEquals(1)
-        compose.onNodeWithTag("manual-history-field-number-missing").performScrollTo().performClick()
+        compose.onNodeWithTag("manual-history-field-number-missing").revealInViewport().performClick()
         compose.onAllNodesWithText("Missing").assertCountEquals(0)
         compose.onNodeWithTag("manual-history-field-number-actual").assertTextContains("0")
 
-        compose.onNodeWithTag("manual-history-field-text-missing").performScrollTo().performClick()
+        compose.onNodeWithTag("manual-history-field-text-missing").revealInViewport().performClick()
         compose.onAllNodesWithText("Missing").assertCountEquals(1)
-        compose.onNodeWithTag("manual-history-field-text-missing").performScrollTo().performClick()
+        compose.onNodeWithTag("manual-history-field-text-missing").revealInViewport().performClick()
         compose.onAllNodesWithText("Missing").assertCountEquals(0)
-        compose.onNodeWithTag("manual-history-field-text-actual").performScrollTo().performTextInput("restored")
+        compose.onNodeWithTag("manual-history-field-text-actual").revealInViewport().performTextInput("restored")
         compose.onNodeWithTag("manual-history-field-text-actual").assertTextContains("restored")
 
-        compose.onNodeWithTag("manual-history-option-option-b").performScrollTo().performClick()
-        compose.onNodeWithTag("manual-history-option-option-b").performScrollTo().assertIsSelected()
-        compose.onNodeWithTag("manual-history-field-category-missing").performScrollTo().performClick()
+        compose.onNodeWithTag("manual-history-option-option-b").revealInViewport().performClick()
+        compose.onNodeWithTag("manual-history-option-option-b").revealInViewport().assertIsSelected()
+        compose.onNodeWithTag("manual-history-field-category-missing").revealInViewport().performClick()
         compose.onAllNodesWithText("Missing").assertCountEquals(1)
-        compose.onNodeWithTag("manual-history-field-category-missing").performScrollTo().performClick()
-        compose.onNodeWithTag("manual-history-option-option-b").performScrollTo().assertIsSelected()
+        compose.onNodeWithTag("manual-history-field-category-missing").revealInViewport().performClick()
+        compose.onNodeWithTag("manual-history-option-option-b").revealInViewport().assertIsSelected()
         compose.onNodeWithText("Archived").assertDoesNotExist()
     }
 
@@ -413,13 +414,13 @@ class ManualActivityEntryScreenTest {
         compose
             .onNodeWithText(
                 "This local time does not exist because the clock moves forward.",
-            ).performScrollTo()
+            ).revealInViewport()
             .assertIsDisplayed()
-        compose.onNodeWithText("Review current activity").performScrollTo().performClick()
+        compose.onNodeWithText("Review current activity").revealInViewport().performClick()
         compose.runOnIdle { assertEquals(ManualActivityEntryAction.ReviewStaleTemplate, dispatched) }
         compose
             .onNodeWithText("The selected activity changed. Select it again to review the current configuration.")
-            .performScrollTo()
+            .revealInViewport()
             .assertIsDisplayed()
     }
 
@@ -475,7 +476,7 @@ class ManualActivityEntryScreenTest {
         compose.runOnIdle { assertEquals(emptyList<ManualActivityEntryAction>(), actions) }
         val current = compose.onNodeWithTag("manual-history-activity-${second.id.value}")
         val outgoing = current.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-        current.performScrollTo().performClick()
+        current.revealInViewport().performClick()
         compose.runOnIdle { assertEquals(listOf(ManualActivityEntryAction.Select(second.id)), actions) }
         compose.runOnIdle { visible = false }
         compose.runOnIdle {
@@ -508,7 +509,7 @@ class ManualActivityEntryScreenTest {
                     catalog = ManualEntryLoad.Failure(ManualEntryIssue.CATALOG_READ_FAILURE),
                 )
         }
-        compose.onNodeWithTag("manual-history-catalog-retry").performScrollTo().performClick()
+        compose.onNodeWithTag("manual-history-catalog-retry").revealInViewport().performClick()
         compose.runOnIdle { assertEquals(listOf(ManualActivityEntryAction.RetryCatalog), actions) }
         val item =
             ReusableActivityCatalogItem(
@@ -584,11 +585,11 @@ class ManualActivityEntryScreenTest {
             )
         try {
             compose.setContent { LifeTracingTheme { ManualActivityEntryRoute(controller, {}, {}) } }
-            compose.onNodeWithTag("manual-history-activity-page-0").performScrollTo().performClick()
+            compose.onNodeWithTag("manual-history-activity-page-0").revealInViewport().performClick()
             val selected = compose.runOnIdle { controller.state.value.selected }
-            repeat(2) { compose.onNodeWithTag("manual-history-load-more").performScrollTo().performClick() }
+            repeat(2) { compose.onNodeWithTag("manual-history-load-more").revealInViewport().performClick() }
             val retry = compose.onNodeWithTag("manual-history-catalog-retry")
-            retry.performScrollTo().assertIsEnabled()
+            retry.revealInViewport().assertIsEnabled()
             val oldRetry = retry.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
             retry.performSemanticsAction(SemanticsActions.OnClick)
             compose.onNodeWithTag("manual-history-catalog-retry").assertDoesNotExist()
@@ -604,7 +605,7 @@ class ManualActivityEntryScreenTest {
                 assertEquals(listOf(null, rows[49].id, rows[99].id, rows[99].id), cursors)
             }
             val target = compose.onNodeWithTag("manual-history-activity-page-73")
-            target.performScrollTo().assertIsEnabled()
+            target.revealInViewport().assertIsEnabled()
             keyboard.enter(target)
             target.performSemanticsAction(SemanticsActions.RequestFocus)
             keyboard.awaitFocus(target)
@@ -643,7 +644,7 @@ class ManualActivityEntryScreenTest {
         try {
             compose.setContent { LifeTracingTheme { ManualActivityEntryRoute(controller, {}, {}) } }
             repeat(3) { attempt ->
-                compose.onNodeWithTag("manual-history-catalog-retry").performScrollTo().performClick()
+                compose.onNodeWithTag("manual-history-catalog-retry").revealInViewport().performClick()
                 compose.runOnIdle { assertEquals(attempt + 2, reads.get()) }
             }
         } finally {
@@ -691,7 +692,7 @@ class ManualActivityEntryScreenTest {
             }
             compose.waitForIdle()
             compose.runOnIdle { oldRetry() }
-            compose.onNodeWithTag("manual-history-catalog-retry").performScrollTo().performClick()
+            compose.onNodeWithTag("manual-history-catalog-retry").revealInViewport().performClick()
             compose.runOnIdle {
                 assertEquals(1, firstReads.get())
                 assertEquals(2, secondReads.get())
@@ -725,7 +726,6 @@ class ManualActivityEntryScreenTest {
             LifeTracingTheme { ManualActivityEntryScreen(state, { calls++ }, { calls++ }, isRouteVisible = false) }
         }
         for (tag in listOf(
-            "manual-history-back",
             "manual-history-activity-${source.id.value}",
             "manual-history-started",
             "manual-history-completed",
@@ -798,7 +798,7 @@ class ManualActivityEntryScreenTest {
             oldSave()
             assertEquals(0, calls)
         }
-        compose.onNodeWithTag("manual-history-save").performScrollTo().performClick()
+        compose.onNodeWithTag("manual-history-save").revealInViewport().performClick()
         compose.runOnIdle { assertEquals(1, calls) }
     }
 

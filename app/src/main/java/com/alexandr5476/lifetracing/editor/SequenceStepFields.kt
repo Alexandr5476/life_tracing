@@ -137,6 +137,30 @@ internal fun LocalActivityFields(
         }
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
+        val yesLabel = stringResource(R.string.field_yes)
+        val noLabel = stringResource(R.string.field_no)
+        LifeTracingSecondaryButton(
+            onClick = {
+                actions.activity { current ->
+                    val position = nextEditorPosition(current.fields.map(ActivitySnapshotFieldDraft::position))
+                    val yes = ActivitySnapshotCategoryOptionDraft(controller.newKey("yes"), null, 0, yesLabel)
+                    val no = ActivitySnapshotCategoryOptionDraft(controller.newKey("no"), null, 1, noLabel)
+                    val field =
+                        ActivitySnapshotFieldDraft(
+                            controller.newKey("local-field"),
+                            null,
+                            position,
+                            "",
+                            type = CustomFieldType.CATEGORY,
+                            defaultCategoryOption = no.identity,
+                            categoryOptions = listOf(yes, no),
+                        )
+                    current.copy(fields = current.fields + field)
+                }
+            },
+            modifier = editorFocusTarget(stringResource(R.string.field_checkbox)),
+            enabled = editable,
+        ) { Text(stringResource(R.string.field_checkbox)) }
         CustomFieldType.entries.forEach { type ->
             val description =
                 stringResource(

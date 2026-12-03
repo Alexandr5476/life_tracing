@@ -539,7 +539,19 @@ class SequenceRuntimeEngine(
                 TimeTrackingMode.TIMER,
                 -> ActivityExecutionTransitions.complete(requireNotNull(state.currentChild), at)
             }
-        val completedChild = ActivityExecutionValuePolicy.apply(child, activity, valueOverrides)
+        val pending = current.pendingValues
+        val completedChild =
+            ActivityExecutionValuePolicy.apply(
+                if (pending !=
+                    null
+                ) {
+                    child.copy(values = pending)
+                } else {
+                    child
+                },
+                activity,
+                valueOverrides,
+            )
         val closed = closeOpen(state.withChild(occurrenceId, completedChild), at)
         return closed.copy(
             execution =
@@ -551,6 +563,8 @@ class SequenceRuntimeEngine(
                             if (it.id == occurrenceId) {
                                 it.copy(
                                     status = RuntimeOccurrenceStatus.COMPLETED,
+                                    allowOvertime = false,
+                                    pendingValues = null,
                                     completedAt = at,
                                     completionReason = reason,
                                 )
@@ -748,7 +762,13 @@ class SequenceRuntimeEngine(
                         TimerDeadlineCalculator.deadline(
                             child,
                             requireNotNull(activity.timerTarget),
-                            settings(current).timerZeroBehavior!!,
+                            if (occurrence.allowOvertime) {
+                                TimerZeroBehavior.OVERTIME
+                            } else {
+                                settings(
+                                    current,
+                                ).timerZeroBehavior!!
+                            },
                         ) ?: break
                     if (deadline > now) break
                     completeCurrent(current, deadline)
@@ -799,6 +819,8 @@ class SequenceRuntimeEngine(
             occurrences[index] =
                 occurrence.copy(
                     status = RuntimeOccurrenceStatus.COMPLETED,
+                    allowOvertime = false,
+                    pendingValues = null,
                     completedAt = at,
                     completionReason = OccurrenceCompletionReason.NATURAL_TIMER_END,
                 )

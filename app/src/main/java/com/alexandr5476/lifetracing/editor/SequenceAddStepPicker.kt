@@ -84,16 +84,6 @@ internal fun SequenceAddStepPicker(
                 Column {
                     Text(destination)
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 400.dp)) {
-                        item {
-                            TextButton(onClick = {
-                                lease.invoke {
-                                    controller.chooseStepInsertion(offer, null)
-                                    closed()
-                                }
-                            }, modifier = editorFocusTarget().fillMaxWidth()) {
-                                Text(stringResource(R.string.sequence_editor_add_local_step))
-                            }
-                        }
                         itemsIndexed(state.availableActivities, key = {
                             _,
                             choice,

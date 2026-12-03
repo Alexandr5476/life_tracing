@@ -18,7 +18,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.core.view.ViewCompat
@@ -37,6 +36,7 @@ import com.alexandr5476.lifetracing.domain.WeekPlanRead
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.PrimaryWorkflowAppearance
 import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -68,26 +68,26 @@ class PlanExactDayPresentationTest {
         val zone = ZoneId.of("America/New_York")
         withForm(zoneId = { zone }, appearance = appearance) { controller, commands ->
             val date = LocalDate.parse("2027-03-14")
-            compose.onNodeWithTag("plan-day-$date").performScrollTo().assertIsSelected()
-            compose.onNodeWithTag("plan-displayed-week").assertTextFullyVisible()
+            compose.onNodeWithTag("plan-day-$date").revealInViewport().assertIsSelected()
+            compose.onNodeWithTag("plan-displayed-week", useUnmergedTree = true).assertTextFullyVisible()
             compose.onNodeWithText(english.getString(R.string.plan_empty_day)).assertTextFullyVisible()
-            compose.onNodeWithTag("plan-add").performScrollTo().performClick()
+            compose.onNodeWithTag("plan-add").revealInViewport().performClick()
             compose.waitUntil {
                 controller.state.value.catalog
                     ?.loading == false
             }
             compose.onNodeWithTag("plan-catalog-activity-source").performClick()
-            compose.onNodeWithTag("plan-schedule-kind-EXACT_DAY").performScrollTo().performClick()
+            compose.onNodeWithTag("plan-schedule-kind-EXACT_DAY").revealInViewport().performClick()
             val dateInput = compose.onNodeWithTag("plan-schedule-date")
             val timeInput = compose.onNodeWithTag("plan-schedule-time")
             val save = compose.onNodeWithTag("plan-schedule-save")
-            dateInput.performScrollTo().performTextReplacement(date.toString())
-            timeInput.performScrollTo().performTextReplacement("02:30")
+            dateInput.revealInViewport().performTextReplacement(date.toString())
+            timeInput.revealInViewport().performTextReplacement("02:30")
             compose.onNodeWithText(english.getString(R.string.plan_nonexistent_time)).assertTextFullyVisible()
             save.assertIsDisplayed().assertIsNotEnabled()
             compose.runOnIdle { appearance.value = PrimaryWorkflowAppearance.RussianMaximum }
             val russian = appearance.value.resourcesContext(context)
-            timeInput.performScrollTo()
+            timeInput.revealInViewport()
             keyboard.enter(timeInput)
             timeInput.performClick()
             val dialogView = (timeInput.fetchSemanticsNode().root as ViewRootForTest).view
@@ -101,15 +101,15 @@ class PlanExactDayPresentationTest {
             save.assertIsDisplayed().assertIsNotEnabled()
             keyboard.closeKeyboard(timeInput)
 
-            dateInput.performScrollTo().performTextReplacement("2027-11-07")
-            timeInput.performScrollTo().performTextReplacement("01:30")
+            dateInput.revealInViewport().performTextReplacement("2027-11-07")
+            timeInput.revealInViewport().performTextReplacement("01:30")
             val unselected = controller.state.value.form
             for (mode in PrimaryWorkflowAppearance.entries) {
                 compose.runOnIdle { appearance.value = mode }
                 val resources = mode.resourcesContext(context)
                 listOf(R.string.plan_first_occurrence to "-04:00", R.string.plan_second_occurrence to "-05:00")
                     .forEachIndexed { index, (label, offset) ->
-                        compose.onNodeWithTag("plan-schedule-offset-$index").performScrollTo().assertIsNotSelected()
+                        compose.onNodeWithTag("plan-schedule-offset-$index").revealInViewport().assertIsNotSelected()
                         compose
                             .onNodeWithText(resources.getString(label, "01:30", "UTC$offset"), useUnmergedTree = true)
                             .assertTextFullyVisible()
@@ -122,12 +122,12 @@ class PlanExactDayPresentationTest {
             }
             compose
                 .onNodeWithTag("plan-schedule-offset-0")
-                .performScrollTo()
+                .revealInViewport()
                 .performClick()
                 .assertIsSelected()
             compose
                 .onNodeWithTag("plan-schedule-offset-1")
-                .performScrollTo()
+                .revealInViewport()
                 .performClick()
                 .assertIsSelected()
             save.assertIsDisplayed().assertIsEnabled().performClick()
@@ -145,23 +145,23 @@ class PlanExactDayPresentationTest {
             val second = context.getString(R.string.plan_second_occurrence, "02:30", "UTC+01:00")
             compose
                 .onNodeWithContentDescription(first)
-                .performScrollTo()
+                .revealInViewport()
                 .assertIsDisplayed()
                 .assertIsNotSelected()
             compose
                 .onNodeWithContentDescription(second)
-                .performScrollTo()
+                .revealInViewport()
                 .assertIsDisplayed()
                 .assertIsNotSelected()
             compose
                 .onNodeWithText(
                     context.getString(R.string.plan_scheduling_zone, "Europe/Berlin"),
-                ).performScrollTo()
+                ).revealInViewport()
                 .assertIsDisplayed()
             compose.onNodeWithText(context.getString(R.string.plan_save)).assertIsNotEnabled()
             compose
                 .onNodeWithContentDescription(first)
-                .performScrollTo()
+                .revealInViewport()
                 .performClick()
                 .assertIsSelected()
             compose.runOnIdle {
@@ -173,7 +173,7 @@ class PlanExactDayPresentationTest {
             }
             compose
                 .onNodeWithContentDescription(second)
-                .performScrollTo()
+                .revealInViewport()
                 .performClick()
                 .assertIsSelected()
             compose.runOnIdle {
@@ -185,7 +185,7 @@ class PlanExactDayPresentationTest {
             }
             compose
                 .onNodeWithText(context.getString(R.string.plan_time))
-                .performScrollTo()
+                .revealInViewport()
                 .performTextReplacement("02:31")
             compose
                 .onNodeWithContentDescription(
@@ -195,7 +195,7 @@ class PlanExactDayPresentationTest {
                 .onNodeWithContentDescription(
                     context.getString(R.string.plan_second_occurrence, "02:31", "UTC+01:00"),
                 ).assertIsNotSelected()
-                .performScrollTo()
+                .revealInViewport()
                 .performClick()
             compose.runOnIdle {
                 assertEquals(
@@ -213,7 +213,7 @@ class PlanExactDayPresentationTest {
     fun selectingAnOverlapOccurrenceRetainsKeyboardFocus() {
         withForm { _, commands ->
             val first = context.getString(R.string.plan_first_occurrence, "02:30", "UTC+02:00")
-            val choice = compose.onNodeWithContentDescription(first).performScrollTo()
+            val choice = compose.onNodeWithContentDescription(first).revealInViewport()
             keyboard.enter(choice)
             choice.performSemanticsAction(SemanticsActions.RequestFocus) { assertTrue(it()) }
             choice
@@ -231,17 +231,17 @@ class PlanExactDayPresentationTest {
             compose
                 .onNodeWithText(
                     context.getString(R.string.plan_date),
-                ).performScrollTo()
+                ).revealInViewport()
                 .performTextReplacement("2026-10-26")
             compose
                 .onNodeWithText(
                     context.getString(R.string.plan_time),
-                ).performScrollTo()
+                ).revealInViewport()
                 .performTextReplacement("10:00:00.123456789")
             compose
                 .onNodeWithText(
                     context.getString(R.string.plan_unsupported_time_precision),
-                ).performScrollTo()
+                ).revealInViewport()
                 .assertIsDisplayed()
             compose.onNodeWithTag("plan-schedule-form").assertIsDisplayed()
             compose.onNodeWithText(context.getString(R.string.plan_save)).assertIsNotEnabled()
@@ -249,7 +249,7 @@ class PlanExactDayPresentationTest {
             compose
                 .onNodeWithText(
                     context.getString(R.string.plan_time),
-                ).performScrollTo()
+                ).revealInViewport()
                 .performTextReplacement("10:00:00.123")
             compose.onNodeWithText(context.getString(R.string.plan_save)).performClick()
             compose.waitUntil { commands.size == 1 }
@@ -275,38 +275,38 @@ class PlanExactDayPresentationTest {
             compose
                 .onNodeWithText(
                     context.getString(R.string.plan_invalid_offset),
-                ).performScrollTo()
+                ).revealInViewport()
                 .assertIsDisplayed()
             compose.onNodeWithText(context.getString(R.string.plan_save)).assertIsNotEnabled()
             compose
                 .onNodeWithText(
                     context.getString(R.string.plan_date),
-                ).performScrollTo()
+                ).revealInViewport()
                 .performTextReplacement("2026-03-29")
             compose
                 .onNodeWithText(
                     context.getString(R.string.plan_nonexistent_time),
-                ).performScrollTo()
+                ).revealInViewport()
                 .assertIsDisplayed()
             compose.onNodeWithTag("plan-schedule-form").assertIsDisplayed()
             compose.onNodeWithText(context.getString(R.string.plan_save)).assertIsNotEnabled()
             compose
                 .onNodeWithText(
                     context.getString(R.string.plan_date),
-                ).performScrollTo()
+                ).revealInViewport()
                 .performTextReplacement("not-date")
-            compose.onNodeWithText(context.getString(R.string.plan_invalid_date)).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(context.getString(R.string.plan_invalid_date)).revealInViewport().assertIsDisplayed()
             compose
                 .onNodeWithText(
                     context.getString(R.string.plan_date),
-                ).performScrollTo()
+                ).revealInViewport()
                 .performTextReplacement("2026-03-29")
             compose
                 .onNodeWithText(
                     context.getString(R.string.plan_time),
-                ).performScrollTo()
+                ).revealInViewport()
                 .performTextReplacement("bad-time")
-            compose.onNodeWithText(context.getString(R.string.plan_invalid_time)).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(context.getString(R.string.plan_invalid_time)).revealInViewport().assertIsDisplayed()
             compose.runOnIdle { assertTrue(commands.isEmpty()) }
         }
     }
@@ -351,17 +351,17 @@ class PlanExactDayPresentationTest {
                 zone = ZoneId.of("Pacific/Auckland")
                 controller.dispatch(PlanAction.SubmitForm(controller.formId, controller.formRevision))
             }
-            compose.onNodeWithText(context.getString(R.string.plan_zone_changed)).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(context.getString(R.string.plan_zone_changed)).revealInViewport().assertIsDisplayed()
             compose.onNodeWithText(context.getString(R.string.plan_save)).assertIsNotEnabled()
             compose
                 .onNodeWithText(
                     context.getString(R.string.plan_review_current_zone),
-                ).performScrollTo()
+                ).revealInViewport()
                 .performClick()
             compose
                 .onNodeWithText(
                     context.getString(R.string.plan_scheduling_zone, "Pacific/Auckland"),
-                ).performScrollTo()
+                ).revealInViewport()
                 .assertIsDisplayed()
             compose.runOnIdle {
                 assertEquals(

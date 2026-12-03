@@ -85,26 +85,34 @@ class ManualActivityEntryAdmissionTest {
     }
 
     @Test
-    fun catalogRetryLoadMoreAndBackAreRevokedBeforeRecompositionAndAfterExit() {
+    fun catalogCommandsExpireOnReadWhileBackHonorsTheLiveRouteAndCommit() {
         val row = item("first")
         var current = ManualActivityEntryState(catalog = ManualEntryLoad.Failure(ManualEntryIssue.CATALOG_READ_FAILURE))
         var owns = true
-        var calls = 0
-        val retryOwner = ManualEntryAdmission(current, { current }, { owns }, { calls++ })
+        var commands = 0
+        var exits = 0
+        val retryOwner = ManualEntryAdmission(current, { current }, { owns }, { commands++ })
         val retry = retryOwner.action(ManualActivityEntryAction.RetryCatalog)
         current = current.copy(catalog = ManualEntryLoad.Content(listOf(row)), nextCatalogCursor = row)
         retry()
-        val pageOwner = ManualEntryAdmission(current, { current }, { owns }, { calls++ })
+        val pageOwner = ManualEntryAdmission(current, { current }, { owns }, { commands++ })
         val more = pageOwner.action(ManualActivityEntryAction.LoadMore)
-        val back = pageOwner.back { calls++ }
+        val back = pageOwner.back { exits++ }
         current = current.copy(catalog = ManualEntryLoad.Loading)
         more()
         back()
+        assertEquals(1, exits)
+        current = current.copy(command = ManualEntryCommand.Committing)
+        back()
+        current = current.copy(command = ManualEntryCommand.Idle)
         owns = false
         more()
         retry()
         back()
-        assertEquals(0, calls)
+        owns = true
+        back()
+        assertEquals(0, commands)
+        assertEquals(1, exits)
     }
 
     private fun item(id: String) =

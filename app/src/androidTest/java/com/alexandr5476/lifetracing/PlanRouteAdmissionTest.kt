@@ -8,7 +8,6 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -28,6 +27,8 @@ import com.alexandr5476.lifetracing.plan.PlanMutation
 import com.alexandr5476.lifetracing.plan.PlanScheduleKind
 import com.alexandr5476.lifetracing.plan.catalogResultTag
 import com.alexandr5476.lifetracing.runtime.RuntimeIsolationApplication
+import com.alexandr5476.lifetracing.ui.planControl
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -108,7 +109,7 @@ class PlanRouteAdmissionTest {
                 listOf(
                     f.capture("plan-previous-week"),
                     f.capture("plan-next-week"),
-                    f.captureText(R.string.plan_today),
+                    f.capture("plan-displayed-week-action"),
                     f.capture("plan-day-$other"),
                     f.capture("plan-add"),
                     f.capture("plan-cancelled-entry"),
@@ -167,7 +168,7 @@ class PlanRouteAdmissionTest {
                 assertEquals(0, f.writes.size)
             }
             compose.waitForIdle()
-            compose.onNodeWithText(f.host().getString(R.string.plan_back)).performClick()
+            compose.runOnUiThread { f.back()() }
             f.awaitContent()
             assertEquals(state.selectedDate, f.controller.state.value.selectedDate)
             f.assertNoCommands()
@@ -372,7 +373,7 @@ class PlanRouteAdmissionTest {
         }
 
         fun enterPlan() {
-            compose.onNodeWithText(host().getString(R.string.daily_plan)).performScrollTo().performClick()
+            compose.onNodeWithTag("primary-tab-plan").revealInViewport().performClick()
             awaitContent()
         }
 
@@ -382,11 +383,7 @@ class PlanRouteAdmissionTest {
         }
 
         fun capture(tag: String): () -> Boolean {
-            val node = compose.onNodeWithTag(tag)
-            // Native dialog footer buttons have no scrollable ancestor.
-            if (tag !in setOf("plan-schedule-save", "plan-schedule-close", "plan-cancelled-close")) {
-                node.performScrollTo()
-            }
+            val node = compose.planControl(tag).revealInViewport()
             return node
                 .fetchSemanticsNode()
                 .config[SemanticsActions.OnClick]
@@ -396,12 +393,18 @@ class PlanRouteAdmissionTest {
         fun captureText(id: Int): () -> Boolean =
             compose
                 .onNodeWithText(host().getString(id))
-                .performScrollTo()
+                .revealInViewport()
                 .fetchSemanticsNode()
                 .config[SemanticsActions.OnClick]
                 .action!!
 
-        fun back() = captureText(R.string.plan_back)
+        fun back(): () -> Boolean {
+            val activity = host()
+            return {
+                activity.onBackPressedDispatcher.onBackPressed()
+                true
+            }
+        }
 
         fun openCreation() {
             click("plan-add")
@@ -427,7 +430,7 @@ class PlanRouteAdmissionTest {
 
         fun assertDaily() {
             compose.waitForIdle()
-            compose.onNodeWithText(host().getString(R.string.daily_plan)).assertIsDisplayed()
+            compose.onNodeWithTag("primary-tab-plan").assertIsDisplayed()
         }
 
         fun assertNoCommands() {

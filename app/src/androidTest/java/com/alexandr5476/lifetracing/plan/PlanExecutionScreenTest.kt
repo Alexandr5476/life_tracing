@@ -27,7 +27,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.AnnotatedString
@@ -65,6 +64,7 @@ import com.alexandr5476.lifetracing.launcher.PreflightScheduler
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.PrimaryWorkflowAppearance
 import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -142,26 +142,34 @@ class PlanExecutionScreenTest {
                 compose.runOnIdle { appearance.value = mode }
                 val resources = mode.resourcesContext(context)
                 compose.onNodeWithText(name).assertTextFullyVisible()
-                compose
-                    .onNodeWithText(resources.getString(R.string.plan_execution_exact, at.toString()))
-                    .assertTextFullyVisible()
+                val local = at.atZone(java.time.ZoneId.systemDefault())
+                val clock =
+                    java.time.format.DateTimeFormatter
+                        .ofLocalizedDateTime(java.time.format.FormatStyle.SHORT)
+                        .withLocale(resources.resources.configuration.locales[0])
+                        .format(local)
+                val label =
+                    if (local.zone.rules
+                            .getValidOffsets(local.toLocalDateTime())
+                            .size == 2
+                    ) {
+                        resources.getString(R.string.calendar_time_with_offset, clock, local.offset.id)
+                    } else {
+                        clock
+                    }
                 compose
                     .onNodeWithText(
-                        resources.getString(
-                            R.string.plan_execution_creation_zone,
-                            zone.id,
-                            "2027-11-07T01:30",
-                            "-05:00",
-                        ),
+                        resources.getString(R.string.plan_execution_exact, label),
                     ).assertTextFullyVisible()
-                compose.onNodeWithTag("plan-execution-submit").performScrollTo().assertIsEnabled()
+                compose.onNodeWithTag("plan-execution-submit").revealInViewport().assertIsEnabled()
                 compose.runOnIdle {
                     assertEquals(PlanExecutionCommandState.Idle, controller.state.value.command)
                     assertEquals(0, backs)
                 }
             }
             val english = PrimaryWorkflowAppearance.EnglishMinimum.resourcesContext(context)
-            compose.onNodeWithText(english.getString(R.string.plan_back)).performScrollTo().performClick()
+            androidx.test.espresso.Espresso
+                .pressBack()
             compose.runOnIdle { assertEquals(1, backs) }
         } finally {
             controller.close()
@@ -424,9 +432,8 @@ class PlanExecutionScreenTest {
             compose.runOnIdle { state.value = PlanExecutionState(command = PlanExecutionCommandState.Stale) }
             compose.onNodeWithText("Loading the frozen plan…").assertDoesNotExist()
             invoke("Reload")
-            invoke("Back")
             assertEquals(1, reloads)
-            assertEquals(1, backs)
+            assertEquals(0, backs)
             controller.close()
         } finally {
             scope.cancel()
@@ -460,8 +467,22 @@ class PlanExecutionScreenTest {
                         sourceState = PlanSourceState.CHANGED,
                     )
             }
-            compose.onNode(hasText("Scheduled instant: 2026-09-15T10:00:00Z")).assertExists()
-            compose.onNode(hasText("Creation time zone unavailable")).assertExists()
+            val clock =
+                java.time.format.DateTimeFormatter
+                    .ofLocalizedDateTime(java.time.format.FormatStyle.SHORT)
+                    .withLocale(
+                        androidx.test.platform.app.InstrumentationRegistry
+                            .getInstrumentation()
+                            .targetContext.resources.configuration.locales[0],
+                    ).format(now.atZone(java.time.ZoneId.systemDefault()))
+            compose
+                .onNodeWithText(
+                    androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.getString(
+                        R.string.plan_execution_exact,
+                        clock,
+                    ),
+                ).assertExists()
+            assertEquals(PlanTarget.ExactDay(now, null), action.value.identity.target)
             compose.onNode(hasText("Source changed")).assertExists()
             compose.onNode(hasText("Start") and hasClickAction()).assertIsEnabled()
             compose.runOnIdle {
@@ -538,7 +559,7 @@ class PlanExecutionScreenTest {
                     )
 
                 fun actionNode(id: Int) =
-                    compose.onNode(hasText(context.getString(id)) and hasClickAction()).performScrollTo()
+                    compose.onNode(hasText(context.getString(id)) and hasClickAction()).revealInViewport()
                 val complete =
                     actionNode(
                         R.string.plan_complete_action,
@@ -564,7 +585,7 @@ class PlanExecutionScreenTest {
                 assertTrue(!completeNow.overlaps(secondaryNow))
                 assertTrue(complete.height > 0 && secondary.height > 0)
                 keyboard.closeKeyboard(
-                    compose.onNode(hasText(context.getString(R.string.plan_back)) and hasClickAction()),
+                    compose.onNodeWithTag("plan-execution-heading"),
                 )
                 invoke(context.getString(R.string.plan_execution_category_value, "Effort", "A"))
                 val missing =
@@ -584,12 +605,14 @@ class PlanExecutionScreenTest {
                 timeEntry.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
                 compose
                     .onNode(hasText(context.getString(R.string.plan_time_entry_completion)) and hasSetTextAction())
-                    .performScrollTo()
+                    .revealInViewport()
                     .performSemanticsAction(SemanticsActions.RequestFocus)
                 assertTrue(session.quickDraft!!.changed.isEmpty())
                 actionNode(R.string.plan_time_entry_save).assertIsDisplayed().assertIsEnabled()
-                actionNode(R.string.plan_time_entry_back).performSemanticsAction(SemanticsActions.OnClick)
-                compose.onNode(hasText(context.getString(R.string.plan_back)) and hasClickAction()).assertIsFocused()
+                keyboard.closeKeyboard(compose.onNodeWithTag("plan-time-end"))
+                androidx.test.espresso.Espresso
+                    .pressBack()
+                keyboard.awaitFocus(compose.onNodeWithTag("plan-execution-heading"))
             }
             compose.runOnIdle {
                 appearance.value =
@@ -605,18 +628,18 @@ class PlanExecutionScreenTest {
                     },
                 )
             val minimum = 48 * original.resources.displayMetrics.density
-            for (id in listOf(R.string.plan_complete_action, R.string.plan_time_entry_action, R.string.plan_back)) {
+            for (id in listOf(R.string.plan_complete_action, R.string.plan_time_entry_action)) {
                 val bounds =
                     compose
                         .onNode(hasText(context.getString(id)) and hasClickAction())
-                        .performScrollTo()
+                        .revealInViewport()
                         .assertIsDisplayed()
                         .fetchSemanticsNode()
                         .touchBoundsInRoot
                 assertTrue(bounds.height >= minimum - 1 && bounds.width >= minimum - 1)
             }
             keyboard.closeKeyboard(
-                compose.onNode(hasText(context.getString(R.string.plan_back)) and hasClickAction()),
+                compose.onNodeWithTag("plan-execution-heading"),
             )
             invoke(context.getString(R.string.plan_execution_category_value, "Effort", "A"))
             val missingBounds =
@@ -735,7 +758,7 @@ class PlanExecutionScreenTest {
                     // Keep focus and scroll on the same choice after selection changes its size.
                     node.performSemanticsAction(SemanticsActions.RequestFocus)
                     keyboard.awaitFocus(node)
-                    return node.performScrollTo().assertIsDisplayed()
+                    return node.revealInViewport().assertIsDisplayed()
                 }
 
                 for (label in listOf(start, end)) {
@@ -757,7 +780,7 @@ class PlanExecutionScreenTest {
                 compose
                     .onNode(
                         hasText(context.getString(R.string.plan_time_entry_zone_changed)),
-                    ).performScrollTo()
+                    ).revealInViewport()
                     .assertIsDisplayed()
                 invoke(context.getString(R.string.plan_time_entry_review_zone))
                 assertEquals("2026-11-01T01:10", session.timeDraft?.startedText)
@@ -765,7 +788,8 @@ class PlanExecutionScreenTest {
                 assertNull(session.timeDraft?.startedOffset)
                 assertNull(session.timeDraft?.completedOffset)
                 assertEquals(ZoneOffset.UTC, session.timeDraft?.zoneId)
-                invoke(context.getString(R.string.plan_time_entry_back))
+                androidx.test.espresso.Espresso
+                    .pressBack()
             }
             assertEquals(PlanExecutionCommandState.Idle, controller.state.value.command)
             controller.close()
@@ -787,7 +811,7 @@ class PlanExecutionScreenTest {
         compose
             .onNode(
                 hasText(label) and hasSetTextAction(),
-            ).performScrollTo()
+            ).revealInViewport()
             .performSemanticsAction(SemanticsActions.SetText) {
                 it(AnnotatedString(text))
             }
@@ -797,7 +821,7 @@ class PlanExecutionScreenTest {
         compose
             .onNode(
                 hasText(label) and hasClickAction(),
-            ).performScrollTo()
+            ).revealInViewport()
             .performSemanticsAction(SemanticsActions.OnClick)
     }
 

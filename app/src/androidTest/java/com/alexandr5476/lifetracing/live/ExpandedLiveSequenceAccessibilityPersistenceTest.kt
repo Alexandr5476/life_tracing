@@ -10,17 +10,14 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
@@ -46,6 +43,7 @@ import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.actionIdentity
 import com.alexandr5476.lifetracing.executeExpandedSequenceCommand
 import com.alexandr5476.lifetracing.ui.onLazyNode
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -593,17 +591,7 @@ class ExpandedLiveSequenceAccessibilityPersistenceTest {
             compose.runOnIdle { pending.completeExceptionally(IllegalStateException("refresh failed")) }
             compose.waitUntil(10_000) { fixture.controller.state.value.readFailure != null }
             attemptStaleCallbacks()
-            for (unmerged in listOf(false, true)) {
-                assertEquals(
-                    2,
-                    compose
-                        .onAllNodes(
-                            hasClickAction() and isEnabled(),
-                            useUnmergedTree = unmerged,
-                        ).fetchSemanticsNodes()
-                        .size,
-                )
-            }
+            compose.onNodeWithText(fixture.string(R.string.expanded_sequence_retry)).assertIsEnabled()
             assertEquals(before, fixture.active())
             assertEquals(facts, fixture.store.durableFacts())
 
@@ -715,7 +703,7 @@ class ExpandedLiveSequenceAccessibilityPersistenceTest {
             fixture.invoke(R.string.expanded_sequence_timer)
             fixture.invoke(R.string.expanded_sequence_after_current)
             val seconds = compose.onNodeWithText(fixture.string(R.string.expanded_sequence_timer_seconds))
-            seconds.performScrollTo().performTextReplacement("137")
+            seconds.revealInViewport().performTextReplacement("137")
             seconds.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
             seconds.assertIsFocused()
             compose.waitUntil(10_000) { fixture.controller.state.value.catalog != null }
@@ -730,7 +718,7 @@ class ExpandedLiveSequenceAccessibilityPersistenceTest {
                 )
             val submit =
                 if (templateSelection) {
-                    compose.onNodeWithTag("expanded-sequence-add-catalog").performScrollTo()
+                    compose.onNodeWithTag("expanded-sequence-add-catalog").revealInViewport()
                     catalogSelection
                 } else {
                     compose.onNodeWithText(fixture.string(R.string.expanded_sequence_add))
@@ -781,7 +769,7 @@ class ExpandedLiveSequenceAccessibilityPersistenceTest {
             assertNull(fixture.controller.state.value.commandFailure)
             assertNull(fixture.controller.state.value.confirmation)
             if (templateSelection) {
-                compose.onNodeWithTag("expanded-sequence-add-catalog").performScrollTo()
+                compose.onNodeWithTag("expanded-sequence-add-catalog").revealInViewport()
                 catalogSelection.performSemanticsAction(SemanticsActions.OnClick) { it() }
             } else {
                 fixture.invoke(R.string.expanded_sequence_add)

@@ -13,7 +13,6 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.AnnotatedString
 import androidx.test.core.app.ApplicationProvider
@@ -53,6 +52,7 @@ import com.alexandr5476.lifetracing.plan.PlanExecutionRoute
 import com.alexandr5476.lifetracing.plan.PlanExecutionRouteSession
 import com.alexandr5476.lifetracing.plan.PlanTimeEntryIssue
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -370,7 +370,8 @@ class PlanExecutionAccessibilityPersistenceTest {
             f.start(plan, PlanExecutionOrigin.PLAN)
             invoke(R.string.plan_start_action)
             compose.waitUntil(10_000) { f.entered.isCompleted }
-            invoke(R.string.plan_back)
+            androidx.test.espresso.Espresso
+                .pressBack()
             compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
             assertEquals(0, f.backs.get())
             assertEquals(0, f.commits.get())
@@ -470,7 +471,7 @@ class PlanExecutionAccessibilityPersistenceTest {
         compose
             .onNode(
                 hasText(text) and hasClickAction(),
-            ).performScrollTo()
+            ).revealInViewport()
             .performSemanticsAction(SemanticsActions.OnClick)
     }
 
@@ -486,7 +487,7 @@ class PlanExecutionAccessibilityPersistenceTest {
         compose
             .onNode(
                 hasText(label) and hasSetTextAction(),
-            ).performScrollTo()
+            ).revealInViewport()
             .performSemanticsAction(SemanticsActions.SetText) {
                 it(AnnotatedString(text))
             }

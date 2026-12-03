@@ -427,7 +427,7 @@ private fun SequenceTemplateDraft.insert(
     return changed.takeIf { found }?.let { copy(nodes = it.reindexNodes()) }
 }
 
-private fun SequenceTemplateDraft.removeStep(identity: DraftIdentity<SequenceNodeId>): SequenceTemplateDraft? {
+internal fun SequenceTemplateDraft.removeStep(identity: DraftIdentity<SequenceNodeId>): SequenceTemplateDraft? {
     if (nodes.any { it is SequenceNodeDraft.Step && it.identity == identity }) {
         return copy(nodes = nodes.filterNot { it.identity == identity }.reindexNodes())
     }

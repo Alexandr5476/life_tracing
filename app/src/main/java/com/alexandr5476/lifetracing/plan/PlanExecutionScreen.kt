@@ -4,6 +4,7 @@ package com.alexandr5476.lifetracing.plan
 
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,12 +66,15 @@ import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.history.HistoricalLocalDateTimeResolution
 import com.alexandr5476.lifetracing.history.resolveHistoricalLocalDateTime
 import com.alexandr5476.lifetracing.launcher.formatLauncherCountdown
+import com.alexandr5476.lifetracing.ui.components.CategoryCheckbox
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingLinearProgressIndicator
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import kotlinx.coroutines.delay
 import java.time.Duration
@@ -86,6 +90,7 @@ internal fun PlanExecutionRoute(
     isRouteVisible: Boolean = true,
 ) {
     val state by session.controller.state.collectAsState()
+    PendingScreenRead(state.prepared == PlanExecutionLoad.Loading)
     val exit = {
         if (state.command == PlanExecutionCommandState.Stale) {
             onReloadOrigin()
@@ -93,7 +98,15 @@ internal fun PlanExecutionRoute(
             session.exitPolicy.requestExit(session.controller, onBack, onCommitted)
         }
     }
-    BackHandler(enabled = true, onBack = exit)
+    BackHandler(enabled = isRouteVisible) {
+        if (session.timeDraft != null &&
+            state.command == PlanExecutionCommandState.Idle
+        ) {
+            session.closeTimeEntry()
+        } else {
+            exit()
+        }
+    }
     LaunchedEffect(state.command) { session.exitPolicy.onCommand(state.command, onCommitted) }
     val prepared = (state.prepared as? PlanExecutionLoad.Content)?.value
     LaunchedEffect(prepared) {
@@ -134,12 +147,15 @@ internal fun PlanExecutionScreen(
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(
                         stringResource(R.string.plan_execution_title),
-                        modifier = Modifier.semantics { heading() },
+                        modifier =
+                            Modifier
+                                .testTag(
+                                    "plan-execution-heading",
+                                ).focusRequester(backFocus)
+                                .focusable()
+                                .semantics { heading() },
                         style = MaterialTheme.typography.headlineSmall,
                     )
-                    TextButton(onClick = onBack, modifier = Modifier.focusRequester(backFocus)) {
-                        Text(stringResource(R.string.plan_back))
-                    }
                 }
                 when (val prepared = state.prepared) {
                     PlanExecutionLoad.Loading ->
@@ -259,24 +275,20 @@ private fun FrozenTargetContext(target: PlanTarget) {
         is PlanTarget.FloatingDay -> Text(stringResource(R.string.plan_execution_day, target.date.toString()))
         is PlanTarget.Week -> Text(stringResource(R.string.plan_execution_week, target.weekStart.toString()))
         is PlanTarget.ExactDay -> {
-            Text(stringResource(R.string.plan_execution_exact, target.scheduledAt.toString()))
-            Text(
-                target.creationZoneId?.let { zone ->
-                    val local = target.scheduledAt.atZone(zone)
-                    stringResource(
-                        R.string.plan_execution_creation_zone,
-                        zone.id,
-                        local.toLocalDateTime().toString(),
-                        if (local.offset.totalSeconds ==
-                            0
-                        ) {
-                            "+00:00"
-                        } else {
-                            local.offset.id
-                        },
-                    )
-                } ?: stringResource(R.string.plan_execution_legacy_zone),
-            )
+            val zone = java.time.ZoneId.systemDefault()
+            val local = target.scheduledAt.atZone(zone)
+            val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+            val format =
+                java.time.format.DateTimeFormatter
+                    .ofLocalizedDateTime(java.time.format.FormatStyle.SHORT)
+            val clock = format.withLocale(locale).format(local)
+            val label =
+                if (zone.rules.getValidOffsets(local.toLocalDateTime()).size == 2) {
+                    stringResource(R.string.calendar_time_with_offset, clock, local.offset.id)
+                } else {
+                    clock
+                }
+            Text(stringResource(R.string.plan_execution_exact, label))
         }
         is PlanTarget.Month -> Unit
     }
@@ -452,10 +464,6 @@ private fun TimeEntryEditor(
             modifier = Modifier.testTag("plan-time-save"),
         ) { Text(stringResource(R.string.plan_time_entry_save)) }
     }
-    LifeTracingSecondaryButton(
-        enabled = editable,
-        onClick = session::closeTimeEntry,
-    ) { Text(stringResource(R.string.plan_time_entry_back)) }
 }
 
 @Composable
@@ -547,6 +555,13 @@ private fun CategoryEditor(
     var open by remember(field.id) { mutableStateOf(false) }
     val selected = (value as? CategoryExecutionValue)?.optionId
     val label = field.accessibleLabel()
+    val checkbox = field.categoryOptions.asCheckboxOptions { it.label() }
+    if (checkbox != null) {
+        CategoryCheckbox(label, selected?.let { it == checkbox.yes.id }, enabled) {
+            session.editCategory(field, if (it) checkbox.yes.id else checkbox.no.id)
+        }
+        return
+    }
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current

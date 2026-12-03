@@ -24,9 +24,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
@@ -67,6 +65,7 @@ import com.alexandr5476.lifetracing.settings.archivedRowKey
 import com.alexandr5476.lifetracing.settings.restoreArchivedTemplate
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -104,55 +103,28 @@ class ArchivedTemplatesProductionTest {
     @Test
     fun route_back_actions_expire_across_transitions_reentry_pause_and_recreation() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            compose.onNodeWithTag("daily-settings").performScrollTo().performClick()
-            val settingsBack = nativeClick("settings-back")
+            openSettings()
             val openArchive = nativeClick("settings-archived-templates")
-            compose.mainClock.autoAdvance = false
-            try {
-                compose.runOnIdle { assertTrue(openArchive()) }
-                compose.mainClock.advanceTimeByFrame()
-                compose.mainClock.advanceTimeByFrame()
-                compose.onNodeWithTag("settings-page").assertExists()
-                compose.onNodeWithTag("archived-page").assertExists()
-                compose.runOnIdle {
-                    assertFalse(openArchive())
-                    assertFalse(settingsBack())
-                }
-            } finally {
-                compose.mainClock.autoAdvance = true
-            }
+            compose.runOnIdle { assertTrue(openArchive()) }
             awaitLoaded()
-            val archiveBack = nativeClick("archived-back")
-            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            compose.onNodeWithTag("settings-page").assertIsDisplayed()
-            compose.onNodeWithTag("archived-page").assertDoesNotExist()
-            compose.runOnIdle {
-                assertFalse(settingsBack())
-                assertFalse(openArchive())
-            }
-            compose.onNodeWithTag("settings-archived-templates").performClick()
-            awaitLoaded()
-            val pausedBack = nativeClick("archived-back")
-            scenario.moveToState(Lifecycle.State.STARTED)
-            scenario.onActivity { assertFalse(pausedBack()) }
-            scenario.moveToState(Lifecycle.State.RESUMED)
-            compose.runOnIdle {
-                assertFalse(pausedBack())
-                assertFalse(archiveBack())
-            }
-            val preRecreationBack = nativeClick("archived-back")
-            scenario.recreate()
-            awaitLoaded()
-            compose.runOnIdle { assertFalse(preRecreationBack()) }
-            compose.onNodeWithTag("archived-back").performClick()
-            compose.onNodeWithTag("settings-page").assertIsDisplayed()
-            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            compose.onNodeWithTag("daily-settings").performScrollTo().assertIsDisplayed()
             compose.onNodeWithTag("settings-page").assertDoesNotExist()
-            compose.onNodeWithTag("daily-settings").performClick()
-            compose.runOnIdle { assertFalse(settingsBack()) }
-            compose.onNodeWithTag("settings-back").performClick()
-            compose.onNodeWithTag("daily-settings").performScrollTo().assertIsDisplayed()
+            compose.runOnIdle { assertFalse(openArchive()) }
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithTag("settings-page").assertIsDisplayed()
+            val current = nativeClick("settings-archived-templates")
+            scenario.moveToState(Lifecycle.State.STARTED)
+            scenario.onActivity { assertFalse(current()) }
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.runOnIdle { assertFalse(current()) }
+            val beforeRecreation = nativeClick("settings-archived-templates")
+            scenario.recreate()
+            compose.runOnIdle { assertFalse(beforeRecreation()) }
+            compose.onNodeWithTag("settings-archived-templates").revealInViewport().performClick()
+            awaitLoaded()
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithTag("settings-page").assertIsDisplayed()
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithTag("primary-tab-settings").assertIsDisplayed()
             compose.onNodeWithTag("settings-page").assertDoesNotExist()
         }
     }
@@ -160,7 +132,7 @@ class ArchivedTemplatesProductionTest {
     @Test
     fun predictive_back_started_on_settings_cannot_pop_the_archive_opened_during_the_gesture() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            compose.onNodeWithTag("daily-settings").performScrollTo().performClick()
+            openSettings()
             val openArchive = nativeClick("settings-archived-templates")
             scenario.onActivity { activity ->
                 val start = BackEventCompat(0f, 0f, 0f, BackEventCompat.EDGE_LEFT)
@@ -181,8 +153,8 @@ class ArchivedTemplatesProductionTest {
             awaitLoaded()
             compose.onNodeWithTag("archived-page").assertIsDisplayed()
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("archived-page").fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithTag("settings-page").assertIsDisplayed()
-            compose.onNodeWithTag("archived-page").assertDoesNotExist()
         }
     }
 
@@ -410,7 +382,7 @@ class ArchivedTemplatesProductionTest {
                 scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 compose.onNodeWithTag("settings-page").assertIsDisplayed()
                 scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-                compose.onNodeWithTag("daily-settings").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("primary-tab-settings").assertIsDisplayed()
             }
         } finally {
             releaseWrite.complete(Unit)
@@ -518,11 +490,15 @@ class ArchivedTemplatesProductionTest {
             val seriesBefore = seriesIds(context)
 
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("primary-tab-library").fetchSemanticsNodes().size ==
+                        1
+                }
                 compose
-                    .onNodeWithText(resource(scenario, R.string.daily_library))
-                    .performScrollTo()
+                    .onNodeWithTag("primary-tab-library")
+                    .revealInViewport()
                     .performClick()
-                compose.onNodeWithText(resource(scenario, R.string.library_new_activity)).assertIsDisplayed()
+                compose.onNodeWithTag("library-heading").assertIsDisplayed()
                 val owner = AtomicReference<LibraryControllerOwner>()
                 val retained = AtomicReference<LibraryController>()
                 scenario.onActivity {
@@ -587,7 +563,7 @@ class ArchivedTemplatesProductionTest {
                     assertSame(retained.get(), afterController)
                     it.onBackPressedDispatcher.onBackPressed()
                 }
-                compose.onNodeWithTag("settings-archived-templates").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("settings-archived-templates").revealInViewport().assertIsDisplayed()
             }
         }
 
@@ -723,9 +699,14 @@ class ArchivedTemplatesProductionTest {
         }
     }
 
+    private fun openSettings() {
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("primary-tab-settings").fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithTag("primary-tab-settings").performClick()
+    }
+
     private fun openArchives() {
-        compose.onNodeWithTag("daily-settings").performScrollTo().performClick()
-        compose.onNodeWithTag("settings-archived-templates").performScrollTo().performClick()
+        openSettings()
+        compose.onNodeWithTag("settings-archived-templates").revealInViewport().performClick()
         awaitLoaded()
     }
 

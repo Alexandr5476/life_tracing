@@ -8,7 +8,6 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -31,12 +30,11 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.alexandr5476.lifetracing.R
@@ -102,24 +100,10 @@ class SequenceStepAccessibilityTest {
             })
         keyboard.enter()
         activate(native(R.string.sequence_editor_add_step))
-        val cancel = dialog(R.string.sequence_editor_cancel)
-        keyboard.enter(cancel)
-        keyboard.awaitFocus(cancel)
-        val cancelId = cancel.fetchSemanticsNode().id
-        keyboard.sendKey(cancel, KeyEvent.KEYCODE_TAB)
-        val next = compose.onNode(isFocused() and hasAnyAncestor(isDialog()))
-        assertTrue(cancelId != next.fetchSemanticsNode().id)
-        next.performKeyInput {
-            keyDown(Key.ShiftLeft)
-            pressKey(Key.Tab)
-            keyUp(Key.ShiftLeft)
-        }
-        keyboard.awaitFocus(cancel)
-        val cancelled =
-            dialog(
-                R.string.sequence_editor_add_local_step,
-            ).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-        activate(dialog(R.string.sequence_editor_cancel))
+        val choose = compose.onNodeWithTag("step-choose-template")
+        val cancelled = choose.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        androidx.test.espresso.Espresso
+            .pressBack()
         compose.runOnIdle { cancelled() }
         assertEquals(
             1,
@@ -128,13 +112,6 @@ class SequenceStepAccessibilityTest {
                 .nodes.size,
         )
         activate(native(R.string.sequence_editor_add_step))
-        val local = dialog(R.string.sequence_editor_add_local_step)
-        val retained = local.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-        activate(local)
-        compose.runOnIdle {
-            retained()
-            cancelled()
-        }
         val added =
             (
                 controller.state.value
@@ -144,10 +121,13 @@ class SequenceStepAccessibilityTest {
             ).value
         assertTrue(added.identity is DraftIdentity.New)
         assertTrue(added.activity is StepActivityDraft.Local)
+        input(R.string.sequence_editor_name, context(added)).performTextReplacement("Local")
+        activate(compose.onNodeWithTag("step-editor-done"))
         val destination = text(R.string.sequence_manipulation_repeat, 2, 1)
         activate(
             compose.onLazyNode(hasContentDescription(text(R.string.sequence_editor_add_step_to_repeat, destination))),
         )
+        chooseExisting()
         val description =
             text(
                 R.string.sequence_step_picker_choice,
@@ -188,12 +168,13 @@ class SequenceStepAccessibilityTest {
             )
         assertEquals(0, reads)
         activate(native(R.string.sequence_editor_add_step))
+        chooseExisting()
         assertEquals(1, reads)
         val list = compose.onNode(hasScrollToIndexAction() and hasAnyAncestor(isDialog()))
-        list.performScrollToIndex(51)
+        list.performScrollToIndex(50)
         activate(dialog(R.string.sequence_editor_load_more))
         assertEquals(1, continuations)
-        list.performScrollToIndex(100)
+        list.performScrollToIndex(99)
         val destination = text(R.string.sequence_step_top_destination)
         val last =
             text(
@@ -222,9 +203,10 @@ class SequenceStepAccessibilityTest {
         compose.runOnIdle { visible.value = true }
         compose.waitForIdle()
         activate(native(R.string.sequence_editor_add_step))
+        chooseExisting()
         compose.runOnIdle { old() }
         compose.onNode(isDialog()).assertExists()
-        compose.onNode(hasScrollToIndexAction() and hasAnyAncestor(isDialog())).performScrollToIndex(100)
+        compose.onNode(hasScrollToIndexAction() and hasAnyAncestor(isDialog())).performScrollToIndex(99)
         activate(compose.onNode(hasContentDescription(last)))
         val selected =
             (
@@ -239,9 +221,11 @@ class SequenceStepAccessibilityTest {
             compose.onLazyNode(hasContentDescription(text(R.string.sequence_editor_add_step_to_repeat, repeatContext))),
         )
         val removed =
-            dialog(
-                R.string.sequence_editor_add_local_step,
-            ).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+            compose
+                .onNodeWithTag("step-choose-template")
+                .fetchSemanticsNode()
+                .config[SemanticsActions.OnClick]
+                .action!!
         compose.runOnIdle {
             controller.updateDraft { it.copy(nodes = emptyList()) }
             removed()
@@ -255,9 +239,13 @@ class SequenceStepAccessibilityTest {
         compose.waitForIdle()
         activate(native(R.string.sequence_editor_add_step))
         val recreated =
-            dialog(
-                R.string.sequence_editor_add_local_step,
-            ).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+            compose
+                .onNodeWithTag("step-choose-template")
+                .fetchSemanticsNode()
+                .config[SemanticsActions.OnClick]
+                .action!!
+        androidx.test.espresso.Espresso
+            .pressBack()
         compose.runOnIdle { attachment.value++ }
         compose.waitForIdle()
         compose.runOnIdle { recreated() }
@@ -286,6 +274,7 @@ class SequenceStepAccessibilityTest {
                 }
             })
         activate(native(R.string.sequence_editor_add_step))
+        chooseExisting()
         compose.onNodeWithText(text(R.string.sequence_step_picker_loading)).assertExists()
         compose.runOnIdle { pending.completeExceptionally(IllegalStateException("Read failed")) }
         compose.waitUntil(5000) { controller.state.value.activityPickerFailed }
@@ -315,17 +304,28 @@ class SequenceStepAccessibilityTest {
                     nodes = listOf(SequenceNodeDraft.Step(step), SequenceNodeDraft.Repeat(repeat)),
                 ),
             )
+
+        fun effective() =
+            com.alexandr5476.lifetracing.domain.EffectiveSequenceStepSettingsResolver.resolveLocalDraft(
+                controller.state.value
+                    .readyDraft()!!
+                    .findStep(step.identity)!!,
+                configuration(controller, step),
+                controller.state.value
+                    .readyDraft()!!
+                    .settings,
+                true,
+            )
         open(step)
         input(R.string.sequence_editor_name, context(step)).performTextReplacement("Edited")
         input(R.string.sequence_editor_short_comment, context(step)).performTextReplacement("Comment")
         activate(native(R.string.activity_editor_timer))
         native(R.string.activity_editor_timer).assertIsSelected()
-        val timer = input(R.string.activity_editor_timer_seconds, context(step))
         for (raw in listOf("bad", "", "0")) {
             val currentTimer = input(R.string.activity_editor_timer_seconds, context(step))
             currentTimer.performTextReplacement(raw)
             currentTimer.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
-            native(R.string.sequence_editor_done).assertIsNotEnabled()
+            compose.onNodeWithTag("step-editor-done").assertIsNotEnabled()
         }
         input(R.string.activity_editor_timer_seconds, context(step)).performTextReplacement("45")
         assertEquals(Duration.ofSeconds(45), configuration(controller, step).timerTarget)
@@ -336,39 +336,19 @@ class SequenceStepAccessibilityTest {
             )
         activate(localZero)
         localZero.assertIsSelected()
-        assertEquals(TimerZeroBehavior.OVERTIME, configuration(controller, step).settings.timerZeroBehavior)
-        val zeroContext =
-            text(
-                R.string.activity_editor_control_context,
-                text(R.string.sequence_step_override_timer_behavior),
+        assertEquals(TimerZeroBehavior.OVERTIME, effective().timerZeroBehavior)
+        val sound = compose.onLazyNode(hasText(text(R.string.sequence_editor_local_timer_sound)) and hasClickAction())
+        val initialSound = effective().timerEndSound
+        activate(sound)
+        assertEquals(!initialSound, effective().timerEndSound)
+        val staleTimer =
+            input(
+                R.string.activity_editor_timer_seconds,
                 context(step),
-            )
-        val explicitZero =
-            compose.onLazyNode(
-                hasText(text(R.string.sequence_editor_timer_zero_finish)) and
-                    SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, zeroContext),
-            )
-        val staleOverride = explicitZero.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-        activate(explicitZero)
-        explicitZero.assertIsSelected()
-        val inheritedZero =
-            compose.onLazyNode(
-                hasText(text(R.string.sequence_editor_inherit)) and
-                    SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, zeroContext),
-            )
-        activate(inheritedZero)
-        inheritedZero.assertIsSelected()
-        assertNull(
-            controller.state.value
-                .readyDraft()!!
-                .findStep(step.identity)!!
-                .overrides.timerZeroBehavior,
-        )
-        val staleTimer = timer.fetchSemanticsNode().config[SemanticsActions.SetText].action!!
+            ).fetchSemanticsNode().config[SemanticsActions.SetText].action!!
         activate(native(R.string.activity_editor_stopwatch))
         compose.runOnIdle {
             staleTimer(AnnotatedString("bad"))
-            staleOverride()
         }
         assertNull(
             controller.state.value
@@ -377,14 +357,14 @@ class SequenceStepAccessibilityTest {
                 .overrides.timerZeroBehavior,
         )
         assertFalse(controller.state.value.hasInvalidInput(controller.state.value.readyDraft()!!))
+
+        compose.onNodeWithText(text(R.string.sequence_editor_local_timer_sound)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.sequence_editor_local_timer_vibration)).assertDoesNotExist()
         activate(native(R.string.activity_editor_none))
         native(R.string.activity_editor_none).assertIsSelected()
         val flags: List<Pair<Int, (ActivityTemplateSettings) -> Boolean>> =
             listOf(
                 R.string.sequence_editor_local_show_seconds to { it.showSeconds },
-                R.string.sequence_editor_local_timer_sound to { it.timerEndSound },
-                R.string.sequence_editor_local_timer_vibration to { it.timerEndVibration },
-                R.string.sequence_editor_local_keep_awake to { it.keepScreenAwake },
                 R.string.sequence_editor_local_confirm_finish to { it.confirmManualFinish },
             )
         for ((label, value) in flags) {
@@ -395,93 +375,12 @@ class SequenceStepAccessibilityTest {
             assertEquals(expected, value(configuration(controller, step).settings))
         }
         input(R.string.sequence_editor_local_start_countdown, context(step)).performTextReplacement("3")
-        assertEquals(Duration.ofSeconds(3), configuration(controller, step).settings.startCountdown)
-        val overrideContext =
-            text(R.string.activity_editor_control_context, text(R.string.sequence_editor_override_sound), context(step))
-        val explicitFalse =
-            compose.onLazyNode(
-                hasText(text(R.string.sequence_editor_off)) and
-                    SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, overrideContext),
-            )
-        activate(explicitFalse)
-        explicitFalse.assertIsSelected()
-        input(R.string.sequence_editor_override_countdown, context(step))
-            .assert(
-                SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")),
-            ).performTextReplacement("0")
-        assertEquals(
-            false,
-            controller.state.value
-                .readyDraft()!!
-                .findStep(step.identity)!!
-                .overrides.timerEndSound,
-        )
-        assertEquals(
-            Duration.ZERO,
-            controller.state.value
-                .readyDraft()!!
-                .findStep(step.identity)!!
-                .overrides.startCountdown,
-        )
-        for (intent in listOf(
-            R.string.sequence_editor_on,
-            R.string.sequence_editor_inherit,
-            R.string.sequence_editor_off,
-        )) {
-            val target =
-                compose.onLazyNode(
-                    hasText(text(intent)) and
-                        SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, overrideContext),
-                )
-            activate(target)
-            target.assertIsSelected()
-            val expected =
-                when (intent) {
-                    R.string.sequence_editor_on -> true
-                    R.string.sequence_editor_off -> false
-                    else -> null
-                }
-            assertEquals(
-                expected,
-                controller.state.value
-                    .readyDraft()!!
-                    .findStep(step.identity)!!
-                    .overrides.timerEndSound,
-            )
-        }
-        input(R.string.sequence_editor_override_countdown, context(step)).performTextReplacement("5")
-        assertEquals(
-            Duration.ofSeconds(5),
-            controller.state.value
-                .readyDraft()!!
-                .findStep(step.identity)!!
-                .overrides.startCountdown,
-        )
-        activate(control(R.string.sequence_editor_inherit, context(step)))
-        assertNull(
-            controller.state.value
-                .readyDraft()!!
-                .findStep(step.identity)!!
-                .overrides.startCountdown,
-        )
-        input(R.string.sequence_editor_override_countdown, context(step))
-            .assert(
-                SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")),
-            ).performTextReplacement("0")
-        assertEquals(
-            Duration.ZERO,
-            controller.state.value
-                .readyDraft()!!
-                .findStep(step.identity)!!
-                .overrides.startCountdown,
-        )
-        activate(control(R.string.sequence_editor_inherit, context(step)))
-        assertNull(
-            controller.state.value
-                .readyDraft()!!
-                .findStep(step.identity)!!
-                .overrides.startCountdown,
-        )
+        assertEquals(Duration.ofSeconds(3), effective().startCountdown)
+        val initialAwake = effective().keepScreenAwake
+        activate(control(R.string.sequence_editor_local_keep_awake, context(step)))
+        assertEquals(!initialAwake, effective().keepScreenAwake)
+        compose.onNodeWithText(text(R.string.sequence_editor_override_countdown)).assertDoesNotExist()
+        activate(compose.onNodeWithTag("step-editor-done"))
         val repeatContext = text(R.string.sequence_manipulation_repeat, 2, 2)
         val count = input(R.string.sequence_editor_repeat_count, repeatContext)
         count.performTextReplacement("bad")
@@ -524,6 +423,139 @@ class SequenceStepAccessibilityTest {
             obsoleteCount(AnnotatedString("99"))
             assertEquals(current, controller.state.value)
         }
+    }
+
+    @Test
+    fun linkedTimerSupportsExplicitAndInheritedOverrides() {
+        val source = choice("timed").copy(timeTrackingMode = TimeTrackingMode.TIMER)
+        val controller = present(SequenceTemplateDraft("Sequence", null), { listOf(source) })
+        activate(native(R.string.sequence_editor_add_step))
+        chooseExisting()
+        activate(compose.onNodeWithText(source.name))
+        val linked =
+            (
+                controller.state.value
+                    .readyDraft()!!
+                    .nodes
+                    .single() as SequenceNodeDraft.Step
+            ).value
+        open(linked)
+        val zeroContext =
+            text(
+                R.string.activity_editor_control_context,
+                text(R.string.sequence_step_override_timer_behavior),
+                context(linked),
+            )
+        val explicitZero =
+            compose.onLazyNode(
+                hasText(text(R.string.sequence_editor_timer_zero_finish)) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, zeroContext),
+            )
+        activate(explicitZero)
+        explicitZero.assertIsSelected()
+        val inheritedZero =
+            compose.onLazyNode(
+                hasText(text(R.string.sequence_editor_inherit)) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, zeroContext),
+            )
+        activate(inheritedZero)
+        inheritedZero.assertIsSelected()
+        assertNull(
+            controller.state.value
+                .readyDraft()!!
+                .findStep(linked.identity)!!
+                .overrides.timerZeroBehavior,
+        )
+        val overrideContext =
+            text(
+                R.string.activity_editor_control_context,
+                text(R.string.sequence_editor_override_sound),
+                context(linked),
+            )
+        val explicitFalse =
+            compose.onLazyNode(
+                hasText(text(R.string.sequence_editor_off)) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, overrideContext),
+            )
+        activate(explicitFalse)
+        explicitFalse.assertIsSelected()
+        input(R.string.sequence_editor_override_countdown, context(linked))
+            .assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")),
+            ).performTextReplacement("0")
+        assertEquals(
+            false,
+            controller.state.value
+                .readyDraft()!!
+                .findStep(linked.identity)!!
+                .overrides.timerEndSound,
+        )
+        assertEquals(
+            Duration.ZERO,
+            controller.state.value
+                .readyDraft()!!
+                .findStep(linked.identity)!!
+                .overrides.startCountdown,
+        )
+        for (intent in listOf(
+            R.string.sequence_editor_on,
+            R.string.sequence_editor_inherit,
+            R.string.sequence_editor_off,
+        )) {
+            val target =
+                compose.onLazyNode(
+                    hasText(text(intent)) and
+                        SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, overrideContext),
+                )
+            activate(target)
+            target.assertIsSelected()
+            val expected =
+                when (intent) {
+                    R.string.sequence_editor_on -> true
+                    R.string.sequence_editor_off -> false
+                    else -> null
+                }
+            assertEquals(
+                expected,
+                controller.state.value
+                    .readyDraft()!!
+                    .findStep(linked.identity)!!
+                    .overrides.timerEndSound,
+            )
+        }
+        input(R.string.sequence_editor_override_countdown, context(linked)).performTextReplacement("5")
+        assertEquals(
+            Duration.ofSeconds(5),
+            controller.state.value
+                .readyDraft()!!
+                .findStep(linked.identity)!!
+                .overrides.startCountdown,
+        )
+        activate(control(R.string.sequence_editor_inherit, context(linked)))
+        assertNull(
+            controller.state.value
+                .readyDraft()!!
+                .findStep(linked.identity)!!
+                .overrides.startCountdown,
+        )
+        input(R.string.sequence_editor_override_countdown, context(linked))
+            .assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")),
+            ).performTextReplacement("0")
+        assertEquals(
+            Duration.ZERO,
+            controller.state.value
+                .readyDraft()!!
+                .findStep(linked.identity)!!
+                .overrides.startCountdown,
+        )
+        activate(control(R.string.sequence_editor_inherit, context(linked)))
+        assertNull(
+            controller.state.value
+                .readyDraft()!!
+                .findStep(linked.identity)!!
+                .overrides.startCountdown,
+        )
     }
 
     @Test
@@ -621,7 +653,7 @@ class SequenceStepAccessibilityTest {
                 R.string.activity_editor_field_name,
                 fieldContext(step, 0),
             ).fetchSemanticsNode().config[SemanticsActions.SetText].action!!
-        activate(control(R.string.sequence_editor_close_step, context(step)))
+        activate(compose.onNodeWithTag("step-editor-done"))
         val before = controller.state.value
         compose.runOnIdle { retained(AnnotatedString("Collapsed")) }
         assertEquals(before, controller.state.value)
@@ -635,6 +667,7 @@ class SequenceStepAccessibilityTest {
         val source = choice("source")
         val controller = present(SequenceTemplateDraft("Sequence", null), { listOf(source) })
         activate(native(R.string.sequence_editor_add_step))
+        chooseExisting()
         val target =
             text(
                 R.string.sequence_step_picker_choice,
@@ -665,7 +698,7 @@ class SequenceStepAccessibilityTest {
                         ),
                     ),
             ).assertDoesNotExist()
-        val close = control(R.string.sequence_editor_close_step, context(pending))
+        val close = compose.onNodeWithTag("step-editor-done")
         val obsoleteClose = close.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         activate(close)
         compose.runOnIdle { obsoleteClose() }
@@ -673,7 +706,7 @@ class SequenceStepAccessibilityTest {
         assertEquals(baseline, controller.state.value)
         open(pending)
         compose.runOnIdle { obsoleteClose() }
-        control(R.string.sequence_editor_close_step, context(pending)).assertExists()
+        compose.onNodeWithTag("step-editor-done").assertExists()
         assertEquals(baseline, controller.state.value)
         assertEquals(
             StepActivityDraft.FromTemplate(source.id),
@@ -765,10 +798,13 @@ class SequenceStepAccessibilityTest {
                 }
                 compose.waitForIdle()
                 input(R.string.activity_editor_default, fieldContext(step, 0)).performTextReplacement("0")
-                input(R.string.sequence_editor_override_countdown, context(step)).performTextReplacement("0")
+                input(R.string.sequence_editor_local_start_countdown, context(step)).performTextReplacement("0")
+                activate(compose.onNodeWithTag("step-editor-done"))
                 activate(native(R.string.sequence_editor_add_step))
-                dialog(R.string.sequence_editor_add_local_step).assertExists()
+                chooseExisting()
+                dialog(R.string.sequence_editor_cancel).assertExists()
                 activate(dialog(R.string.sequence_editor_cancel))
+                open(step)
                 assertEquals(0L, configuration(controller, step).fields.single().defaultNumberScaled)
             }
         }
@@ -826,6 +862,8 @@ class SequenceStepAccessibilityTest {
     ) = (resources ?: compose.activity).getString(id, *args)
 
     private fun native(id: Int) = compose.onLazyNode(hasText(text(id)) and hasClickAction())
+
+    private fun chooseExisting() = activate(compose.onNodeWithTag("step-choose-template"))
 
     private fun dialog(id: Int) = compose.onNode(hasText(text(id)) and hasAnyAncestor(isDialog()))
 

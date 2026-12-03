@@ -70,6 +70,8 @@ import com.alexandr5476.lifetracing.domain.TimerDeadlineCalculator
 import com.alexandr5476.lifetracing.domain.TimerZeroBehavior
 import com.alexandr5476.lifetracing.domain.actionIdentity
 import com.alexandr5476.lifetracing.domain.nextRemainingOccurrence
+import com.alexandr5476.lifetracing.domain.previousCompletedStep
+import com.alexandr5476.lifetracing.domain.returnToPreviousStep
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
@@ -86,10 +88,10 @@ internal data class LivePlanLink(
 class LiveSessionRepository internal constructor(
     internal val database: LifeTracingDatabase,
     nextActivityExecutionId: () -> ActivityExecutionId,
-    nextActivityPauseId: () -> ActivityExecutionPauseId,
+    private val nextActivityPauseId: () -> ActivityExecutionPauseId,
     nextSequenceExecutionId: () -> SequenceExecutionId,
     nextOccurrenceId: () -> SequenceOccurrenceId,
-    nextIntervalId: () -> SequenceIntervalId,
+    private val nextIntervalId: () -> SequenceIntervalId,
     private val activitySnapshotFactory: ActivitySnapshotFactory =
         ActivitySnapshotFactory(
             { ActivitySnapshotId(UUID.randomUUID().toString()) },
@@ -375,10 +377,20 @@ class LiveSessionRepository internal constructor(
             reconcileActivityLocked(at)
             val session = getActiveSessionLocked() ?: return@transaction
             require(session.kind == ActiveSessionKind.ACTIVITY) { "Active session is not an Activity" }
-            database.activityExecutionDao().complete(
-                requireNotNull(session.activityExecutionId).value,
-                at.toEpochMilli(),
-            )
+            val id = requireNotNull(session.activityExecutionId).value
+            val cutoff =
+                database.previewDao().continuous()?.automaticId?.takeIf { it == id }?.let {
+                    requireNotNull(database.activityExecutionDao().getById(id)?.startedAtMs) +
+                        PreviewRepository.MAXIMUM.toMillis()
+                }
+            val end =
+                if (cutoff != null && at.toEpochMilli() >= cutoff) {
+                    database.previewDao().disable()
+                    cutoff
+                } else {
+                    at.toEpochMilli()
+                }
+            database.activityExecutionDao().complete(id, end)
             fulfillActivityPlanIfLinked(requireNotNull(session.activityExecutionId))
             check(database.activeSessionDao().clear() == 1)
         }
@@ -702,6 +714,72 @@ class LiveSessionRepository internal constructor(
         runSequenceCommand(expectedExecutionId, at) { loaded, reconciled ->
             sequenceEngine.endEarly(reconciled, at, loaded.snapshot, loaded.activities)
         }
+
+    fun returnToPrevious(
+        id: SequenceExecutionId,
+        expectedPrevious: SequenceOccurrenceId,
+        expectedCurrent: SequenceOccurrenceId?,
+        expectedUpdate: Instant,
+        at: Instant,
+    ) = transaction {
+        val loaded = loadSequenceRuntime(id)
+        val before = loaded.state
+        val root = before.execution
+        val previous = root.previousCompletedStep()
+        if (previous == null ||
+            previous.id != expectedPrevious ||
+            root.currentOccurrenceId != expectedCurrent ||
+            root.updatedAt != expectedUpdate
+        ) {
+            throw StaleSequenceTargetException("Sequence step changed")
+        }
+        val childDao = database.activityExecutionDao()
+        val previousChild = requireNotNull(childDao.getAggregateByOccurrence(previous.id.value)).toDomain()
+        val updatedAt = maxOf(persisted(at), root.updatedAt.plusMillis(1))
+        val result =
+            before.returnToPreviousStep(
+                loaded.activities.getValue(previous.activitySnapshotId),
+                previousChild,
+                updatedAt,
+                nextIntervalId,
+                nextActivityPauseId,
+            )
+        val afterById = result.execution.intervals.associateBy { it.id }
+        val removed = root.intervals.filter { afterById[it.id] != it }
+        val dao = database.sequenceExecutionDao()
+        removed.chunked(SQLITE_SAFE_BIND_COUNT).forEach { batch ->
+            check(dao.discardIntervals(id.value, batch.map { it.id.value }) == batch.size)
+        }
+        before.currentChild?.let { check(childDao.discardSequenceChild(id.value, it.id.value) == 1) }
+        val priorChildren =
+            if (result.currentChild == null) {
+                check(childDao.discardSequenceChild(id.value, previousChild.id.value) == 1)
+                emptyMap()
+            } else {
+                mapOf(previous.id to previousChild)
+            }
+        val persistedBefore =
+            before.copy(
+                execution = root.copy(intervals = root.intervals.filter { afterById[it.id] == it }),
+                children = priorChildren,
+            )
+        persistSequenceRuntime(loaded.copy(state = persistedBefore), result)
+    }
+
+    fun setSequencePauseComment(
+        id: SequenceExecutionId,
+        pauseId: SequenceIntervalId,
+        comment: String?,
+    ) = transaction {
+        val loaded = loadSequenceRuntime(id)
+        val pause =
+            loaded.state.execution.intervals.singleOrNull {
+                it.endedAt == null &&
+                    it.kind == SequenceIntervalKind.EXPLICIT_PAUSE
+            }
+        if (pause?.id != pauseId) throw StaleSequenceTargetException("Pause changed")
+        check(database.sequenceExecutionDao().updateOpenPauseComment(id.value, pauseId.value, comment) == 1)
+    }
 
     fun startNextSequenceStep(at: Instant): SequenceRuntimeState = startNextSequenceStepFor(null, at)
 
@@ -1265,10 +1343,12 @@ class LiveSessionRepository internal constructor(
         val execution = requireNotNull(database.activityExecutionDao().getAggregate(id.value)).toDomain()
         val planId = execution.planEntryId ?: return
         val completedAt = requireNotNull(execution.completedAt)
+        val original = requireNotNull(database.planEntryDao().getById(planId.value)?.activitySnapshotId)
+        check(database.activityExecutionDao().matchingActivityConfiguration(original, execution.snapshotId.value))
         check(
             database.planEntryDao().fulfillActivity(
                 planId.value,
-                execution.snapshotId.value,
+                original,
                 execution.id.value,
                 completedAt.toEpochMilli(),
             ) == 1,

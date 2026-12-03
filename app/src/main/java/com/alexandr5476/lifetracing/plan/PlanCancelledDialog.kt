@@ -95,6 +95,8 @@ internal fun PlanCancelledDialog(
         title = { present { Text(stringResource(R.string.plan_cancelled), Modifier.semantics { heading() }) } },
         text = {
             present {
+                com.alexandr5476.lifetracing.ui.components
+                    .PendingScreenRead(state.cancelled == PlanLoad.Loading)
                 val window = LocalWindowInfo.current
                 val mode = LocalInputModeManager.current.inputMode
                 var landing by remember { mutableStateOf(true) }

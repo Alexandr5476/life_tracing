@@ -15,7 +15,6 @@ import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.AnnotatedString
@@ -39,6 +38,7 @@ import com.alexandr5476.lifetracing.statistics.StatisticsSeriesDetailController
 import com.alexandr5476.lifetracing.statistics.StatisticsSeriesDetailLoadState
 import com.alexandr5476.lifetracing.statistics.StatisticsSeriesDetailRouteSession
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -140,7 +140,6 @@ class MainActivityStatisticsJourneyTest {
 
         fun openActivityWithKeyboard(overview: StatisticsController): StatisticsSeriesDetailRouteSession {
             val hiddenRefresh = action(overviewNode("statistics-refresh"))
-            val hiddenBack = action(overviewNode("statistics-back"))
             val otherSeries = action(series(history.sequenceId))
             val row = series(history.activityId)
             row
@@ -159,7 +158,7 @@ class MainActivityStatisticsJourneyTest {
             val session = requireNotNull(sessionOrNull())
             assertEquals(history.activityId, session.expectedSeriesId)
             assertEquals(day, session.initialPeriod)
-            reject(hiddenRefresh, hiddenBack, otherSeries, oldSeries)
+            reject(hiddenRefresh, otherSeries, oldSeries)
             assertSame(before, overview.state.value)
             assertSame(session, sessionOrNull())
             return session
@@ -182,10 +181,10 @@ class MainActivityStatisticsJourneyTest {
             detailText(R.string.statistics_number_total, label(R.string.statistics_unavailable)).assertIsDisplayed()
             detailText(R.string.statistics_detail_precision, "2").assertIsDisplayed()
             detailText(R.string.statistics_field_text).assertIsDisplayed()
-            assertCategories()
+            assertCategories(detail)
         }
 
-        private fun assertCategories() {
+        private fun assertCategories(detail: StatisticsSeriesDetail.Activity) {
             val categoryId = StatisticsFieldId.Activity(history.category.id)
             val coverage = label(R.string.statistics_detail_ratio, "2", "3", percent(2.0 / 3))
             detailText(R.string.statistics_field_coverage, coverage).assertIsDisplayed()
@@ -193,7 +192,12 @@ class MainActivityStatisticsJourneyTest {
             for (option in history.category.categoryOptions) {
                 val optionId = StatisticsCategoryOptionId.ActivitySource(option.id)
                 val matcher = SemanticsMatcher.expectValue(DetailOptionIdentity, optionId)
-                val title = label(R.string.statistics_detail_duplicate_name, option.label, option.id.value)
+                val field =
+                    detail.fields
+                        .filterIsInstance<com.alexandr5476.lifetracing.domain.StatisticsFieldDetail.Category>()
+                        .single { it.field.id == categoryId }
+                val ordinal = field.statistics.values.indexOfFirst { it.id == optionId } + 1
+                val title = label(R.string.statistics_detail_duplicate_name, option.label, ordinal.toString())
                 val share = label(R.string.statistics_detail_ratio, "1", "2", percent(0.5))
                 reveal(DETAIL, matcher)
                     .assert(SemanticsMatcher.expectValue(DetailFieldIdentity, categoryId))
@@ -214,10 +218,10 @@ class MainActivityStatisticsJourneyTest {
             reject(pausedRefresh)
             assertSame(state, session.controller.state.value)
 
-            val oldBack = action(detailNode("statistics-detail-back"))
+            val priorPeriod = action(detailNode("statistics-detail-period-day"))
             scenario.recreate()
             detailNode("statistics-detail-series-${history.activityId.value}").assertIsDisplayed()
-            reject(oldBack)
+            reject(priorPeriod)
             assertSame(session, sessionOrNull())
             assertSame(state, session.controller.state.value)
         }
@@ -270,7 +274,7 @@ class MainActivityStatisticsJourneyTest {
             detailText(R.string.statistics_executions, "2").assertIsDisplayed()
             detailText(R.string.statistics_duration_samples, "1").assertIsDisplayed()
             detailText(R.string.statistics_number_total, "${numberText("9223372036854775.807")} km").assertIsDisplayed()
-            activate(detailNode("statistics-detail-back"))
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         }
 
         fun inspectSequenceAndNormalizeRestoredRoute(overview: StatisticsController) {
@@ -302,13 +306,11 @@ class MainActivityStatisticsJourneyTest {
             assertSame(retainedOverview, overview.state.value)
 
             val outgoing = action(overviewNode("statistics-refresh"))
-            val back = action(overviewNode("statistics-back"))
-            compose.runOnIdle {
-                assertTrue(back())
+            scenario.onActivity { activity ->
+                activity.onBackPressedDispatcher.onBackPressed()
                 assertFalse(outgoing())
-                assertFalse(back())
             }
-            compose.onNodeWithText(label(R.string.daily_statistics)).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(label(R.string.daily_statistics)).assertIsDisplayed().assertIsDisplayed()
             assertSame(retainedOverview, overview.state.value)
         }
 
@@ -359,7 +361,7 @@ class MainActivityStatisticsJourneyTest {
             }
             val original = requireNotNull(sessionOrNull())
             canonicalDetail(original, all)
-            val previousBack = action(detailNode("statistics-detail-back"))
+            val previousPeriod = action(detailNode("statistics-detail-period-day"))
             val previousRefresh = action(detailNode("statistics-detail-refresh"))
             val held = HeldRead()
             val reads = mutableListOf<StatisticsPeriod>()
@@ -380,7 +382,7 @@ class MainActivityStatisticsJourneyTest {
                             }
                         }
                     }
-                assertFalse(previousBack())
+                assertFalse(previousPeriod())
                 assertFalse(previousRefresh())
                 assertSame(replacement, owner.activeSession)
             }
@@ -415,7 +417,7 @@ class MainActivityStatisticsJourneyTest {
         }
 
         private fun enterStatistics() {
-            activate(compose.onNodeWithText(label(R.string.daily_statistics)).performScrollTo())
+            activate(compose.onNodeWithText(label(R.string.daily_statistics)).assertIsDisplayed())
             compose.onNodeWithTag(OVERVIEW).assertIsDisplayed()
         }
 
@@ -498,7 +500,18 @@ class MainActivityStatisticsJourneyTest {
         private fun seriesTag(id: StatisticsSeriesId) = "statistics-series-${id.value}"
 
         private fun duplicateSeriesLabel(id: StatisticsSeriesId) =
-            label(R.string.statistics_detail_duplicate_name, StatisticsJourneyHistory.SERIES_NAME, id.value)
+            label(
+                R.string.statistics_detail_duplicate_name,
+                StatisticsJourneyHistory.SERIES_NAME,
+                (
+                    store.statistics
+                        .overview(day)
+                        .series
+                        .filter { it.series.displayName == StatisticsJourneyHistory.SERIES_NAME }
+                        .sortedBy { it.series.id.value }
+                        .indexOfFirst { it.series.id == id } + 1
+                ).toString(),
+            )
     }
 
     private class HeldRead {
@@ -526,7 +539,7 @@ class MainActivityStatisticsJourneyTest {
         matcher: SemanticsMatcher,
     ): SemanticsNodeInteraction {
         compose.onNodeWithTag(list).performScrollToNode(matcher)
-        return compose.onNode(matcher).performScrollTo()
+        return compose.onNode(matcher).revealInViewport()
     }
 
     private fun activate(node: SemanticsNodeInteraction) =

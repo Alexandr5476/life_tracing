@@ -3,6 +3,7 @@
 package com.alexandr5476.lifetracing.data.persistence
 
 import android.content.Context
+import com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
 import com.alexandr5476.lifetracing.domain.ActivityConfigSnapshot
 import com.alexandr5476.lifetracing.domain.ActivityEntryFieldReference
 import com.alexandr5476.lifetracing.domain.ActivityEntryOptionReference
@@ -13,7 +14,6 @@ import com.alexandr5476.lifetracing.domain.ActivityExecution
 import com.alexandr5476.lifetracing.domain.ActivityExecutionFactory
 import com.alexandr5476.lifetracing.domain.ActivityExecutionFieldValue
 import com.alexandr5476.lifetracing.domain.ActivityExecutionId
-import com.alexandr5476.lifetracing.domain.ActivityExecutionPauseId
 import com.alexandr5476.lifetracing.domain.ActivityExecutionValidator
 import com.alexandr5476.lifetracing.domain.ActivityExecutionValueOverride
 import com.alexandr5476.lifetracing.domain.ActivityExecutionValuePolicy
@@ -21,6 +21,7 @@ import com.alexandr5476.lifetracing.domain.ActivityHistoricalSnapshotPolicy
 import com.alexandr5476.lifetracing.domain.ActivityHistoryCorrection
 import com.alexandr5476.lifetracing.domain.ActivityHistoryCorrectionPolicy
 import com.alexandr5476.lifetracing.domain.ActivityHistoryItem
+import com.alexandr5476.lifetracing.domain.ActivityHistoryTimeCorrection
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotCategoryOptionId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFactory
@@ -35,9 +36,6 @@ import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanHistoricalOverlapException
 import com.alexandr5476.lifetracing.domain.PlanTrackableKind
 import com.alexandr5476.lifetracing.domain.PlanningPrecision
-import com.alexandr5476.lifetracing.domain.SequenceExecutionId
-import com.alexandr5476.lifetracing.domain.SequenceIntervalId
-import com.alexandr5476.lifetracing.domain.SequenceOccurrenceId
 import com.alexandr5476.lifetracing.domain.StaleLauncherTargetException
 import com.alexandr5476.lifetracing.domain.StalePlanActionException
 import com.alexandr5476.lifetracing.domain.TextExecutionValue
@@ -65,8 +63,14 @@ class ActivityCommandRepository internal constructor(
         eventZoneId: ZoneId,
         valueOverrides: List<ActivityEntryValueOverride> = emptyList(),
         expectedTemplateRevision: Long? = null,
+        overlapApproved: Boolean = true,
     ): ActivityExecution =
         transaction {
+            if (!overlapApproved &&
+                overlapsCompletedHistory(startedAt, createdAt)
+            ) {
+                throw PlanHistoricalOverlapException()
+            }
             val prepared =
                 prepare(
                     source,
@@ -345,6 +349,94 @@ class ActivityCommandRepository internal constructor(
             ActivityHistoryItem(execution, snapshot)
         }
 
+    fun replaceLive(
+        expected: ActivityExecution,
+        source: ActivityEntrySource,
+        at: Instant,
+        expectedRevision: Long? = null,
+        overrides: List<ActivityEntryValueOverride> = emptyList(),
+    ): ActivityExecution =
+        transaction {
+            require(source !is ActivityEntrySource.Plan)
+            val active = liveSessions.getActiveRuntimeLocked() as? ActiveActivityRuntime
+            if (active?.execution != expected) throw ConcurrentModificationException("Active activity changed")
+            val editedAt = maxOf(Instant.ofEpochMilli(at.toEpochMilli()), expected.updatedAt.plusMillis(1))
+            val target = prepare(source, editedAt, expectedRevision, staleOnUnavailableTemplate = true)
+            val replacement =
+                ActivityExecutionValuePolicy.apply(
+                    com.alexandr5476.lifetracing.domain
+                        .replaceLiveActivity(expected, target.snapshot, editedAt),
+                    target.snapshot,
+                    resolveValueOverrides(target, overrides),
+                )
+            database.previewDao().releaseAutomatic(expected.id.value)
+            database.saveLiveReplacement(replacement, target.directTemplateId)
+            pruneActivitySnapshot(expected.snapshotId)
+            replacement
+        }
+
+    fun updateLiveDetails(
+        expected: ActivityExecution,
+        shortComment: String?,
+        values: List<ActivityExecutionFieldValue>,
+        at: Instant,
+        pauseComment: String? = expected.pauses.singleOrNull { it.endedAt == null }?.comment,
+    ) = transaction {
+        val active = liveSessions.getActiveRuntimeLocked() as? ActiveActivityRuntime
+        if (active == null ||
+            active.execution != expected
+        ) {
+            throw ConcurrentModificationException("Active activity changed")
+        }
+        val pause = expected.pauses.singleOrNull { it.endedAt == null }
+        if (pause != null && pause.comment != pauseComment) {
+            check(
+                database.activityExecutionDao().updateOpenPauseComment(
+                    expected.id.value,
+                    pause.id.value,
+                    pauseComment,
+                ) ==
+                    1,
+            )
+        }
+        database.writeActualDetails(
+            snapshotFactory,
+            ::pruneActivitySnapshot,
+            active.execution,
+            active.snapshot,
+            shortComment,
+            values,
+            at,
+        )
+    }
+
+    fun updateCompletedPlanDetails(
+        id: ActivityExecutionId,
+        correction: ActivityHistoryCorrection,
+        at: Instant,
+    ) = transaction {
+        val item = requireNotNull(getHistory(id))
+        val current = item.execution
+        require(current.planEntryId != null && current.deletedAt == null && current.completedAt != null)
+        if (correction.expectedUpdatedAt != current.updatedAt) throw ConcurrentModificationException("History changed")
+        require(correction.eventZoneId == current.originalZoneId)
+        when (val time = correction.time) {
+            is ActivityHistoryTimeCorrection.Timed ->
+                require(time.startedAt == current.startedAt && time.completedAt == current.completedAt)
+            is ActivityHistoryTimeCorrection.NoLive ->
+                require(current.startedAt == null && time.completedAt == current.completedAt)
+        }
+        database.writeActualDetails(
+            snapshotFactory,
+            ::pruneActivitySnapshot,
+            current,
+            item.snapshot,
+            correction.shortComment,
+            correction.values,
+            at,
+        )
+    }
+
     fun correctHistory(
         id: ActivityExecutionId,
         correction: ActivityHistoryCorrection,
@@ -498,82 +590,6 @@ class ActivityCommandRepository internal constructor(
             }
         }
 
-    private fun resolveValueOverrides(
-        prepared: PreparedSource,
-        overrides: List<ActivityEntryValueOverride>,
-    ): List<ActivityExecutionValueOverride> {
-        if (prepared.directTemplateId != null) {
-            return resolveDirectTemplateValueOverrides(prepared.snapshot, overrides)
-        }
-        return overrides.map { override ->
-            val field =
-                when (val reference = override.field) {
-                    is ActivityEntryFieldReference.Template -> {
-                        throw IllegalArgumentException("Template Field reference requires direct Template use")
-                    }
-                    is ActivityEntryFieldReference.Snapshot -> {
-                        require(prepared.plan != null) { "Snapshot Field reference requires Plan snapshot use" }
-                        prepared.snapshot.fields.singleOrNull { it.id == reference.id }
-                    }
-                    is ActivityEntryFieldReference.OneOff -> {
-                        require(prepared.oneOffFieldIds.isNotEmpty()) { "One-off Field reference requires one-off use" }
-                        prepared.oneOffFieldIds[reference.key]?.let { id ->
-                            prepared.snapshot.fields.singleOrNull { it.id == id }
-                        }
-                    }
-                } ?: throw IllegalArgumentException("Unknown Activity entry Field reference")
-            ActivityExecutionValueOverride(
-                field.id,
-                when (val value = override.value) {
-                    ActivityEntryValue.Missing -> null
-                    is ActivityEntryValue.Number -> NumberExecutionValue(field.id, value.scaledValue)
-                    is ActivityEntryValue.Text -> TextExecutionValue(field.id, value.value)
-                    is ActivityEntryValue.Category ->
-                        CategoryExecutionValue(field.id, resolveOption(prepared, field.id, value.option))
-                },
-            )
-        }
-    }
-
-    private fun resolveOption(
-        prepared: PreparedSource,
-        fieldId: ActivitySnapshotFieldId,
-        reference: ActivityEntryOptionReference,
-    ): ActivitySnapshotCategoryOptionId {
-        val field = prepared.snapshot.fields.single { it.id == fieldId }
-        return when (reference) {
-            is ActivityEntryOptionReference.Template -> {
-                require(prepared.directTemplateId != null) { "Template option reference requires direct Template use" }
-                field.categoryOptions.singleOrNull { it.sourceOptionId == reference.id }?.id
-            }
-            is ActivityEntryOptionReference.Snapshot -> {
-                require(prepared.plan != null) { "Snapshot option reference requires Plan snapshot use" }
-                field.categoryOptions.singleOrNull { it.id == reference.id }?.id
-            }
-            is ActivityEntryOptionReference.OneOff -> {
-                require(prepared.oneOffOptionIds.isNotEmpty()) { "One-off option reference requires one-off use" }
-                prepared.oneOffOptionIds[reference.key]?.takeIf { id -> field.categoryOptions.any { it.id == id } }
-            }
-        } ?: throw IllegalArgumentException("Category option must belong to the selected Field")
-    }
-
-    private fun requireUnambiguousLiveStart(
-        snapshot: ActivityConfigSnapshot,
-        startedAt: Instant,
-        createdAt: Instant,
-    ) {
-        val startedAtMs = startedAt.toEpochMilli()
-        val createdAtMs = createdAt.toEpochMilli()
-        require(startedAtMs <= createdAtMs) { "Start must not be in the future" }
-        if (
-            snapshot.timeTrackingMode == TimeTrackingMode.TIMER &&
-            snapshot.settings.timerZeroBehavior == TimerZeroBehavior.FINISH &&
-            Math.addExact(startedAtMs, requireNotNull(snapshot.timerTarget).toMillis()) <= createdAtMs
-        ) {
-            throw ExpiredFinishTimerStartException()
-        }
-    }
-
     private fun loadSnapshot(id: ActivitySnapshotId): ActivityConfigSnapshot =
         requireNotNull(database.activitySnapshotDao().getAggregate(id.value)) {
             "Unknown ActivitySnapshot: ${id.value}"
@@ -594,26 +610,14 @@ class ActivityCommandRepository internal constructor(
 
     private fun <T> transaction(block: () -> T): T = database.runInTransaction(Callable(block))
 
-    private data class PreparedSource(
-        val snapshot: ActivityConfigSnapshot,
-        val plan: PlanEntry? = null,
-        val directTemplateId: String? = null,
-        val oneOffFieldIds: Map<String, ActivitySnapshotFieldId> = emptyMap(),
-        val oneOffOptionIds: Map<String, ActivitySnapshotCategoryOptionId> = emptyMap(),
-    )
-
     companion object {
-        fun create(context: Context): ActivityCommandRepository {
-            val database = LifeTracingDatabase.builder(context.applicationContext, "lifetracing.db").build()
-            val live =
-                LiveSessionRepository(
-                    database,
-                    { ActivityExecutionId(uuid()) },
-                    { ActivityExecutionPauseId(uuid()) },
-                    { SequenceExecutionId(uuid()) },
-                    { SequenceOccurrenceId(uuid()) },
-                    { SequenceIntervalId(uuid()) },
-                )
+        fun create(context: Context): ActivityCommandRepository =
+            create(
+                LifeTracingDatabase.builder(context.applicationContext, "lifetracing.db").build(),
+            )
+
+        internal fun create(database: LifeTracingDatabase): ActivityCommandRepository {
+            val live = LiveSessionRepository.create(database)
             return ActivityCommandRepository(
                 database,
                 live,
@@ -672,3 +676,129 @@ internal fun resolveDirectTemplateValueOverrides(
             },
         )
     }
+
+private fun LifeTracingDatabase.writeActualDetails(
+    snapshotFactory: ActivitySnapshotFactory,
+    pruneActivitySnapshot: (ActivitySnapshotId) -> Unit,
+    current: ActivityExecution,
+    snapshot: ActivityConfigSnapshot,
+    shortComment: String?,
+    values: List<ActivityExecutionFieldValue>,
+    at: Instant,
+) {
+    val editedAt = maxOf(Instant.ofEpochMilli(at.toEpochMilli()), current.updatedAt.plusMillis(1))
+    var edited = current.copy(values = values, updatedAt = editedAt)
+    ActivityExecutionValidator.requireValid(edited, snapshot)
+    if (shortComment != snapshot.shortComment) {
+        val replacement = snapshotFactory.replaceShortComment(snapshot, shortComment, editedAt)
+        activitySnapshotDao().insertAggregate(replacement.snapshot.toEntityAggregate())
+        edited =
+            edited.copy(
+                snapshotId = replacement.snapshot.id,
+                values = values.map { it.remap(replacement.fieldIds, replacement.optionIds) },
+            )
+    }
+    activityExecutionDao().updateActualDetails(
+        current.toEntityAggregate().execution,
+        edited.toEntityAggregate(),
+    )
+    if (edited.snapshotId != current.snapshotId) pruneActivitySnapshot(current.snapshotId)
+}
+
+private fun LifeTracingDatabase.saveLiveReplacement(
+    replacement: ActivityExecution,
+    templateId: String?,
+) {
+    val editedAt = replacement.updatedAt.toEpochMilli()
+    activityExecutionDao().replaceLiveActivity(replacement.toEntityAggregate())
+    if (replacement.completedAt != null) {
+        check(activeSessionDao().clear() == 1)
+    } else {
+        check(activeSessionDao().updateState(replacement.status.name, editedAt) == 1)
+    }
+    templateId?.let { check(libraryDao().touchActivity(it, editedAt) == 1) }
+}
+
+private data class PreparedSource(
+    val snapshot: ActivityConfigSnapshot,
+    val plan: PlanEntry? = null,
+    val directTemplateId: String? = null,
+    val oneOffFieldIds: Map<String, ActivitySnapshotFieldId> = emptyMap(),
+    val oneOffOptionIds: Map<String, ActivitySnapshotCategoryOptionId> = emptyMap(),
+)
+
+private fun resolveValueOverrides(
+    prepared: PreparedSource,
+    overrides: List<ActivityEntryValueOverride>,
+): List<ActivityExecutionValueOverride> {
+    if (prepared.directTemplateId != null) {
+        return resolveDirectTemplateValueOverrides(prepared.snapshot, overrides)
+    }
+    return overrides.map { override ->
+        val field =
+            when (val reference = override.field) {
+                is ActivityEntryFieldReference.Template -> {
+                    throw IllegalArgumentException("Template Field reference requires direct Template use")
+                }
+                is ActivityEntryFieldReference.Snapshot -> {
+                    require(prepared.plan != null) { "Snapshot Field reference requires Plan snapshot use" }
+                    prepared.snapshot.fields.singleOrNull { it.id == reference.id }
+                }
+                is ActivityEntryFieldReference.OneOff -> {
+                    require(prepared.oneOffFieldIds.isNotEmpty()) { "One-off Field reference requires one-off use" }
+                    prepared.oneOffFieldIds[reference.key]?.let { id ->
+                        prepared.snapshot.fields.singleOrNull { it.id == id }
+                    }
+                }
+            } ?: throw IllegalArgumentException("Unknown Activity entry Field reference")
+        ActivityExecutionValueOverride(
+            field.id,
+            when (val value = override.value) {
+                ActivityEntryValue.Missing -> null
+                is ActivityEntryValue.Number -> NumberExecutionValue(field.id, value.scaledValue)
+                is ActivityEntryValue.Text -> TextExecutionValue(field.id, value.value)
+                is ActivityEntryValue.Category ->
+                    CategoryExecutionValue(field.id, resolveOption(prepared, field.id, value.option))
+            },
+        )
+    }
+}
+
+private fun resolveOption(
+    prepared: PreparedSource,
+    fieldId: ActivitySnapshotFieldId,
+    reference: ActivityEntryOptionReference,
+): ActivitySnapshotCategoryOptionId {
+    val field = prepared.snapshot.fields.single { it.id == fieldId }
+    return when (reference) {
+        is ActivityEntryOptionReference.Template -> {
+            require(prepared.directTemplateId != null) { "Template option reference requires direct Template use" }
+            field.categoryOptions.singleOrNull { it.sourceOptionId == reference.id }?.id
+        }
+        is ActivityEntryOptionReference.Snapshot -> {
+            require(prepared.plan != null) { "Snapshot option reference requires Plan snapshot use" }
+            field.categoryOptions.singleOrNull { it.id == reference.id }?.id
+        }
+        is ActivityEntryOptionReference.OneOff -> {
+            require(prepared.oneOffOptionIds.isNotEmpty()) { "One-off option reference requires one-off use" }
+            prepared.oneOffOptionIds[reference.key]?.takeIf { id -> field.categoryOptions.any { it.id == id } }
+        }
+    } ?: throw IllegalArgumentException("Category option must belong to the selected Field")
+}
+
+private fun requireUnambiguousLiveStart(
+    snapshot: ActivityConfigSnapshot,
+    startedAt: Instant,
+    createdAt: Instant,
+) {
+    val startedAtMs = startedAt.toEpochMilli()
+    val createdAtMs = createdAt.toEpochMilli()
+    require(startedAtMs <= createdAtMs) { "Start must not be in the future" }
+    if (
+        snapshot.timeTrackingMode == TimeTrackingMode.TIMER &&
+        snapshot.settings.timerZeroBehavior == TimerZeroBehavior.FINISH &&
+        Math.addExact(startedAtMs, requireNotNull(snapshot.timerTarget).toMillis()) <= createdAtMs
+    ) {
+        throw ExpiredFinishTimerStartException()
+    }
+}

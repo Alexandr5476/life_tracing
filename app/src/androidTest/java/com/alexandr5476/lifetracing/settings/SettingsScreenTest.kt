@@ -40,7 +40,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.Density
@@ -50,6 +49,7 @@ import com.alexandr5476.lifetracing.ui.appearance.AppLanguage
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
 import com.alexandr5476.lifetracing.ui.appearance.ThemeMode
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.AccentPaletteId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -112,7 +112,7 @@ class SettingsScreenTest {
                 "settings-interface-105",
                 "settings-text-110",
             )
-        val commandTags = listOf("settings-retry", "settings-back", "settings-archived-templates")
+        val commandTags = listOf("settings-retry", "settings-archived-templates")
         val retained = (optionTags + commandTags).map(::nativeClick)
         compose.runOnIdle {
             retained.forEach { assertTrue(it()) }
@@ -126,7 +126,7 @@ class SettingsScreenTest {
                 ),
                 changes,
             )
-            assertEquals(listOf("retry", "back", "archive"), commands)
+            assertEquals(listOf("retry", "archive"), commands)
             changes.clear()
             commands.clear()
             visible.value = false
@@ -302,7 +302,7 @@ class SettingsScreenTest {
             val (prefix, old, requested, canonical) = mutation
             val previouslySelected = compose.onNodeWithTag("$prefix-$old").assertIsSelected()
             val originalAction = nativeClick("$prefix-$old")
-            val choice = compose.onNodeWithTag("$prefix-$requested").performScrollTo().assertIsNotSelected()
+            val choice = compose.onNodeWithTag("$prefix-$requested").revealInViewport().assertIsNotSelected()
             val description = choice.fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single()
             choice.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
             choice.performKeyInput { pressKey(Key.Enter) }
@@ -367,17 +367,17 @@ class SettingsScreenTest {
             }
         }
         keyboard.enter()
-        val dark = compose.onNodeWithTag("settings-theme-DARK").performScrollTo()
+        val dark = compose.onNodeWithTag("settings-theme-DARK").revealInViewport()
         dark.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
         dark.performKeyInput { pressKey(Key.Enter) }
         keyboard.awaitFocus(compose.onNodeWithTag(SETTINGS_HEADING))
         keyTab()
-        compose.onNodeWithTag(SETTINGS_BACK).assertIsFocused()
+        compose.onNodeWithTag(SETTINGS_ARCHIVE).assertIsFocused()
         compose.runOnIdle {
             state.value = SettingsState(initial.copy(themeMode = ThemeMode.DARK), AppLanguage.SYSTEM)
         }
         dark.assertIsSelected().assertIsEnabled()
-        compose.onNodeWithTag(SETTINGS_BACK).assertIsFocused()
+        compose.onNodeWithTag(SETTINGS_ARCHIVE).assertIsFocused()
         compose.runOnIdle { assertEquals(listOf(SettingsChange.Theme(ThemeMode.DARK)), commands) }
     }
 
@@ -423,7 +423,7 @@ class SettingsScreenTest {
             }
         }
         keyboard.enter()
-        val light = compose.onNodeWithTag("settings-theme-LIGHT").performScrollTo()
+        val light = compose.onNodeWithTag("settings-theme-LIGHT").revealInViewport()
         light.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
         light.performKeyInput { pressKey(Key.Enter) }
         compose
@@ -508,7 +508,7 @@ class SettingsScreenTest {
         }
         val russian = compose.onNodeWithTag("settings-language-RUSSIAN")
         val description = choiceDescription(R.string.settings_language, R.string.settings_russian)
-        russian.performScrollTo().performClick()
+        russian.revealInViewport().performClick()
         assertMutationStatus(R.string.settings_write_failure, description)
         val retry = nativeClick(SETTINGS_RETRY)
         compose.runOnIdle {
@@ -573,7 +573,7 @@ class SettingsScreenTest {
             val context = compose.activity.createConfigurationContext(configuration)
             compose
                 .onNodeWithText(context.getString(R.string.settings_title))
-                .performScrollTo()
+                .revealInViewport()
                 .assertIsDisplayed()
             val theme = context.getString(R.string.settings_theme)
             val light = context.getString(R.string.settings_light)
@@ -587,12 +587,12 @@ class SettingsScreenTest {
             options.forEach { assertGroup(it, context) }
             compose
                 .onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
-                .assertCountEquals(24)
+                .assertCountEquals(options.sumOf { it.options.size })
             val actions =
                 options.flatMap { group ->
                     group.options.map { "${group.prefix}-${it.id}" to it.change }
                 }
-            val traversal = listOf(SETTINGS_BACK, SETTINGS_ARCHIVE, SETTINGS_RETRY) + actions.map { it.first }
+            val traversal = listOf(SETTINGS_ARCHIVE, SETTINGS_RETRY) + actions.map { it.first }
             assertKeyboardTraversal(traversal)
             compose.runOnIdle { assertTrue(changes.isEmpty()) }
             actions.forEach { (tag, change) ->
@@ -603,7 +603,7 @@ class SettingsScreenTest {
                 }
             }
             compose.runOnIdle {
-                assertEquals(24, changes.size)
+                assertEquals(options.sumOf { it.options.size }, changes.size)
                 changes.clear()
             }
         }
@@ -661,9 +661,8 @@ class SettingsScreenTest {
             assertTrue(appearanceReload())
         }
         assertReadStatus(R.string.settings_language_read_failure)
-        assertKeyboardTraversal(listOf(SETTINGS_BACK, SETTINGS_ARCHIVE, SETTINGS_RELOAD))
-        // Reverse traversal leaves focus on Back. Reach Reload again using hardware keys.
-        keyTab()
+        assertKeyboardTraversal(listOf(SETTINGS_ARCHIVE, SETTINGS_RELOAD))
+        // Reverse traversal returns to the archive button. Tab to Reload.
         keyTab()
         val languageReload = nativeClick(SETTINGS_RELOAD)
         compose.runOnIdle {
@@ -693,7 +692,7 @@ class SettingsScreenTest {
             .onNodeWithTag("settings-read-status")
             .assertTextEquals(compose.activity.getString(resource))
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-            .performScrollTo()
+            .revealInViewport()
             .assertIsDisplayed()
     }
 
@@ -706,7 +705,7 @@ class SettingsScreenTest {
             .onNodeWithTag("settings-mutation-status")
             .assertTextEquals(context.getString(resource, choice))
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-            .performScrollTo()
+            .revealInViewport()
             .assertIsDisplayed()
     }
 
@@ -722,7 +721,7 @@ class SettingsScreenTest {
 
     private fun assertKeyboardTraversal(tags: List<String>) {
         keyboard.enter()
-        val start = compose.onNodeWithTag(tags.first()).performScrollTo()
+        val start = compose.onNodeWithTag(tags.first()).revealInViewport()
         start.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
         tags.drop(1).forEach { tag ->
             keyTab()
@@ -807,10 +806,9 @@ class SettingsScreenTest {
                 "settings-accent",
                 R.string.settings_accent,
                 "SLATE",
-                listOf(
-                    Option("DEFAULT", R.string.settings_accent_default, SettingsChange.Accent(AccentPaletteId.DEFAULT)),
-                    Option("SLATE", R.string.settings_accent_slate, SettingsChange.Accent(AccentPaletteId.SLATE)),
-                ),
+                AccentPaletteId.entries.map { palette ->
+                    Option(palette.name, palette.labelResource(), SettingsChange.Accent(palette))
+                },
             ),
             OptionGroup(
                 "settings-language",
@@ -841,7 +839,7 @@ class SettingsScreenTest {
         )
 
     private fun nativeClick(tag: String): () -> Boolean {
-        val node = compose.onNodeWithTag(tag).performScrollTo().fetchSemanticsNode()
+        val node = compose.onNodeWithTag(tag).revealInViewport().fetchSemanticsNode()
         return requireNotNull(node.config[SemanticsActions.OnClick].action)
     }
 }

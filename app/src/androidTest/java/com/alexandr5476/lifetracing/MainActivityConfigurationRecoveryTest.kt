@@ -7,7 +7,6 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -15,7 +14,6 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.AnnotatedString
@@ -24,8 +22,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.alexandr5476.lifetracing.data.persistence.RuntimeRecoveryStore
 import com.alexandr5476.lifetracing.domain.StatisticsOverview
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesDetail
-import com.alexandr5476.lifetracing.history.HistoryController
-import com.alexandr5476.lifetracing.runtime.ManifestRuntimeEnvironment
+import com.alexandr5476.lifetracing.history.compactHistoryRange
 import com.alexandr5476.lifetracing.runtime.RuntimeDeadlineIntentCodec
 import com.alexandr5476.lifetracing.runtime.RuntimeIsolationApplication
 import com.alexandr5476.lifetracing.settings.SettingsAppearanceMutations
@@ -38,13 +35,12 @@ import com.alexandr5476.lifetracing.ui.appearance.AppLanguageController
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferencesRepository
 import com.alexandr5476.lifetracing.ui.appearance.ThemeMode
-import com.alexandr5476.lifetracing.ui.historicalTimestampParts
+import com.alexandr5476.lifetracing.ui.revealInViewport
+import com.alexandr5476.lifetracing.ui.showHistoryDate
 import com.alexandr5476.lifetracing.ui.theme.AccentPaletteId
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -70,7 +66,7 @@ class MainActivityConfigurationRecoveryTest {
             val originalAppearance = preferences.preferences.first()
             app.withDisposableRuntime { runtime ->
                 val seed: ConfigurationRecoveryFacts
-                val statistics: ExpectedStatistics
+                val expected: ExpectedReads
                 val baseline: Map<String, Any?>
                 val durable: Map<String, List<List<String?>>>
                 RuntimeRecoveryStore(app, runtime.name).use { store ->
@@ -79,10 +75,11 @@ class MainActivityConfigurationRecoveryTest {
                     // Opening a second Room helper during the Statistics route can make Android
                     // update its SQLite locale metadata while the production reader is active.
                     val period = ConfigurationRecoveryFacts.period
-                    statistics =
-                        ExpectedStatistics(
+                    expected =
+                        ExpectedReads(
                             store.statistics.overview(period),
                             store.statistics.seriesDetail(seed.activity.statisticsSeriesId, period),
+                            requireNotNull(store.history.getActivityDetail(seed.overlapId)).root,
                         )
                     baseline = seed.read(store)
                     durable = store.durableFacts()
@@ -92,7 +89,7 @@ class MainActivityConfigurationRecoveryTest {
                     preferences.setAccentPaletteId(AccentPaletteId.DEFAULT)
                     preferences.setInterfaceScalePercent(100)
                     preferences.setTextScalePercent(100)
-                    verifyRouteRecovery(app, runtime, seed, statistics)
+                    verifyRouteRecovery(app, seed, expected)
                     assertEquals(changedAppearance, AppearancePreferencesRepository(app).preferences.first())
                     runtime.close()
                     RuntimeRecoveryStore(app, runtime.name).use { reopened ->
@@ -113,39 +110,35 @@ class MainActivityConfigurationRecoveryTest {
 
     private fun verifyRouteRecovery(
         app: RuntimeIsolationApplication,
-        runtime: ManifestRuntimeEnvironment,
         seed: ConfigurationRecoveryFacts,
-        statistics: ExpectedStatistics,
+        expected: ExpectedReads,
     ) {
         var originalLanguage: AppLanguage? = null
-        val data = RuntimeRecoveryStore(app, runtime.name)
-        data.use { store ->
-            val journey = Journey(seed, statistics, store)
-            try {
-                val previous =
-                    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                        scenario.onActivity { originalLanguage = AppLanguageController.current() }
-                        awaitAppLocaleRecreation(compose, scenario, "en") {
-                            scenario.onActivity { AppLanguageController.apply(AppLanguage.ENGLISH) }
-                        }
-                        journey.changePreferences(scenario)
+        val journey = Journey(seed, expected)
+        try {
+            val previous =
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    scenario.onActivity { originalLanguage = AppLanguageController.current() }
+                    awaitAppLocaleRecreation(compose, scenario, "en") {
+                        scenario.onActivity { AppLanguageController.apply(AppLanguage.ENGLISH) }
                     }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    val persistedTags =
-                        app
-                            .getSystemService(
-                                LocaleManager::class.java,
-                            ).applicationLocales
-                            .toLanguageTags()
-                    assertEquals("ru", persistedTags)
+                    journey.changePreferences(scenario)
                 }
-                ActivityScenario.launch(MainActivity::class.java).use { journey.verifyFreshLaunch(it, previous) }
-            } finally {
-                originalLanguage?.let { language ->
-                    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                        awaitAppLocaleRecreation(compose, scenario, language.languageTag) {
-                            scenario.onActivity { AppLanguageController.apply(language) }
-                        }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val persistedTags =
+                    app
+                        .getSystemService(
+                            LocaleManager::class.java,
+                        ).applicationLocales
+                        .toLanguageTags()
+                assertEquals("ru", persistedTags)
+            }
+            ActivityScenario.launch(MainActivity::class.java).use { journey.verifyFreshLaunch(it, previous) }
+        } finally {
+            originalLanguage?.let { language ->
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    awaitAppLocaleRecreation(compose, scenario, language.languageTag) {
+                        scenario.onActivity { AppLanguageController.apply(language) }
                     }
                 }
             }
@@ -158,15 +151,15 @@ class MainActivityConfigurationRecoveryTest {
         val formattedTime: String,
     )
 
-    private data class ExpectedStatistics(
+    private data class ExpectedReads(
         val overview: StatisticsOverview,
         val detail: StatisticsSeriesDetail,
+        val history: com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot,
     )
 
     private inner class Journey(
         private val seed: ConfigurationRecoveryFacts,
-        private val statistics: ExpectedStatistics,
-        private val store: RuntimeRecoveryStore,
+        private val expected: ExpectedReads,
     ) {
         private val restoreTag = "archived-restore-${seed.archived.archivedRowKey()}"
 
@@ -175,7 +168,7 @@ class MainActivityConfigurationRecoveryTest {
             val englishTime = inspectHistory(scenario)
             openSettings()
             awaitSelected("settings-language-ENGLISH")
-            assertSettingsLabels("Settings", "Back to Daily")
+            assertSettingsLabels("Settings")
             click("settings-archived-templates")
             awaitArchive()
             val previousRestore = callback(restoreTag)
@@ -187,7 +180,7 @@ class MainActivityConfigurationRecoveryTest {
             val previousSettings = callback("settings-archived-templates")
             awaitAppLocaleRecreation(compose, scenario, "ru") { click("settings-language-RUSSIAN") }
             awaitSelected("settings-language-RUSSIAN")
-            assertSettingsLabels("Настройки", "Назад к текущему дню")
+            assertSettingsLabels("Настройки")
             reject(previousSettings)
             click("settings-archived-templates")
             awaitArchive()
@@ -251,7 +244,7 @@ class MainActivityConfigurationRecoveryTest {
                 assertEquals(AppLanguage.RUSSIAN, AppLanguageController.current())
             }
             awaitSelected("settings-language-RUSSIAN")
-            assertSettingsLabels("Настройки", "Назад к текущему дню")
+            assertSettingsLabels("Настройки")
             listOf("settings-theme-DARK", "settings-accent-SLATE", "settings-interface-120", "settings-text-130")
                 .forEach(::awaitSelected)
             reject(previous.openArchive)
@@ -262,7 +255,7 @@ class MainActivityConfigurationRecoveryTest {
 
         private fun inspectStatistics(scenario: ActivityScenario<MainActivity>): String {
             val seriesId = seed.activity.statisticsSeriesId
-            compose.onNodeWithText(label(scenario, R.string.daily_statistics)).performScrollTo().performClick()
+            compose.onNodeWithText(label(scenario, R.string.daily_statistics)).revealInViewport().performClick()
             overviewNode("statistics-period-custom").performClick()
             listOf("statistics-custom-start", "statistics-custom-end").forEach { tag ->
                 overviewNode(tag).performSemanticsAction(SemanticsActions.SetText) {
@@ -279,9 +272,16 @@ class MainActivityConfigurationRecoveryTest {
             }
             compose.waitUntil(10_000) {
                 val state = controller.get().state.value
-                state.selectedPeriod == ConfigurationRecoveryFacts.period &&
-                    (state.load as? StatisticsLoadState.Content)?.overview == statistics.overview
+                state.selectedPeriod == ConfigurationRecoveryFacts.period && state.load != StatisticsLoadState.Loading
             }
+            assertEquals(
+                expected.overview,
+                (
+                    controller
+                        .get()
+                        .state.value.load as? StatisticsLoadState.Content
+                )?.overview,
+            )
             overviewNode(seriesTag).performClick()
             val locale = locale(scenario)
             val number =
@@ -290,7 +290,7 @@ class MainActivityConfigurationRecoveryTest {
                     .apply { maximumFractionDigits = 3 }
                     .format(BigDecimal("18446744073709551.614"))
             val numberLine = label(scenario, R.string.statistics_number_total, "$number km")
-            awaitSeries(scenario, statistics.detail)
+            awaitSeries(scenario, expected.detail)
             val staleRefresh =
                 requireNotNull(
                     compose
@@ -303,10 +303,10 @@ class MainActivityConfigurationRecoveryTest {
                         .action,
                 )
             scenario.recreate()
-            awaitSeries(scenario, statistics.detail)
+            awaitSeries(scenario, expected.detail)
             val numberMatcher = hasText(numberLine)
             compose.onNodeWithTag("statistics-detail-list").performScrollToNode(numberMatcher)
-            compose.onNode(numberMatcher).performScrollTo().assertIsDisplayed()
+            compose.onNode(numberMatcher).revealInViewport().assertIsDisplayed()
             reject(staleRefresh)
             back(scenario)
             compose.onNodeWithTag("statistics-list").assertIsDisplayed()
@@ -333,44 +333,28 @@ class MainActivityConfigurationRecoveryTest {
         }
 
         private fun inspectHistory(scenario: ActivityScenario<MainActivity>): String {
-            val root = requireNotNull(store.history.getActivityDetail(seed.overlapId)).root
-            // Fix the browse clock at the seeded historical date. Point/details and list
-            // still read this fixture through the canonical repository.
-            scenario.onActivity { activity ->
-                val graph = LifeTracingRuntimeGraph.from(activity)
-                activity.historyControllerOwner.get {
-                    HistoryController(
-                        graph.scope,
-                        readRoots = { query -> withContext(Dispatchers.IO) { store.history.getCompletedRoots(query) } },
-                        now = { root.completedAt },
-                        zoneId = { root.originalZoneId },
-                        readLatestDate = { time ->
-                            withContext(Dispatchers.IO) {
-                                store.history.getLatestCompletedPrimaryLocalDate(time.now, time.zoneId)
-                            }
-                        },
-                        semanticGeneration = graph.coordinator.semanticGeneration,
-                    )
-                }
+            val root = expected.history
+            lateinit var daily: com.alexandr5476.lifetracing.daily.DailyController
+            scenario.onActivity { daily = LifeTracingRuntimeGraph.from(it).dailyController }
+            compose.showHistoryDate(daily, root.primaryLocalDate)
+            val row = "daily-history-activity-" + seed.overlapId.value
+            val range =
+                compactHistoryRange(
+                    root.startedAt,
+                    root.completedAt,
+                    root.originalZoneId,
+                    locale(scenario),
+                    includeDate = false,
+                )
+            compose.onNodeWithTag(row).revealInViewport().assertIsDisplayed()
+            compose.onNodeWithText(range, useUnmergedTree = true).revealInViewport().assertIsDisplayed()
+            compose.onNodeWithTag(row).performSemanticsAction(SemanticsActions.OnClick)
+            val comment = hasText(requireNotNull(seed.activity.shortComment))
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithTag("history-heading").fetchSemanticsNodes().isNotEmpty() &&
+                    compose.onAllNodes(comment, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithText(label(scenario, R.string.daily_history)).performScrollTo().performClick()
-            val start =
-                historicalTimestampParts(requireNotNull(root.startedAt), root.originalZoneId, locale(scenario), true)
-            val end = historicalTimestampParts(root.completedAt, root.originalZoneId, locale(scenario), true)
-            assertEquals(start.localText, end.localText)
-            assertEquals("-04:00", start.utcOffset)
-            assertEquals("-05:00", end.utcOffset)
-            assertEquals(ConfigurationRecoveryFacts.zone.id, start.zoneId)
-            assertEquals(start.zoneId, end.zoneId)
-            val startText =
-                label(scenario, R.string.history_timestamp_context, start.localText, start.utcOffset, start.zoneId)
-            val endText = label(scenario, R.string.history_timestamp_context, end.localText, end.utcOffset, end.zoneId)
-            val range = label(scenario, R.string.history_timed_range, startText, endText)
-            val row = "history-activity-${seed.overlapId.value}"
-            compose.waitUntil(10_000) { compose.onAllNodesWithTag(row).fetchSemanticsNodes().size == 1 }
-            compose.onNodeWithText(range, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-            val comment = hasText(requireNotNull(seed.activity.shortComment)) and hasAnyAncestor(hasTestTag(row))
-            compose.onNode(comment, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+            compose.onNode(comment, useUnmergedTree = true).revealInViewport().assertIsDisplayed()
             back(scenario)
             return range
         }
@@ -380,19 +364,16 @@ class MainActivityConfigurationRecoveryTest {
         compose
             .onNodeWithTag("statistics-list")
             .performScrollToNode(hasTestTag(tag))
-            .let { compose.onNodeWithTag(tag).performScrollTo() }
+            .let { compose.onNodeWithTag(tag).revealInViewport() }
 
     private fun openSettings() {
-        click("daily-settings")
+        click("primary-tab-settings")
         node("settings-heading").assertIsDisplayed()
     }
 
-    private fun assertSettingsLabels(
-        heading: String,
-        back: String,
-    ) {
-        compose.onNodeWithText(heading, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText(back, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    private fun assertSettingsLabels(heading: String) {
+        compose.onNodeWithText(heading, useUnmergedTree = true).revealInViewport().assertIsDisplayed()
+        compose.onNodeWithTag("settings-archived-templates").revealInViewport().assertIsDisplayed()
     }
 
     private fun select(tag: String) {
@@ -415,7 +396,7 @@ class MainActivityConfigurationRecoveryTest {
             .singleOrNull()
             ?.config
 
-    private fun node(tag: String) = compose.onNodeWithTag(tag).performScrollTo()
+    private fun node(tag: String) = compose.onNodeWithTag(tag).revealInViewport()
 
     private fun click(tag: String) = node(tag).performClick()
 

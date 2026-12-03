@@ -92,6 +92,8 @@ private fun RuntimeOccurrence.toEntity(executionId: SequenceExecutionId) =
         completionReason?.name,
         isRuntimeAdded,
         isDeletedFromHistory,
+        allowOvertime,
+        pendingValues?.let(::encodePendingValues),
     )
 
 private fun SequenceOccurrenceEntity.toDomain() =
@@ -108,6 +110,8 @@ private fun SequenceOccurrenceEntity.toDomain() =
         completionReason?.toOccurrenceCompletionReason(),
         isRuntimeAdded,
         isDeletedFromHistory,
+        allowOvertime,
+        pendingValues?.let(::decodePendingValues),
     )
 
 private fun SequenceInterval.toEntity(executionId: SequenceExecutionId) =
@@ -118,6 +122,7 @@ private fun SequenceInterval.toEntity(executionId: SequenceExecutionId) =
         startedAt.toEpochMilli(),
         endedAt?.toEpochMilli(),
         occurrenceId?.value,
+        comment,
     )
 
 private fun SequenceIntervalEntity.toDomain() =
@@ -127,6 +132,7 @@ private fun SequenceIntervalEntity.toDomain() =
         Instant.ofEpochMilli(startedAtMs),
         endedAtMs?.let(Instant::ofEpochMilli),
         occurrenceId?.let(::SequenceOccurrenceId),
+        comment,
     )
 
 private fun SequenceExecutionFieldValue.toEntity(executionId: SequenceExecutionId) =

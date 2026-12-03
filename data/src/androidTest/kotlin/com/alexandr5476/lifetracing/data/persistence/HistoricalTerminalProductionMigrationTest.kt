@@ -93,7 +93,11 @@ class HistoricalTerminalProductionMigrationTest {
                 }
                 source.query("PRAGMA foreign_key_check").use { assertFalse(it.moveToFirst()) }
                 assertTrue("Plan did not exist before v9", "plan_entries" !in source.readCurrentIntegrity())
-                source.readCurrentIntegrity().keys.associateWith { source.factRows(it) }
+                source
+                    .readCurrentIntegrity()
+                    .keys
+                    .associateWith { source.factRows(it) }
+                    .withLiveDetailDefaults()
             }
         // The source connection is closed before production registered migrations run.
         repeat(2) {

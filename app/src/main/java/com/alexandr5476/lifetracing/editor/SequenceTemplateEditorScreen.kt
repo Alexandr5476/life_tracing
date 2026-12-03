@@ -12,6 +12,7 @@ package com.alexandr5476.lifetracing.editor
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -20,11 +21,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +49,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
@@ -68,6 +73,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
@@ -87,6 +93,8 @@ import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.dialogPresentation
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.Duration
 
@@ -99,6 +107,7 @@ fun SequenceTemplateEditorRoute(
     onBack: () -> Unit,
 ) {
     val state by controller.state.collectAsState()
+    PendingScreenRead(state.load == SequenceTemplateEditorLoad.Loading)
     var delivered by remember(controller) { mutableStateOf(false) }
     LaunchedEffect(state.save) {
         if (state.save is SequenceTemplateEditorSave.Committed && !delivered) {
@@ -180,16 +189,14 @@ internal fun SequenceTemplateEditorScreen(
                     CompositionLocalProvider(LocalSequenceEditorActions provides actions) {
                         when (val load = state.load) {
                             SequenceTemplateEditorLoad.Loading ->
-                                SequenceEditorPage(landingIndex = 2) {
-                                    item { SequenceEditorHeading(title) }
-                                    item { SequenceEditorStatus(R.string.sequence_editor_loading) }
+                                SequenceEditorPage(landingIndex = 0) {
                                     item {
-                                        SequenceEditorBack(
-                                            controller,
-                                            onBack,
-                                            Modifier.focusRequester(focus.landing),
+                                        Text(
+                                            title,
+                                            Modifier.focusRequester(focus.landing).focusable().semantics { heading() },
                                         )
                                     }
+                                    item { SequenceEditorStatus(R.string.sequence_editor_loading) }
                                 }
                             is SequenceTemplateEditorLoad.Failure ->
                                 SequenceEditorPage(landingIndex = 2) {
@@ -200,7 +207,6 @@ internal fun SequenceTemplateEditorScreen(
                                             onClick = { actions.invoke(controller::retry) },
                                             modifier = editorFocusTarget().focusRequester(focus.landing),
                                         ) { Text(stringResource(R.string.sequence_editor_retry)) }
-                                        SequenceEditorBack(controller, onBack)
                                     }
                                 }
                             is SequenceTemplateEditorLoad.Ready ->
@@ -286,6 +292,13 @@ private fun SequenceEditorForm(
         val surviving = rows.filterIsInstance<SequenceEditorRow.Step>().map { it.step.identity.editorKey() }.toSet()
         expandedSteps.value = expandedSteps.value.intersect(surviving)
     }
+    var newStepKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val beginLocal: (DraftIdentity<com.alexandr5476.lifetracing.domain.SequenceNodeId>?) -> Unit = { parent ->
+        val id = controller.newKey("step")
+        formActions.update { it.insertStep(parent, id, StepActivityDraft.Local(controller.newLocalActivityDraft())) }
+        newStepKey = id.editorKey()
+        expandedSteps.value = setOf(id.editorKey())
+    }
     val topEnd = remember(draft.nodes.size) { SequenceEditorRow.TopEnd(draft.nodes.size) }
     val dropState = remember { SequenceEditorDropState() }
     val listState = rememberLazyListState()
@@ -325,9 +338,6 @@ private fun SequenceEditorForm(
                     val manipulation = state.manipulation
                     if (manipulation == null) {
                         SequenceEditorHeading(title)
-                        CompositionLocalProvider(LocalSequenceEditorActions provides formActions) {
-                            SequenceEditorBack(controller, onBack, enabled = editable)
-                        }
                     } else {
                         val cancel = stringResource(R.string.sequence_editor_manipulation_cancel)
                         TextButton(
@@ -388,6 +398,7 @@ private fun SequenceEditorForm(
                     onValueChange = { name -> formActions.update { it.copy(name = name) } },
                     modifier =
                         editorInputFocusTarget()
+                            .testTag("sequence-editor-name")
                             .then(if (recoveryPending) Modifier else Modifier.focusRequester(focus.landing))
                             .fillMaxWidth(),
                     label = { Text(stringResource(R.string.sequence_editor_name)) },
@@ -487,10 +498,7 @@ private fun SequenceEditorForm(
                                     formEditable,
                                 ) {
                                     formActions.invoke {
-                                        pickerOrigin = focus.owner
-                                        pickerRecovery = true
-                                        pickerOffer =
-                                            controller.offerStepInsertion(row.repeat.identity)
+                                        beginLocal(row.repeat.identity)
                                     }
                                 }
                             }
@@ -504,40 +512,14 @@ private fun SequenceEditorForm(
                 key(formActions, formEditable) {
                     AddTopLevel(draft, controller, formEditable) {
                         formActions.invoke {
-                            pickerOrigin = focus.owner
-                            pickerRecovery = true
-                            pickerOffer =
-                                controller.offerStepInsertion(null)
+                            beginLocal(null)
                         }
                     }
                 }
             }
         }
         item {
-            if (state.save is SequenceTemplateEditorSave.Failure) {
-                val message =
-                    when {
-                        state.sourceAttempt != null -> sourceFailureMessage(state.save)
-                        state.save.isConflict -> R.string.sequence_editor_conflict
-                        else -> R.string.sequence_editor_save_failure
-                    }
-                SequenceEditorStatus(
-                    if (recoveryPending) R.string.sequence_editor_reload_failure else message,
-                )
-                if (!recoveryPending && (state.save.isConflict || state.sourceAttempt != null)) {
-                    key(state.save, state.sourceActionEpoch) {
-                        val reloadActions =
-                            rememberSequenceEditorActions(controller, state, available = {
-                                controller.state.value.save === state.save &&
-                                    controller.state.value.sourceActionEpoch == state.sourceActionEpoch
-                            })
-                        LifeTracingSecondaryButton(
-                            onClick = { reloadActions.invoke(controller::retry) },
-                            modifier = editorFocusTarget(),
-                        ) { Text(stringResource(R.string.activity_editor_reload)) }
-                    }
-                }
-            }
+            if (expandedSteps.value.isEmpty()) SequenceSaveFailure(state, controller)
             if (state.save is SequenceTemplateEditorSave.Committed) {
                 SequenceEditorStatus(
                     R.string.activity_editor_committed,
@@ -581,6 +563,91 @@ private fun SequenceEditorForm(
             }
         }
     }
+    val currentEditor =
+        rows.filterIsInstance<SequenceEditorRow.Step>().firstOrNull {
+            it.step.identity.editorKey() in
+                expandedSteps.value
+        }
+    if (currentEditor != null && visible && formEditable) {
+        val row = currentEditor
+        val key = row.step.identity.editorKey()
+        val isNew = newStepKey == key
+        val dialogActions =
+            rememberSequenceEditorActions(controller, state, normalModeOnly = true, available = {
+                key in expandedSteps.value &&
+                    controller.state.value
+                        .presentation()
+                        ?.steps
+                        ?.containsKey(row.step.identity) == true
+            })
+        val close = {
+            expandedSteps.value = emptySet()
+            newStepKey = null
+        }
+        val discard = {
+            dialogActions.invoke {
+                if (isNew) formActions.update { it.removeStep(row.step.identity) ?: it }
+                close()
+            }
+        }
+        val present = dialogPresentation()
+        androidx.compose.ui.window.Dialog(onDismissRequest = discard) {
+            present {
+                androidx.compose.material3.Surface(shape = MaterialTheme.shapes.large) {
+                    Column(Modifier.fillMaxWidth().heightIn(max = 640.dp).padding(12.dp)) {
+                        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                            if (isNew) {
+                                TextButton(
+                                    onClick = {
+                                        dialogActions.invoke {
+                                            discard()
+                                            pickerOrigin = focus.owner
+                                            pickerRecovery = true
+                                            pickerOffer = controller.offerStepInsertion(row.repeat)
+                                        }
+                                    },
+                                    modifier =
+                                        Modifier.testTag(
+                                            "step-choose-template",
+                                        ),
+                                ) { Text(stringResource(R.string.step_choose_existing)) }
+                            }
+                            SequenceSaveFailure(state, controller)
+                            StepCard(
+                                row.step,
+                                nodeContexts.getValue(row.step.identity),
+                                expandedSteps,
+                                state,
+                                controller,
+                                row.repeat,
+                                row.repeatCount,
+                                choices[row.templateId],
+                                editable,
+                                draft,
+                                dropState,
+                                autoScroll,
+                                editorOnly = true,
+                            )
+                        }
+                        val local = row.step.activity as? StepActivityDraft.Local
+                        TextButton(
+                            enabled =
+                                (!isNew || !local?.configuration?.name.isNullOrBlank()) &&
+                                    state.stepInputsValid(row.step),
+                            onClick = {
+                                dialogActions.invoke {
+                                    if (controller.state.value.stepInputsValid(row.step)) {
+                                        close()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.align(Alignment.End).testTag("step-editor-done"),
+                        ) { Text(stringResource(R.string.sequence_editor_done)) }
+                    }
+                }
+            }
+        }
+    }
     pickerOffer?.let { offer ->
         if (visible && formEditable && controller.ownsStepInsertion(offer)) {
             key(offer) {
@@ -593,6 +660,38 @@ private fun SequenceEditorForm(
             LaunchedEffect(offer) {
                 controller.dismissStepInsertion(offer)
                 pickerOffer = null
+            }
+        }
+    }
+}
+
+@Composable
+private fun SequenceSaveFailure(
+    state: SequenceTemplateEditorState,
+    controller: SequenceTemplateEditorController,
+) {
+    val recoveryPending = (state.save as? SequenceTemplateEditorSave.Failure)?.committedAwaitingReload == true
+    if (state.save is SequenceTemplateEditorSave.Failure) {
+        val message =
+            when {
+                state.sourceAttempt != null -> sourceFailureMessage(state.save)
+                state.save.isConflict -> R.string.sequence_editor_conflict
+                else -> R.string.sequence_editor_save_failure
+            }
+        SequenceEditorStatus(
+            if (recoveryPending) R.string.sequence_editor_reload_failure else message,
+        )
+        if (!recoveryPending && (state.save.isConflict || state.sourceAttempt != null)) {
+            key(state.save, state.sourceActionEpoch) {
+                val reloadActions =
+                    rememberSequenceEditorActions(controller, state, available = {
+                        controller.state.value.save === state.save &&
+                            controller.state.value.sourceActionEpoch == state.sourceActionEpoch
+                    })
+                LifeTracingSecondaryButton(
+                    onClick = { reloadActions.invoke(controller::retry) },
+                    modifier = editorFocusTarget(),
+                ) { Text(stringResource(R.string.activity_editor_reload)) }
             }
         }
     }
@@ -788,6 +887,7 @@ private fun StepCard(
     draft: SequenceTemplateDraft,
     dropState: SequenceEditorDropState,
     autoScroll: (Float, Float, Long) -> Unit,
+    editorOnly: Boolean = false,
 ) {
     val stepKey = step.identity.editorKey()
     val expanded = stepKey in expandedSteps.value
@@ -842,7 +942,7 @@ private fun StepCard(
                     onLongPress = { if (editable) actions.invoke { controller.enterManipulation(step.identity) } },
                 )
             }.semantics { this.selected = selected }
-    SequenceCard(modifier = modifier, selected = selected) {
+    SequenceCard(modifier = if (editorOnly) Modifier else modifier, selected = selected) {
         val pendingDuplicate = step.activity is StepActivityDraft.Duplicate
         val local =
             when (val activity = step.activity) {
@@ -852,122 +952,129 @@ private fun StepCard(
                 else -> null
             }
         val stepMode = local?.timeTrackingMode ?: choice?.timeTrackingMode
-        val configurationState =
-            stringResource(
-                when (val activity = step.activity) {
-                    is StepActivityDraft.Local -> R.string.sequence_step_local
-                    is StepActivityDraft.Existing ->
-                        if (activity.sourceTemplateId ==
-                            null
-                        ) {
-                            R.string.sequence_step_local
-                        } else {
-                            R.string.sequence_step_linked
-                        }
-                    is StepActivityDraft.FromTemplate -> R.string.sequence_step_pending
-                    is StepActivityDraft.Duplicate -> R.string.sequence_editor_pending_duplicate
-                },
-            )
-        repeatCount?.let {
-            Text(
+        if (!editorOnly) {
+            val configurationState =
                 stringResource(
-                    R.string.sequence_editor_repeat_child_label,
-                    stringResource(R.string.sequence_editor_repeat_label, it),
-                ),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
+                    when (val activity = step.activity) {
+                        is StepActivityDraft.Local -> R.string.sequence_step_local
+                        is StepActivityDraft.Existing ->
+                            if (activity.sourceTemplateId ==
+                                null
+                            ) {
+                                R.string.sequence_step_local
+                            } else {
+                                R.string.sequence_step_linked
+                            }
+                        is StepActivityDraft.FromTemplate -> R.string.sequence_step_pending
+                        is StepActivityDraft.Duplicate -> R.string.sequence_editor_pending_duplicate
+                    },
+                )
+            repeatCount?.let {
+                Text(
+                    stringResource(
+                        R.string.sequence_editor_repeat_child_label,
+                        stringResource(R.string.sequence_editor_repeat_label, it),
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Text(
+                local?.name ?: choice?.name ?: stringResource(R.string.sequence_editor_unavailable_activity),
+                modifier =
+                    Modifier.semantics {
+                        heading()
+                        contentDescription = context
+                        stateDescription = configurationState
+                        this.selected = selected
+                    },
+                style = MaterialTheme.typography.titleSmall,
             )
-        }
-        Text(
-            local?.name ?: choice?.name ?: stringResource(R.string.sequence_editor_unavailable_activity),
-            modifier =
-                Modifier.semantics {
-                    heading()
-                    contentDescription = context
-                    stateDescription = configurationState
-                    this.selected = selected
-                },
-            style = MaterialTheme.typography.titleSmall,
-        )
-        Text(local?.compactFact() ?: choice?.compactFact().orEmpty(), style = MaterialTheme.typography.bodySmall)
-        if (manipulation != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-                ManipulationHandle(
-                    R.string.sequence_editor_move_step,
-                    step.identity,
-                    editable,
-                    controller::selectManipulation,
-                    draft,
-                    dropState,
-                    autoScroll,
-                ) { destination -> controller.moveManipulation(step.identity, destination) }
-                if (step.identity is DraftIdentity.Existing && step.activity is StepActivityDraft.Existing) {
+            Text(local?.compactFact() ?: choice?.compactFact().orEmpty(), style = MaterialTheme.typography.bodySmall)
+            if (manipulation != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
                     ManipulationHandle(
-                        R.string.sequence_editor_duplicate_step,
+                        R.string.sequence_editor_move_step,
                         step.identity,
                         editable,
                         controller::selectManipulation,
                         draft,
                         dropState,
                         autoScroll,
-                        duplicate = true,
-                    ) { destination -> controller.duplicateManipulation(step.identity, destination) }
-                }
-            }
-        }
-        if (pendingDuplicate) {
-            SequenceNodeManipulationAction(step.identity, context, state, controller, editable)
-            Text(stringResource(R.string.sequence_editor_pending_duplicate), style = MaterialTheme.typography.bodySmall)
-            return@SequenceCard
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-            SequenceNodeManipulationAction(step.identity, context, state, controller, editable)
-            key(disclosureActions, editable) {
-                CompositionLocalProvider(
-                    LocalEditorTargetExists provides {
-                        disclosureEpoch.value == epoch && stepActions.exists()
-                    },
-                ) {
-                    LifeTracingSecondaryButton(
-                        onClick = {
-                            if (editable) {
-                                disclosureActions.invoke {
-                                    disclosureEpoch.value++
-                                    expandedSteps.value =
-                                        if (expanded) expandedSteps.value - stepKey else expandedSteps.value + stepKey
-                                }
-                            }
-                        },
-                        modifier =
-                            editorFocusTarget(
-                                stringResource(
-                                    R.string.activity_editor_control_context,
-                                    stringResource(
-                                        if (expanded) {
-                                            R.string.sequence_editor_close_step
-                                        } else {
-                                            R.string.sequence_editor_edit_step
-                                        },
-                                    ),
-                                    context,
-                                ),
-                            ).semantics {
-                                stateDescription = if (expanded) expandedDescription else collapsedDescription
-                            },
-                        enabled = editable,
-                    ) {
-                        Text(
-                            stringResource(
-                                if (expanded) {
-                                    R.string.sequence_editor_close_step
-                                } else {
-                                    R.string.sequence_editor_edit_step
-                                },
-                            ),
-                        )
+                    ) { destination -> controller.moveManipulation(step.identity, destination) }
+                    if (step.identity is DraftIdentity.Existing && step.activity is StepActivityDraft.Existing) {
+                        ManipulationHandle(
+                            R.string.sequence_editor_duplicate_step,
+                            step.identity,
+                            editable,
+                            controller::selectManipulation,
+                            draft,
+                            dropState,
+                            autoScroll,
+                            duplicate = true,
+                        ) { destination -> controller.duplicateManipulation(step.identity, destination) }
                     }
                 }
             }
+            if (pendingDuplicate) {
+                SequenceNodeManipulationAction(step.identity, context, state, controller, editable)
+                Text(
+                    stringResource(R.string.sequence_editor_pending_duplicate),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                return@SequenceCard
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
+                SequenceNodeManipulationAction(step.identity, context, state, controller, editable)
+                key(disclosureActions, editable) {
+                    CompositionLocalProvider(
+                        LocalEditorTargetExists provides {
+                            disclosureEpoch.value == epoch && stepActions.exists()
+                        },
+                    ) {
+                        LifeTracingSecondaryButton(
+                            onClick = {
+                                if (editable) {
+                                    disclosureActions.invoke {
+                                        disclosureEpoch.value++
+                                        expandedSteps.value =
+                                            if (expanded) emptySet() else setOf(stepKey)
+                                    }
+                                }
+                            },
+                            modifier =
+                                editorFocusTarget(
+                                    stringResource(
+                                        R.string.activity_editor_control_context,
+                                        stringResource(
+                                            if (expanded) {
+                                                R.string.sequence_editor_close_step
+                                            } else {
+                                                R.string.sequence_editor_edit_step
+                                            },
+                                        ),
+                                        context,
+                                    ),
+                                ).semantics {
+                                    testTag = "step-disclosure-$stepKey"
+                                    stateDescription = if (expanded) expandedDescription else collapsedDescription
+                                },
+                            enabled = editable,
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (expanded) {
+                                        R.string.sequence_editor_close_step
+                                    } else {
+                                        R.string.sequence_editor_edit_step
+                                    },
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            return@SequenceCard
         }
         if (!expanded) return@SequenceCard
         key(contentLease, editable) {
@@ -995,26 +1102,29 @@ private fun StepCard(
                         controller,
                     )
                 }
-                OverrideToggle(
-                    R.string.sequence_editor_override_sound,
-                    step.overrides.timerEndSound,
-                    editable,
-                ) { value ->
-                    contentLease.update {
-                        it.updateStep(
-                            step.identity,
-                        ) { current -> current.copy(overrides = current.overrides.copy(timerEndSound = value)) }
+                if (!step.linkedToTemplate()) return@CompositionLocalProvider
+                if (stepMode == TimeTrackingMode.TIMER) {
+                    OverrideToggle(
+                        R.string.sequence_editor_override_sound,
+                        step.overrides.timerEndSound,
+                        editable,
+                    ) { value ->
+                        contentLease.update {
+                            it.updateStep(
+                                step.identity,
+                            ) { current -> current.copy(overrides = current.overrides.copy(timerEndSound = value)) }
+                        }
                     }
-                }
-                OverrideToggle(
-                    R.string.sequence_editor_override_vibration,
-                    step.overrides.timerEndVibration,
-                    editable,
-                ) { value ->
-                    contentLease.update {
-                        it.updateStep(
-                            step.identity,
-                        ) { current -> current.copy(overrides = current.overrides.copy(timerEndVibration = value)) }
+                    OverrideToggle(
+                        R.string.sequence_editor_override_vibration,
+                        step.overrides.timerEndVibration,
+                        editable,
+                    ) { value ->
+                        contentLease.update {
+                            it.updateStep(
+                                step.identity,
+                            ) { current -> current.copy(overrides = current.overrides.copy(timerEndVibration = value)) }
+                        }
                     }
                 }
                 OverrideToggle(
@@ -1153,6 +1263,9 @@ private fun ManipulationHandle(
     )
 }
 
+private fun ActivityStepDraft.linkedToTemplate() =
+    activity is StepActivityDraft.FromTemplate || (activity as? StepActivityDraft.Existing)?.sourceTemplateId != null
+
 @Composable
 private fun LocalActivityDetails(
     step: ActivityStepDraft,
@@ -1162,6 +1275,19 @@ private fun LocalActivityDetails(
     editable: Boolean,
 ) {
     val actions = LocalSequenceStepActions.current
+    val linked = step.linkedToTemplate()
+    val draft = state.readyDraft() ?: return
+    val resolved =
+        com.alexandr5476.lifetracing.domain.EffectiveSequenceStepSettingsResolver.resolveLocalDraft(
+            step,
+            activity,
+            draft.settings,
+            state
+                .presentation()
+                ?.steps
+                ?.keys
+                ?.firstOrNull() == step.identity,
+        )
     LifeTracingOutlinedTextField(
         value = activity.name,
         onValueChange = { name -> if (editable) actions.activity { it.copy(name = name) } },
@@ -1181,7 +1307,6 @@ private fun LocalActivityDetails(
         label = { Text(stringResource(R.string.sequence_editor_short_comment)) },
         enabled = editable,
     )
-    SequenceEditorHeading(stringResource(R.string.activity_editor_tracking))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
         TimeTrackingMode.entries.forEach { mode ->
             ChoiceButton(
@@ -1196,6 +1321,7 @@ private fun LocalActivityDetails(
                                 1,
                             ) {}
                         } else if (mode != TimeTrackingMode.TIMER) {
+                            actions.step { it.copy(overrides = it.overrides.copy(timerZeroBehavior = null)) }
                             controller.clearNumberInput(SequenceEditorInputKey.timerTarget(step.identity))
                         }
                         actions.activity {
@@ -1246,13 +1372,13 @@ private fun LocalActivityDetails(
                     it.copy(timerTarget = target)
                 }
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-                TimerZeroBehavior.entries.forEach { behavior ->
-                    ChoiceButton(selected = activity.settings.timerZeroBehavior == behavior, onClick = {
-                        actions.activity {
-                            it.copy(settings = it.settings.copy(timerZeroBehavior = behavior))
-                        }
-                    }, enabled = editable) { Text(stringResource(timerZeroBehaviorLabel(behavior))) }
+            if (!linked) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
+                    TimerZeroBehavior.entries.forEach { behavior ->
+                        ChoiceButton(selected = resolved.timerZeroBehavior == behavior, onClick = {
+                            actions.step { it.copy(overrides = it.overrides.copy(timerZeroBehavior = behavior)) }
+                        }, enabled = editable) { Text(stringResource(timerZeroBehaviorLabel(behavior))) }
+                    }
                 }
             }
         }
@@ -1262,19 +1388,19 @@ private fun LocalActivityDetails(
             it.copy(settings = it.settings.copy(showSeconds = !it.settings.showSeconds))
         }
     }
-    ToggleRow(R.string.sequence_editor_local_timer_sound, activity.settings.timerEndSound, editable) {
-        actions.activity {
-            it.copy(settings = it.settings.copy(timerEndSound = !it.settings.timerEndSound))
-        }
-    }
-    ToggleRow(R.string.sequence_editor_local_timer_vibration, activity.settings.timerEndVibration, editable) {
-        actions.activity {
-            it.copy(settings = it.settings.copy(timerEndVibration = !it.settings.timerEndVibration))
-        }
-    }
-    ToggleRow(R.string.sequence_editor_local_keep_awake, activity.settings.keepScreenAwake, editable) {
-        actions.activity {
-            it.copy(settings = it.settings.copy(keepScreenAwake = !it.settings.keepScreenAwake))
+    if (!linked) {
+        TimerAlertOptions(
+            activity.timeTrackingMode,
+            activity.settings.copy(
+                timerEndSound = resolved.timerEndSound,
+                timerEndVibration = resolved.timerEndVibration,
+            ),
+            editable,
+            sound = { value -> actions.step { it.copy(overrides = it.overrides.copy(timerEndSound = value)) } },
+            vibration = { value -> actions.step { it.copy(overrides = it.overrides.copy(timerEndVibration = value)) } },
+        )
+        ToggleRow(R.string.sequence_editor_local_keep_awake, resolved.keepScreenAwake, editable) {
+            actions.step { it.copy(overrides = it.overrides.copy(keepScreenAwake = !resolved.keepScreenAwake)) }
         }
     }
     ToggleRow(R.string.sequence_editor_local_confirm_finish, activity.settings.confirmManualFinish, editable) {
@@ -1282,16 +1408,18 @@ private fun LocalActivityDetails(
             it.copy(settings = it.settings.copy(confirmManualFinish = !it.settings.confirmManualFinish))
         }
     }
-    DurationField(
-        R.string.sequence_editor_local_start_countdown,
-        SequenceEditorInputKey.activityCountdown(step.identity),
-        activity.settings.startCountdown,
-        state,
-        controller,
-        editable,
-    ) { countdown ->
-        actions.activity {
-            it.copy(settings = it.settings.copy(startCountdown = countdown))
+    if (!linked) {
+        DurationField(
+            R.string.sequence_editor_local_start_countdown,
+            SequenceEditorInputKey.activityCountdown(step.identity),
+            resolved.startCountdown,
+            state,
+            controller,
+            editable,
+        ) { countdown ->
+            actions.step {
+                it.copy(overrides = it.overrides.copy(startCountdown = countdown))
+            }
         }
     }
     LocalActivityFields(step, activity, controller, editable)

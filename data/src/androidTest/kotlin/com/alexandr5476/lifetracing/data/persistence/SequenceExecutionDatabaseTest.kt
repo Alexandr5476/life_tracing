@@ -512,9 +512,9 @@ class SequenceExecutionDatabaseTest {
             ),
         )
         listOf(
-            "INSERT INTO sequence_intervals VALUES ('unknown', 'execution', 'UNKNOWN', 0, 1, NULL)",
-            "INSERT INTO sequence_intervals VALUES ('reversed', 'execution', 'EXPLICIT_PAUSE', 2, 1, NULL)",
-            "INSERT INTO sequence_intervals VALUES ('missing-root', 'missing', 'EXPLICIT_PAUSE', 0, 1, NULL)",
+            "INSERT INTO sequence_intervals VALUES ('unknown', 'execution', 'UNKNOWN', 0, 1, NULL, NULL)",
+            "INSERT INTO sequence_intervals VALUES ('reversed', 'execution', 'EXPLICIT_PAUSE', 2, 1, NULL, NULL)",
+            "INSERT INTO sequence_intervals VALUES ('missing-root', 'missing', 'EXPLICIT_PAUSE', 0, 1, NULL, NULL)",
         ).forEach { statement ->
             assertThrows(SQLiteConstraintException::class.java) { sql(statement) }
         }

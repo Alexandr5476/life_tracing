@@ -20,7 +20,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
@@ -32,6 +31,7 @@ import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -198,9 +198,9 @@ class StatisticsPeriodAccessibilityTest {
             assertApplied(applied, R.string.statistics_period_year, "2028-12-31")
 
             scrollToOverview(StatisticsOverviewItem.HEADER)
-            compose.onNodeWithTag("$prefix-refresh").performScrollTo().performClick()
+            compose.onNodeWithTag("$prefix-refresh").revealInViewport().performClick()
             scrollToOverview(StatisticsOverviewItem.STATUS)
-            compose.onNodeWithTag("$prefix-retry").performScrollTo().performClick()
+            compose.onNodeWithTag("$prefix-retry").revealInViewport().performClick()
             assertEquals(listOf(applied, applied), reads.drop(attempts))
 
             periodNode(end).performTextReplacement("2028-03-02")
@@ -292,7 +292,7 @@ class StatisticsPeriodAccessibilityTest {
         private fun periodNode(tag: String) =
             run {
                 scrollToOverview(StatisticsOverviewItem.PERIOD)
-                compose.onNodeWithTag(tag).performScrollTo()
+                compose.onNodeWithTag(tag).revealInViewport()
             }
 
         private fun scrollToOverview(key: StatisticsOverviewItem) {

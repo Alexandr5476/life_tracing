@@ -92,6 +92,35 @@ class DailyControllerTest {
         }
 
     @Test
+    fun returningToAnUnchangedDayRetainsTheContentWhileReadingAgain() =
+        runBlocking {
+            val harness = Harness()
+            val controller = harness.controller(this)
+            val release = CompletableDeferred<Unit>()
+            try {
+                controller.awaitLoaded()
+                val previous = controller.state.value.load
+                controller.onHidden()
+                val started = CompletableDeferred<Unit>()
+                harness.reader = {
+                    started.complete(Unit)
+                    release.await()
+                    harness.daily
+                }
+                controller.onVisible()
+                withTimeout(2_000) { started.await() }
+                assertEquals(previous, controller.state.value.load)
+                controller.onHidden()
+                harness.semantic.value++
+                controller.onVisible()
+                assertEquals(DailyLoadState.Loading, controller.state.value.load)
+            } finally {
+                release.complete(Unit)
+                controller.close()
+            }
+        }
+
+    @Test
     fun exactPlanBoundaryRefreshesBeforeExactlyAtAndAfterTheScheduledInstant() =
         runBlocking {
             val scheduledAt = Instant.parse("2026-08-20T10:00:00Z")
@@ -256,6 +285,35 @@ class DailyControllerTest {
 
             assertEquals(2, harness.queries.size)
             controller.close()
+        }
+
+    @Test
+    fun disposingThePreviousDayScreenAllowsTheNewScreenToKeepReading() =
+        runBlocking {
+            val harness = Harness()
+            val controller = harness.controller(this)
+            try {
+                controller.awaitLoaded()
+                val previous = Any()
+                val current = Any()
+                controller.onRouteEntered(previous)
+                controller.onRouteEntered(current)
+                controller.onRouteLeft(previous)
+                val yesterday =
+                    controller.state.value.selectedDate
+                        .minusDays(1)
+                controller.dispatch(DailyAction.PreviousDay)
+                controller.awaitLoaded()
+                assertEquals(yesterday, harness.queries.last().selectedDate)
+                controller.onRouteLeft(current)
+                controller.dispatch(DailyAction.NextDay)
+                assertEquals(DailyLoadState.Loading, controller.state.value.load)
+                controller.onRouteEntered(Any())
+                controller.awaitLoaded()
+                assertEquals(yesterday.plusDays(1), harness.queries.last().selectedDate)
+            } finally {
+                controller.close()
+            }
         }
 
     @Test

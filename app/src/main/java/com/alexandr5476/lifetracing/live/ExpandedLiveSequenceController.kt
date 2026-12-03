@@ -29,12 +29,14 @@ import com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline
 import com.alexandr5476.lifetracing.domain.RuntimeInsertionPlacement
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceStatus
 import com.alexandr5476.lifetracing.domain.SequenceExecutionId
+import com.alexandr5476.lifetracing.domain.SequenceIntervalId
 import com.alexandr5476.lifetracing.domain.SequenceOccurrenceId
 import com.alexandr5476.lifetracing.domain.StaleSequenceRouteException
 import com.alexandr5476.lifetracing.domain.StaleSequenceTargetException
 import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.WallClock
+import com.alexandr5476.lifetracing.domain.previousCompletedStep
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
 import com.alexandr5476.lifetracing.launcher.parseLauncherNumber
 import com.alexandr5476.lifetracing.runtime.RuntimeMutationGate
@@ -111,6 +113,21 @@ internal sealed interface ExpandedSequenceCommand {
 
     data class Resume(
         override val executionId: SequenceExecutionId,
+        override val at: Instant,
+    ) : ExpandedSequenceCommand
+
+    data class Previous(
+        override val executionId: SequenceExecutionId,
+        val previous: SequenceOccurrenceId,
+        val current: SequenceOccurrenceId?,
+        val expectedUpdate: Instant,
+        override val at: Instant,
+    ) : ExpandedSequenceCommand
+
+    data class PauseComment(
+        override val executionId: SequenceExecutionId,
+        val pause: SequenceIntervalId,
+        val text: String?,
         override val at: Instant,
     ) : ExpandedSequenceCommand
 
@@ -331,6 +348,27 @@ internal class ExpandedLiveSequenceController(
                 .Resume(sequence.runtime.execution.id, wallClock.now())
                 .takeIf { expandedActions(sequence.state).resume }
         }
+
+    fun previous() =
+        submit { sequence ->
+            val root = sequence.runtime.execution
+            root.previousCompletedStep()?.let {
+                ExpandedSequenceCommand.Previous(
+                    root.id,
+                    it.id,
+                    root.currentOccurrenceId,
+                    root.updatedAt,
+                    wallClock.now(),
+                )
+            }
+        }
+
+    fun savePauseComment(
+        pause: SequenceIntervalId,
+        text: String?,
+    ) = submit { sequence ->
+        ExpandedSequenceCommand.PauseComment(sequence.runtime.execution.id, pause, text, wallClock.now())
+    }
 
     fun startNext() =
         submit { sequence ->
@@ -676,13 +714,19 @@ internal class ExpandedLiveSequenceController(
 
     private fun draftFor(row: ExpandedLiveSequenceOccurrence): CurrentValueDraft {
         val actual =
-            row.childExecution
-                ?.values
+            (row.childExecution?.values ?: row.occurrence.pendingValues)
                 ?.associateBy(ActivityExecutionFieldValue::snapshotFieldId)
                 .orEmpty()
         val values =
             row.activity.fields.associate { field ->
-                field.id to if (row.childExecution != null) actual[field.id] else field.defaultValue()
+                field.id to
+                    if (row.childExecution != null ||
+                        row.occurrence.pendingValues != null
+                    ) {
+                        actual[field.id]
+                    } else {
+                        field.defaultValue()
+                    }
             }
         return CurrentValueDraft(
             row.occurrence.id,

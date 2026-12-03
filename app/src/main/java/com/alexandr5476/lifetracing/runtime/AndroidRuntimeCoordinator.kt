@@ -28,6 +28,31 @@ class AndroidRuntimeCoordinator internal constructor(
     private val log: (String) -> Unit,
     internal val mutationGate: RuntimeMutationGate = RuntimeMutationGate(),
 ) {
+    internal var preview: com.alexandr5476.lifetracing.data.persistence.PreviewRepository? = null
+    internal var lossTitle: () -> String = { "Потеря времени" }
+
+    private fun advanceMeasurement() {
+        preview?.reconcileMeasurement(wallClock.now(), lossTitle(), java.time.ZoneId.systemDefault())
+    }
+
+    private fun nextDeadline(runtime: ActiveRuntime?): RuntimeDeadline? =
+        listOfNotNull(
+            runtime?.let(NextRuntimeDeadlineResolver::resolve),
+            preview?.measurementDeadline(),
+        ).minByOrNull { it.at }
+
+    internal suspend fun setMeasurement(enabled: Boolean) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            mutationGate.admit().run {
+                mutex.withLock {
+                    preview?.setMeasurement(enabled, wallClock.now(), lossTitle(), java.time.ZoneId.systemDefault())
+                    reconcileAndScheduleLocked(false)
+                    invalidateSemanticState()
+                }
+            }
+        }
+    }
+
     private val mutex = Mutex()
     private val mutableSemanticGeneration = MutableStateFlow(0L)
     val semanticGeneration: StateFlow<Long> = mutableSemanticGeneration.asStateFlow()
@@ -94,6 +119,7 @@ class AndroidRuntimeCoordinator internal constructor(
     suspend fun onRuntimeStateChanged() {
         mutationGate.admit().run {
             mutex.withLock {
+                advanceMeasurement()
                 val runtime = loadRuntime()
                 schedule(runtime)
                 bestEffort("runtime_notification_failed") { notificationPublisher.publish(runtime, null) }
@@ -106,7 +132,7 @@ class AndroidRuntimeCoordinator internal constructor(
         mutationGate.admit().run {
             mutex.withLock {
                 val before = loadRuntime()
-                val current = before?.let(NextRuntimeDeadlineResolver::resolve)
+                val current = nextDeadline(before)
                 val now = wallClock.now()
                 val elapsedNow = clockAnchor.elapsedRealtimeNow()
                 if (current != expected || now < expected.at) {
@@ -121,6 +147,7 @@ class AndroidRuntimeCoordinator internal constructor(
                     return@withLock
                 }
                 val result = reconcile(now)
+                advanceMeasurement()
                 val runtime = loadRuntime()
                 val latest = result.appliedEvents.maxByOrNull { it.deadline.at }
                 schedule(runtime)
@@ -143,6 +170,7 @@ class AndroidRuntimeCoordinator internal constructor(
     private fun reconcileAndScheduleLocked(emitFeedback: Boolean) {
         log("runtime_recovery_started")
         val result = reconcile(wallClock.now())
+        advanceMeasurement()
         val runtime = loadRuntime()
         val latest = result.appliedEvents.maxByOrNull { it.deadline.at }
         schedule(runtime)
@@ -156,7 +184,7 @@ class AndroidRuntimeCoordinator internal constructor(
         val anchor = clockAnchor.snapshot()
         val elapsedNow = clockAnchor.elapsedRealtimeNow()
         displayBaseline = runtime?.let { RuntimeDisplayBaseline.capture(it, anchor, elapsedNow) }
-        val deadline = runtime?.let(NextRuntimeDeadlineResolver::resolve)
+        val deadline = nextDeadline(runtime)
         if (deadline == null) {
             localDeadlineDriver.cancel()
             scheduler.cancel()

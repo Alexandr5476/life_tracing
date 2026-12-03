@@ -50,7 +50,8 @@ internal class ManualEntryAdmission(
 
     fun back(block: () -> Unit): () -> Unit =
         {
-            if (available(current()) && current() === publication) block()
+            // Back belongs to the route. A completed catalog read must not swallow the gesture.
+            if (available(current())) block()
         }
 
     fun action(action: ManualActivityEntryAction): () -> Unit =

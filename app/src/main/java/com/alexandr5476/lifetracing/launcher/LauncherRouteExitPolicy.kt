@@ -67,6 +67,14 @@ internal class StartActivityRouteSession(
     val exitPolicy: LauncherRouteExitPolicy,
     val interaction: StartActivityRouteInteraction = StartActivityRouteInteraction(),
 ) {
+    var optionsFromLibrary = false
+        private set
+
+    fun openOptions(id: com.alexandr5476.lifetracing.domain.ActivityTemplateId) {
+        optionsFromLibrary = true
+        controller.dispatch(StartActivityAction.OpenOptions(id))
+    }
+
     private var initialSelectionPrimed = false
 
     /** A Library entry gets one selection dispatch before its route is composed. */

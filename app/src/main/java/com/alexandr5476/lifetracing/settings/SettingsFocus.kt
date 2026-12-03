@@ -105,7 +105,7 @@ internal class SettingsFocus(
     }
 
     fun restore(state: SettingsState) {
-        val previous = preferred.value ?: SETTINGS_HEADING
+        val previous = preferred.value?.takeUnless { it == SETTINGS_BACK } ?: SETTINGS_HEADING
         val target = state.focusAfterPublication(previous).takeIf(attached::containsKey) ?: SETTINGS_HEADING
         restoringSavedFocus = false
         if (active == target) return

@@ -28,6 +28,45 @@ class HistoryDiscoveryIndexMigrationTest {
     fun cleanAfter() = names.forEach(context::deleteDatabase)
 
     @Test
+    fun existingRecordsSurviveAddingExecutionComments() {
+        LifeTracingMigrationTestDatabaseFactory.createVersion9(helper, names[0]).apply {
+            seedRoots()
+            close()
+        }
+        helper.runMigrationsAndValidate(names[0], 10, true, MIGRATION_9_10).close()
+        helper.runMigrationsAndValidate(names[0], 11, true, MIGRATION_10_11).use { db ->
+            assertEquals(
+                "2026-09-18",
+                db.text("SELECT primary_local_date FROM sequence_executions WHERE id = 'sequence'"),
+            )
+            db.execSQL("INSERT INTO sequence_history_comments VALUES ('sequence', 'root', 'comment')")
+            assertEquals(
+                "comment",
+                db.text("SELECT text FROM sequence_history_comments WHERE execution_id = 'sequence'"),
+            )
+        }
+        helper.runMigrationsAndValidate(names[0], LIVE_DETAILS_VERSION, true, MIGRATION_11_12).use { db ->
+            assertEquals(
+                "comment",
+                db.text("SELECT text FROM sequence_history_comments WHERE execution_id = 'sequence'"),
+            )
+            assertEquals(
+                "2026-09-17",
+                db.text("SELECT primary_local_date FROM activity_executions WHERE id = 'activity'"),
+            )
+            db.execSQL(
+                "INSERT INTO activity_execution_pauses (id, activity_execution_id, started_at_ms, ended_at_ms, comment) VALUES ('p', 'activity', 120, 140, 'break')",
+            )
+            assertEquals("break", db.text("SELECT comment FROM activity_execution_pauses WHERE id = 'p'"))
+        }
+        helper.runMigrationsAndValidate(names[0], PREVIEW_GROUPS_VERSION, true, MIGRATION_12_13).use { db ->
+            assertEquals("break", db.text("SELECT comment FROM activity_execution_pauses WHERE id='p'"))
+            assertEquals("0", db.text("SELECT COUNT(*) FROM continuous_measurement"))
+            assertEquals("0", db.text("SELECT COUNT(*) FROM history_group_members"))
+        }
+    }
+
+    @Test
     fun v9ToV10RetainsRootsAndAddsLatestDiscoveryIndexes() {
         LifeTracingMigrationTestDatabaseFactory.createVersion9(helper, names[0]).apply {
             seedRoots()

@@ -1,6 +1,7 @@
 package com.alexandr5476.lifetracing.history
 
 import com.alexandr5476.lifetracing.domain.ActivityExecutionId
+import com.alexandr5476.lifetracing.domain.ActivityHistoryCorrection
 import com.alexandr5476.lifetracing.domain.ActivityHistoryDetail
 import com.alexandr5476.lifetracing.domain.ActivityHistoryTimeCorrection
 import com.alexandr5476.lifetracing.domain.CategoryExecutionValue
@@ -24,6 +25,36 @@ import java.time.Instant
 import java.time.ZoneOffset
 
 class ActivityHistoryMutationControllerTest : ActivityHistoryMutationTestFixture() {
+    @Test
+    fun completedPlanEditsOnlyActualValuesAndComment() =
+        runBlocking {
+            val initial = detail(planEntryId = PlanEntryId("plan"))
+            var saved: ActivityHistoryCorrection? = null
+            val controller =
+                ActivityHistoryMutationController(
+                    this,
+                    initial.root.executionId,
+                    { initial },
+                    { _, _, _ -> error("Unexpected full correction") },
+                    { _, _, _ -> error("Unexpected deletion") },
+                    { correctionCommandTime },
+                    { _, _, _ -> error("Unexpected overlap check") },
+                    correctPlanDetails = { _, correction, _ -> saved = correction },
+                )
+            withTimeout(2_000) { controller.state.first { it.load is HistoryDetailLoad.Content } }
+            controller.dispatch(ActivityHistoryMutationAction.BeginCorrection)
+            controller.dispatch(ActivityHistoryMutationAction.EditStarted("2000-01-01T12:00"))
+            controller.dispatch(ActivityHistoryMutationAction.EditComment("new"))
+            controller.dispatch(ActivityHistoryMutationAction.EditNumber(numberId, "0"))
+            controller.dispatch(ActivityHistoryMutationAction.Save)
+            withTimeout(2_000) { controller.state.first { it.refreshGeneration > 0 } }
+            val correction = requireNotNull(saved)
+            assertEquals("new", correction.shortComment)
+            assertTrue(NumberExecutionValue(numberId, 0) in correction.values)
+            assertEquals(initial.root.startedAt, (correction.time as ActivityHistoryTimeCorrection.Timed).startedAt)
+            controller.close()
+        }
+
     @Test
     fun correctionUsesCanonicalTokenZoneSnapshotIdsAndPreservesMissingDistinctions() =
         runBlocking {

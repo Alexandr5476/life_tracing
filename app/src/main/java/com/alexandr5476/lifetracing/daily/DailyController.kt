@@ -68,9 +68,12 @@ data class DailyPresentationState(
     val runtimeDisplayBaseline: RuntimeDisplayBaseline? = null,
     val commandInFlight: Boolean = false,
     val commandFailure: DailyCommandFailure? = null,
+    val mayHaveMoreHistory: Boolean = false,
 )
 
 sealed interface DailyAction {
+    data object MoreHistory : DailyAction
+
     data object PreviousDay : DailyAction
 
     data object NextDay : DailyAction
@@ -221,6 +224,11 @@ class DailyController internal constructor(
     private val loadGeneration = AtomicLong()
     private val commandCaptureLock = Any()
     private var commandReservations = 0
+    private var publishedSemantic: Long? = null
+    private var publishedZone: ZoneId? = null
+    private var publishedDate: LocalDate? = null
+    private var routeOwner: Any? = null
+    private var validUntil = Instant.MIN
 
     @Volatile
     private var visible = true
@@ -249,6 +257,8 @@ class DailyController internal constructor(
             }
         }
 
+    private var historyLimit = completedHistoryLimit
+
     init {
         require(completedHistoryLimit > 0) { "Daily completed-history limit must be positive" }
         refresh(initialNow)
@@ -257,6 +267,13 @@ class DailyController internal constructor(
     fun dispatch(action: DailyAction): Unit =
         synchronized(commandCaptureLock) {
             when (action) {
+                DailyAction.MoreHistory -> {
+                    if (mutableState.value.mayHaveMoreHistory) {
+                        historyLimit =
+                            (historyLimit.toLong() + completedHistoryLimit).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                        refresh(keepCurrentDay = true)
+                    }
+                }
                 DailyAction.PreviousDay -> selectDate(mutableState.value.selectedDate.minusDays(1))
                 DailyAction.NextDay -> selectDate(mutableState.value.selectedDate.plusDays(1))
                 DailyAction.Today -> selectDate(today())
@@ -277,17 +294,24 @@ class DailyController internal constructor(
         synchronized(commandCaptureLock) {
             if (closed) return
             visible = true
-            refresh()
+            refresh(keepCurrentDay = true)
         }
 
-    internal fun onRouteEntered(): Unit =
+    internal fun onRouteEntered(owner: Any = this): Unit =
         synchronized(commandCaptureLock) {
+            routeOwner = owner
             if (!visible) onVisible()
+        }
+
+    internal fun onRouteLeft(owner: Any): Unit =
+        synchronized(commandCaptureLock) {
+            if (routeOwner === owner) onHidden()
         }
 
     fun onHidden(): Unit =
         synchronized(commandCaptureLock) {
             visible = false
+            routeOwner = null
             loadGeneration.incrementAndGet()
             dateBoundaryScheduler.cancel()
         }
@@ -300,28 +324,36 @@ class DailyController internal constructor(
             dateBoundaryScheduler.cancel()
         }
 
-    private fun selectDate(date: LocalDate): Unit =
+    internal fun selectDate(date: LocalDate): Unit =
         synchronized(commandCaptureLock) {
+            if (mutableState.value.selectedDate != date) historyLimit = completedHistoryLimit
             mutableState.update { current ->
-                current.copy(selectedDate = date, dateRelation = relation(date, today()))
+                current.copy(
+                    selectedDate = date,
+                    dateRelation = relation(date, today()),
+                    load = if (current.selectedDate == date) current.load else DailyLoadState.Loading,
+                )
             }
             refresh()
         }
 
     @Suppress("TooGenericExceptionCaught") // Any reader failure becomes bounded presentation failure.
-    private fun refresh(now: Instant = wallClock.now()): Unit =
+    private fun refresh(now: Instant = wallClock.now(), keepCurrentDay: Boolean = false): Unit =
         synchronized(commandCaptureLock) {
             if (closed || !visible) return
             val generation = loadGeneration.incrementAndGet()
+            val limit = historyLimit
             val selectedDate = mutableState.value.selectedDate
             val context = CalendarTemporalContext(now, zoneId())
             val semantic = semanticGeneration.value
-            mutableState.update {
-                it.copy(
-                    dateRelation = relation(selectedDate, context.today),
-                    load = DailyLoadState.Loading,
-                    runtimeDisplayBaseline = null,
-                )
+            if (!keepCurrentDay || !canRetainDay(context, semantic)) {
+                mutableState.update {
+                    it.copy(
+                        dateRelation = relation(selectedDate, context.today),
+                        load = DailyLoadState.Loading,
+                        runtimeDisplayBaseline = null,
+                    )
+                }
             }
             armDateBoundary(
                 context = context,
@@ -331,7 +363,7 @@ class DailyController internal constructor(
             )
             scope.launch {
                 try {
-                    val daily = readDaily(DailyQuery(selectedDate, now, completedHistoryLimit, context.zoneId))
+                    val daily = readDaily(DailyQuery(selectedDate, now, limit, context.zoneId))
                     synchronized(commandCaptureLock) {
                         if (ownsRead(generation, selectedDate, context, semantic)) {
                             if (daily.temporalContext != null && daily.temporalContext != context) {
@@ -358,6 +390,19 @@ class DailyController internal constructor(
                 }
             }
         }
+
+    private fun canRetainDay(
+        context: CalendarTemporalContext,
+        semantic: Long,
+    ): Boolean {
+        val current = mutableState.value
+        return semantic == publishedSemantic &&
+            current.selectedDate == publishedDate &&
+            context.zoneId == publishedZone &&
+            context.now < validUntil &&
+            current.loadedDaily() != null &&
+            current.dateRelation == relation(current.selectedDate, context.today)
+    }
 
     private fun ownsRead(
         generation: Long,
@@ -406,6 +451,7 @@ class DailyController internal constructor(
             it.copy(
                 dateRelation = relation(selectedDate, today),
                 load = if (empty) DailyLoadState.Empty(daily) else DailyLoadState.Content(daily),
+                mayHaveMoreHistory = daily.completedHistory.size >= historyLimit && historyLimit < Int.MAX_VALUE,
                 runtimeDisplayBaseline = baseline,
             )
         }
@@ -545,10 +591,17 @@ class DailyController internal constructor(
     ) {
         if (!ownsRead(generation, selectedDate, context, semantic)) return
         val plans = daily?.let { it.dayPlans.map { plan -> plan.plan } + it.weekPlans.map { plan -> plan.plan } }
+        val boundary = plans?.let { nextPlanTemporalBoundary(it, context.now, context.zoneId) }
+        if (daily != null) {
+            publishedSemantic = semantic
+            publishedZone = context.zoneId
+            publishedDate = selectedDate
+            validUntil = requireNotNull(boundary)
+        }
         dateBoundaryScheduler.arm(
             wallClock.now(),
             context.zoneId,
-            plans?.let { nextPlanTemporalBoundary(it, context.now, context.zoneId) },
+            boundary,
         ) {
             synchronized(commandCaptureLock) {
                 if (ownsRead(generation, selectedDate, context, semantic)) refresh()

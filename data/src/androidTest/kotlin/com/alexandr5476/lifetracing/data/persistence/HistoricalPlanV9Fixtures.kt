@@ -93,3 +93,13 @@ internal fun SupportSQLiteDatabase.historicalPlanFacts(): Map<String, List<List<
         }
     }
 }
+
+/** V12 keeps each historical value and initializes only the newly added columns. */
+internal fun Map<String, List<List<String?>>>.withLiveDetailDefaults() =
+    mapValues { (table, rows) ->
+        when (table) {
+            "activity_execution_pauses", "sequence_intervals" -> rows.map { it + listOf(null) }
+            "sequence_occurrences" -> rows.map { it + listOf("0", null) }
+            else -> rows
+        }
+    }

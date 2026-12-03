@@ -531,7 +531,12 @@ class HistoricalActiveProductionMigrationTest {
                     !it.moveToFirst()
                 },
             )
-            original = source.readCurrentIntegrity().keys.associateWith { source.factRows(it) }
+            original =
+                source
+                    .readCurrentIntegrity()
+                    .keys
+                    .associateWith { source.factRows(it) }
+                    .withLiveDetailDefaults()
         }
         // Historical connection is closed before the registered production migration chain executes.
         reopen()

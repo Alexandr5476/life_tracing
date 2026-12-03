@@ -6,9 +6,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import com.alexandr5476.lifetracing.daily.LocalDateBoundaryScheduler
 import com.alexandr5476.lifetracing.data.persistence.PlanReadRepository
 import com.alexandr5476.lifetracing.data.persistence.PlanRepository
@@ -27,6 +25,7 @@ import com.alexandr5476.lifetracing.plan.PlanController
 import com.alexandr5476.lifetracing.plan.PlanExecutionController
 import com.alexandr5476.lifetracing.plan.PlanExecutionOrigin
 import com.alexandr5476.lifetracing.plan.PlanLoad
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -141,12 +140,7 @@ class PlanExecuteNavigationAuthorityTest {
             val form = requireNotNull(f.controller.state.value.form)
             compose.runOnUiThread { f.controller.dispatch(PlanAction.DismissForm(form.formId)) }
             val outgoing = f.capture(f.day)
-            val back =
-                compose
-                    .onNodeWithText(compose.activity.getString(R.string.plan_back))
-                    .fetchSemanticsNode()
-                    .config[SemanticsActions.OnClick]
-                    .action!!
+            val back = { compose.activity.onBackPressedDispatcher.onBackPressed() }
             // Both callbacks run before the visibility DisposableEffect can hide the controller.
             compose.runOnUiThread {
                 back()
@@ -154,18 +148,19 @@ class PlanExecuteNavigationAuthorityTest {
                 f.assertNoExecution()
             }
             compose.waitForIdle()
-            compose.onNodeWithText(compose.activity.getString(R.string.daily_plan)).assertIsDisplayed()
-            compose.onNodeWithText(compose.activity.getString(R.string.daily_history)).performScrollTo().performClick()
+            compose.onNodeWithTag("primary-tab-plan").assertIsDisplayed()
+            compose.onNodeWithTag("primary-tab-library").performClick()
             compose.waitForIdle()
             compose.runOnUiThread {
                 outgoing()
                 f.assertNoExecution()
             }
             compose.waitForIdle()
-            compose.onNodeWithText(compose.activity.getString(R.string.history_title)).assertIsDisplayed()
-            compose.onNodeWithText(compose.activity.getString(R.string.history_back)).performClick()
+            compose.onNodeWithTag("library-heading").assertIsDisplayed()
+            androidx.test.espresso.Espresso
+                .pressBack()
             compose.waitForIdle()
-            compose.onNodeWithText(compose.activity.getString(R.string.daily_plan)).assertIsDisplayed()
+            compose.onNodeWithTag("primary-tab-plan").assertIsDisplayed()
             f.assertUnchanged()
         }
     }
@@ -240,14 +235,14 @@ class PlanExecuteNavigationAuthorityTest {
 
         init {
             compose.runOnUiThread { compose.activity.planControllerOwner.get { controller } }
-            compose.onNodeWithText(compose.activity.getString(R.string.daily_plan)).performClick()
+            compose.onNodeWithTag("primary-tab-plan").performClick()
             awaitContent()
         }
 
         fun capture(id: PlanEntryId): () -> Boolean =
             compose
                 .onNodeWithTag("plan-plan-action-${id.value}")
-                .performScrollTo()
+                .revealInViewport()
                 .fetchSemanticsNode()
                 .config[SemanticsActions.OnClick]
                 .action!!

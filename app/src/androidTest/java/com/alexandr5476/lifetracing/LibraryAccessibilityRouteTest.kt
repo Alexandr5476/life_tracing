@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -26,13 +27,13 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -76,6 +77,7 @@ import com.alexandr5476.lifetracing.editor.SequenceTemplateEditorLoad
 import com.alexandr5476.lifetracing.editor.SequenceTemplateEditorSave
 import com.alexandr5476.lifetracing.editor.SequenceTemplateEditorTarget
 import com.alexandr5476.lifetracing.editor.configuration
+import com.alexandr5476.lifetracing.editor.editorKey
 import com.alexandr5476.lifetracing.editor.findStep
 import com.alexandr5476.lifetracing.editor.hasInvalidInput
 import com.alexandr5476.lifetracing.editor.readyDraft
@@ -89,7 +91,9 @@ import com.alexandr5476.lifetracing.library.LibraryLoad
 import com.alexandr5476.lifetracing.runtime.RuntimeIsolationApplication
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.PrimaryWorkflowAppearance
+import com.alexandr5476.lifetracing.ui.hasLongPressLabel
 import com.alexandr5476.lifetracing.ui.onLazyNode
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -122,7 +126,7 @@ class LibraryAccessibilityRouteTest {
             f.enterLibrary()
             for (id in ids) {
                 val row = f.templateAction(id, R.string.library_open_template)
-                row.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+                row.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
                 row.awaitKeyboardFocus()
                 assertEquals(before, f.store.durableFacts())
                 row.performKeyInput { pressKey(Key.Enter) }
@@ -143,7 +147,7 @@ class LibraryAccessibilityRouteTest {
                         assertNull(f.host().sequenceTemplateEditorRouteSessions.activeSession)
                         compose
                             .onNodeWithText(f.text(R.string.activity_editor_done))
-                            .performScrollTo()
+                            .revealInViewport()
                             .assertIsDisplayed()
                             .assertIsEnabled()
                     }
@@ -188,7 +192,7 @@ class LibraryAccessibilityRouteTest {
             f.enterLibrary()
             ids.forEachIndexed { index, id ->
                 val quick = f.templateAction(id, R.string.library_quick_start_template)
-                quick.performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+                quick.revealInViewport().performSemanticsAction(SemanticsActions.OnClick)
                 f.await {
                     f
                         .host()
@@ -239,26 +243,29 @@ class LibraryAccessibilityRouteTest {
                         listOf(R.string.library_open_template, R.string.library_quick_start_template).map { operation ->
                             f
                                 .templateAction(id, operation)
-                                .performScrollTo()
+                                .revealInViewport()
                                 .fetchSemanticsNode()
                                 .config[SemanticsActions.OnClick]
                                 .action!!
                         }
                     }
+                f.openCreationMenu()
                 val creation =
                     listOf(R.string.library_new_activity, R.string.library_new_sequence).map { label ->
                         compose
                             .onNodeWithText(f.text(label))
-                            .performScrollTo()
+                            .revealInViewport()
                             .fetchSemanticsNode()
                             .config[SemanticsActions.OnClick]
                             .action!!
                     }
+                androidx.test.espresso.Espresso
+                    .pressBack()
                 val openFolder =
                     compose
                         .onNodeWithContentDescription(
                             f.text(R.string.library_open_folder, "Retained folder", 1),
-                        ).performScrollTo()
+                        ).revealInViewport()
                         .fetchSemanticsNode()
                         .config[SemanticsActions.OnClick]
                         .action!!
@@ -321,16 +328,14 @@ class LibraryAccessibilityRouteTest {
             f.await { f.library.state.value.folderId == parent && f.library.state.value.browse is LibraryLoad.Content }
             f.openFolder("Nested")
             f.systemBack()
+            f.await { f.library.state.value.folderId == parent }
+            compose.onNodeWithTag("primary-tab-day").performClick()
             f.dailyLanding()
-            assertEquals(nested, f.library.state.value.folderId)
             f.enterLibrary()
-            assertEquals(nested, f.library.state.value.folderId)
-            compose.onNodeWithText("Library / Projects / Nested").assertIsDisplayed()
-            f.invoke(R.string.library_back)
-            f.await { f.library.state.value.folderId == parent && f.library.state.value.browse is LibraryLoad.Content }
-            f.invoke(R.string.library_back)
-            f.await { f.library.state.value.folderId == null && f.library.state.value.browse is LibraryLoad.Content }
-            f.invoke(R.string.library_back)
+            assertEquals(parent, f.library.state.value.folderId)
+            f.systemBack()
+            f.await { f.library.state.value.folderId == null }
+            f.systemBack()
             f.dailyLanding()
             f.reopenUnchanged(before)
         }
@@ -344,27 +349,30 @@ class LibraryAccessibilityRouteTest {
             val staleOpen =
                 f
                     .templateAction(id, R.string.library_open_template)
-                    .performScrollTo()
+                    .revealInViewport()
                     .fetchSemanticsNode()
                     .config[SemanticsActions.OnClick]
                     .action!!
             val staleQuickStart =
                 f
                     .templateAction(id, R.string.library_quick_start_template)
-                    .performScrollTo()
+                    .revealInViewport()
                     .fetchSemanticsNode()
                     .config[SemanticsActions.OnClick]
                     .action!!
+            f.openCreationMenu()
             val staleCreate =
                 compose
                     .onNodeWithText(f.text(R.string.library_new_sequence))
-                    .performScrollTo()
+                    .revealInViewport()
                     .fetchSemanticsNode()
                     .config[SemanticsActions.OnClick]
                     .action!!
+            androidx.test.espresso.Espresso
+                .pressBack()
             f
                 .templateAction(id, R.string.library_open_template)
-                .performScrollTo()
+                .revealInViewport()
                 .performSemanticsAction(SemanticsActions.OnClick)
             f.await {
                 f
@@ -386,7 +394,7 @@ class LibraryAccessibilityRouteTest {
             assertNull(f.host().sequenceTemplateEditorRouteSessions.activeSession)
             assertNull(f.host().startActivityRouteSessions.activeSession)
             val editorName = compose.onNode(hasText(f.text(R.string.activity_editor_name)) and hasSetTextAction())
-            editorName.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+            editorName.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
             editorName.awaitKeyboardFocus()
             f.store.library.archiveActivityTemplate(id.id, f.seedTime.plusSeconds(1))
             val afterArchive = f.store.durableFacts()
@@ -577,7 +585,7 @@ class LibraryAccessibilityRouteTest {
                     .getFolders()
                     .single { it.name == "Child" }
             assertEquals(parent, child.parentFolderId)
-            f.description(f.text(R.string.library_organize_folder, "Child", 1))
+            f.openOrganizationMenu(f.text(R.string.library_organize_folder, "Child", 1))
             val rename =
                 f.text(
                     R.string.library_rename_folder_target,
@@ -639,7 +647,7 @@ class LibraryAccessibilityRouteTest {
             val generation = f.library.state.value.mutationSuccessGeneration
             f.description(move)
             f.await { !f.library.state.value.isMutating && f.library.state.value.mutationFailure != null }
-            compose.onNodeWithText(f.text(R.string.library_mutation_failure)).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(f.text(R.string.library_mutation_failure)).revealInViewport().assertIsDisplayed()
             assertEquals(generation, f.library.state.value.mutationSuccessGeneration)
             assertEquals(before, f.store.durableFacts())
             f.invoke(R.string.library_retry)
@@ -705,7 +713,8 @@ class LibraryAccessibilityRouteTest {
                 val context = f.templateContext(id)
                 val before = f.store.durableFacts()
                 f.description(f.text(R.string.library_archive_target, context))
-                compose.onNodeWithText(f.text(R.string.library_cancel)).performSemanticsAction(SemanticsActions.OnClick)
+                androidx.test.espresso.Espresso
+                    .pressBack()
                 compose.waitForIdle()
                 assertEquals(before, f.store.durableFacts())
                 f.description(f.text(R.string.library_archive_target, context))
@@ -835,7 +844,7 @@ class LibraryAccessibilityRouteTest {
             keyboard.sendKey(confirmation, KeyEvent.KEYCODE_ENTER)
             f.await { f.library.state.value.mutationSuccessGeneration == beforeGeneration + 1 }
             f.awaitOrganization()
-            compose.onNodeWithText(f.text(R.string.library_back)).awaitKeyboardFocus()
+            compose.onNodeWithText(f.text(R.string.library_root)).awaitKeyboardFocus()
             f.reopenOrganization {
                 assertEquals(emptyList<FolderId>(), library.getFolders().map { it.id })
                 assertEquals(setOf(ids.first(), ids.last()), library.getArchived().map { it.id }.toSet())
@@ -953,7 +962,7 @@ class LibraryAccessibilityRouteTest {
                     compose
                         .onNodeWithText(
                             doneLabel,
-                        ).performScrollTo()
+                        ).revealInViewport()
                         .fetchSemanticsNode()
                         .config[SemanticsActions.OnClick]
                         .action,
@@ -968,7 +977,7 @@ class LibraryAccessibilityRouteTest {
             val save = compose.onNodeWithText(f.text(R.string.activity_editor_done))
             val staleSave = save.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
             save
-                .performScrollTo()
+                .revealInViewport()
                 .performSemanticsAction(
                     SemanticsActions.RequestFocus,
                 ).performKeyInput { pressKey(Key.Enter) }
@@ -1125,7 +1134,7 @@ class LibraryAccessibilityRouteTest {
                 .templateAction(
                     id,
                     R.string.library_open_template,
-                ).performScrollTo()
+                ).revealInViewport()
                 .performSemanticsAction(SemanticsActions.OnClick)
             f.awaitEditor()
             assertEquals(
@@ -1191,7 +1200,7 @@ class LibraryAccessibilityRouteTest {
                 .templateAction(
                     id,
                     R.string.library_open_template,
-                ).performScrollTo()
+                ).revealInViewport()
                 .performSemanticsAction(SemanticsActions.OnClick)
             f.awaitEditor()
             f.editorFieldInput(1, R.string.activity_editor_unit).performTextReplacement("kg")
@@ -1225,7 +1234,7 @@ class LibraryAccessibilityRouteTest {
                 .templateAction(
                     ids.first(),
                     R.string.library_open_template,
-                ).performScrollTo()
+                ).revealInViewport()
                 .performSemanticsAction(SemanticsActions.OnClick)
             f.awaitEditor()
             val session = f.host().activityTemplateEditorRouteSessions.activeSession!!
@@ -1242,7 +1251,7 @@ class LibraryAccessibilityRouteTest {
             f.await {
                 session.controller.state.value.save is ActivityTemplateEditorSave.Failure
             }
-            compose.onNodeWithText(f.text(R.string.activity_editor_conflict)).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(f.text(R.string.activity_editor_conflict)).revealInViewport().assertIsDisplayed()
             assertSame(session, f.host().activityTemplateEditorRouteSessions.activeSession)
             assertEquals(
                 "Unsaved stale draft",
@@ -1329,7 +1338,7 @@ class LibraryAccessibilityRouteTest {
                     .templateAction(
                         ids.first(),
                         R.string.library_open_template,
-                    ).performScrollTo()
+                    ).revealInViewport()
                     .performSemanticsAction(SemanticsActions.OnClick)
                 compose.onNodeWithText(f.text(R.string.activity_editor_loading)).assertIsDisplayed()
                 compose.runOnIdle { firstLoad.complete(Unit) }
@@ -1383,9 +1392,10 @@ class LibraryAccessibilityRouteTest {
             val session = f.host().sequenceTemplateEditorRouteSessions.activeSession
             val draft = f.sequenceDraft()
             f.invoke(R.string.sequence_editor_add_step)
+            compose.onNodeWithTag("step-choose-template").performClick()
             val oldPicker =
                 compose
-                    .onNodeWithText(f.text(R.string.sequence_editor_add_local_step))
+                    .onNodeWithText(f.text(R.string.sequence_editor_cancel))
                     .fetchSemanticsNode()
                     .config[SemanticsActions.OnClick]
                     .action!!
@@ -1431,8 +1441,8 @@ class LibraryAccessibilityRouteTest {
                     ActivityTemplateDraft(
                         "Reusable Step",
                         null,
-                        TimeTrackingMode.STOPWATCH,
-                        null,
+                        TimeTrackingMode.TIMER,
+                        Duration.ofMinutes(1),
                         fields =
                             listOf(
                                 ActivityFieldDraft(
@@ -1463,36 +1473,28 @@ class LibraryAccessibilityRouteTest {
             f.awaitSequenceEditor()
             f.editorInput(R.string.sequence_editor_name).performTextReplacement("Step authoring")
             f.invoke(R.string.sequence_editor_add_step)
+            compose.onNodeWithTag("step-choose-template").performClick()
             val cancelled =
                 compose
                     .onNodeWithText(
-                        f.text(R.string.sequence_editor_add_local_step),
+                        f.text(R.string.sequence_editor_cancel),
                     ).fetchSemanticsNode()
                     .config[SemanticsActions.OnClick]
                     .action!!
             f.invoke(R.string.sequence_editor_cancel)
             compose.runOnIdle { cancelled() }
             f.invoke(R.string.sequence_editor_add_step)
-            f.invoke(R.string.sequence_editor_add_local_step)
             val local =
                 f
                     .sequenceDraft()
                     .nodes
                     .single()
                     .identity
-            f.stepControl(local, R.string.sequence_editor_edit_step).performSemanticsAction(SemanticsActions.OnClick)
             f.stepControl(local, R.string.sequence_editor_name).performTextReplacement("Local")
             f.stepControl(local, R.string.sequence_editor_short_comment).performTextReplacement("Local comment")
             f.invoke(R.string.activity_editor_timer)
             f.stepControl(local, R.string.activity_editor_timer_seconds).performTextReplacement("bad")
-            val failedDone =
-                compose
-                    .onLazyNode(
-                        hasText(f.text(R.string.sequence_editor_done)),
-                    ).fetchSemanticsNode()
-                    .config[SemanticsActions.OnClick]
-                    .action!!
-            compose.runOnIdle { failedDone() }
+            compose.onNodeWithTag("step-editor-done").assertIsNotEnabled()
             assertEquals(before, f.store.durableFacts())
             f.stepControl(local, R.string.activity_editor_timer_seconds).performTextReplacement("30")
             f.stepControl(local, R.string.sequence_editor_local_start_countdown).performTextReplacement("2")
@@ -1539,25 +1541,12 @@ class LibraryAccessibilityRouteTest {
                     R.string.activity_editor_default,
                 ).performSemanticsAction(SemanticsActions.OnClick)
             f.stepFieldControl(local, 4, R.string.activity_editor_default).performTextReplacement("Text")
-            f
-                .stepOverride(
-                    local,
-                    R.string.sequence_editor_override_sound,
-                    R.string.sequence_editor_off,
-                ).performSemanticsAction(SemanticsActions.OnClick)
-            f
-                .stepOverride(
-                    local,
-                    R.string.sequence_editor_override_vibration,
-                    R.string.sequence_editor_on,
-                ).performSemanticsAction(SemanticsActions.OnClick)
-            f
-                .stepOverride(
-                    local,
-                    R.string.sequence_editor_override_awake,
-                    R.string.sequence_editor_off,
-                ).performSemanticsAction(SemanticsActions.OnClick)
-            f.stepControl(local, R.string.sequence_editor_override_countdown).performTextReplacement("0")
+            val sound =
+                compose.onNode(
+                    hasText(f.text(R.string.sequence_editor_local_timer_sound)) and hasAnyAncestor(isDialog()),
+                )
+            sound.revealInViewport().performClick()
+            f.stepControl(local, R.string.sequence_editor_local_start_countdown).performTextReplacement("0")
             assertEquals(
                 Duration.ZERO,
                 f
@@ -1565,7 +1554,9 @@ class LibraryAccessibilityRouteTest {
                     .findStep(local)!!
                     .overrides.startCountdown,
             )
+            compose.onNodeWithTag("step-editor-done").performClick()
             f.invoke(R.string.sequence_editor_add_step)
+            compose.onNodeWithTag("step-choose-template").performClick()
             compose
                 .onNode(
                     hasText(source.name) and hasAnyAncestor(isDialog()),
@@ -1583,18 +1574,18 @@ class LibraryAccessibilityRouteTest {
                 .onLazyNode(
                     hasContentDescription(f.text(R.string.sequence_editor_add_step_to_repeat, repeatContext)),
                 ).performSemanticsAction(SemanticsActions.OnClick)
-            f.invoke(R.string.sequence_editor_add_local_step)
             val child =
                 (f.sequenceDraft().nodes.last() as SequenceNodeDraft.Repeat)
                     .value.children
                     .single()
                     .identity
-            f.stepControl(child, R.string.sequence_editor_edit_step).performSemanticsAction(SemanticsActions.OnClick)
             f.stepControl(child, R.string.sequence_editor_name).performTextReplacement("Child")
+            compose.onNodeWithTag("step-editor-done").performClick()
             compose
                 .onLazyNode(
                     hasContentDescription(f.text(R.string.sequence_editor_add_step_to_repeat, repeatContext)),
                 ).performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithTag("step-choose-template").performClick()
             compose
                 .onNode(
                     hasText(source.name) and hasAnyAncestor(isDialog()),
@@ -1603,9 +1594,10 @@ class LibraryAccessibilityRouteTest {
             assertTrue(submitted.nodes.all { it.identity is DraftIdentity.New })
             assertEquals(before, f.store.durableFacts())
             f.invoke(R.string.sequence_editor_add_step)
+            compose.onNodeWithTag("step-choose-template").performClick()
             val oldPicker =
                 compose
-                    .onNodeWithText(f.text(R.string.sequence_editor_add_local_step))
+                    .onNodeWithText(f.text(R.string.sequence_editor_cancel))
                     .fetchSemanticsNode()
                     .config[SemanticsActions.OnClick]
                     .action!!
@@ -1679,8 +1671,8 @@ class LibraryAccessibilityRouteTest {
             )
             assertEquals("Text", localSnapshot.fields[4].defaultText)
             assertEquals(false, top[0].overrides.timerEndSound)
-            assertEquals(true, top[0].overrides.timerEndVibration)
-            assertEquals(false, top[0].overrides.keepScreenAwake)
+            assertNull(top[0].overrides.timerEndVibration)
+            assertNull(top[0].overrides.keepScreenAwake)
             assertEquals(Duration.ZERO, top[0].overrides.startCountdown)
             val linkedIds = linked.fields.map { it.id }.toSet()
             assertTrue(localSnapshot.fields.none { it.id in linkedIds })
@@ -1738,6 +1730,7 @@ class LibraryAccessibilityRouteTest {
                     .findStep(linkedIdentity)!!
                     .overrides.startCountdown,
             )
+            compose.onNodeWithTag("step-editor-done").performClick()
             f.invoke(R.string.sequence_editor_done)
             f.await { f.host().sequenceTemplateEditorRouteSessions.activeSession == null }
             val overrideOnly = f.store.authoring.getSequenceTemplateAuthoringState(id)!!
@@ -1765,6 +1758,7 @@ class LibraryAccessibilityRouteTest {
                     0,
                     R.string.activity_editor_option,
                 ).performTextReplacement("Local option")
+            compose.onNodeWithTag("step-editor-done").performClick()
             f.invoke(R.string.sequence_editor_done)
             f.await { f.host().sequenceTemplateEditorRouteSessions.activeSession == null }
             val edited = f.store.authoring.getSequenceTemplateAuthoringState(id)!!
@@ -1810,6 +1804,7 @@ class LibraryAccessibilityRouteTest {
                     0,
                     R.string.activity_editor_field_name,
                 ).performTextReplacement("Local source name")
+            compose.onNodeWithTag("step-editor-done").performClick()
             f.invoke(R.string.sequence_editor_done)
             f.await { f.host().sequenceTemplateEditorRouteSessions.activeSession == null }
             assertEquals(noOpFacts, f.store.durableFacts())
@@ -1838,11 +1833,11 @@ class LibraryAccessibilityRouteTest {
             f.invoke(R.string.sequence_editor_settings)
             compose
                 .onLazyNode(hasContentDescription(f.text(R.string.sequence_editor_no_live_pause)))
-                .performScrollTo()
+                .revealInViewport()
                 .performClick()
             compose
                 .onLazyNode(hasContentDescription(f.text(R.string.sequence_editor_auto_advance)))
-                .performScrollTo()
+                .revealInViewport()
                 .performClick()
             f.editorInput(R.string.sequence_editor_start_countdown).performTextReplacement("3")
             f.editorInput(R.string.sequence_editor_before_step_countdown).performTextReplacement("2")
@@ -1892,7 +1887,7 @@ class LibraryAccessibilityRouteTest {
             f.recreate()
             assertSame(session, f.host().sequenceTemplateEditorRouteSessions.activeSession)
             assertEquals(before, f.store.durableFacts())
-            val save = compose.onLazyNode(hasText(f.text(R.string.sequence_editor_done))).performScrollTo()
+            val save = compose.onLazyNode(hasText(f.text(R.string.sequence_editor_done))).revealInViewport()
             val retainedSave = save.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
             save
                 .performSemanticsAction(SemanticsActions.RequestFocus)
@@ -1995,7 +1990,7 @@ class LibraryAccessibilityRouteTest {
                 .templateAction(
                     LibraryTemplateId.Sequence(id),
                     R.string.library_open_template,
-                ).performScrollTo()
+                ).revealInViewport()
                 .performClick()
             f.awaitSequenceEditor()
             f.sequenceControl(0, R.string.sequence_editor_field_name).performTextReplacement("Renamed")
@@ -2014,14 +2009,14 @@ class LibraryAccessibilityRouteTest {
                             f.sequenceContext(2),
                         ),
                     ),
-                ).performScrollTo()
+                ).revealInViewport()
                 .performClick()
             f.sequenceControl(2, R.string.activity_editor_unit).performTextReplacement("reps")
             f.sequenceControl(2, R.string.activity_editor_default).performTextReplacement("5")
             f.invoke(R.string.sequence_editor_settings)
             compose
                 .onLazyNode(hasContentDescription(f.text(R.string.sequence_editor_keep_awake)))
-                .performScrollTo()
+                .revealInViewport()
                 .performClick()
             f.editorInput(R.string.sequence_editor_before_step_countdown).performTextReplacement("4")
             val submitted = f.sequenceDraft()
@@ -2061,7 +2056,7 @@ class LibraryAccessibilityRouteTest {
                 .templateAction(
                     LibraryTemplateId.Sequence(id),
                     R.string.library_open_template,
-                ).performScrollTo()
+                ).revealInViewport()
                 .performClick()
             f.awaitSequenceEditor()
             f.sequenceControl(0, R.string.activity_editor_unit).performTextReplacement("temporary")
@@ -2088,7 +2083,7 @@ class LibraryAccessibilityRouteTest {
                 .templateAction(
                     LibraryTemplateId.Sequence(id),
                     R.string.library_open_template,
-                ).performScrollTo()
+                ).revealInViewport()
                 .performClick()
             f.awaitSequenceEditor()
             val session = f.host().sequenceTemplateEditorRouteSessions.activeSession!!
@@ -2168,7 +2163,7 @@ class LibraryAccessibilityRouteTest {
                 .templateAction(
                     LibraryTemplateId.Sequence(id),
                     R.string.library_open_template,
-                ).performScrollTo()
+                ).revealInViewport()
                 .performClick()
             f.awaitSequenceEditor()
             keyboard.enter()
@@ -2388,7 +2383,7 @@ class LibraryAccessibilityRouteTest {
                     .templateAction(
                         LibraryTemplateId.Sequence(sequence.id),
                         R.string.library_open_template,
-                    ).performScrollTo()
+                    ).revealInViewport()
                     .performClick()
                 f.awaitSequenceEditor()
             }
@@ -2455,6 +2450,9 @@ class LibraryAccessibilityRouteTest {
                 ).performTextReplacement("Locally committed Step")
             f.stepFieldControl(identity, 0, R.string.activity_editor_field_name).performTextReplacement("Local field")
             f.stepOptionControl(identity, 3, 0, R.string.activity_editor_option).performTextReplacement("Local option")
+            if (compose.onAllNodesWithTag("step-editor-done").fetchSemanticsNodes().isNotEmpty()) {
+                compose.onNodeWithTag("step-editor-done").performClick()
+            }
             f.invoke(R.string.sequence_editor_done)
             f.await { f.host().sequenceTemplateEditorRouteSessions.activeSession == null }
             f.libraryLanding()
@@ -2465,7 +2463,7 @@ class LibraryAccessibilityRouteTest {
             assertNotEquals(first.activitySnapshotId, localStep.activitySnapshotId)
             openEditor()
             f.stepControl(identity, R.string.sequence_editor_edit_step).performSemanticsAction(SemanticsActions.OnClick)
-            keyboard.enter()
+            keyboard.enter(compose.onNodeWithTag("step-editor-done"))
             val session = f.host().sequenceTemplateEditorRouteSessions.activeSession!!
             val beforeRefresh = f.library.state.value.browseRequestId
             val retired = mutableListOf<() -> Boolean>()
@@ -2513,7 +2511,7 @@ class LibraryAccessibilityRouteTest {
                     Instant.now(),
                 )
             // Recreation preserves the logical disclosure; inspection must not toggle it closed.
-            f.stepControl(identity, R.string.sequence_editor_close_step).assertIsDisplayed()
+            compose.onNodeWithTag("step-editor-done").assertIsDisplayed()
             sourceAction(R.string.sequence_editor_update_from_source, 2)
             val refreshed = f.store.authoring.getSequenceTemplateAuthoringState(sequence.id)!!
             val refreshedStep = refreshed.sequence.nodes.first() as com.alexandr5476.lifetracing.domain.ActivityStep
@@ -2818,7 +2816,7 @@ class LibraryAccessibilityRouteTest {
                     .templateAction(
                         LibraryTemplateId.Sequence(id),
                         R.string.library_open_template,
-                    ).performScrollTo()
+                    ).revealInViewport()
                     .performClick()
                 f.awaitSequenceEditor()
                 val session = f.host().sequenceTemplateEditorRouteSessions.activeSession!!
@@ -2904,7 +2902,7 @@ class LibraryAccessibilityRouteTest {
                 .templateAction(
                     LibraryTemplateId.Sequence(id),
                     R.string.library_open_template,
-                ).performScrollTo()
+                ).revealInViewport()
                 .performClick()
             f.awaitSequenceEditor()
             val session = f.host().sequenceTemplateEditorRouteSessions.activeSession!!
@@ -3066,11 +3064,22 @@ class LibraryAccessibilityRouteTest {
         fun stepControl(
             identity: DraftIdentity<SequenceNodeId>,
             operation: Int,
-        ) = compose.onLazyNode(
-            hasContentDescription(
-                text(R.string.activity_editor_control_context, text(operation), stepContext(identity)),
-            ),
-        )
+        ): androidx.compose.ui.test.SemanticsNodeInteraction {
+            if (operation == R.string.sequence_editor_edit_step) {
+                val tag = "step-disclosure-${identity.editorKey()}"
+                val target = compose.onNodeWithTag(tag)
+                if (compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()) return target
+                return compose.onLazyNode(
+                    androidx.compose.ui.test
+                        .hasTestTag(tag),
+                )
+            }
+            return compose.onLazyNode(
+                hasContentDescription(
+                    text(R.string.activity_editor_control_context, text(operation), stepContext(identity)),
+                ),
+            )
+        }
 
         fun stepFieldContext(
             identity: DraftIdentity<SequenceNodeId>,
@@ -3195,7 +3204,7 @@ class LibraryAccessibilityRouteTest {
                 hasContentDescription(
                     text(R.string.activity_editor_control_context, text(operation), sequenceContext(ordinal)),
                 ),
-            ).performScrollTo()
+            ).revealInViewport()
 
         fun sequenceOptionControl(
             field: Int,
@@ -3215,7 +3224,7 @@ class LibraryAccessibilityRouteTest {
                         ),
                     ),
                 ),
-            ).performScrollTo()
+            ).revealInViewport()
 
         fun editorDraft() =
             host()
@@ -3228,7 +3237,7 @@ class LibraryAccessibilityRouteTest {
             return if (host().sequenceTemplateEditorRouteSessions.activeSession != null) {
                 compose.onLazyNode(matcher)
             } else {
-                compose.onNode(matcher).performScrollTo()
+                compose.onNode(matcher).revealInViewport()
             }
         }
 
@@ -3249,7 +3258,7 @@ class LibraryAccessibilityRouteTest {
         ) = compose
             .onNodeWithContentDescription(
                 text(R.string.activity_editor_control_context, text(operation), editorFieldContext(index)),
-            ).performScrollTo()
+            ).revealInViewport()
 
         fun editorFieldAction(
             index: Int,
@@ -3276,7 +3285,7 @@ class LibraryAccessibilityRouteTest {
                     text(R.string.activity_editor_option),
                     editorOptionContext(field, option),
                 ),
-            ).performScrollTo()
+            ).revealInViewport()
 
         fun editorOptionAction(
             field: Int,
@@ -3355,7 +3364,7 @@ class LibraryAccessibilityRouteTest {
                     }
                 }
             }
-            compose.onNodeWithText(text(R.string.daily_title)).assertIsDisplayed()
+            compose.onNodeWithTag("primary-tab-day").assertIsDisplayed()
             keyboard.enter()
         }
 
@@ -3370,16 +3379,32 @@ class LibraryAccessibilityRouteTest {
                     library.state.value.organization is LibraryLoad.Content
             }
             compose.waitForIdle()
-            compose.onNodeWithText(text(R.string.library_back)).awaitKeyboardFocus()
+            compose.onNodeWithTag("library-heading").awaitKeyboardFocus()
         }
 
         fun dailyLanding() {
             compose.waitForIdle()
-            compose.onNodeWithText(text(R.string.daily_library)).assertIsDisplayed()
+            compose.onNodeWithTag("primary-tab-library").assertIsDisplayed()
             compose.onNodeWithContentDescription(text(R.string.daily_previous_day)).awaitKeyboardFocus()
         }
 
+        fun openCreationMenu() {
+            compose.onNodeWithContentDescription(text(R.string.library_create)).revealInViewport().performClick()
+        }
+
         fun invoke(id: Int) {
+            if (id in setOf(R.string.library_new_activity, R.string.library_new_sequence)) openCreationMenu()
+            if (id in
+                setOf(
+                    R.string.library_back,
+                    R.string.sequence_editor_back,
+                    R.string.activity_editor_back,
+                    R.string.launcher_browse_back,
+                )
+            ) {
+                systemBack()
+                return
+            }
             val matcher = hasText(text(id)) and hasClickAction()
             val sequenceEditorOpen = host().sequenceTemplateEditorRouteSessions.activeSession != null
             val dialogOpen = compose.onAllNodes(isDialog()).fetchSemanticsNodes().isNotEmpty()
@@ -3402,8 +3427,8 @@ class LibraryAccessibilityRouteTest {
             val current =
                 if (sequenceEditorOpen && !dialogOpen) compose.onLazyNode(matcher) else compose.onNode(scopedMatcher)
             val ancestors = generateSequence(current.fetchSemanticsNode().parent) { it.parent }
-            if (ancestors.any { it.config.contains(SemanticsActions.ScrollBy) }) current.performScrollTo()
-            current.assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+            if (ancestors.any { it.config.contains(SemanticsActions.ScrollBy) }) current.revealInViewport()
+            current.revealInViewport().assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
             compose.waitForIdle()
             if (id == R.string.sequence_manipulation_move || id == R.string.sequence_manipulation_duplicate) {
                 keyboard.awaitFocus(compose.onNodeWithTag("sequence-destination-top-0"))
@@ -3454,7 +3479,7 @@ class LibraryAccessibilityRouteTest {
             check(position > 0)
             compose
                 .onNodeWithContentDescription(text(R.string.library_open_folder, name, position))
-                .performScrollTo()
+                .revealInViewport()
                 .performSemanticsAction(SemanticsActions.OnClick)
             await { library.state.value.browse is LibraryLoad.Content }
             compose.waitForIdle()
@@ -3614,7 +3639,7 @@ class LibraryAccessibilityRouteTest {
                     ).fetchSemanticsNodes()
                     .isEmpty()
             ) {
-                description(text(R.string.library_organize_folder, folder.name, index + 1))
+                openOrganizationMenu(text(R.string.library_organize_folder, folder.name, index + 1))
             }
         }
 
@@ -3628,14 +3653,22 @@ class LibraryAccessibilityRouteTest {
                     androidx.compose.ui.test
                         .hasContentDescription(unpin)
             if (compose.onAllNodes(matcher).fetchSemanticsNodes().isEmpty()) {
-                description(text(R.string.library_organize_template, context))
+                openOrganizationMenu(text(R.string.library_organize_template, context))
             }
+        }
+
+        fun openOrganizationMenu(label: String) {
+            compose
+                .onNode(hasLongPressLabel(label))
+                .revealInViewport()
+                .performSemanticsAction(SemanticsActions.OnLongClick)
+            compose.waitForIdle()
         }
 
         fun description(value: String) {
             val target = compose.onNodeWithContentDescription(value)
             val ancestors = generateSequence(target.fetchSemanticsNode().parent) { it.parent }
-            if (ancestors.any { it.config.contains(SemanticsActions.ScrollBy) }) target.performScrollTo()
+            if (ancestors.any { it.config.contains(SemanticsActions.ScrollBy) }) target.revealInViewport()
             target.assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
             compose.waitForIdle()
         }
@@ -3645,6 +3678,7 @@ class LibraryAccessibilityRouteTest {
             description(description)
             await { library.state.value.mutationSuccessGeneration == before + 1 }
             awaitOrganization()
+            compose.waitUntil(5_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
         }
 
         fun focusedDialogInput(context: String) =

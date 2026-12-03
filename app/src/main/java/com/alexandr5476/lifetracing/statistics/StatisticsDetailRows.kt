@@ -109,6 +109,7 @@ internal sealed interface DetailFieldRow {
         override val key: DetailFieldKey,
         val detail: StatisticsFieldDetail,
         val duplicateName: Boolean,
+        val ordinal: Int = 1,
     ) : DetailFieldRow
 
     data class Option(
@@ -116,6 +117,7 @@ internal sealed interface DetailFieldRow {
         val owner: Field,
         val value: CategoryValueStatistics,
         val duplicateLabel: Boolean,
+        val ordinal: Int = 1,
     ) : DetailFieldRow
 }
 
@@ -163,20 +165,21 @@ private fun seriesMetrics(detail: StatisticsSeriesDetail): List<DetailSeriesMetr
 private fun List<StatisticsFieldDetail>.toDetailRows(): List<DetailFieldRow> {
     val nameCounts = groupingBy { it.field.displayName }.eachCount()
     return buildList {
-        for (field in this@toDetailRows) {
+        for ((index, field) in this@toDetailRows.withIndex()) {
             val key = DetailFieldKey(field.field.id)
-            val owner = DetailFieldRow.Field(key, field, nameCounts.getValue(field.field.displayName) > 1)
+            val owner = DetailFieldRow.Field(key, field, nameCounts.getValue(field.field.displayName) > 1, index + 1)
             add(owner)
             if (field is StatisticsFieldDetail.Category) {
                 val values = field.statistics.values
                 val labelCounts = values.groupingBy { it.displayLabel }.eachCount()
-                for (value in values) {
+                for ((optionIndex, value) in values.withIndex()) {
                     add(
                         DetailFieldRow.Option(
                             DetailCategoryKey(key, value.id),
                             owner,
                             value,
                             labelCounts.getValue(value.displayLabel) > 1,
+                            optionIndex + 1,
                         ),
                     )
                 }

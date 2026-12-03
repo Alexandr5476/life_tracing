@@ -3,6 +3,7 @@
 package com.alexandr5476.lifetracing.history
 
 import android.text.format.DateUtils
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -48,11 +49,14 @@ import com.alexandr5476.lifetracing.domain.ActivityTemplateField
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
+import com.alexandr5476.lifetracing.ui.components.CategoryCheckbox
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.Duration
 import java.time.ZoneOffset
@@ -67,6 +71,7 @@ fun ManualActivityEntryRoute(
 ) {
     key(controller) {
         val state by controller.state.collectAsState()
+        PendingScreenRead(state.catalog == ManualEntryLoad.Loading || state.selected == ManualEntryLoad.Loading)
         val complete by rememberUpdatedState(onCommitted)
         val owner by rememberUpdatedState(ownsRoute)
         LifecycleResumeEffect(controller) {
@@ -124,6 +129,7 @@ private fun EntrySurface(
     onBack: () -> Unit,
 ) {
     val enabled = !state.blocksExit && LocalManualEntryAdmission.current.canFocus()
+    androidx.activity.compose.BackHandler(enabled = enabled, onBack = onBack)
     val recovery = remember { FocusRequester() }
     val sourceRecovery = remember { FocusRequester() }
     EntryRecoveryFocus(state, recovery, sourceRecovery)
@@ -138,20 +144,14 @@ private fun EntrySurface(
             ) {
                 Text(
                     stringResource(R.string.manual_history_title),
-                    Modifier.semantics {
+                    historyFocusTarget(
+                        LocalHistoryFocus.current.back,
+                        enabled,
+                    ).testTag("manual-entry-heading").focusable().semantics {
                         heading()
                     },
                     style = MaterialTheme.typography.headlineSmall,
                 )
-                val label = stringResource(R.string.history_back)
-                LifeTracingSecondaryButton(
-                    onClick = onBack,
-                    enabled = enabled,
-                    modifier =
-                        historyFocusTarget(LocalHistoryFocus.current.back, enabled)
-                            .testTag("manual-history-back")
-                            .historyActionSemantics(onBack, label),
-                ) { Text(label) }
             }
             Catalog(state, enabled)
             EntrySelection(state, enabled, recovery, sourceRecovery)
@@ -167,9 +167,16 @@ private fun EntrySelection(
     recovery: FocusRequester,
     sourceRecovery: FocusRequester,
 ) {
+    val selectedName =
+        (state.catalog as? ManualEntryLoad.Content)
+            ?.value
+            ?.firstOrNull {
+                it.id ==
+                    state.selectedTemplateId
+            }?.name
     if (state.selected !is ManualEntryLoad.Content) {
-        state.selectedTemplateId?.let {
-            Text(stringResource(R.string.manual_history_selected_source, it.value), Modifier.semantics { heading() })
+        selectedName?.let { name ->
+            Text(stringResource(R.string.manual_history_selected, name), Modifier.semantics { heading() })
         }
     }
     when (val source = state.selected) {
@@ -186,7 +193,9 @@ private fun EntrySelection(
                         stringResource(R.string.history_retry),
                         enabled,
                         tag = "manual-history-source-retry",
-                        description = stringResource(R.string.manual_history_retry_source, it.value),
+                        description =
+                            selectedName?.let { name -> stringResource(R.string.manual_history_retry_source, name) }
+                                ?: stringResource(R.string.history_retry),
                         requester = sourceRecovery,
                     )
                 }
@@ -272,7 +281,7 @@ private fun Catalog(
                         item.name,
                         enabled && state.selected !is ManualEntryLoad.Loading,
                         tag = "manual-history-activity-${item.id.value}",
-                        description = stringResource(R.string.manual_history_catalog_item, item.name, item.id.value),
+                        description = item.name,
                         selected = selectedId == item.id,
                     )
                 }
@@ -300,7 +309,7 @@ private fun EntryForm(
     recovery: FocusRequester,
 ) {
     Text(
-        stringResource(R.string.manual_history_selected, template.name, template.id.value),
+        stringResource(R.string.manual_history_selected, template.name),
         Modifier.semantics {
             heading()
         },
@@ -502,23 +511,33 @@ private fun Field(
                 )
             }
             CustomFieldType.CATEGORY -> {
-                field.categoryOptions.filterNot { it.isArchived }.forEachIndexed { optionIndex, option ->
-                    key(option.id) {
-                        EntryButton(
-                            ManualActivityEntryAction.SelectCategory(field.id, option.id),
-                            option.label,
-                            enabled,
-                            tag = "manual-history-option-${option.id.value}",
-                            selected =
-                                !draft.missing && draft.selectedOptionId == option.id,
-                            description =
-                                stringResource(
-                                    R.string.manual_history_option_context,
-                                    context,
-                                    optionIndex + 1,
-                                    option.label,
-                                ),
-                        )
+                val options = field.categoryOptions.filterNot { it.isArchived }
+                val checkbox = options.asCheckboxOptions { it.label }
+                if (checkbox != null) {
+                    val owner = LocalManualEntryAdmission.current
+                    val yes = owner.action(ManualActivityEntryAction.SelectCategory(field.id, checkbox.yes.id))
+                    val no = owner.action(ManualActivityEntryAction.SelectCategory(field.id, checkbox.no.id))
+                    val checked = draft.selectedOptionId?.takeUnless { draft.missing }?.let { it == checkbox.yes.id }
+                    CategoryCheckbox(field.name, checked, enabled && owner.canFocus()) { if (it) yes() else no() }
+                } else {
+                    options.forEachIndexed { optionIndex, option ->
+                        key(option.id) {
+                            EntryButton(
+                                ManualActivityEntryAction.SelectCategory(field.id, option.id),
+                                option.label,
+                                enabled,
+                                tag = "manual-history-option-${option.id.value}",
+                                selected =
+                                    !draft.missing && draft.selectedOptionId == option.id,
+                                description =
+                                    stringResource(
+                                        R.string.manual_history_option_context,
+                                        context,
+                                        optionIndex + 1,
+                                        option.label,
+                                    ),
+                            )
+                        }
                     }
                 }
                 issue?.let { IssueText(it) }

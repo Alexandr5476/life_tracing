@@ -120,6 +120,8 @@ internal fun PlanCatalogDialog(
         title = { present { Text(stringResource(R.string.plan_choose_template)) } },
         text = {
             present {
+                com.alexandr5476.lifetracing.ui.components
+                    .PendingScreenRead(catalog.loading)
                 val window = LocalWindowInfo.current
                 val mode = LocalInputModeManager.current.inputMode
                 var landing by remember { mutableStateOf(true) }

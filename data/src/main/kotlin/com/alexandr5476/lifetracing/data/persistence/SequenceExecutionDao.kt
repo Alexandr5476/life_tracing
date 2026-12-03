@@ -44,6 +44,24 @@ internal data class SequenceHistoryRootEntity(
 @Dao
 @Suppress("TooManyFunctions") // One focused DAO owns one bounded aggregate and its validation metadata.
 internal abstract class SequenceExecutionDao {
+    @Query("SELECT * FROM sequence_history_comments WHERE execution_id = :id")
+    abstract fun historyComments(id: String): List<SequenceHistoryComment>
+
+    @Query("SELECT * FROM sequence_history_comments WHERE execution_id IN (:ids) AND target = 'root'")
+    abstract fun rootComments(ids: List<String>): List<SequenceHistoryComment>
+
+    @androidx.room.Upsert
+    abstract fun setHistoryComment(comment: SequenceHistoryComment)
+
+    @Query(
+        "UPDATE sequence_executions SET updated_at_ms = :at WHERE id = :id AND updated_at_ms = :expected AND status IN ('COMPLETED', 'ENDED_EARLY')",
+    )
+    abstract fun claimHistoryCommentEdit(
+        id: String,
+        expected: Long,
+        at: Long,
+    ): Int
+
     @Query("SELECT * FROM sequence_executions WHERE id = :id")
     abstract fun getById(id: String): SequenceExecutionEntity?
 
@@ -158,7 +176,8 @@ internal abstract class SequenceExecutionDao {
 
     @Query(
         "UPDATE sequence_occurrences SET status = :status, entered_at_ms = :enteredAtMs, " +
-            "completed_at_ms = :completedAtMs, completion_reason = :completionReason " +
+            "completed_at_ms = :completedAtMs, completion_reason = :completionReason, " +
+            "allow_overtime = :allowOvertime, pending_values = :pendingValues " +
             "WHERE id = :id AND sequence_execution_id = :executionId",
     )
     protected abstract fun updateRuntimeOccurrenceUnchecked(
@@ -168,6 +187,8 @@ internal abstract class SequenceExecutionDao {
         enteredAtMs: Long?,
         completedAtMs: Long?,
         completionReason: String?,
+        allowOvertime: Boolean,
+        pendingValues: String?,
     ): Int
 
     @Query(
@@ -376,6 +397,22 @@ internal abstract class SequenceExecutionDao {
             getValues(execution.id),
         )
 
+    @Query("DELETE FROM sequence_intervals WHERE sequence_execution_id = :owner AND id IN (:ids)")
+    abstract fun discardIntervals(
+        owner: String,
+        ids: List<String>,
+    ): Int
+
+    @Query(
+        "UPDATE sequence_intervals SET comment = :comment WHERE id = :id " +
+            "AND sequence_execution_id = :owner AND kind = 'EXPLICIT_PAUSE' AND ended_at_ms IS NULL",
+    )
+    abstract fun updateOpenPauseComment(
+        owner: String,
+        id: String,
+        comment: String?,
+    ): Int
+
     @Transaction
     open fun persistRuntimeDelta(
         before: SequenceExecutionAggregateEntity,
@@ -421,6 +458,8 @@ internal abstract class SequenceExecutionDao {
                         occurrence.enteredAtMs,
                         occurrence.completedAtMs,
                         occurrence.completionReason,
+                        occurrence.allowOvertime,
+                        occurrence.pendingValues,
                     ) == 1,
                 )
             }
@@ -893,7 +932,7 @@ private fun SequenceOccurrenceEntity.historicalIdentity(): List<Any?> =
     identity() + listOf(runtimePosition, status, completionReason)
 
 private fun SequenceOccurrenceEntity.runtimeState(): List<Any?> =
-    listOf(status, enteredAtMs, completedAtMs, completionReason)
+    listOf(status, enteredAtMs, completedAtMs, completionReason, allowOvertime, pendingValues)
 
 private fun requireHistoricalRows(
     actual: Int,

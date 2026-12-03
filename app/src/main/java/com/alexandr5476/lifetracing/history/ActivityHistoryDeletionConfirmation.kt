@@ -108,7 +108,10 @@ internal fun ActivityDeletionConfirmation(
 
 @Composable
 private fun deletionTarget(detail: ActivityHistoryDetail): String =
-    historyRootDescription(detail.root, stringResource(R.string.history_activity_record, detail.root.executionId.value))
+    historyRootDescription(
+        detail.root,
+        stringResource(R.string.history_activity_record, detail.root.primaryLocalDate.toString()),
+    )
 
 /** Cancellation restores the current execution's Delete; stale recovery uses current navigation. */
 @Composable

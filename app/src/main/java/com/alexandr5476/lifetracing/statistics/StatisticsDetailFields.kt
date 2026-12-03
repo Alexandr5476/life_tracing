@@ -198,7 +198,7 @@ internal fun CategoryContent(
         }
     val label =
         if (row.duplicateLabel) {
-            stringResource(R.string.statistics_detail_duplicate_name, option.displayLabel, option.id.value)
+            stringResource(R.string.statistics_detail_duplicate_name, option.displayLabel, row.ordinal)
         } else {
             option.displayLabel
         }
@@ -238,7 +238,7 @@ private fun ratioText(
 private fun fieldContext(row: DetailFieldRow.Field): String {
     val field = row.detail.field
     return if (row.duplicateName) {
-        stringResource(R.string.statistics_detail_duplicate_name, field.displayName, field.id.value)
+        stringResource(R.string.statistics_detail_duplicate_name, field.displayName, row.ordinal)
     } else {
         field.displayName
     }

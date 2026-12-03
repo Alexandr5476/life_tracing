@@ -118,23 +118,16 @@ private fun timingLabel(
         mutableListOf(
             stringResource(kind),
             context.detail.root.title,
-            stringResource(R.string.sequence_history_execution_id, context.detail.root.executionId.value),
         )
     context.occurrence(target)?.let { occurrence ->
         parts += stringResource(R.string.history_occurrence, occurrence.runtimePosition + 1, occurrence.activity.title)
-        parts += stringResource(R.string.sequence_timing_occurrence_id, occurrence.occurrenceId.value)
         if (occurrence.sourceSequenceSnapshotNodeId != null) parts += stringResource(R.string.history_source_step)
         occurrence.repeatIteration?.let { parts += stringResource(R.string.history_repeat_iteration, it) }
         if (occurrence.isRuntimeAdded) parts += stringResource(R.string.history_runtime_added)
-        if (target is SequenceHistoryTimestampTarget.ChildStartedAt ||
-            target is SequenceHistoryTimestampTarget.ChildCompletedAt
-        ) {
-            occurrence.child?.let { parts += stringResource(R.string.sequence_timing_child_id, it.executionId.value) }
-        }
     }
     context.interval(target)?.let {
         parts += stringResource(intervalKindResource(it.kind))
-        parts += stringResource(R.string.sequence_timing_interval_id, it.id.value)
+        parts += exactHistoricalTimestamp(it.startedAt, context.detail.originalZoneId)
         if (it.occurrenceId == null) parts += stringResource(R.string.sequence_history_ownerless)
     }
     return parts.joinToString(". ")

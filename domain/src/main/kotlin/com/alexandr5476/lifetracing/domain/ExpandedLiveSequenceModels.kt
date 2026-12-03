@@ -119,6 +119,11 @@ object ExpandedLiveSequenceProjector {
         child: ActivityExecution?,
         runtime: ActiveSequenceRuntime,
     ) {
+        if (occurrence.allowOvertime) require(activity.timeTrackingMode == TimeTrackingMode.TIMER)
+        occurrence.pendingValues?.let {
+            require(activity.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING)
+            ActivityExecutionValidator.requireValidValues(it, activity)
+        }
         when (occurrence.status) {
             RuntimeOccurrenceStatus.NOT_STARTED,
             RuntimeOccurrenceStatus.SKIPPED,

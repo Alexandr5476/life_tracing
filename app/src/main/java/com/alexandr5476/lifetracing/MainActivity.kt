@@ -6,11 +6,14 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -37,10 +40,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import androidx.navigation3.runtime.rememberNavBackStack
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.alexandr5476.lifetracing.daily.DailyRoute
 import com.alexandr5476.lifetracing.domain.ActivityExecutionStatistics
+import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
+import com.alexandr5476.lifetracing.domain.CompletedSequenceHistoryRoot
 import com.alexandr5476.lifetracing.domain.PlanActionIdentity
 import com.alexandr5476.lifetracing.domain.PlanTarget
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
@@ -51,6 +58,7 @@ import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorTarget
 import com.alexandr5476.lifetracing.editor.SequenceTemplateEditorRoute
 import com.alexandr5476.lifetracing.editor.SequenceTemplateEditorRouteSessionOwner
 import com.alexandr5476.lifetracing.editor.SequenceTemplateEditorTarget
+import com.alexandr5476.lifetracing.editor.readyDraft
 import com.alexandr5476.lifetracing.history.ActivityHistoryDetailRoute
 import com.alexandr5476.lifetracing.history.ActivityHistoryMutationRouteSessionOwner
 import com.alexandr5476.lifetracing.history.HistoryAction
@@ -62,6 +70,7 @@ import com.alexandr5476.lifetracing.history.ManualEntryCommand
 import com.alexandr5476.lifetracing.history.SequenceHistoryDetailRoute
 import com.alexandr5476.lifetracing.history.SequenceHistoryMutationRouteSessionOwner
 import com.alexandr5476.lifetracing.launcher.LauncherCommandState
+import com.alexandr5476.lifetracing.launcher.StartActivityAction
 import com.alexandr5476.lifetracing.launcher.StartActivityRoute
 import com.alexandr5476.lifetracing.launcher.StartActivityRouteSessionOwner
 import com.alexandr5476.lifetracing.library.LibraryControllerOwner
@@ -90,7 +99,8 @@ import com.alexandr5476.lifetracing.statistics.StatisticsSeriesDetailRouteSessio
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferencesRepository
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
-import com.alexandr5476.lifetracing.ui.theme.LifeTracingMotion
+import com.alexandr5476.lifetracing.ui.components.PrimaryTab
+import com.alexandr5476.lifetracing.ui.components.PrimaryTabs
 import kotlinx.serialization.Serializable
 
 class MainActivity : AppCompatActivity() {
@@ -129,10 +139,38 @@ class MainActivity : AppCompatActivity() {
         ViewModelProvider(this)[SequenceHistoryMutationRouteSessionOwner::class.java]
     }
 
+    private var heldTouch = false
+
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+            heldTouch =
+                com.alexandr5476.lifetracing.ui.components.ScreenReadFrames
+                    .holding(window.decorView)
+        }
+        return heldTouch || super.dispatchTouchEvent(event)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            val appearance by appearancePreferences.preferences.collectAsState(initial = AppearancePreferences())
+            val stored by appearancePreferences.preferences
+                .collectAsState<AppearancePreferences, AppearancePreferences?>(
+                    initial = null,
+                )
+            com.alexandr5476.lifetracing.ui.components
+                .PendingScreenRead(stored == null)
+            val appearance = stored ?: return@setContent
+            val lightBars =
+                !com.alexandr5476.lifetracing.ui.appearance.resolveDarkTheme(
+                    appearance.themeMode,
+                    isSystemInDarkTheme(),
+                )
+            androidx.compose.runtime.SideEffect {
+                androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = lightBars
+                    isAppearanceLightNavigationBars = lightBars
+                }
+            }
             LifeTracingApp(
                 appearance,
                 appearanceRepository = appearancePreferences,
@@ -151,6 +189,21 @@ class MainActivity : AppCompatActivity() {
                 sequenceHistoryMutationRouteSessions = sequenceHistoryMutationRouteSessions,
             )
         }
+    }
+}
+
+// The data transaction has committed. Report a scheduling failure without resubmitting the edit.
+@Suppress("TooGenericExceptionCaught")
+private suspend fun notifyEditedRuntime(
+    graph: LifeTracingRuntimeGraph,
+    controller: com.alexandr5476.lifetracing.daily.DailyController,
+) {
+    try {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { graph.coordinator.onRuntimeStateChanged() }
+    } catch (cancel: kotlinx.coroutines.CancellationException) {
+        throw cancel
+    } catch (failure: Exception) {
+        controller.onCommittedCoordinationFailure(failure.message.orEmpty())
     }
 }
 
@@ -243,7 +296,7 @@ internal fun LifeTracingApp(
         appearance = appearance,
         systemIsDark = systemIsDark,
     ) {
-        Surface {
+        NavigationColumn {
             val context = LocalContext.current
             // This is the sole production acquisition point for the lazily-owned controller.
             val runtimeGraph =
@@ -252,6 +305,8 @@ internal fun LifeTracingApp(
                 }
             val controller = runtimeGraph.dailyController
             val backStack = rememberNavBackStack(dailyInitialBackStack.single())
+            // A saved stack from an older build can still contain the former history tab.
+            LaunchedEffect(backStack) { backStack.removeAll { it === HistoryRoot } }
             val libraryOwner = libraryControllerOwner ?: remember { LibraryControllerOwner() }
             val launcherSessions = startActivityRouteSessions ?: remember { StartActivityRouteSessionOwner() }
             val editorSessions =
@@ -358,643 +413,797 @@ internal fun LifeTracingApp(
                 }
             }
             val displayedStatisticsSession = statisticsDetailSessions.activeSession
-            NavDisplay(
-                backStack = backStack,
-                onBack = back@{
-                    val currentRoute = backStack.lastOrNull()
-                    if (displayingSettings || currentRoute.isSettingsRoute()) {
-                        if (settingsBackGesture.allows(settingsPresentation)) settingsBack()
-                        return@back
-                    }
-                    if (settingsBackGesture.startedOnSettings) return@back
-                    if (displayedRoute !== currentRoute &&
-                        (displayedRoute.isStatisticsRoute() || currentRoute.isStatisticsRoute())
-                    ) {
-                        return@back
-                    }
-                    val expanded = backStack.lastOrNull() as? ExpandedLiveSequenceRoot
-                    val planExecution = backStack.lastOrNull() as? PlanExecutionRoot
-                    when {
-                        backStack.lastOrNull() is ManualActivityEntryRoot -> {
-                            val session = manualEntrySessions.activeSession
-                            when (
-                                session
-                                    ?.controller
-                                    ?.state
-                                    ?.value
-                                    ?.command
-                            ) {
-                                ManualEntryCommand.Committing -> Unit
-                                is ManualEntryCommand.Committed ->
-                                    session.deliverCommitted {
-                                        manualEntrySessions.release(session)
-                                        backStack.completeManualActivityEntry {
-                                            historyOwner
-                                                .get(runtimeGraph::createHistoryController)
-                                                .dispatch(HistoryAction.Refresh)
-                                        }
-                                    }
-                                else -> {
-                                    session?.let(manualEntrySessions::release)
-                                    backStack.removeManualActivityEntry()
+            val handleBack: () -> Unit = back@{
+                val currentRoute = backStack.lastOrNull()
+                if (displayingSettings || currentRoute.isSettingsRoute()) {
+                    if (settingsBackGesture.allows(settingsPresentation)) settingsBack()
+                    return@back
+                }
+                if (settingsBackGesture.startedOnSettings) {
+                    settingsBackGesture.end()
+                    return@back
+                }
+                if (displayedRoute !== currentRoute &&
+                    (displayedRoute.isStatisticsRoute() || currentRoute.isStatisticsRoute())
+                ) {
+                    return@back
+                }
+                val expanded = backStack.lastOrNull() as? ExpandedLiveSequenceRoot
+                val planExecution = backStack.lastOrNull() as? PlanExecutionRoot
+                when {
+                    backStack.lastOrNull() is ManualActivityEntryRoot -> {
+                        val session = manualEntrySessions.activeSession
+                        when (
+                            session
+                                ?.controller
+                                ?.state
+                                ?.value
+                                ?.command
+                        ) {
+                            ManualEntryCommand.Committing -> Unit
+                            is ManualEntryCommand.Committed ->
+                                session.deliverCommitted {
+                                    manualEntrySessions.release(session)
+                                    backStack.completeManualActivityEntry(refreshActivityHistory)
                                 }
+                            else -> {
+                                session?.let(manualEntrySessions::release)
+                                backStack.removeManualActivityEntry()
                             }
                         }
-                        expanded != null -> closeExpanded(expanded.executionId)
-                        planExecution != null -> {
-                            val session = planExecutionSessions.activeSession
-                            if (session == null) {
-                                backStack.normalizeRestoredPlanExecution()
-                            } else if (!planExecution.matches(session)) {
-                                normalizeMismatchedPlanExecution(session)
-                            } else if (session.controller.state.value.command ==
-                                com.alexandr5476.lifetracing.plan.PlanExecutionCommandState.Stale
-                            ) {
-                                reloadPlanExecutionOrigin(session)
+                    }
+                    expanded != null -> closeExpanded(expanded.executionId)
+                    planExecution != null -> {
+                        val session = planExecutionSessions.activeSession
+                        if (session == null) {
+                            backStack.normalizeRestoredPlanExecution()
+                        } else if (!planExecution.matches(session)) {
+                            normalizeMismatchedPlanExecution(session)
+                        } else if (session.controller.state.value.command ==
+                            com.alexandr5476.lifetracing.plan.PlanExecutionCommandState.Stale
+                        ) {
+                            reloadPlanExecutionOrigin(session)
+                        } else {
+                            session.exitPolicy.requestExit(
+                                session.controller,
+                                { closePlanExecution(session) },
+                                { completePlanExecution(session, it) },
+                            )
+                        }
+                    }
+                    backStack.lastOrNull() is PlanRoot -> backStack.removePlan()
+                    backStack.lastOrNull() is HistoryRoot -> {
+                        historyOwner.onRouteExited()
+                        backStack.removeHistory()
+                    }
+                    backStack.lastOrNull() is StatisticsRoot -> {
+                        if (displayedRoute === StatisticsRoot &&
+                            navigationLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                        ) {
+                            statisticsOwner.onRouteExited()
+                            backStack.removeStatistics()
+                        }
+                    }
+                    backStack.lastOrNull() is StatisticsSeriesDetailRoot -> {
+                        if (displayedRoute is StatisticsSeriesDetailRoot &&
+                            navigationLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                        ) {
+                            if (displayedStatisticsSession?.expectedSeriesId?.value == displayedRoute.seriesId) {
+                                backStack.handleStatisticsSeriesDetailBack(
+                                    displayedRoute,
+                                    displayedStatisticsSession,
+                                    statisticsDetailSessions,
+                                )
                             } else {
-                                session.exitPolicy.requestExit(
-                                    session.controller,
-                                    { closePlanExecution(session) },
-                                    { completePlanExecution(session, it) },
+                                backStack.normalizeRestoredStatisticsSeriesDetail(
+                                    displayedRoute,
+                                    statisticsDetailSessions,
+                                    displayedStatisticsSession,
                                 )
                             }
                         }
-                        backStack.lastOrNull() is PlanRoot -> backStack.removePlan()
-                        backStack.lastOrNull() is HistoryRoot -> {
-                            historyOwner.onRouteExited()
-                            backStack.removeHistory()
-                        }
-                        backStack.lastOrNull() is StatisticsRoot -> {
-                            if (displayedRoute === StatisticsRoot &&
-                                navigationLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-                            ) {
-                                statisticsOwner.onRouteExited()
-                                backStack.removeStatistics()
-                            }
-                        }
-                        backStack.lastOrNull() is StatisticsSeriesDetailRoot -> {
-                            if (displayedRoute is StatisticsSeriesDetailRoot &&
-                                navigationLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-                            ) {
-                                if (displayedStatisticsSession?.expectedSeriesId?.value == displayedRoute.seriesId) {
-                                    backStack.handleStatisticsSeriesDetailBack(
-                                        displayedRoute,
-                                        displayedStatisticsSession,
-                                        statisticsDetailSessions,
-                                    )
-                                } else {
-                                    backStack.normalizeRestoredStatisticsSeriesDetail(
-                                        displayedRoute,
-                                        statisticsDetailSessions,
-                                        displayedStatisticsSession,
-                                    )
-                                }
-                            }
-                        }
-                        backStack.lastOrNull() is ActivityHistoryDetailRoot -> {
-                            backStack.handleActivityHistoryDetailBack(
-                                (backStack.last() as ActivityHistoryDetailRoot).executionId,
-                                activityHistorySessions,
-                                refreshActivityHistory,
-                            )
-                        }
-                        backStack.lastOrNull() is SequenceHistoryDetailRoot -> {
-                            val route = backStack.last() as SequenceHistoryDetailRoot
-                            backStack.handleSequenceHistoryDetailBack(
-                                route.executionId,
-                                sequenceHistorySessions,
-                                refreshActivityHistory,
-                            )
-                        }
-                        else -> backStack.removeLastOrNull()
                     }
-                },
-                entryProvider =
-                    entryProvider {
-                        entry<DailyRoot> {
-                            val settingsFocus = remember { FocusRequester() }
-                            val foreground = LocalWindowInfo.current.isWindowFocused
-                            val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
-                            val lifecycleState by navigationLifecycle.currentStateAsState()
-                            val resumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
-                            val visible = backStack.lastOrNull() === DailyRoot
-                            val canReturnFocus = visible && foreground && resumed
-                            LaunchedEffect(canReturnFocus, returnToDailySettings, keyboard) {
-                                if (canReturnFocus && returnToDailySettings) {
-                                    withFrameNanos { }
-                                    if (backStack.lastOrNull() === DailyRoot) {
-                                        if (!keyboard || settingsFocus.requestFocus()) returnToDailySettings = false
+                    backStack.lastOrNull() is ActivityHistoryDetailRoot -> {
+                        backStack.handleActivityHistoryDetailBack(
+                            (backStack.last() as ActivityHistoryDetailRoot).executionId,
+                            activityHistorySessions,
+                            refreshActivityHistory,
+                        )
+                    }
+                    backStack.lastOrNull() is SequenceHistoryDetailRoot -> {
+                        val route = backStack.last() as SequenceHistoryDetailRoot
+                        backStack.handleSequenceHistoryDetailBack(
+                            route.executionId,
+                            sequenceHistorySessions,
+                            refreshActivityHistory,
+                        )
+                    }
+                    else -> backStack.removeLastOrNull()
+                }
+            }
+            val entries =
+                rememberDecoratedNavEntries(
+                    backStack = backStack,
+                    entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
+                    entryProvider =
+                        entryProvider {
+                            entry<DailyRoot> {
+                                val settingsFocus = remember { FocusRequester() }
+                                val foreground = LocalWindowInfo.current.isWindowFocused
+                                val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
+                                val lifecycleState by navigationLifecycle.currentStateAsState()
+                                val resumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+                                val visible = backStack.lastOrNull() === DailyRoot
+                                val activeVisit =
+                                    remember {
+                                        java.util.concurrent.atomic
+                                            .AtomicBoolean(true)
                                     }
-                                }
-                            }
-                            DailyRoute(
-                                controller = controller,
-                                isRouteVisible = visible,
-                                settingsModifier =
-                                    Modifier
-                                        .focusProperties { canFocus = backStack.lastOrNull() === DailyRoot }
-                                        .focusRequester(settingsFocus),
-                                onStartActivity = {
-                                    launcherSessions.acquire {
-                                        runtimeGraph.createStartActivityController(libraryOwner::refreshIfInitialized)
-                                    }
-                                    backStack.openStartActivity()
-                                },
-                                onLibrary = { backStack.openLibrary() },
-                                onPlan = { backStack.openPlan() },
-                                onHistory = { backStack.openHistory() },
-                                onStatistics = { backStack.openStatistics() },
-                                onSettings = {
-                                    if (backStack.lastOrNull() === DailyRoot &&
+                                DisposableEffect(Unit) { onDispose { activeVisit.set(false) } }
+
+                                fun ownsDay() =
+                                    activeVisit.get() &&
+                                        backStack.lastOrNull() === DailyRoot &&
                                         navigationLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-                                    ) {
-                                        returnToDailySettings = true
-                                        settingsVisit += 1
-                                        backStack.openSettings()
+                                val canReturnFocus = visible && foreground && resumed
+                                LaunchedEffect(canReturnFocus, returnToDailySettings, keyboard) {
+                                    if (canReturnFocus && returnToDailySettings) {
+                                        withFrameNanos { }
+                                        if (backStack.lastOrNull() === DailyRoot) {
+                                            if (!keyboard || settingsFocus.requestFocus()) returnToDailySettings = false
+                                        }
                                     }
-                                },
-                                onExpandSequence = { executionId ->
-                                    expandedSequenceSessions.acquire(executionId) {
-                                        runtimeGraph.createExpandedLiveSequenceController(executionId)
-                                    }
-                                    backStack.openExpandedLiveSequence(executionId.value)
-                                },
-                                onExecutePlan = { identity ->
-                                    planExecutionSessions
-                                        .acquire(identity, PlanExecutionOrigin.DAILY) {
-                                            runtimeGraph.createPlanExecutionController(identity)
-                                        }?.let { backStack.openPlanExecution(it.expectedIdentity, it.origin) }
-                                },
-                            )
-                        }
-                        entry<SettingsRoot> {
-                            val repository =
-                                appearanceRepository ?: remember(context.applicationContext) {
-                                    AppearancePreferencesRepository(context.applicationContext)
                                 }
-                            key(settingsVisit) {
-                                SettingsRoute(
-                                    repository,
-                                    appearanceMutations = runtimeGraph.appearanceMutations,
-                                    isRouteVisible = displayedRoute === SettingsRoot,
-                                    ownsRoute = settingsPresentation::isCurrent,
-                                    onBack = settingsBack,
-                                    onArchivedTemplates = {
-                                        settingsPresentation.leave {
-                                            archiveVisit += 1
-                                            backStack.openArchivedTemplates()
+                                DailyRoute(
+                                    controller = controller,
+                                    isRouteVisible = visible,
+                                    settingsModifier =
+                                        Modifier
+                                            .focusProperties { canFocus = backStack.lastOrNull() === DailyRoot }
+                                            .focusRequester(settingsFocus),
+                                    onStartActivity = onStartActivity@{
+                                        if (!ownsDay()) return@onStartActivity
+                                        launcherSessions.acquire {
+                                            runtimeGraph.createStartActivityController(
+                                                libraryOwner::refreshIfInitialized,
+                                            )
+                                        }
+                                        backStack.openStartActivity()
+                                    },
+                                    onLibrary = { if (ownsDay()) backStack.openLibrary() },
+                                    onPlan = { if (ownsDay()) backStack.openPlan() },
+                                    onOpenCompleted = onOpenCompleted@{ root ->
+                                        if (!ownsDay()) return@onOpenCompleted
+                                        when (root) {
+                                            is CompletedActivityHistoryRoot ->
+                                                backStack
+                                                    .openActivityHistoryDetail(
+                                                        root.executionId.value,
+                                                    )
+                                            is CompletedSequenceHistoryRoot ->
+                                                backStack
+                                                    .openSequenceHistoryDetail(
+                                                        root.executionId.value,
+                                                    )
+                                        }
+                                    },
+                                    onReplace = onReplace@{ runtime ->
+                                        if (!ownsDay()) return@onReplace
+                                        launcherSessions.acquire {
+                                            runtimeGraph
+                                                .createStartActivityController(
+                                                    libraryOwner::refreshIfInitialized,
+                                                ).apply {
+                                                    useForReplacement { command ->
+                                                        runtimeGraph.replaceActivity(runtime.execution, command)
+                                                    }
+                                                }
+                                        }
+                                        backStack.openStartActivity()
+                                    },
+                                    onSaveLive = { runtime, comment, values, pauseComment ->
+                                        runtimeGraph.saveLiveDetails(runtime, comment, values, pauseComment)
+                                        controller.dispatch(com.alexandr5476.lifetracing.daily.DailyAction.Retry)
+                                        notifyEditedRuntime(runtimeGraph, controller)
+                                    },
+                                    onStatistics = { if (ownsDay()) backStack.openStatistics() },
+                                    onSettings = {
+                                        if (backStack.lastOrNull() === DailyRoot &&
+                                            navigationLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                                        ) {
+                                            returnToDailySettings = true
+                                            settingsVisit += 1
+                                            backStack.openSettings()
+                                        }
+                                    },
+                                    onExpandSequence = onExpandSequence@{ executionId ->
+                                        if (!ownsDay()) return@onExpandSequence
+                                        expandedSequenceSessions.acquire(executionId) {
+                                            runtimeGraph.createExpandedLiveSequenceController(executionId)
+                                        }
+                                        backStack.openExpandedLiveSequence(executionId.value)
+                                    },
+                                    onExecutePlan = onExecutePlan@{ identity ->
+                                        if (!ownsDay()) return@onExecutePlan
+                                        planExecutionSessions
+                                            .acquire(identity, PlanExecutionOrigin.DAILY) {
+                                                runtimeGraph.createPlanExecutionController(identity)
+                                            }?.let { backStack.openPlanExecution(it.expectedIdentity, it.origin) }
+                                    },
+                                )
+                            }
+                            entry<SettingsRoot> {
+                                val repository =
+                                    appearanceRepository ?: remember(context.applicationContext) {
+                                        AppearancePreferencesRepository(context.applicationContext)
+                                    }
+                                key(settingsVisit) {
+                                    SettingsRoute(
+                                        repository,
+                                        appearanceMutations = runtimeGraph.appearanceMutations,
+                                        isRouteVisible = displayedRoute === SettingsRoot,
+                                        ownsRoute = settingsPresentation::isCurrent,
+                                        onBack = settingsBack,
+                                        onArchivedTemplates = {
+                                            settingsPresentation.leave {
+                                                archiveVisit += 1
+                                                backStack.openArchivedTemplates()
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                            entry<ArchivedTemplatesRoot> {
+                                // Re-entry may reuse the outgoing Navigation3 content for this singleton key.
+                                key(archiveVisit) {
+                                    ArchivedTemplatesRoute(
+                                        restores = runtimeGraph.archivedRestores,
+                                        isRouteVisible = displayedRoute === ArchivedTemplatesRoot,
+                                        ownsRoute = settingsPresentation::isCurrent,
+                                        onBack = settingsBack,
+                                        onRestored = libraryOwner::refreshIfInitialized,
+                                    )
+                                }
+                            }
+                            entry<StartActivityRoot> {
+                                val session = launcherSessions.activeSession
+                                if (session == null) {
+                                    LaunchedEffect(Unit) { backStack.normalizeRestoredStartActivity() }
+                                } else {
+                                    StartActivityRoute(
+                                        session = session,
+                                        isRouteVisible = backStack.lastOrNull() == StartActivityRoot,
+                                        onManualEntry = {
+                                            manualEntrySessions.acquire(
+                                                runtimeGraph::createManualActivityEntryController,
+                                            )
+                                            backStack.openManualActivityEntry()
+                                        },
+                                        onCreateTemplate = {
+                                            if (backStack.lastOrNull() === StartActivityRoot) {
+                                                editorSessions.acquire(ActivityTemplateEditorTarget.New) {
+                                                    runtimeGraph.createActivityTemplateEditorController(
+                                                        ActivityTemplateEditorTarget.New,
+                                                    )
+                                                }
+                                                backStack.openNewActivityTemplateEditor()
+                                            }
+                                        },
+                                        onBack = {
+                                            launcherSessions.release(session)
+                                            backStack.removeStartActivity()
+                                        },
+                                        onCommitted = {
+                                            (
+                                                session.controller.state.value.command as?
+                                                    LauncherCommandState.CommittedCoordinationFailure
+                                            )?.let { controller.onCommittedCoordinationFailure(it.message) }
+                                            launcherSessions.release(session)
+                                            backStack.completeStartActivity {
+                                                controller.dispatch(
+                                                    com.alexandr5476.lifetracing.daily.DailyAction.Today,
+                                                )
+                                                libraryOwner.refreshIfInitialized()
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                            entry<LibraryRoot> {
+                                val activeLibraryController = libraryOwner.get(runtimeGraph::createLibraryController)
+                                LibraryRoute(
+                                    controller = activeLibraryController,
+                                    isRouteVisible = backStack.lastOrNull() == LibraryRoot,
+                                    currentRouteVisible = { backStack.lastOrNull() == LibraryRoot },
+                                    onBack = backStack::removeLibrary,
+                                    onCreateActivity = {
+                                        if (backStack.lastOrNull() == LibraryRoot) {
+                                            editorSessions.acquire(ActivityTemplateEditorTarget.New) {
+                                                runtimeGraph.createActivityTemplateEditorController(
+                                                    ActivityTemplateEditorTarget.New,
+                                                )
+                                            }
+                                            backStack.openNewActivityTemplateEditor()
+                                        }
+                                    },
+                                    onCreateSequence = {
+                                        if (backStack.lastOrNull() == LibraryRoot) {
+                                            sequenceEditorSessions.acquire(SequenceTemplateEditorTarget.New) {
+                                                runtimeGraph.createSequenceTemplateEditorController(
+                                                    SequenceTemplateEditorTarget.New,
+                                                )
+                                            }
+                                            backStack.openNewSequenceTemplateEditor()
+                                        }
+                                    },
+                                    onOpenActivity = { id ->
+                                        if (backStack.lastOrNull() == LibraryRoot) {
+                                            val target = ActivityTemplateEditorTarget.Existing(id)
+                                            editorSessions.acquire(target) {
+                                                runtimeGraph.createActivityTemplateEditorController(target)
+                                            }
+                                            backStack.openExistingActivityTemplateEditor(id.value)
+                                        }
+                                    },
+                                    onOpenSequence = { id ->
+                                        if (backStack.lastOrNull() == LibraryRoot) {
+                                            val target = SequenceTemplateEditorTarget.Existing(id)
+                                            sequenceEditorSessions.acquire(target) {
+                                                runtimeGraph.createSequenceTemplateEditorController(target)
+                                            }
+                                            backStack.openExistingSequenceTemplateEditor(id.value)
+                                        }
+                                    },
+                                    onOptions = { id ->
+                                        if (backStack.lastOrNull() === LibraryRoot) {
+                                            val session =
+                                                launcherSessions.acquire {
+                                                    runtimeGraph.createStartActivityController(
+                                                        libraryOwner::refreshIfInitialized,
+                                                    )
+                                                }
+                                            session.openOptions(id)
+                                            backStack.openStartActivity()
+                                        }
+                                    },
+                                    onQuickStart = { id ->
+                                        if (backStack.lastOrNull() == LibraryRoot) {
+                                            val session =
+                                                launcherSessions.acquire {
+                                                    runtimeGraph.createStartActivityController(
+                                                        libraryOwner::refreshIfInitialized,
+                                                    )
+                                                }
+                                            session.primeInitialSelection(id)
+                                            backStack.openStartActivity()
                                         }
                                     },
                                 )
                             }
-                        }
-                        entry<ArchivedTemplatesRoot> {
-                            // Re-entry may reuse the outgoing Navigation3 content for this singleton key.
-                            key(archiveVisit) {
-                                ArchivedTemplatesRoute(
-                                    restores = runtimeGraph.archivedRestores,
-                                    isRouteVisible = displayedRoute === ArchivedTemplatesRoot,
-                                    ownsRoute = settingsPresentation::isCurrent,
-                                    onBack = settingsBack,
-                                    onRestored = libraryOwner::refreshIfInitialized,
+                            entry<PlanRoot> {
+                                val planController = planOwner.get(runtimeGraph::createPlanController)
+                                PlanRoute(
+                                    planController,
+                                    isRouteVisible = backStack.lastOrNull() == PlanRoot,
+                                    ownsRoute = { backStack.lastOrNull() == PlanRoot },
+                                    onBack = backStack::removePlan,
+                                    onExecute = { identity ->
+                                        planExecutionSessions
+                                            .acquire(identity, PlanExecutionOrigin.PLAN) {
+                                                runtimeGraph.createPlanExecutionController(identity)
+                                            }?.let { backStack.openPlanExecution(it.expectedIdentity, it.origin) }
+                                    },
                                 )
                             }
-                        }
-                        entry<StartActivityRoot> {
-                            val session = launcherSessions.activeSession
-                            if (session == null) {
-                                LaunchedEffect(Unit) { backStack.normalizeRestoredStartActivity() }
-                            } else {
-                                StartActivityRoute(
-                                    session = session,
-                                    isRouteVisible = backStack.lastOrNull() == StartActivityRoot,
+                            entry<HistoryRoot> {
+                                val historyController = historyOwner.get(runtimeGraph::createHistoryController)
+                                HistoryRoute(
+                                    historyController,
+                                    isRouteVisible = backStack.lastOrNull() == HistoryRoot,
+                                    ownsRoute = { backStack.lastOrNull() == HistoryRoot },
                                     onBack = {
-                                        launcherSessions.release(session)
-                                        backStack.removeStartActivity()
+                                        historyOwner.onRouteExited()
+                                        backStack.removeHistory()
                                     },
-                                    onCommitted = {
-                                        (
-                                            session.controller.state.value.command as?
-                                                LauncherCommandState.CommittedCoordinationFailure
-                                        )?.let { controller.onCommittedCoordinationFailure(it.message) }
-                                        launcherSessions.release(session)
-                                        backStack.completeStartActivity {
-                                            controller.dispatch(com.alexandr5476.lifetracing.daily.DailyAction.Today)
-                                            libraryOwner.refreshIfInitialized()
+                                    onAddCompletedActivity = {
+                                        manualEntrySessions.acquire(runtimeGraph::createManualActivityEntryController)
+                                        backStack.openManualActivityEntry()
+                                    },
+                                    onOpenActivity = { root ->
+                                        backStack.openActivityHistoryDetail(root.executionId.value)
+                                    },
+                                    onOpenSequence = { root ->
+                                        backStack.openSequenceHistoryDetail(root.executionId.value)
+                                    },
+                                )
+                            }
+                            entry<StatisticsRoot> {
+                                val visible = backStack.lastOrNull() === StatisticsRoot
+                                val statisticsController =
+                                    statisticsOwner.controllerForRoute(
+                                        visible,
+                                        runtimeGraph::createStatisticsController,
+                                    )
+                                        ?: return@entry
+                                val ownsRoute = {
+                                    backStack.lastOrNull() === StatisticsRoot &&
+                                        statisticsOwner.owns(statisticsController)
+                                }
+                                StatisticsRoute(
+                                    controller = statisticsController,
+                                    isRouteVisible = visible,
+                                    ownsRoute = ownsRoute,
+                                    returnFocus = statisticsOwner.returnFocus,
+                                    onOpenSeries = { seriesId, initialPeriod ->
+                                        if (ownsRoute()) {
+                                            backStack.openStatisticsSeriesDetail(
+                                                seriesId,
+                                                initialPeriod,
+                                                statisticsDetailSessions,
+                                                runtimeGraph::createStatisticsSeriesDetailController,
+                                            )
+                                        }
+                                    },
+                                    onBack = {
+                                        if (ownsRoute()) {
+                                            statisticsOwner.onRouteExited()
+                                            backStack.removeStatistics()
                                         }
                                     },
                                 )
                             }
-                        }
-                        entry<LibraryRoot> {
-                            val activeLibraryController = libraryOwner.get(runtimeGraph::createLibraryController)
-                            LibraryRoute(
-                                controller = activeLibraryController,
-                                isRouteVisible = backStack.lastOrNull() == LibraryRoot,
-                                currentRouteVisible = { backStack.lastOrNull() == LibraryRoot },
-                                onBack = backStack::removeLibrary,
-                                onCreateActivity = {
-                                    if (backStack.lastOrNull() == LibraryRoot) {
-                                        editorSessions.acquire(ActivityTemplateEditorTarget.New) {
-                                            runtimeGraph.createActivityTemplateEditorController(
-                                                ActivityTemplateEditorTarget.New,
+                            entry<StatisticsSeriesDetailRoot> { route ->
+                                val visible = backStack.lastOrNull() === route
+                                val retainedSession = statisticsDetailSessions.activeSession
+                                val session = retainedSession?.takeIf { it.expectedSeriesId.value == route.seriesId }
+                                if (session == null) {
+                                    if (visible) {
+                                        LaunchedEffect(StatisticsIdentityKey(route), retainedSession) {
+                                            backStack.normalizeRestoredStatisticsSeriesDetail(
+                                                route,
+                                                statisticsDetailSessions,
+                                                retainedSession,
                                             )
                                         }
-                                        backStack.openNewActivityTemplateEditor()
                                     }
-                                },
-                                onCreateSequence = {
-                                    if (backStack.lastOrNull() == LibraryRoot) {
-                                        sequenceEditorSessions.acquire(SequenceTemplateEditorTarget.New) {
-                                            runtimeGraph.createSequenceTemplateEditorController(
-                                                SequenceTemplateEditorTarget.New,
+                                } else {
+                                    StatisticsSeriesDetailRoute(
+                                        session.controller,
+                                        isRouteVisible = visible,
+                                        ownsRoute = {
+                                            backStack.ownsStatisticsSeriesDetail(
+                                                route,
+                                                session,
+                                                statisticsDetailSessions,
                                             )
-                                        }
-                                        backStack.openNewSequenceTemplateEditor()
+                                        },
+                                    ) {
+                                        backStack.handleStatisticsSeriesDetailBack(
+                                            route,
+                                            session,
+                                            statisticsDetailSessions,
+                                        )
                                     }
-                                },
-                                onOpenActivity = { id ->
-                                    if (backStack.lastOrNull() == LibraryRoot) {
-                                        val target = ActivityTemplateEditorTarget.Existing(id)
-                                        editorSessions.acquire(target) {
-                                            runtimeGraph.createActivityTemplateEditorController(target)
-                                        }
-                                        backStack.openExistingActivityTemplateEditor(id.value)
+                                }
+                            }
+                            entry<ActivityHistoryDetailRoot> { route ->
+                                // NavDisplay can recompose an outgoing entry after Back released its session.
+                                if (route !in backStack) return@entry
+                                val executionId =
+                                    com.alexandr5476.lifetracing.domain
+                                        .ActivityExecutionId(route.executionId)
+                                val session =
+                                    activityHistorySessions.acquire(executionId) {
+                                        runtimeGraph.createActivityHistoryDetailController(
+                                            executionId,
+                                        )
                                     }
-                                },
-                                onOpenSequence = { id ->
-                                    if (backStack.lastOrNull() == LibraryRoot) {
-                                        val target = SequenceTemplateEditorTarget.Existing(id)
-                                        sequenceEditorSessions.acquire(target) {
-                                            runtimeGraph.createSequenceTemplateEditorController(target)
+                                ActivityHistoryDetailRoute(
+                                    session,
+                                    isRouteVisible = backStack.lastOrNull() == route,
+                                    ownsRoute = {
+                                        backStack.lastOrNull() == route &&
+                                            activityHistorySessions.activeSession === session
+                                    },
+                                    onBack = {
+                                        backStack.handleActivityHistoryDetailBack(
+                                            route.executionId,
+                                            activityHistorySessions,
+                                            refreshActivityHistory,
+                                        )
+                                    },
+                                    onRefresh = refreshActivityHistory,
+                                    onDeleted = {
+                                        if (backStack.lastOrNull() == route &&
+                                            activityHistorySessions.activeSession === session
+                                        ) {
+                                            activityHistorySessions.release(session)
+                                            backStack.removeActivityHistoryDetail(route.executionId)
                                         }
-                                        backStack.openExistingSequenceTemplateEditor(id.value)
+                                    },
+                                )
+                            }
+                            entry<ManualActivityEntryRoot> {
+                                if (ManualActivityEntryRoot !in backStack) return@entry
+                                val session = manualEntrySessions.activeSession
+                                if (session == null) {
+                                    LaunchedEffect(Unit) { backStack.normalizeRestoredManualActivityEntry() }
+                                } else {
+                                    ManualActivityEntryRoute(
+                                        session.controller,
+                                        isRouteVisible = backStack.lastOrNull() == ManualActivityEntryRoot,
+                                        ownsRoute = {
+                                            backStack.lastOrNull() == ManualActivityEntryRoot &&
+                                                manualEntrySessions.activeSession === session
+                                        },
+                                        onBack = {
+                                            if (backStack.lastOrNull() == ManualActivityEntryRoot &&
+                                                manualEntrySessions.activeSession === session &&
+                                                !session.controller.state.value.blocksExit
+                                            ) {
+                                                manualEntrySessions.release(session)
+                                                backStack.removeManualActivityEntry()
+                                            }
+                                        },
+                                        onCommitted = {
+                                            if (backStack.lastOrNull() == ManualActivityEntryRoot &&
+                                                manualEntrySessions.activeSession === session
+                                            ) {
+                                                session.deliverCommitted {
+                                                    manualEntrySessions.release(session)
+                                                    backStack.completeManualActivityEntry(refreshActivityHistory)
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                            entry<SequenceHistoryDetailRoot> { route ->
+                                if (route !in backStack) return@entry
+                                val executionId =
+                                    com.alexandr5476.lifetracing.domain
+                                        .SequenceExecutionId(route.executionId)
+                                val session =
+                                    sequenceHistorySessions.acquire(executionId) {
+                                        runtimeGraph.createSequenceHistoryDetailController(
+                                            executionId,
+                                        )
                                     }
-                                },
-                                onQuickStart = { id ->
-                                    if (backStack.lastOrNull() == LibraryRoot) {
-                                        val session =
-                                            launcherSessions.acquire {
-                                                runtimeGraph.createStartActivityController(
+                                SequenceHistoryDetailRoute(
+                                    session,
+                                    isRouteVisible = backStack.lastOrNull() == route,
+                                    ownsRoute = {
+                                        backStack.lastOrNull() == route &&
+                                            sequenceHistorySessions.activeSession === session
+                                    },
+                                    onBack = {
+                                        backStack.handleSequenceHistoryDetailBack(
+                                            route.executionId,
+                                            sequenceHistorySessions,
+                                            refreshActivityHistory,
+                                            expectedSession = session,
+                                        )
+                                    },
+                                    onRefresh = refreshActivityHistory,
+                                )
+                            }
+                            entry<PlanExecutionRoot> { route ->
+                                val session = planExecutionSessions.activeSession
+                                if (session == null) {
+                                    LaunchedEffect(Unit) { backStack.normalizeRestoredPlanExecution() }
+                                } else if (!route.matches(session)) {
+                                    LaunchedEffect(
+                                        session.controller.state
+                                            .collectAsState()
+                                            .value,
+                                    ) {
+                                        normalizeMismatchedPlanExecution(session)
+                                    }
+                                } else {
+                                    PlanExecutionRoute(
+                                        session,
+                                        isRouteVisible = backStack.lastOrNull() == route,
+                                        onBack = { closePlanExecution(session) },
+                                        onReloadOrigin = { reloadPlanExecutionOrigin(session) },
+                                        onCommitted = { completePlanExecution(session, it) },
+                                    )
+                                }
+                            }
+                            entry<NewActivityTemplateEditor> {
+                                val session = editorSessions.activeSession
+                                if (session?.target != ActivityTemplateEditorTarget.New) {
+                                    LaunchedEffect(Unit) { backStack.normalizeRestoredActivityTemplateEditor() }
+                                } else {
+                                    ActivityTemplateEditorRoute(
+                                        session.controller,
+                                        isRouteVisible = backStack.lastOrNull() == NewActivityTemplateEditor,
+                                        onBack = {
+                                            editorSessions.release(session)
+                                            backStack.removeActivityTemplateEditor()
+                                        },
+                                        onCommitted = {
+                                            session.exitPolicy.deliverCommitted {
+                                                val name =
+                                                    session.controller.state.value
+                                                        .readyDraft()
+                                                        ?.name
+                                                editorSessions.release(session)
+                                                backStack.completeActivityTemplateEditor(
+                                                    libraryOwner::refreshIfInitialized,
+                                                )
+                                                if (backStack.lastOrNull() === StartActivityRoot && name != null) {
+                                                    launcherSessions.activeSession?.controller?.dispatch(
+                                                        StartActivityAction.Search(name),
+                                                    )
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                            entry<ExistingActivityTemplateEditor> { route ->
+                                val session = editorSessions.activeSession
+                                val target =
+                                    ActivityTemplateEditorTarget.Existing(
+                                        com.alexandr5476.lifetracing.domain
+                                            .ActivityTemplateId(route.id),
+                                    )
+                                if (session?.target != target) {
+                                    LaunchedEffect(Unit) { backStack.normalizeRestoredActivityTemplateEditor() }
+                                } else {
+                                    ActivityTemplateEditorRoute(
+                                        session.controller,
+                                        isRouteVisible = backStack.lastOrNull() == route,
+                                        onBack = {
+                                            editorSessions.release(session)
+                                            backStack.removeActivityTemplateEditor()
+                                        },
+                                        onCommitted = {
+                                            session.exitPolicy.deliverCommitted {
+                                                editorSessions.release(session)
+                                                backStack.completeActivityTemplateEditor(
                                                     libraryOwner::refreshIfInitialized,
                                                 )
                                             }
-                                        session.primeInitialSelection(id)
-                                        backStack.openStartActivity()
-                                    }
-                                },
-                            )
-                        }
-                        entry<PlanRoot> {
-                            val planController = planOwner.get(runtimeGraph::createPlanController)
-                            PlanRoute(
-                                planController,
-                                isRouteVisible = backStack.lastOrNull() == PlanRoot,
-                                ownsRoute = { backStack.lastOrNull() == PlanRoot },
-                                onBack = backStack::removePlan,
-                                onExecute = { identity ->
-                                    planExecutionSessions
-                                        .acquire(identity, PlanExecutionOrigin.PLAN) {
-                                            runtimeGraph.createPlanExecutionController(identity)
-                                        }?.let { backStack.openPlanExecution(it.expectedIdentity, it.origin) }
-                                },
-                            )
-                        }
-                        entry<HistoryRoot> {
-                            val historyController = historyOwner.get(runtimeGraph::createHistoryController)
-                            HistoryRoute(
-                                historyController,
-                                isRouteVisible = backStack.lastOrNull() == HistoryRoot,
-                                ownsRoute = { backStack.lastOrNull() == HistoryRoot },
-                                onBack = {
-                                    historyOwner.onRouteExited()
-                                    backStack.removeHistory()
-                                },
-                                onAddCompletedActivity = {
-                                    manualEntrySessions.acquire(runtimeGraph::createManualActivityEntryController)
-                                    backStack.openManualActivityEntry()
-                                },
-                                onOpenActivity = { root ->
-                                    backStack.openActivityHistoryDetail(root.executionId.value)
-                                },
-                                onOpenSequence = { root ->
-                                    backStack.openSequenceHistoryDetail(root.executionId.value)
-                                },
-                            )
-                        }
-                        entry<StatisticsRoot> {
-                            val visible = backStack.lastOrNull() === StatisticsRoot
-                            val statisticsController =
-                                statisticsOwner.controllerForRoute(visible, runtimeGraph::createStatisticsController)
-                                    ?: return@entry
-                            val ownsRoute = {
-                                backStack.lastOrNull() === StatisticsRoot && statisticsOwner.owns(statisticsController)
-                            }
-                            StatisticsRoute(
-                                controller = statisticsController,
-                                isRouteVisible = visible,
-                                ownsRoute = ownsRoute,
-                                returnFocus = statisticsOwner.returnFocus,
-                                onOpenSeries = { seriesId, initialPeriod ->
-                                    if (ownsRoute()) {
-                                        backStack.openStatisticsSeriesDetail(
-                                            seriesId,
-                                            initialPeriod,
-                                            statisticsDetailSessions,
-                                            runtimeGraph::createStatisticsSeriesDetailController,
-                                        )
-                                    }
-                                },
-                                onBack = {
-                                    if (ownsRoute()) {
-                                        statisticsOwner.onRouteExited()
-                                        backStack.removeStatistics()
-                                    }
-                                },
-                            )
-                        }
-                        entry<StatisticsSeriesDetailRoot> { route ->
-                            val visible = backStack.lastOrNull() === route
-                            val retainedSession = statisticsDetailSessions.activeSession
-                            val session = retainedSession?.takeIf { it.expectedSeriesId.value == route.seriesId }
-                            if (session == null) {
-                                if (visible) {
-                                    LaunchedEffect(StatisticsIdentityKey(route), retainedSession) {
-                                        backStack.normalizeRestoredStatisticsSeriesDetail(
-                                            route,
-                                            statisticsDetailSessions,
-                                            retainedSession,
-                                        )
-                                    }
-                                }
-                            } else {
-                                StatisticsSeriesDetailRoute(
-                                    session.controller,
-                                    isRouteVisible = visible,
-                                    ownsRoute = {
-                                        backStack.ownsStatisticsSeriesDetail(route, session, statisticsDetailSessions)
-                                    },
-                                ) {
-                                    backStack.handleStatisticsSeriesDetailBack(route, session, statisticsDetailSessions)
-                                }
-                            }
-                        }
-                        entry<ActivityHistoryDetailRoot> { route ->
-                            // NavDisplay can recompose an outgoing entry after Back released its session.
-                            if (route !in backStack) return@entry
-                            val executionId =
-                                com.alexandr5476.lifetracing.domain
-                                    .ActivityExecutionId(route.executionId)
-                            val session =
-                                activityHistorySessions.acquire(executionId) {
-                                    runtimeGraph.createActivityHistoryDetailController(
-                                        executionId,
+                                        },
                                     )
                                 }
-                            ActivityHistoryDetailRoute(
-                                session,
-                                isRouteVisible = backStack.lastOrNull() == route,
-                                ownsRoute = {
-                                    backStack.lastOrNull() == route && activityHistorySessions.activeSession === session
-                                },
-                                onBack = {
-                                    backStack.handleActivityHistoryDetailBack(
-                                        route.executionId,
-                                        activityHistorySessions,
-                                        refreshActivityHistory,
-                                    )
-                                },
-                                onRefresh = refreshActivityHistory,
-                                onDeleted = {
-                                    if (backStack.lastOrNull() == route &&
-                                        activityHistorySessions.activeSession === session
-                                    ) {
-                                        activityHistorySessions.release(session)
-                                        backStack.removeActivityHistoryDetail(route.executionId)
-                                    }
-                                },
-                            )
-                        }
-                        entry<ManualActivityEntryRoot> {
-                            if (ManualActivityEntryRoot !in backStack) return@entry
-                            val session = manualEntrySessions.activeSession
-                            if (session == null) {
-                                LaunchedEffect(Unit) { backStack.normalizeRestoredManualActivityEntry() }
-                            } else {
-                                ManualActivityEntryRoute(
-                                    session.controller,
-                                    isRouteVisible = backStack.lastOrNull() == ManualActivityEntryRoot,
-                                    ownsRoute = {
-                                        backStack.lastOrNull() == ManualActivityEntryRoot &&
-                                            manualEntrySessions.activeSession === session
-                                    },
-                                    onBack = {
-                                        if (backStack.lastOrNull() == ManualActivityEntryRoot &&
-                                            manualEntrySessions.activeSession === session &&
-                                            !session.controller.state.value.blocksExit
-                                        ) {
-                                            manualEntrySessions.release(session)
-                                            backStack.removeManualActivityEntry()
-                                        }
-                                    },
-                                    onCommitted = {
-                                        if (backStack.lastOrNull() == ManualActivityEntryRoot &&
-                                            manualEntrySessions.activeSession === session
-                                        ) {
-                                            session.deliverCommitted {
-                                                manualEntrySessions.release(session)
-                                                backStack.completeManualActivityEntry {
-                                                    historyOwner
-                                                        .get(runtimeGraph::createHistoryController)
-                                                        .dispatch(HistoryAction.Refresh)
-                                                }
+                            }
+                            entry<NewSequenceTemplateEditor> {
+                                val session = sequenceEditorSessions.activeSession
+                                if (session?.target != SequenceTemplateEditorTarget.New) {
+                                    LaunchedEffect(Unit) { backStack.normalizeRestoredSequenceTemplateEditor() }
+                                } else {
+                                    SequenceTemplateEditorRoute(
+                                        session.controller,
+                                        isRouteVisible =
+                                            backStack.lastOrNull() == NewSequenceTemplateEditor,
+                                        onBack = {
+                                            sequenceEditorSessions.release(session)
+                                            backStack.removeSequenceTemplateEditor()
+                                        },
+                                        onApplied = { generation ->
+                                            session.deliverApplied(generation, libraryOwner::refreshIfInitialized)
+                                        },
+                                        onCommitted = {
+                                            session.exitPolicy.deliverCommitted {
+                                                sequenceEditorSessions.release(session)
+                                                backStack.completeSequenceTemplateEditor(
+                                                    libraryOwner::refreshIfInitialized,
+                                                )
                                             }
-                                        }
-                                    },
-                                )
-                            }
-                        }
-                        entry<SequenceHistoryDetailRoot> { route ->
-                            if (route !in backStack) return@entry
-                            val executionId =
-                                com.alexandr5476.lifetracing.domain
-                                    .SequenceExecutionId(route.executionId)
-                            val session =
-                                sequenceHistorySessions.acquire(executionId) {
-                                    runtimeGraph.createSequenceHistoryDetailController(
-                                        executionId,
+                                        },
                                     )
                                 }
-                            SequenceHistoryDetailRoute(
-                                session,
-                                isRouteVisible = backStack.lastOrNull() == route,
-                                ownsRoute = {
-                                    backStack.lastOrNull() == route &&
-                                        sequenceHistorySessions.activeSession === session
-                                },
-                                onBack = {
-                                    backStack.handleSequenceHistoryDetailBack(
-                                        route.executionId,
-                                        sequenceHistorySessions,
-                                        refreshActivityHistory,
-                                        expectedSession = session,
+                            }
+                            entry<ExistingSequenceTemplateEditor> { route ->
+                                val session = sequenceEditorSessions.activeSession
+                                val target =
+                                    SequenceTemplateEditorTarget.Existing(
+                                        com.alexandr5476.lifetracing.domain
+                                            .SequenceTemplateId(route.id),
                                     )
-                                },
-                                onRefresh = refreshActivityHistory,
-                            )
-                        }
-                        entry<PlanExecutionRoot> { route ->
-                            val session = planExecutionSessions.activeSession
-                            if (session == null) {
-                                LaunchedEffect(Unit) { backStack.normalizeRestoredPlanExecution() }
-                            } else if (!route.matches(session)) {
-                                LaunchedEffect(
-                                    session.controller.state
-                                        .collectAsState()
-                                        .value,
-                                ) {
-                                    normalizeMismatchedPlanExecution(session)
+                                if (session?.target != target) {
+                                    LaunchedEffect(Unit) { backStack.normalizeRestoredSequenceTemplateEditor() }
+                                } else {
+                                    SequenceTemplateEditorRoute(
+                                        session.controller,
+                                        isRouteVisible =
+                                            backStack.lastOrNull() == route,
+                                        onBack = {
+                                            sequenceEditorSessions.release(session)
+                                            backStack.removeSequenceTemplateEditor()
+                                        },
+                                        onApplied = { generation ->
+                                            session.deliverApplied(generation, libraryOwner::refreshIfInitialized)
+                                        },
+                                        onCommitted = {
+                                            session.exitPolicy.deliverCommitted {
+                                                sequenceEditorSessions.release(session)
+                                                backStack.completeSequenceTemplateEditor(
+                                                    libraryOwner::refreshIfInitialized,
+                                                )
+                                            }
+                                        },
+                                    )
                                 }
-                            } else {
-                                PlanExecutionRoute(
-                                    session,
-                                    isRouteVisible = backStack.lastOrNull() == route,
-                                    onBack = { closePlanExecution(session) },
-                                    onReloadOrigin = { reloadPlanExecutionOrigin(session) },
-                                    onCommitted = { completePlanExecution(session, it) },
-                                )
                             }
-                        }
-                        entry<NewActivityTemplateEditor> {
-                            val session = editorSessions.activeSession
-                            if (session?.target != ActivityTemplateEditorTarget.New) {
-                                LaunchedEffect(Unit) { backStack.normalizeRestoredActivityTemplateEditor() }
-                            } else {
-                                ActivityTemplateEditorRoute(
-                                    session.controller,
-                                    isRouteVisible = backStack.lastOrNull() == NewActivityTemplateEditor,
-                                    onBack = {
-                                        editorSessions.release(session)
-                                        backStack.removeActivityTemplateEditor()
-                                    },
-                                    onCommitted = {
-                                        session.exitPolicy.deliverCommitted {
-                                            editorSessions.release(session)
-                                            backStack.completeActivityTemplateEditor(libraryOwner::refreshIfInitialized)
-                                        }
-                                    },
-                                )
-                            }
-                        }
-                        entry<ExistingActivityTemplateEditor> { route ->
-                            val session = editorSessions.activeSession
-                            val target =
-                                ActivityTemplateEditorTarget.Existing(
+                            entry<ExpandedLiveSequenceRoot> { route ->
+                                val executionId =
                                     com.alexandr5476.lifetracing.domain
-                                        .ActivityTemplateId(route.id),
-                                )
-                            if (session?.target != target) {
-                                LaunchedEffect(Unit) { backStack.normalizeRestoredActivityTemplateEditor() }
-                            } else {
-                                ActivityTemplateEditorRoute(
-                                    session.controller,
-                                    isRouteVisible = backStack.lastOrNull() == route,
-                                    onBack = {
-                                        editorSessions.release(session)
-                                        backStack.removeActivityTemplateEditor()
-                                    },
-                                    onCommitted = {
-                                        session.exitPolicy.deliverCommitted {
-                                            editorSessions.release(session)
-                                            backStack.completeActivityTemplateEditor(libraryOwner::refreshIfInitialized)
+                                        .SequenceExecutionId(route.executionId)
+                                val session =
+                                    remember(route.executionId) {
+                                        expandedSequenceSessions.acquire(executionId) {
+                                            runtimeGraph.createExpandedLiveSequenceController(executionId)
                                         }
-                                    },
-                                )
-                            }
-                        }
-                        entry<NewSequenceTemplateEditor> {
-                            val session = sequenceEditorSessions.activeSession
-                            if (session?.target != SequenceTemplateEditorTarget.New) {
-                                LaunchedEffect(Unit) { backStack.normalizeRestoredSequenceTemplateEditor() }
-                            } else {
-                                SequenceTemplateEditorRoute(
-                                    session.controller,
-                                    isRouteVisible =
-                                        backStack.lastOrNull() == NewSequenceTemplateEditor,
-                                    onBack = {
-                                        sequenceEditorSessions.release(session)
-                                        backStack.removeSequenceTemplateEditor()
-                                    },
-                                    onApplied = { generation ->
-                                        session.deliverApplied(generation, libraryOwner::refreshIfInitialized)
-                                    },
-                                    onCommitted = {
-                                        session.exitPolicy.deliverCommitted {
-                                            sequenceEditorSessions.release(session)
-                                            backStack.completeSequenceTemplateEditor(libraryOwner::refreshIfInitialized)
-                                        }
-                                    },
-                                )
-                            }
-                        }
-                        entry<ExistingSequenceTemplateEditor> { route ->
-                            val session = sequenceEditorSessions.activeSession
-                            val target =
-                                SequenceTemplateEditorTarget.Existing(
-                                    com.alexandr5476.lifetracing.domain
-                                        .SequenceTemplateId(route.id),
-                                )
-                            if (session?.target != target) {
-                                LaunchedEffect(Unit) { backStack.normalizeRestoredSequenceTemplateEditor() }
-                            } else {
-                                SequenceTemplateEditorRoute(
-                                    session.controller,
-                                    isRouteVisible =
-                                        backStack.lastOrNull() == route,
-                                    onBack = {
-                                        sequenceEditorSessions.release(session)
-                                        backStack.removeSequenceTemplateEditor()
-                                    },
-                                    onApplied = { generation ->
-                                        session.deliverApplied(generation, libraryOwner::refreshIfInitialized)
-                                    },
-                                    onCommitted = {
-                                        session.exitPolicy.deliverCommitted {
-                                            sequenceEditorSessions.release(session)
-                                            backStack.completeSequenceTemplateEditor(libraryOwner::refreshIfInitialized)
-                                        }
-                                    },
-                                )
-                            }
-                        }
-                        entry<ExpandedLiveSequenceRoot> { route ->
-                            val executionId =
-                                com.alexandr5476.lifetracing.domain
-                                    .SequenceExecutionId(route.executionId)
-                            val session =
-                                remember(route.executionId) {
-                                    expandedSequenceSessions.acquire(executionId) {
-                                        runtimeGraph.createExpandedLiveSequenceController(executionId)
                                     }
-                                }
-                            val close = { closeExpanded(route.executionId) }
-                            ExpandedLiveSequenceRoute(
-                                session.controller,
-                                onBack = close,
-                                onStale = close,
-                                isRouteVisible = backStack.lastOrNull() == route,
-                            )
+                                val close = { closeExpanded(route.executionId) }
+                                ExpandedLiveSequenceRoute(
+                                    session.controller,
+                                    onBack = close,
+                                    onStale = close,
+                                    isRouteVisible = backStack.lastOrNull() == route,
+                                )
+                            }
+                        },
+                )
+            // Keep saveable entries across navigation. A committed switch replaces the scene
+            // immediately, before a released, outgoing editor or launcher can draw an empty frame.
+            key(if (displayingSettings) SettingsRoot else displayedRoute) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.alexandr5476.lifetracing.daily.LocalPreviewRuntime provides runtimeGraph.coordinator,
+                ) {
+                    NavDisplay(
+                        entries = entries,
+                        modifier = Modifier.weight(1f),
+                        onBack = handleBack,
+                        transitionSpec = { lifeTracingNavigationTransition() },
+                        popTransitionSpec = { lifeTracingNavigationTransition() },
+                        predictivePopTransitionSpec = { _ -> lifeTracingNavigationTransition() },
+                    )
+                }
+            }
+            val tab =
+                when (displayedRoute) {
+                    SettingsRoot -> PrimaryTab.SETTINGS
+                    PlanRoot -> PrimaryTab.PLAN
+                    StatisticsRoot -> PrimaryTab.STATISTICS
+                    LibraryRoot -> PrimaryTab.LIBRARY
+                    else -> null
+                }
+            if (tab != null) {
+                PrimaryTabs(tab) { next ->
+                    if (backStack.lastOrNull() === displayedRoute) {
+                        if (displayedRoute === StatisticsRoot) statisticsOwner.onRouteExited()
+                        backStack.removeAt(backStack.lastIndex)
+                        when (next) {
+                            PrimaryTab.SETTINGS -> {
+                                settingsVisit += 1
+                                backStack.openSettings()
+                            }
+                            PrimaryTab.DAY -> Unit
+                            PrimaryTab.PLAN -> backStack.openPlan()
+                            PrimaryTab.LIBRARY -> backStack.openLibrary()
+                            PrimaryTab.STATISTICS -> backStack.openStatistics()
                         }
-                    },
-                transitionSpec = { lifeTracingNavigationTransition() },
-                popTransitionSpec = { lifeTracingNavigationTransition() },
-                predictivePopTransitionSpec = { _ -> lifeTracingNavigationTransition() },
-            )
+                    }
+                }
+            }
         }
     }
 }
 
-internal val dailyNavigationTransitionDurationMillis = LifeTracingMotion.standardDurationMillis
+@Composable
+@Suppress("FunctionNaming")
+private fun NavigationColumn(content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = androidx.compose.material3.MaterialTheme.colorScheme.background,
+    ) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding(), content = content)
+    }
+}
 
 internal fun MutableList<NavKey>.openStartActivity() {
     if (lastOrNull() !is StartActivityRoot) add(StartActivityRoot)
@@ -1278,6 +1487,4 @@ internal fun MutableList<NavKey>.removeExpandedLiveSequence(expectedExecutionId:
     if ((lastOrNull() as? ExpandedLiveSequenceRoot)?.executionId == expectedExecutionId) removeAt(lastIndex)
 }
 
-private fun lifeTracingNavigationTransition(): ContentTransform =
-    fadeIn(animationSpec = tween(dailyNavigationTransitionDurationMillis)) togetherWith
-        fadeOut(animationSpec = tween(dailyNavigationTransitionDurationMillis))
+internal fun lifeTracingNavigationTransition(): ContentTransform = EnterTransition.None togetherWith ExitTransition.None

@@ -91,6 +91,7 @@ data class ActivityHistoryMutationState(
     val issue: ActivityHistoryMutationIssue? = null,
     val refreshGeneration: Long = 0,
     val deleted: Boolean = false,
+    val supportsPlanDetails: Boolean = false,
 )
 
 sealed interface ActivityHistoryMutationAction {
@@ -159,8 +160,15 @@ class ActivityHistoryMutationController internal constructor(
     private val softDelete: suspend (ActivityExecutionId, Instant, Instant) -> Unit,
     private val now: () -> Instant = Instant::now,
     private val overlaps: suspend (Instant, Instant, ActivityExecutionId) -> Boolean = { _, _, _ -> false },
+    private val correctPlanDetails: (suspend (ActivityExecutionId, ActivityHistoryCorrection, Instant) -> Unit)? = null,
 ) {
-    private val mutableState = MutableStateFlow(ActivityHistoryMutationState())
+    private val mutableState =
+        MutableStateFlow(
+            ActivityHistoryMutationState(
+                supportsPlanDetails =
+                    correctPlanDetails != null,
+            ),
+        )
     val state: StateFlow<ActivityHistoryMutationState> = mutableState
     private var operation: Job? = null
     private var pendingCorrection: PendingCorrection? = null
@@ -173,6 +181,8 @@ class ActivityHistoryMutationController internal constructor(
 
     fun dispatch(action: ActivityHistoryMutationAction) {
         if (closed || mutableState.value.deleted) return
+        val detail = (mutableState.value.load as? HistoryDetailLoad.Content)?.value
+        if (detail?.root?.planEntryId != null && action.editsTime()) return
         // A non-durable publication prevents an immediate retry/failure from retaining old actions.
         mutableState.update { it.copy(publication = it.publication + 1) }
         when (action) {
@@ -285,7 +295,11 @@ class ActivityHistoryMutationController internal constructor(
         val state = mutableState.value
         if (state.isMutating || state.draft != null || state.overlapWarning || state.deleteConfirmation) return
         val detail = (state.load as? HistoryDetailLoad.Content)?.value ?: return
-        if (detail.root.executionId != executionId || detail.root.planEntryId != null) return
+        if (detail.root.executionId != executionId ||
+            (detail.root.planEntryId != null && correctPlanDetails == null)
+        ) {
+            return
+        }
         val zone = detail.originalZoneId
         val startedOccurrence = detail.root.startedAt?.toHistoricalLocalDateTime(zone)
         val completedOccurrence = detail.root.completedAt.toHistoricalLocalDateTime(zone)
@@ -339,7 +353,11 @@ class ActivityHistoryMutationController internal constructor(
         val state = mutableState.value
         if (state.isMutating || state.overlapWarning || state.deleteConfirmation) return
         val detail = (state.load as? HistoryDetailLoad.Content)?.value ?: return
-        if (detail.root.executionId != executionId || detail.root.planEntryId != null) return
+        if (detail.root.executionId != executionId ||
+            (detail.root.planEntryId != null && correctPlanDetails == null)
+        ) {
+            return
+        }
         if (state.draft?.executionId != executionId) return
         mutableState.update {
             it.copy(draft = it.draft?.transform(), issue = null, issueFieldId = null, issueEndpoint = null)
@@ -357,7 +375,7 @@ class ActivityHistoryMutationController internal constructor(
         val draft = mutableState.value.draft ?: return
         if (detail.root.executionId != executionId ||
             draft.executionId != executionId ||
-            detail.root.planEntryId != null
+            (detail.root.planEntryId != null && correctPlanDetails == null)
         ) {
             return
         }
@@ -368,7 +386,10 @@ class ActivityHistoryMutationController internal constructor(
             scope.launch {
                 try {
                     val timed = correction.time as? ActivityHistoryTimeCorrection.Timed
-                    if (timed != null && overlaps(timed.startedAt, timed.completedAt, executionId)) {
+                    if (detail.root.planEntryId == null &&
+                        timed != null &&
+                        overlaps(timed.startedAt, timed.completedAt, executionId)
+                    ) {
                         pendingCorrection = PendingCorrection(correction, commandAt)
                         mutableState.update { it.copy(isMutating = false, overlapWarning = true) }
                     } else {
@@ -430,7 +451,9 @@ class ActivityHistoryMutationController internal constructor(
         correction: ActivityHistoryCorrection,
         commandAt: Instant,
     ) {
-        correct(executionId, correction, commandAt)
+        val detail = (mutableState.value.load as HistoryDetailLoad.Content).value
+        val save = if (detail.root.planEntryId == null) correct else requireNotNull(correctPlanDetails)
+        save(executionId, correction, commandAt)
         if (!closed) {
             mutableState.update {
                 it.copy(
@@ -704,3 +727,9 @@ internal class ActivityHistoryMutationRouteSession(
         delete()
     }
 }
+
+internal fun ActivityHistoryMutationAction.editsTime(): Boolean =
+    this is ActivityHistoryMutationAction.EditStarted ||
+        this is ActivityHistoryMutationAction.EditCompleted ||
+        this is ActivityHistoryMutationAction.SelectStartedOffset ||
+        this is ActivityHistoryMutationAction.SelectCompletedOffset

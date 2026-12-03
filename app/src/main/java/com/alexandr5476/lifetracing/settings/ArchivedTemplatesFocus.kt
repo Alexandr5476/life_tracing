@@ -39,7 +39,7 @@ internal fun rememberArchiveFocus(
     admission: SettingsActionAdmission,
     list: LazyListState,
 ): ArchiveFocus {
-    val preferred = rememberSaveable { mutableStateOf(ARCHIVE_BACK) }
+    val preferred = rememberSaveable { mutableStateOf(ARCHIVE_HEADING) }
     val currentPresentation = rememberUpdatedState(presentation)
     val focus = remember(preferred) { ArchiveFocus(preferred, currentPresentation) }
     val foreground = LocalWindowInfo.current.isWindowFocused
@@ -92,7 +92,7 @@ internal class ArchiveFocus(
                     active = key
                     // Compose can focus the heading when a pending Restore disables its button.
                     // Keep the row's key for Retry or Reload unless the user navigates through Back.
-                    val headingFallback = key == ARCHIVE_HEADING && preferred.value != ARCHIVE_BACK
+                    val headingFallback = key == ARCHIVE_HEADING
                     if (!moving && !awaitingLanding && !headingFallback) preferred.value = preferredKey
                 } else if (active == key) {
                     active = null
@@ -147,7 +147,7 @@ private fun ArchivedTemplatesState.focusTarget(
     restores: ArchivedRestoreStatus,
 ): ArchiveFocusTarget =
     when {
-        previous == ARCHIVE_BACK || previous == ARCHIVE_HEADING -> ArchiveFocusTarget(previous)
+        previous == ARCHIVE_BACK || previous == ARCHIVE_HEADING -> ArchiveFocusTarget(ARCHIVE_HEADING)
         readFailed -> ArchiveFocusTarget(ARCHIVE_RELOAD)
         !canRestore || archiveCompletion != restores.completion -> ArchiveFocusTarget(ARCHIVE_HEADING)
         else -> canonicalFocusTarget(previous, restores)

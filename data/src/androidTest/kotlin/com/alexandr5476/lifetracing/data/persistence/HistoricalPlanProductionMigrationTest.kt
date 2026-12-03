@@ -1054,7 +1054,13 @@ class HistoricalPlanProductionMigrationTest {
                 .query(
                     "PRAGMA foreign_key_check",
                 ).use { assertFalse("Invalid historical v9 fixture", it.moveToFirst()) }
-            original = source.historicalPlanFacts()
+            original = source.historicalPlanFacts().withLiveDetailDefaults() +
+                mapOf(
+                    "sequence_history_comments" to emptyList(),
+                    "history_groups" to emptyList(),
+                    "history_group_members" to emptyList(),
+                    "continuous_measurement" to emptyList(),
+                )
         }
         assertTrue(context.getDatabasePath(name).isFile)
         reopen() // Production builder upgrades the SAME physical file.

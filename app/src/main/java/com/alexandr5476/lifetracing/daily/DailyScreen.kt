@@ -5,6 +5,8 @@ package com.alexandr5476.lifetracing.daily
 import android.os.SystemClock
 import android.text.format.DateUtils
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -22,6 +24,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -30,6 +33,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -44,10 +48,13 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
 import com.alexandr5476.lifetracing.domain.ActiveSessionState
+import com.alexandr5476.lifetracing.domain.ActivityExecutionFieldValue
 import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.CompletedHistoryRoot
 import com.alexandr5476.lifetracing.domain.CompletedSequenceHistoryRoot
@@ -56,17 +63,20 @@ import com.alexandr5476.lifetracing.domain.DailyActiveSequenceState
 import com.alexandr5476.lifetracing.domain.DailyPlan
 import com.alexandr5476.lifetracing.domain.PlanActionIdentity
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
-import com.alexandr5476.lifetracing.domain.PlanSourceState
 import com.alexandr5476.lifetracing.domain.PlanTarget
 import com.alexandr5476.lifetracing.domain.SequenceExecutionId
 import com.alexandr5476.lifetracing.domain.SequenceExecutionStatus
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.actionIdentity
+import com.alexandr5476.lifetracing.domain.wallElapsed
 import com.alexandr5476.lifetracing.plan.PlanExecutionActionTarget
 import com.alexandr5476.lifetracing.plan.planExecutionActionDescriptions
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.PrimaryTab
+import com.alexandr5476.lifetracing.ui.components.PrimaryTabs
 import com.alexandr5476.lifetracing.ui.historicalTimestamp
 import com.alexandr5476.lifetracing.ui.historicalTimestampRange
 import com.alexandr5476.lifetracing.ui.theme.spacing
@@ -80,12 +90,35 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 @Composable
+private fun LiveEditorIfOpen(
+    runtime: ActiveActivityRuntime?,
+    save: SaveLiveDetails,
+    replace: (ActiveActivityRuntime) -> Unit,
+    close: () -> Unit,
+) {
+    runtime?.let {
+        LiveActivityDialog(it, save, {
+            close()
+            replace(it)
+        }, close)
+    }
+}
+
+internal typealias SaveLiveDetails =
+    suspend (ActiveActivityRuntime, String?, List<ActivityExecutionFieldValue>, String?) -> Unit
+
+private val LocalOpenCompleted = staticCompositionLocalOf<(CompletedHistoryRoot) -> Unit> { {} }
+private val LocalEditActive = staticCompositionLocalOf<(ActiveActivityRuntime) -> Unit> { {} }
+
+@Composable
 fun DailyRoute(
     controller: DailyController,
     onStartActivity: () -> Unit = {},
     onLibrary: () -> Unit = {},
     onPlan: () -> Unit = {},
-    onHistory: () -> Unit = {},
+    onOpenCompleted: (CompletedHistoryRoot) -> Unit = {},
+    onSaveLive: SaveLiveDetails = { _, _, _, _ -> },
+    onReplace: (ActiveActivityRuntime) -> Unit = {},
     onStatistics: () -> Unit = {},
     onSettings: () -> Unit = {},
     onExpandSequence: (SequenceExecutionId) -> Unit = {},
@@ -93,20 +126,22 @@ fun DailyRoute(
     isRouteVisible: Boolean = true,
     settingsModifier: Modifier = Modifier,
 ) {
-    var entered by remember(controller) { mutableStateOf(false) }
-    DisposableEffect(controller) {
-        controller.onRouteEntered()
-        entered = true
-        onDispose { controller.dispatch(DailyAction.Hidden) }
+    DisposableEffect(controller, isRouteVisible) {
+        val owner = Any()
+        if (isRouteVisible) controller.onRouteEntered(owner)
+        onDispose { controller.onRouteLeft(owner) }
     }
     val state by controller.state.collectAsState()
+    PendingScreenRead(state.load == DailyLoadState.Loading)
     DailyScreen(
-        state = if (entered) state else state.copy(load = DailyLoadState.Loading),
+        state = state,
         onAction = controller::dispatch,
         onStartActivity = onStartActivity,
         onLibrary = onLibrary,
         onPlan = onPlan,
-        onHistory = onHistory,
+        onOpenCompleted = onOpenCompleted,
+        onSaveLive = onSaveLive,
+        onReplace = onReplace,
         onStatistics = onStatistics,
         onSettings = onSettings,
         onExpandSequence = onExpandSequence,
@@ -124,7 +159,9 @@ internal fun DailyScreen(
     onStartActivity: () -> Unit = {},
     onLibrary: () -> Unit = {},
     onPlan: () -> Unit = {},
-    onHistory: () -> Unit = {},
+    onOpenCompleted: (CompletedHistoryRoot) -> Unit = {},
+    onSaveLive: SaveLiveDetails = { _, _, _, _ -> },
+    onReplace: (ActiveActivityRuntime) -> Unit = {},
     onStatistics: () -> Unit = {},
     onSettings: () -> Unit = {},
     onExpandSequence: (SequenceExecutionId) -> Unit = {},
@@ -132,6 +169,8 @@ internal fun DailyScreen(
     isRouteVisible: Boolean = true,
     settingsModifier: Modifier = Modifier,
 ) {
+    var editing by remember { mutableStateOf<ActiveActivityRuntime?>(null) }
+    LiveEditorIfOpen(editing, onSaveLive, onReplace) { editing = null }
     val scrollState = rememberScrollState()
     val canonical =
         when (val load = state.load) {
@@ -140,64 +179,89 @@ internal fun DailyScreen(
             else -> null
         }
     val focusRecovery = rememberDailyFocusRecovery(state.selectedDate, isRouteVisible, canonical)
-    LifeTracingAccessibleTargets {
-        Surface(color = MaterialTheme.colorScheme.background) {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .semantics { isTraversalGroup = true }
-                        .verticalScroll(scrollState)
-                        .padding(MaterialTheme.spacing.xLarge),
-                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.large),
-            ) {
-                Column(
-                    focusRecovery.surviving,
-                    verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.large),
-                ) {
-                    DateHeader(
-                        state.selectedDate,
-                        state.dateRelation,
-                        onAction,
-                        onStartActivity,
-                        onLibrary,
-                        onPlan,
-                        onHistory,
-                        onStatistics,
-                        onSettings,
-                        focusRecovery.landing,
-                        settingsModifier,
-                    )
-                }
-                CommandFailure(state.commandFailure)
-                when (val load = state.load) {
-                    DailyLoadState.Loading -> LoadingContent()
-                    is DailyLoadState.Failure -> Column(focusRecovery.surviving) { FailureContent(onAction) }
-                    is DailyLoadState.Empty ->
-                        DailyContent(
-                            state,
-                            load.daily,
-                            onAction,
-                            displayElapsedRealtimeMs,
-                            onExpandSequence,
-                            onExecutePlan,
-                            focusRecovery.runtime,
+    CompositionLocalProvider(LocalOpenCompleted provides onOpenCompleted, LocalEditActive provides { editing = it }) {
+        LifeTracingAccessibleTargets {
+            Surface(color = MaterialTheme.colorScheme.background) {
+                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .semantics { isTraversalGroup = true }
+                                .verticalScroll(scrollState)
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.large),
+                    ) {
+                        Column(
                             focusRecovery.surviving,
-                        )
-                    is DailyLoadState.Content ->
-                        DailyContent(
-                            state,
-                            load.daily,
-                            onAction,
-                            displayElapsedRealtimeMs,
-                            onExpandSequence,
-                            onExecutePlan,
-                            focusRecovery.runtime,
-                            focusRecovery.surviving,
-                        )
+                            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.large),
+                        ) {
+                            DateHeader(
+                                state.selectedDate,
+                                state.dateRelation,
+                                onAction,
+                                focusRecovery.landing,
+                            )
+                        }
+                        CommandFailure(state.commandFailure)
+                        when (val load = state.load) {
+                            DailyLoadState.Loading -> LoadingContent()
+                            is DailyLoadState.Failure -> Column(focusRecovery.surviving) { FailureContent(onAction) }
+                            is DailyLoadState.Empty ->
+                                DailyContent(
+                                    state,
+                                    load.daily,
+                                    onAction,
+                                    displayElapsedRealtimeMs,
+                                    onExpandSequence,
+                                    onExecutePlan,
+                                    focusRecovery.runtime,
+                                    focusRecovery.surviving,
+                                )
+                            is DailyLoadState.Content ->
+                                DailyContent(
+                                    state,
+                                    load.daily,
+                                    onAction,
+                                    displayElapsedRealtimeMs,
+                                    onExpandSequence,
+                                    onExecutePlan,
+                                    focusRecovery.runtime,
+                                    focusRecovery.surviving,
+                                )
+                        }
+                        DailyHistoryActions(state, onAction)
+                    }
+                    if (state.dateRelation == DailyDateRelation.TODAY) {
+                        LifeTracingPrimaryButton(
+                            onClick = onStartActivity,
+                        ) { Text(stringResource(R.string.daily_start_activity)) }
+                    }
+                    PrimaryTabs(PrimaryTab.DAY, settingsModifier) { tab ->
+                        when (tab) {
+                            PrimaryTab.DAY -> Unit
+                            PrimaryTab.SETTINGS -> onSettings()
+                            PrimaryTab.PLAN -> onPlan()
+                            PrimaryTab.STATISTICS -> onStatistics()
+                            PrimaryTab.LIBRARY -> onLibrary()
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DailyHistoryActions(
+    state: DailyPresentationState,
+    onAction: (DailyAction) -> Unit,
+) {
+    if (state.mayHaveMoreHistory) {
+        TextButton(
+            onClick = { onAction(DailyAction.MoreHistory) },
+        ) { Text(stringResource(R.string.daily_more_records)) }
     }
 }
 
@@ -206,14 +270,7 @@ private fun DateHeader(
     selectedDate: LocalDate,
     relation: DailyDateRelation,
     onAction: (DailyAction) -> Unit,
-    onStartActivity: () -> Unit,
-    onLibrary: () -> Unit,
-    onPlan: () -> Unit,
-    onHistory: () -> Unit,
-    onStatistics: () -> Unit,
-    onSettings: () -> Unit,
     landingFocus: FocusRequester,
-    settingsModifier: Modifier,
 ) {
     val previous = stringResource(R.string.daily_previous_day)
     val next = stringResource(R.string.daily_next_day)
@@ -231,17 +288,13 @@ private fun DateHeader(
                 },
         ) { Text("\u2039", modifier = Modifier.clearAndSetSemantics {}) }
         Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
             modifier =
                 Modifier.weight(1f).semantics {
                     isTraversalGroup = true
                     traversalIndex = 0f
                 },
         ) {
-            Text(
-                text = stringResource(R.string.daily_title),
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.semantics { heading() },
-            )
             val dateContext =
                 stringResource(
                     when (relation) {
@@ -252,9 +305,22 @@ private fun DateHeader(
                     localizedDate(selectedDate),
                 )
             Text(
-                text = localizedDate(selectedDate),
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.semantics { contentDescription = dateContext },
+                text =
+                    selectedDate.format(
+                        DateTimeFormatter.ofPattern(
+                            android.text.format.DateFormat.getBestDateTimePattern(
+                                LocalConfiguration.current.locales[0],
+                                "EEEEMMMMd",
+                            ),
+                            LocalConfiguration.current.locales[0],
+                        ),
+                    ),
+                style = MaterialTheme.typography.titleLarge,
+                modifier =
+                    Modifier.semantics {
+                        heading()
+                        contentDescription = dateContext
+                    },
             )
         }
         TextButton(
@@ -269,31 +335,6 @@ private fun DateHeader(
     if (relation != DailyDateRelation.TODAY) {
         TextButton(onClick = { onAction(DailyAction.Today) }) {
             Text(stringResource(R.string.daily_return_today))
-        }
-    }
-    if (relation == DailyDateRelation.TODAY) {
-        LifeTracingPrimaryButton(onClick = onStartActivity) {
-            Text(stringResource(R.string.daily_start_activity))
-        }
-    }
-    FlowRow(
-        modifier = Modifier.testTag("daily-shell-actions"),
-        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-    ) {
-        LifeTracingSecondaryButton(onClick = onLibrary) {
-            Text(stringResource(R.string.daily_library))
-        }
-        LifeTracingSecondaryButton(onClick = onPlan) {
-            Text(stringResource(R.string.daily_plan))
-        }
-        LifeTracingSecondaryButton(onClick = onHistory) {
-            Text(stringResource(R.string.daily_history))
-        }
-        LifeTracingSecondaryButton(onClick = onStatistics) {
-            Text(stringResource(R.string.daily_statistics))
-        }
-        LifeTracingSecondaryButton(onClick = onSettings, modifier = settingsModifier.testTag("daily-settings")) {
-            Text(stringResource(R.string.settings_title))
         }
     }
 }
@@ -359,7 +400,7 @@ private fun DailyContent(
     activeFocusModifier: Modifier,
     survivingFocusModifier: Modifier,
 ) {
-    val plans = daily.dayPlans + daily.weekPlans
+    val plans = (daily.dayPlans + daily.weekPlans).filter { it.plan.status == PlanEntryStatus.PLANNED && !it.engaged }
     val active: @Composable () -> Unit = {
         if (state.dateRelation == DailyDateRelation.TODAY) {
             daily.active?.let {
@@ -371,24 +412,25 @@ private fun DailyContent(
     }
     val planned: @Composable () -> Unit = {
         Column(survivingFocusModifier, verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.large)) {
-            PlannedSection(plans, state.dateRelation, onExecutePlan)
+            PlannedSection(plans, daily.temporalContext?.zoneId, onExecutePlan)
         }
     }
-    val completed: @Composable () -> Unit = { CompletedSection(daily.completedHistory) }
+    val completed: @Composable () -> Unit = {
+        CompletedSection(
+            daily.completedHistory,
+            state.dateRelation == DailyDateRelation.TODAY,
+            onChanged = { onAction(DailyAction.Retry) },
+            onMore = { onAction(DailyAction.MoreHistory) },
+        )
+    }
     when (state.dateRelation) {
-        DailyDateRelation.PAST -> {
-            completed()
-            planned()
-        }
+        DailyDateRelation.PAST -> completed()
         DailyDateRelation.TODAY -> {
             active()
             planned()
             completed()
         }
-        DailyDateRelation.FUTURE -> {
-            planned()
-            completed()
-        }
+        DailyDateRelation.FUTURE -> planned()
     }
 }
 
@@ -400,7 +442,6 @@ private fun ActiveSection(
     displayElapsedRealtimeMs: Long?,
     onExpandSequence: (SequenceExecutionId) -> Unit,
 ) {
-    SectionTitle(R.string.daily_active)
     when (active) {
         is DailyActive.Activity -> ActiveActivityCard(active, state, onAction, displayElapsedRealtimeMs)
         is DailyActive.Sequence ->
@@ -417,21 +458,32 @@ private fun ActiveActivityCard(
 ) {
     val runtime = active.runtime
     val paused = runtime.session.state == ActiveSessionState.PAUSED
-    DailyCard(container = MaterialTheme.colorScheme.primaryContainer) {
+    val open = LocalEditActive.current
+    val status = stringResource(if (paused) R.string.daily_paused else R.string.daily_running)
+    DailyCard(
+        modifier =
+            Modifier
+                .semantics {
+                    stateDescription = status
+                }.clickable(enabled = !state.commandInFlight) {
+                    open(runtime)
+                },
+        container = MaterialTheme.colorScheme.primaryContainer,
+    ) {
         Text(
             runtime.snapshot.name,
             color = MaterialTheme.colorScheme.onPrimaryContainer,
             style = MaterialTheme.typography.titleMedium,
         )
-        runtime.snapshot.shortComment?.let {
-            Text(it, color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodyMedium)
-        }
         Text(
-            stringResource(if (paused) R.string.daily_paused else R.string.daily_running),
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            status,
             color = MaterialTheme.colorScheme.onPrimaryContainer,
             style = MaterialTheme.typography.labelLarge,
         )
+        if (paused) {
+            val now = displayTick(state.runtimeDisplayBaseline, displayElapsedRealtimeMs)
+            CurrentPauseClock(state.runtimeDisplayBaseline, now)
+        }
         LiveActivityValue(
             runtime.snapshot,
             state.runtimeDisplayBaseline,
@@ -447,6 +499,15 @@ private fun ActiveActivityCard(
                 enabled = !state.commandInFlight,
             ) { Text(stringResource(R.string.daily_finish)) }
         }
+        runtime.snapshot.shortComment?.let {
+            Text(it, color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodyMedium)
+        }
+        LiveFieldSummary(runtime)
+        val note =
+            runtime.execution.pauses
+                .singleOrNull { it.endedAt == null }
+                ?.comment
+        note?.let { Text(stringResource(R.string.live_pause_comment) + " · " + it) }
     }
 }
 
@@ -467,8 +528,9 @@ private fun LiveActivityValue(
     val description = activityTimingDescription(snapshot, baseline, elapsedNow, currentStep = false)
     Text(
         text = value,
-        style = MaterialTheme.typography.headlineSmall,
-        modifier = Modifier.semantics { contentDescription = description },
+        style = MaterialTheme.typography.displaySmall,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = description },
     )
 }
 
@@ -482,7 +544,23 @@ private fun ActiveSequenceCard(
 ) {
     val elapsedNow = displayTick(state.runtimeDisplayBaseline, displayElapsedRealtimeMs)
     val runtime = active.runtime
-    DailyCard(container = MaterialTheme.colorScheme.primaryContainer) {
+    var editNote by remember(runtime.execution.id) { mutableStateOf(false) }
+    val status = sequenceStateDescription(active.state)
+    if (editNote) SequenceNote(runtime) { editNote = false }
+    DailyCard(
+        modifier =
+            Modifier
+                .testTag("daily-expand-sequence")
+                .semantics {
+                    stateDescription = status
+                }.combinedClickable(enabled = !state.commandInFlight, onClick = {
+                    onExpandSequence(runtime.execution.id)
+                }, onLongClick = {
+                    editNote =
+                        true
+                }),
+        container = MaterialTheme.colorScheme.primaryContainer,
+    ) {
         Text(
             runtime.snapshot.name,
             color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -491,30 +569,17 @@ private fun ActiveSequenceCard(
         runtime.snapshot.shortComment?.let {
             Text(it, color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodyMedium)
         }
-        Text(
-            stringResource(
-                when (active.state) {
-                    DailyActiveSequenceState.RUNNING_CURRENT -> R.string.daily_sequence_running_current
-                    DailyActiveSequenceState.PAUSED_CURRENT -> R.string.daily_sequence_paused_current
-                    DailyActiveSequenceState.WAITING_NEXT -> R.string.daily_waiting
-                    DailyActiveSequenceState.RUNNING_TRANSITION_COUNTDOWN -> R.string.daily_sequence_running_transition
-                    DailyActiveSequenceState.PAUSED_TRANSITION_COUNTDOWN -> R.string.daily_sequence_paused_transition
-                },
-            ),
-            style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        )
         val totalDescription =
             stringResource(
                 R.string.daily_sequence_total,
-                state.runtimeDisplayBaseline?.activeElapsed(elapsedNow)?.let { spokenDuration(it) }
+                state.runtimeDisplayBaseline?.wallElapsed(elapsedNow)?.let { spokenDuration(it) }
                     ?: stringResource(R.string.daily_timing_unavailable),
             )
         Text(
             modifier = Modifier.semantics { contentDescription = totalDescription },
             text =
                 state.runtimeDisplayBaseline
-                    ?.activeElapsed(elapsedNow)
+                    ?.wallElapsed(elapsedNow)
                     ?.let(::durationText)
                     ?.let { stringResource(R.string.daily_sequence_total, it) }
                     ?: stringResource(R.string.daily_timing_unavailable),
@@ -532,14 +597,22 @@ private fun ActiveSequenceCard(
             DailyActiveSequenceState.PAUSED_TRANSITION_COUNTDOWN,
             -> TransitionSequenceContent(active, state.runtimeDisplayBaseline, elapsedNow)
         }
+        SequencePauseInfo(runtime, state.runtimeDisplayBaseline, elapsedNow)
         SequenceControls(active, state.commandInFlight, onAction)
-        LifeTracingSecondaryButton(
-            onClick = { onExpandSequence(active.runtime.execution.id) },
-            enabled = !state.commandInFlight,
-            modifier = Modifier.testTag("daily-expand-sequence"),
-        ) { Text(stringResource(R.string.daily_expand_sequence)) }
     }
 }
+
+@Composable
+private fun sequenceStateDescription(state: DailyActiveSequenceState): String =
+    stringResource(
+        when (state) {
+            DailyActiveSequenceState.RUNNING_CURRENT -> R.string.daily_sequence_running_current
+            DailyActiveSequenceState.PAUSED_CURRENT -> R.string.daily_sequence_paused_current
+            DailyActiveSequenceState.WAITING_NEXT -> R.string.daily_waiting
+            DailyActiveSequenceState.RUNNING_TRANSITION_COUNTDOWN -> R.string.daily_sequence_running_transition
+            DailyActiveSequenceState.PAUSED_TRANSITION_COUNTDOWN -> R.string.daily_sequence_paused_transition
+        },
+    )
 
 @Composable
 private fun CurrentSequenceContent(
@@ -674,7 +747,7 @@ private fun SequenceControls(
 @Composable
 private fun PlannedSection(
     plans: List<DailyPlan>,
-    relation: DailyDateRelation,
+    zone: java.time.ZoneId?,
     onExecute: (PlanActionIdentity) -> Unit,
 ) {
     SectionTitle(R.string.daily_planned)
@@ -702,73 +775,62 @@ private fun PlannedSection(
                 },
             )
         val descriptionById = executable.mapIndexed { index, plan -> plan.plan.id to descriptions[index] }.toMap()
-        plans.forEach { PlannedRow(it, relation, onExecute, descriptionById[it.plan.id]) }
-    }
-}
-
-@Composable
-private fun PlannedRow(
-    plan: DailyPlan,
-    relation: DailyDateRelation,
-    onExecute: (PlanActionIdentity) -> Unit,
-    executionDescription: String?,
-) {
-    DailyCard(
-        container =
-            if (relation == DailyDateRelation.TODAY && plan.plan.status == PlanEntryStatus.PLANNED) {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
-            },
-    ) {
-        Text(plan.snapshot.title, style = MaterialTheme.typography.titleMedium)
-        plan.snapshot.shortComment?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-        Text(
-            planContext(plan),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        planStatus(plan).forEach { Text(it, style = MaterialTheme.typography.labelLarge) }
-        if (plan.plan.status == PlanEntryStatus.PLANNED && !plan.engaged && plan.plan.target !is PlanTarget.Month) {
-            requireNotNull(executionDescription)
-            LifeTracingPrimaryButton(
-                onClick = { onExecute(plan.plan.actionIdentity()) },
-                modifier =
-                    Modifier
-                        .semantics { contentDescription = executionDescription }
-                        .testTag("daily-plan-action-${plan.plan.id.value}"),
-            ) {
-                Text(
-                    stringResource(
-                        if ((plan.snapshot as? com.alexandr5476.lifetracing.domain.DailyPlanSnapshot.Activity)
-                                ?.value
-                                ?.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING
-                        ) {
-                            R.string.plan_complete_action
-                        } else {
-                            R.string.plan_start_action
-                        },
-                    ),
-                )
+        DailyCard {
+            plans.forEachIndexed { index, item ->
+                if (index > 0) androidx.compose.material3.HorizontalDivider()
+                val offsets =
+                    plans
+                        .filter {
+                            it.effectiveLocalDate == item.effectiveLocalDate &&
+                                it.exactLocalTime == item.exactLocalTime
+                        }.mapNotNull { it.exactUtcOffset }
+                        .distinct()
+                val overlap =
+                    item.exactLocalTime?.let {
+                        zone?.rules?.getValidOffsets(item.effectiveLocalDate.atTime(it))?.size ==
+                            2
+                    }
+                PlannedRow(item, onExecute, descriptionById[item.plan.id], overlap == true || offsets.size > 1)
             }
         }
     }
 }
 
 @Composable
-private fun planContext(plan: DailyPlan): String =
+private fun PlannedRow(
+    plan: DailyPlan,
+    onExecute: (PlanActionIdentity) -> Unit,
+    executionDescription: String?,
+    showOffset: Boolean,
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(plan.snapshot.title, style = MaterialTheme.typography.titleMedium)
+            plan.snapshot.shortComment?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            Text(planContext(plan, showOffset), style = MaterialTheme.typography.bodyMedium)
+        }
+        if (executionDescription != null) {
+            com.alexandr5476.lifetracing.ui.components.PlayButton(
+                executionDescription,
+                { onExecute(plan.plan.actionIdentity()) },
+                modifier = Modifier.testTag("daily-plan-action-" + plan.plan.id.value),
+            )
+        }
+    }
+}
+
+@Composable
+private fun planContext(
+    plan: DailyPlan,
+    showOffset: Boolean,
+): String =
     when (val target = plan.plan.target) {
         is PlanTarget.ExactDay ->
             plan.exactLocalTime?.let { time ->
-                val clock =
-                    plan.exactUtcOffset?.let { offset ->
-                        stringResource(
-                            R.string.calendar_time_with_offset,
-                            localizedTime(time),
-                            if (offset.totalSeconds == 0) "+00:00" else offset.id,
-                        )
-                    } ?: localizedTime(time)
-                stringResource(R.string.daily_exact_time, clock)
+                val clock = localizedTime(time)
+                val offset = plan.exactUtcOffset?.takeIf { showOffset }
+                val label = offset?.let { stringResource(R.string.calendar_time_with_offset, clock, it.id) } ?: clock
+                stringResource(R.string.daily_exact_time, label)
             }
                 ?: stringResource(R.string.daily_exact_time_unavailable)
         is PlanTarget.FloatingDay -> stringResource(R.string.daily_floating_day)
@@ -777,87 +839,92 @@ private fun planContext(plan: DailyPlan): String =
     }
 
 @Composable
-private fun planStatus(plan: DailyPlan): List<String> =
-    buildList {
-        add(
-            stringResource(
-                when (plan.plan.status) {
-                    PlanEntryStatus.PLANNED -> R.string.daily_plan_planned
-                    PlanEntryStatus.FULFILLED -> R.string.daily_plan_fulfilled
-                    PlanEntryStatus.CANCELLED -> R.string.daily_plan_cancelled
-                },
-            ),
-        )
-        if (plan.engaged) add(stringResource(R.string.daily_plan_engaged))
-        if (plan.overdue) add(stringResource(R.string.daily_plan_overdue))
-        when (plan.sourceState) {
-            PlanSourceState.CURRENT -> Unit
-            PlanSourceState.CHANGED -> add(stringResource(R.string.daily_source_changed))
-            PlanSourceState.ARCHIVED -> add(stringResource(R.string.daily_source_archived))
-            PlanSourceState.UNAVAILABLE -> add(stringResource(R.string.daily_source_unavailable))
-        }
-    }
-
-@Composable
-private fun CompletedSection(completed: List<CompletedHistoryRoot>) {
-    SectionTitle(R.string.daily_completed)
+private fun CompletedSection(
+    completed: List<CompletedHistoryRoot>,
+    showHeading: Boolean,
+    onChanged: () -> Unit,
+    onMore: () -> Unit,
+) {
+    if (showHeading) SectionTitle(R.string.daily_completed)
     if (completed.isEmpty()) {
         EmptySection(R.string.daily_no_completed)
     } else {
-        completed.forEach { CompletedRow(it) }
+        DailyCard {
+            androidx.compose.runtime.key(
+                completed.firstOrNull()?.primaryLocalDate,
+            ) { GroupedHistory(completed, onChanged, onMore) }
+        }
     }
 }
 
 @Composable
-private fun CompletedRow(root: CompletedHistoryRoot) {
-    DailyCard {
-        when (root) {
-            is CompletedActivityHistoryRoot -> {
-                Text(root.title, style = MaterialTheme.typography.titleMedium)
-                root.shortComment?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                root.activeDuration?.let { HistoricalDuration(it) }
-                    ?: Text(
-                        stringResource(R.string.daily_history_no_duration),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                val startedAt = root.startedAt
-                if (startedAt != null) {
-                    Text(
-                        historicalTimestampRange(startedAt, root.completedAt, root.originalZoneId),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                } else {
-                    Text(
-                        stringResource(
-                            R.string.daily_completed_at,
-                            historicalTimestamp(root.completedAt, root.originalZoneId, includeDate = false),
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
+internal fun CompletedRow(
+    root: CompletedHistoryRoot,
+    modifier: Modifier = Modifier,
+    select: (() -> Unit)? = null,
+    hold: (() -> Unit)? = null,
+) {
+    val open = LocalOpenCompleted.current
+    val title: String
+    val comment: String?
+    val duration: Duration?
+    val start: java.time.Instant?
+    when (root) {
+        is CompletedActivityHistoryRoot -> {
+            title = root.title
+            comment = root.shortComment
+            duration =
+                root.activeDuration
+            start = root.startedAt
+        }
+        is CompletedSequenceHistoryRoot -> {
+            title = root.title
+            comment = root.shortComment
+            duration =
+                root.activeDuration
+            start = root.startedAt
+        }
+    }
+    Row(
+        modifier
+            .testTag(
+                when (root) {
+                    is CompletedActivityHistoryRoot -> "daily-history-activity-" + root.executionId.value
+                    is CompletedSequenceHistoryRoot -> "daily-history-sequence-" + root.executionId.value
+                },
+            ).fillMaxWidth()
+            .combinedClickable(
+                onClick =
+                    select ?: {
+                        open(root)
+                    },
+                onLongClick = hold,
+            ).padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            comment?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            if (root is CompletedSequenceHistoryRoot && root.status == SequenceExecutionStatus.ENDED_EARLY) {
+                Text(stringResource(R.string.daily_ended_early), style = MaterialTheme.typography.labelSmall)
             }
-            is CompletedSequenceHistoryRoot -> {
-                Text(root.title, style = MaterialTheme.typography.titleMedium)
-                root.shortComment?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                HistoricalDuration(root.activeDuration)
-                Text(
-                    historicalTimestampRange(root.startedAt, root.completedAt, root.originalZoneId),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    stringResource(
-                        if (root.status == SequenceExecutionStatus.ENDED_EARLY) {
-                            R.string.daily_ended_early
-                        } else {
-                            R.string.daily_completed
-                        },
-                    ),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            duration?.let { HistoricalDuration(it) }
+            val zone = root.originalZoneId
+            val short = dayClockRange(start, root.completedAt, zone)
+            val exact =
+                start?.let { historicalTimestampRange(it, root.completedAt, zone) }
+                    ?: historicalTimestamp(root.completedAt, zone, includeDate = false)
+            Text(
+                short,
+                Modifier.semantics {
+                    contentDescription = exact
+                },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall,
+            )
         }
     }
 }
@@ -899,7 +966,7 @@ private fun DailyCard(
 }
 
 @Composable
-private fun HistoricalDuration(duration: Duration) {
+internal fun HistoricalDuration(duration: Duration) {
     val description = stringResource(R.string.daily_history_duration, spokenDuration(duration))
     Text(
         durationText(duration),
@@ -1013,7 +1080,7 @@ private fun localizedDate(date: LocalDate): String {
 }
 
 @Composable
-private fun localizedTime(time: LocalTime): String {
+internal fun localizedTime(time: LocalTime): String {
     val locale = LocalConfiguration.current.locales[0]
     return remember(time, locale) {
         DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(time)
@@ -1042,3 +1109,40 @@ private fun com.alexandr5476.lifetracing.domain.ActivityConfigSnapshot.mainValue
                     field.unit?.let { " $it" }.orEmpty()
             }
         }
+
+@Composable
+private fun CurrentPauseClock(
+    baseline: com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline?,
+    now: Long,
+) {
+    baseline?.currentPauseElapsed(now)?.let {
+        Text(stringResource(R.string.live_pause_clock, durationText(it)), style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+private fun SequencePauseInfo(
+    runtime: com.alexandr5476.lifetracing.domain.ActiveSequenceRuntime,
+    baseline: com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline?,
+    elapsedNow: Long,
+) {
+    if (runtime.session.state == ActiveSessionState.PAUSED) {
+        CurrentPauseClock(baseline, elapsedNow)
+        runtime.execution.intervals.singleOrNull { it.endedAt == null }?.comment?.let {
+            Text(stringResource(R.string.live_pause_comment) + " · " + it)
+        }
+    }
+}
+
+@Composable
+internal fun dayClockRange(
+    start: java.time.Instant?,
+    end: java.time.Instant,
+    zone: java.time.ZoneId,
+) = com.alexandr5476.lifetracing.history.compactHistoryRange(
+    start,
+    end,
+    zone,
+    androidx.compose.ui.platform.LocalConfiguration.current.locales[0],
+    includeDate = false,
+)

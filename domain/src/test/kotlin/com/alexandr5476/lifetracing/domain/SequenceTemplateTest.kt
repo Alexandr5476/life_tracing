@@ -14,6 +14,20 @@ class SequenceTemplateTest {
     private val now = Instant.ofEpochMilli(1_700_000_000_000)
 
     @Test
+    fun localTimerControlsAndFrozenRuntimeUseTheSameAlertChoices() {
+        val config = ActivitySnapshotDraft("Timer", null, TimeTrackingMode.TIMER, Duration.ofSeconds(9))
+        val step = ActivityStepDraft(DraftIdentity.New("local"), 0, StepActivityDraft.Local(config))
+        val settings = SequenceTemplateSettings(transitionSound = false, transitionVibration = true)
+        val inherited = EffectiveSequenceStepSettingsResolver.resolveLocalDraft(step, config, settings, true)
+        assertEquals(false, inherited.timerEndSound)
+        assertEquals(true, inherited.timerEndVibration)
+        val edited = step.copy(overrides = SequenceStepOverrides(timerEndSound = true, timerEndVibration = false))
+        val changed = EffectiveSequenceStepSettingsResolver.resolveLocalDraft(edited, config, settings, true)
+        assertEquals(true, changed.timerEndSound)
+        assertEquals(false, changed.timerEndVibration)
+    }
+
+    @Test
     fun `revision starts at one and one semantic commit increments once`() {
         assertEquals(1, template().revision)
         assertEquals(

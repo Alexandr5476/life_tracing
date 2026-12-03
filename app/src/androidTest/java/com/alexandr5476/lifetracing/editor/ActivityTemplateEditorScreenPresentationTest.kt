@@ -29,10 +29,10 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
@@ -52,6 +52,7 @@ import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -75,7 +76,7 @@ class ActivityTemplateEditorScreenPresentationTest {
     @get:Rule val keyboard = KeyboardInputFixture(composeTestRule)
 
     @Test
-    fun cleanToolbarBackExitsAndFocusedEditorHasNoPrimaryNavigation() {
+    fun cleanSystemBackExitsAndFocusedEditorHasNoPrimaryNavigation() {
         var exits = 0
         val controller = controller()
         composeTestRule.setContent {
@@ -83,16 +84,16 @@ class ActivityTemplateEditorScreenPresentationTest {
         }
         awaitReady(controller)
 
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_back)).performClick()
+        composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
 
         assertEquals(1, exits)
         composeTestRule.onNodeWithText(text(R.string.daily_start_activity)).assertDoesNotExist()
-        composeTestRule.onNodeWithText(text(R.string.daily_library)).assertDoesNotExist()
+        composeTestRule.onNodeWithTag("primary-tab-library").assertDoesNotExist()
         controller.close()
     }
 
     @Test
-    fun dirtyToolbarAndNativeBackShareDiscardConfirmationAndCancelKeepsDraft() {
+    fun dirtySystemBackOffersDiscardAndCancelKeepsDraft() {
         var exits = 0
         val controller = controller()
         composeTestRule.setContent {
@@ -101,7 +102,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         awaitReady(controller)
         composeTestRule.runOnIdle { controller.updateDraft { it.copy(name = "Draft") } }
 
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_back)).performClick()
+        composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
         composeTestRule.onNodeWithText(text(R.string.activity_editor_discard_title)).assertIsDisplayed()
         composeTestRule.onNodeWithText(text(R.string.activity_editor_continue_editing)).performClick()
         composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
@@ -144,7 +145,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         composeTestRule.setContent { LifeTracingTheme { ActivityTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
 
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_clear_default)).performScrollTo().performClick()
+        composeTestRule.onNodeWithText(text(R.string.activity_editor_clear_default)).revealInViewport().performClick()
         composeTestRule.runOnIdle {
             val field =
                 controller.state.value
@@ -154,7 +155,7 @@ class ActivityTemplateEditorScreenPresentationTest {
             assertNull(field.defaultCategoryOption)
             assertEquals(listOf("Easy"), field.categoryOptions.map(ActivityCategoryOptionDraft::label))
         }
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).performScrollTo().performClick()
+        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).revealInViewport().performClick()
         composeTestRule.waitUntil { saved != null }
         assertNull(saved!!.fields.single().defaultCategoryOption)
         controller.close()
@@ -188,7 +189,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         }
         awaitReady(controller)
 
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).performScrollTo().performClick()
+        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).revealInViewport().performClick()
         composeTestRule.waitUntil { callbacks == 1 }
         composeTestRule.waitForIdle()
 
@@ -220,9 +221,11 @@ class ActivityTemplateEditorScreenPresentationTest {
             .onNodeWithText(
                 text(R.string.activity_editor_new_context),
             ).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        listOf(R.string.activity_editor_tracking, R.string.activity_editor_fields).forEach {
-            composeTestRule.onNodeWithText(text(it)).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        }
+        composeTestRule
+            .onNodeWithText(
+                text(R.string.activity_editor_fields),
+            ).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeTestRule.onNodeWithText(text(R.string.activity_editor_stopwatch)).assertIsSelected()
         val unmergedInputs =
             composeTestRule
                 .onAllNodes(
@@ -296,7 +299,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         composeTestRule
             .onNodeWithText(
                 text(R.string.activity_editor_retry),
-            ).performScrollTo()
+            ).revealInViewport()
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .performKeyInput { pressKey(Key.Enter) }
         awaitReady(controller)
@@ -316,36 +319,36 @@ class ActivityTemplateEditorScreenPresentationTest {
         composeTestRule
             .onNodeWithText(
                 text(R.string.activity_editor_timer),
-            ).performScrollTo()
+            ).revealInViewport()
             .performSemanticsAction(SemanticsActions.OnClick)
         composeTestRule.onNodeWithText(text(R.string.activity_editor_timer)).assertIsSelected()
         composeTestRule.onNodeWithText(text(R.string.activity_editor_stopwatch)).assertIsNotSelected()
         listOf("", "0", "-1", "letters", "9223372036854775808").forEach { invalid ->
             input(R.string.activity_editor_timer_seconds)
-                .performScrollTo()
+                .revealInViewport()
                 .performTextReplacement(invalid)
             input(
                 R.string.activity_editor_timer_seconds,
             ).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
-            composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).performScrollTo().assertIsNotEnabled()
+            composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).revealInViewport().assertIsNotEnabled()
             assertNull(
                 controller.state.value
                     .readyDraft()!!
                     .timerTarget,
             )
         }
-        input(R.string.activity_editor_timer_seconds).performScrollTo().performTextReplacement("90")
+        input(R.string.activity_editor_timer_seconds).revealInViewport().performTextReplacement("90")
         assertEquals(
             java.time.Duration.ofSeconds(90),
             controller.state.value
                 .readyDraft()!!
                 .timerTarget,
         )
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).performScrollTo().assertIsEnabled()
+        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).revealInViewport().assertIsEnabled()
         composeTestRule
             .onNodeWithText(
                 text(R.string.activity_editor_none),
-            ).performScrollTo()
+            ).revealInViewport()
             .performSemanticsAction(SemanticsActions.OnClick)
         composeTestRule.onNodeWithText(text(R.string.activity_editor_none)).assertIsSelected()
         assertEquals(
@@ -359,7 +362,7 @@ class ActivityTemplateEditorScreenPresentationTest {
                 .readyDraft()!!
                 .timerTarget,
         )
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_timer)).performScrollTo().performClick()
+        composeTestRule.onNodeWithText(text(R.string.activity_editor_timer)).revealInViewport().performClick()
         assertEquals("", controller.state.value.timerTargetText)
         assertTrue(controller.state.value.timerTargetError)
         assertEquals(0, writes)
@@ -373,11 +376,11 @@ class ActivityTemplateEditorScreenPresentationTest {
         val controller = controller(fieldsDraft(field))
         present(controller)
         val context = fieldContext(field, 1)
-        control(R.string.activity_editor_unit, context).performScrollTo().performTextReplacement("kg")
-        control(R.string.activity_editor_precision, context).performScrollTo().performTextReplacement("2")
+        control(R.string.activity_editor_unit, context).revealInViewport().performTextReplacement("kg")
+        control(R.string.activity_editor_precision, context).revealInViewport().performTextReplacement("2")
         val default = control(R.string.activity_editor_default, context)
         for ((value, expected) in listOf("" to null, "0" to 0L, "-1.25" to -1250L, "2.5" to 2500L)) {
-            default.performScrollTo().performTextReplacement(value)
+            default.revealInViewport().performTextReplacement(value)
             assertEquals(
                 expected,
                 controller.state.value
@@ -389,8 +392,8 @@ class ActivityTemplateEditorScreenPresentationTest {
         }
         default.performTextReplacement("bad")
         default.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).performScrollTo().assertIsNotEnabled()
-        control(R.string.activity_editor_precision, context).performScrollTo().performTextReplacement("9")
+        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).revealInViewport().assertIsNotEnabled()
+        control(R.string.activity_editor_precision, context).revealInViewport().performTextReplacement("9")
         assertEquals(
             2,
             controller.state.value
@@ -410,7 +413,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         composeTestRule
             .onNodeWithText(
                 text(R.string.activity_editor_precision_guidance),
-            ).performScrollTo()
+            ).revealInViewport()
             .assertIsDisplayed()
         controller.close()
     }
@@ -425,12 +428,12 @@ class ActivityTemplateEditorScreenPresentationTest {
         control(
             R.string.activity_editor_main_value,
             fieldContext(first, 1),
-        ).performScrollTo().assertIsOff().performClick()
+        ).revealInViewport().assertIsOff().performClick()
         control(R.string.activity_editor_main_value, fieldContext(first, 1)).assertIsOn()
         control(
             R.string.activity_editor_main_value,
             fieldContext(second, 2),
-        ).performScrollTo().performClick().assertIsOn()
+        ).revealInViewport().performClick().assertIsOn()
         control(R.string.activity_editor_main_value, fieldContext(first, 1)).assertIsOff()
         assertEquals(
             listOf(false, true, false),
@@ -442,7 +445,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         control(
             R.string.activity_editor_default,
             fieldContext(textField, 3),
-        ).performScrollTo().performTextReplacement("Only text")
+        ).revealInViewport().performTextReplacement("Only text")
         assertEquals(
             "Only text",
             controller.state.value
@@ -453,7 +456,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         control(
             R.string.activity_editor_field_name,
             fieldContext(second, 2),
-        ).performScrollTo().performTextReplacement("Second")
+        ).revealInViewport().performTextReplacement("Second")
         assertEquals(
             listOf("Same", "Second", "Same"),
             controller.state.value
@@ -484,7 +487,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         control(
             R.string.activity_editor_make_default,
             secondContext,
-        ).performScrollTo().assertIsNotSelected().performClick()
+        ).revealInViewport().assertIsNotSelected().performClick()
         control(R.string.activity_editor_clear_default, secondContext).assertIsSelected()
         assertEquals(
             second.identity,
@@ -502,12 +505,12 @@ class ActivityTemplateEditorScreenPresentationTest {
                 .single()
                 .defaultCategoryOption,
         )
-        control(R.string.activity_editor_option, secondContext).performScrollTo().performTextReplacement("Renamed")
+        control(R.string.activity_editor_option, secondContext).revealInViewport().performTextReplacement("Renamed")
         control(
             R.string.activity_editor_make_default,
             optionContext(context, 2, "Renamed"),
-        ).performScrollTo().performClick()
-        control(R.string.activity_editor_remove, firstContext).performScrollTo().performClick()
+        ).revealInViewport().performClick()
+        control(R.string.activity_editor_remove, firstContext).revealInViewport().performClick()
         val current =
             controller.state.value
                 .readyDraft()!!
@@ -515,7 +518,7 @@ class ActivityTemplateEditorScreenPresentationTest {
                 .single()
         assertEquals(listOf(second.identity), current.categoryOptions.map { it.identity })
         assertEquals(second.identity, current.defaultCategoryOption)
-        control(R.string.activity_editor_remove, optionContext(context, 1, "Renamed")).performScrollTo().performClick()
+        control(R.string.activity_editor_remove, optionContext(context, 1, "Renamed")).revealInViewport().performClick()
         assertNull(
             controller.state.value
                 .readyDraft()!!
@@ -523,7 +526,7 @@ class ActivityTemplateEditorScreenPresentationTest {
                 .single()
                 .defaultCategoryOption,
         )
-        control(R.string.activity_editor_add_option, context).performScrollTo().performKeyInput { pressKey(Key.Tab) }
+        control(R.string.activity_editor_add_option, context).revealInViewport().performKeyInput { pressKey(Key.Tab) }
         control(R.string.activity_editor_add_option, context).performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(
             1,
@@ -571,7 +574,7 @@ class ActivityTemplateEditorScreenPresentationTest {
                 R.string.activity_editor_field_name,
                 context,
             ).fetchSemanticsNode().config[SemanticsActions.SetText].action!!
-        control(R.string.activity_editor_remove, optionContext(context, 1, "Same")).performScrollTo().performClick()
+        control(R.string.activity_editor_remove, optionContext(context, 1, "Same")).revealInViewport().performClick()
         composeTestRule.runOnIdle {
             label(AnnotatedString("Stale"))
             select()
@@ -583,7 +586,7 @@ class ActivityTemplateEditorScreenPresentationTest {
                 .first()
                 .defaultCategoryOption,
         )
-        control(R.string.activity_editor_remove, context).performScrollTo().performClick()
+        control(R.string.activity_editor_remove, context).revealInViewport().performClick()
         val before = controller.state.value.readyDraft()
         composeTestRule.runOnIdle {
             name(AnnotatedString("Wrong field"))
@@ -602,7 +605,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         val controller = controller(fieldsDraft(first, second))
         present(controller)
         val secondName = control(R.string.activity_editor_field_name, fieldContext(second, 2))
-        secondName.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus).awaitKeyboardFocus()
+        secondName.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus).awaitKeyboardFocus()
         // A semantics action removes another row without moving native keyboard focus.
         control(
             R.string.activity_editor_remove,
@@ -618,7 +621,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         composeTestRule
             .onNodeWithContentDescription(
                 change,
-            ).performScrollTo()
+            ).revealInViewport()
             .performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(
             CustomFieldType.NUMBER,
@@ -636,7 +639,7 @@ class ActivityTemplateEditorScreenPresentationTest {
                 ),
             )
         add
-            .performScrollTo()
+            .revealInViewport()
             .performSemanticsAction(
                 SemanticsActions.RequestFocus,
             ).performKeyInput { pressKey(Key.Enter) }
@@ -658,11 +661,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         keyboard.enter()
         input(R.string.activity_editor_name).awaitKeyboardFocus().performTextReplacement("Unsaved")
         keyboard.closeKeyboard(input(R.string.activity_editor_name))
-        composeTestRule
-            .onNodeWithText(
-                text(R.string.activity_editor_back),
-            ).performSemanticsAction(SemanticsActions.RequestFocus)
-            .performKeyInput { pressKey(Key.Enter) }
+        composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
         val keep = composeTestRule.onNodeWithText(text(R.string.activity_editor_continue_editing))
         keep.awaitKeyboardFocus()
         val discard =
@@ -682,8 +681,7 @@ class ActivityTemplateEditorScreenPresentationTest {
                 .readyDraft()!!
                 .name,
         )
-        val back = composeTestRule.onNodeWithText(text(R.string.activity_editor_back))
-        back.awaitKeyboardFocus()
+        composeTestRule.onNodeWithTag("activity-editor-name").awaitKeyboardFocus()
         controller.close()
     }
 
@@ -705,15 +703,15 @@ class ActivityTemplateEditorScreenPresentationTest {
         }
         awaitReady(controller)
         keyboard.enter()
-        val save = composeTestRule.onNodeWithText(text(R.string.activity_editor_done))
+        val save = composeTestRule.onNodeWithTag("activity-editor-save")
         val retained = save.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         save
-            .performScrollTo()
+            .revealInViewport()
             .performSemanticsAction(
                 SemanticsActions.RequestFocus,
             ).performKeyInput { pressKey(Key.Enter) }
         composeTestRule.waitUntil { entered.isCompleted }
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_back)).performScrollTo().assertIsNotEnabled()
+        save.assertIsNotEnabled()
         composeTestRule.runOnIdle {
             retained()
             composeTestRule.activity.onBackPressedDispatcher.onBackPressed()
@@ -722,8 +720,8 @@ class ActivityTemplateEditorScreenPresentationTest {
         assertEquals(1, writes)
         composeTestRule.runOnIdle { release.complete(Unit) }
         composeTestRule.waitUntil { exits == 1 }
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).performScrollTo().assertIsNotEnabled()
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_committed)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).revealInViewport().assertIsNotEnabled()
+        composeTestRule.onNodeWithText(text(R.string.activity_editor_committed)).revealInViewport().assertIsDisplayed()
         composeTestRule.runOnIdle { retained() }
         assertEquals(1, writes)
         controller.close()
@@ -745,11 +743,11 @@ class ActivityTemplateEditorScreenPresentationTest {
             })
         present(controller)
         input(R.string.activity_editor_name).performTextReplacement("Unsaved")
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).performScrollTo().performClick()
+        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).revealInViewport().performClick()
         composeTestRule
             .onNodeWithText(
                 text(R.string.activity_editor_save_failure),
-            ).performScrollTo()
+            ).revealInViewport()
             .assertIsDisplayed()
         assertEquals(
             "Unsaved",
@@ -757,8 +755,8 @@ class ActivityTemplateEditorScreenPresentationTest {
                 .readyDraft()!!
                 .name,
         )
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).performScrollTo().performClick()
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_conflict)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).revealInViewport().performClick()
+        composeTestRule.onNodeWithText(text(R.string.activity_editor_conflict)).revealInViewport().assertIsDisplayed()
         assertEquals(
             "Unsaved",
             controller.state.value
@@ -779,7 +777,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         composeTestRule
             .onNodeWithText(
                 text(R.string.activity_editor_reload),
-            ).performScrollTo()
+            ).revealInViewport()
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .performKeyInput { pressKey(Key.Enter) }
         awaitReady(controller)
@@ -862,7 +860,7 @@ class ActivityTemplateEditorScreenPresentationTest {
             }
             targets.forEach { target ->
                 val node = composeTestRule.onNode(SemanticsMatcher("id") { it.id == target.id })
-                node.performScrollTo().assertIsDisplayed()
+                node.revealInViewport().assertIsDisplayed()
                 val semantics = node.fetchSemanticsNode()
                 val bounds = semantics.touchBoundsInRoot
                 assertTrue(
@@ -874,14 +872,8 @@ class ActivityTemplateEditorScreenPresentationTest {
                 assertTrue(bounds.right <= composeTestRule.activity.resources.displayMetrics.widthPixels)
             }
         }
-        keyboard.closeKeyboard(composeTestRule.onNodeWithText(context.getString(R.string.activity_editor_back)))
-        val back =
-            composeTestRule
-                .onNodeWithText(context.getString(R.string.activity_editor_back))
-                .performScrollTo()
-                .performSemanticsAction(SemanticsActions.RequestFocus)
-                .awaitKeyboardFocus()
-        keyboard.sendKey(back, android.view.KeyEvent.KEYCODE_ENTER)
+        keyboard.closeKeyboard(composeTestRule.onNodeWithTag("activity-editor-name"))
+        composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
         val keep = composeTestRule.onNodeWithText(context.getString(R.string.activity_editor_continue_editing))
         keep.awaitKeyboardFocus()
         keyboard.sendKey(keep, android.view.KeyEvent.KEYCODE_ENTER)
@@ -898,12 +890,12 @@ class ActivityTemplateEditorScreenPresentationTest {
         var writes = 0
         val controller = controller(fieldsDraft(first, second), save = { writes++ })
         present(controller)
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).performScrollTo().performClick()
+        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).revealInViewport().performClick()
         composeTestRule
             .onNodeWithText(text(R.string.activity_editor_save_failure))
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion))
         assertEquals(0, writes)
-        control(R.string.activity_editor_main_value, fieldContext(second, 2)).performScrollTo().performClick()
+        control(R.string.activity_editor_main_value, fieldContext(second, 2)).revealInViewport().performClick()
         assertEquals(
             listOf(false, false),
             controller.state.value
@@ -911,7 +903,7 @@ class ActivityTemplateEditorScreenPresentationTest {
                 .fields
                 .map { it.isMainValue },
         )
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).performScrollTo().performClick()
+        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).revealInViewport().performClick()
         composeTestRule.waitUntil { writes == 1 }
         controller.close()
     }
@@ -1062,7 +1054,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         val compactWidthPixels = 320 * context.resources.displayMetrics.density
         labels.forEach { label ->
             val node = composeTestRule.onNodeWithText(label)
-            node.performScrollTo().assertIsDisplayed().assertHasClickAction()
+            node.revealInViewport().assertIsDisplayed().assertHasClickAction()
             val bounds = node.fetchSemanticsNode().boundsInRoot
             assertTrue(bounds.left >= 0f)
             assertTrue(bounds.right <= compactWidthPixels)

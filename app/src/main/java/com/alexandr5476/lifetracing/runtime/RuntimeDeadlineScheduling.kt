@@ -193,12 +193,9 @@ object RuntimeDeadlineIntentCodec {
             intent.getStringExtra(EXTRA_SESSION_KIND)?.let { runCatching { ActiveSessionKind.valueOf(it) }.getOrNull() }
                 ?: return null
         val occurrenceId = intent.getStringExtra(EXTRA_OCCURRENCE_ID)?.let(::SequenceOccurrenceId)
-        if ((kind == RuntimeDeadlineKind.ACTIVITY_TIMER_ZERO) !=
-            (sessionKind == ActiveSessionKind.ACTIVITY)
-        ) {
-            return null
-        }
-        if (kind != RuntimeDeadlineKind.ACTIVITY_TIMER_ZERO && occurrenceId == null) return null
+        val sequence =
+            kind == RuntimeDeadlineKind.SEQUENCE_TRANSITION_COUNTDOWN || kind == RuntimeDeadlineKind.SEQUENCE_TIMER_ZERO
+        if (sequence != (sessionKind == ActiveSessionKind.SEQUENCE) || sequence != (occurrenceId != null)) return null
         return RuntimeDeadline(Instant.ofEpochMilli(deadlineMs), kind, sessionKind, executionId, occurrenceId)
     }
 }

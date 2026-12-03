@@ -123,7 +123,7 @@ class ActivityExecutionDatabaseTest {
 
         executions.insertAggregate(ActivityExecutionAggregateEntity(completed()))
         assertThrows(SQLiteConstraintException::class.java) {
-            sql("INSERT INTO activity_execution_pauses VALUES ('pause', 'execution', 50, 40)")
+            sql("INSERT INTO activity_execution_pauses VALUES ('pause', 'execution', 50, 40, NULL)")
         }
         assertThrows(SQLiteConstraintException::class.java) {
             sql("INSERT INTO activity_execution_field_values VALUES ('execution', 'number', NULL, NULL, NULL)")
@@ -642,7 +642,7 @@ class ActivityExecutionDatabaseTest {
         assertTrue(schema.occurrenceIndexIsUnique)
         assertEquals("sequence_occurrence_id is not null", schema.occurrenceIndexPredicate)
         assertEquals(
-            listOf("id", "activity_execution_id", "started_at_ms", "ended_at_ms"),
+            listOf("id", "activity_execution_id", "started_at_ms", "ended_at_ms", "comment"),
             schema.pauseColumns,
         )
         assertEquals(

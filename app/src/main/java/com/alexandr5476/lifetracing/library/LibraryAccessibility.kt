@@ -100,6 +100,18 @@ internal fun rememberLibraryFocusRecovery(isVisible: Boolean): LibraryFocusRecov
         val pending = removed != null && recovery.restoreTarget == null
         if (isVisible && window.isWindowFocused && pending) recovery.recoverRemoved(removed)
     }
+    RestoreLibraryInvoker(recovery, isVisible)
+    return recovery
+}
+
+@Composable
+@Suppress("FunctionNaming")
+internal fun RestoreLibraryInvoker(
+    recovery: LibraryFocusRecovery,
+    isVisible: Boolean,
+) {
+    val window = LocalWindowInfo.current
+    val inputMode = LocalInputModeManager.current.inputMode
     val restore = recovery.restoreTarget
     LaunchedEffect(isVisible, window.isWindowFocused, inputMode, restore, restore?.attached, restore?.enabled) {
         if (isVisible && window.isWindowFocused && restore != null) {
@@ -108,7 +120,6 @@ internal fun rememberLibraryFocusRecovery(isVisible: Boolean): LibraryFocusRecov
             }
         }
     }
-    return recovery
 }
 
 private suspend fun LibraryFocusRecovery.recoverRemoved(removed: Any?) {
