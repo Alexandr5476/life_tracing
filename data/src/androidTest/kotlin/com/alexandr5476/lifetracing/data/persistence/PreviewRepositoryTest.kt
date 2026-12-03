@@ -6,10 +6,18 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
 import com.alexandr5476.lifetracing.domain.ActivityEntrySource
 import com.alexandr5476.lifetracing.domain.ActivityExecutionPauseId
+import com.alexandr5476.lifetracing.domain.ActivityExecutionStatistics
+import com.alexandr5476.lifetracing.domain.ActivityFieldDraft
+import com.alexandr5476.lifetracing.domain.ActivityHistoryCorrection
+import com.alexandr5476.lifetracing.domain.ActivityHistoryTimeCorrection
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
+import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.CurrentZoneIdProvider
+import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DailyQuery
+import com.alexandr5476.lifetracing.domain.DraftIdentity
+import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -129,5 +137,130 @@ class PreviewRepositoryTest {
         assertNull((daily().last() as CompletedActivityHistoryRoot).group)
         manual("Intervening", 200, 210)
         assertTrue(daily().filterIsInstance<CompletedActivityHistoryRoot>().all { it.group == null })
+    }
+
+    @Test fun nestedRangesCanBeCreatedInEitherDirectionAndCannotCrossOrExceedThreeLevels() {
+        val ids = (1L..8L).map { manual("Leaf $it", it * 10, it * 10 + 1) }.reversed()
+        val outer = repo.group("Outer", ids.subList(0, 6), day)
+        val inner = repo.group("Inner", ids.subList(1, 3), day)
+        val middle = repo.group("Middle", ids.subList(1, 5), day)
+        assertEquals(
+            listOf(outer.value, middle.value, inner.value),
+            (daily()[1] as CompletedActivityHistoryRoot).groupPath.map { it.id },
+        )
+        assertThrows(IllegalArgumentException::class.java) { repo.group("Crossing", ids.subList(2, 6), day) }
+        assertThrows(IllegalArgumentException::class.java) { repo.group("Fourth level", ids, day) }
+        assertThrows(IllegalArgumentException::class.java) { repo.group("Duplicate", ids.subList(1, 3), day) }
+        assertEquals(8, daily().size)
+        assertEquals(3, repo.groupTemplates().size)
+    }
+
+    @Test fun groupAndMemberShareSeriesWithEditableFrozenValuesAndSingleGlobalTime() {
+        val authoring = TemplateAuthoringRepository(db, TemplateAuthoringIds.random())
+        val template =
+            authoring.createActivityTemplate(
+                ActivityTemplateDraft(
+                    "Reading",
+                    "Inherited",
+                    TimeTrackingMode.STOPWATCH,
+                    null,
+                    fields =
+                        listOf(
+                            ActivityFieldDraft(
+                                DraftIdentity.New("note"),
+                                0,
+                                "Book",
+                                CustomFieldType.TEXT,
+                                defaultText = "First",
+                            ),
+                        ),
+                ),
+                createdAt = at(1),
+            )
+        val source = ActivityEntrySource.Template(template.id)
+        val first = activities.addManualTimed(source, at(10), at(20), at(20), zone)
+        val second = activities.addManualTimed(source, at(30), at(40), at(40), zone)
+        val id = repo.group("", listOf(second.id, first.id), day, template.id)
+        val item = requireNotNull(repo.groupDetails(id))
+        assertEquals(template.id, item.snapshot.sourceTemplateId)
+        assertEquals("Inherited", item.snapshot.shortComment)
+        assertEquals("First", (item.execution.values.single() as TextExecutionValue).value)
+        repo.saveGroupDetails(
+            item,
+            "Together",
+            listOf(
+                TextExecutionValue(
+                    item.snapshot.fields
+                        .single()
+                        .id,
+                    "Second",
+                ),
+            ),
+        )
+        val saved = requireNotNull(repo.groupDetails(id))
+        assertEquals("Together", saved.snapshot.shortComment)
+        assertEquals("Second", (saved.execution.values.single() as TextExecutionValue).value)
+        assertEquals("Inherited", requireNotNull(activities.getHistory(first.id)).snapshot.shortComment)
+        val aggregate =
+            db
+                .statisticsDao()
+                .activitySeriesAggregates(
+                    template.statisticsSeriesId.value,
+                    null,
+                    null,
+                ).single()
+        assertEquals(3L, aggregate.executionCount)
+        assertEquals(50_000L, aggregate.totalDurationMs)
+        val global = db.statisticsDao().global(null, null, ActivityExecutionStatistics.ONE_OFF_BUCKET_ID.value)
+        assertEquals(3L, global.executionCount)
+        assertEquals(20_000L, global.totalTrackedMs)
+
+        activities.correctHistory(
+            first.id,
+            ActivityHistoryCorrection(
+                first.updatedAt,
+                ActivityHistoryTimeCorrection.Timed(at(5), at(20)),
+                zone,
+                first.values,
+                "Inherited",
+            ),
+            at(50),
+        )
+        assertEquals(at(5), requireNotNull(repo.groupDetails(id)).execution.startedAt)
+        assertEquals(
+            60_000L,
+            db
+                .statisticsDao()
+                .activitySeriesAggregates(
+                    template.statisticsSeriesId.value,
+                    null,
+                    null,
+                ).single()
+                .totalDurationMs,
+        )
+        val intervening = manual("Break", 21, 25)
+        assertEquals(
+            2L,
+            db
+                .statisticsDao()
+                .activitySeriesAggregates(
+                    template.statisticsSeriesId.value,
+                    null,
+                    null,
+                ).single()
+                .executionCount,
+        )
+        activities.softDeleteHistory(intervening, at(25), at(60))
+        assertEquals(
+            3L,
+            db
+                .statisticsDao()
+                .activitySeriesAggregates(
+                    template.statisticsSeriesId.value,
+                    null,
+                    null,
+                ).single()
+                .executionCount,
+        )
     }
 }

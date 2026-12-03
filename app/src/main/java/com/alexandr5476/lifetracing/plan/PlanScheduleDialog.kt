@@ -55,7 +55,8 @@ import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.PlanTrackableKind
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
-import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
+import com.alexandr5476.lifetracing.ui.components.TemporalInput
+import com.alexandr5476.lifetracing.ui.components.TemporalPart
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
@@ -169,7 +170,7 @@ internal fun PlanScheduleDialog(
                             .takeIf {
                                 it == PlanMessage.INVALID_DATE || it == PlanMessage.INVALID_SCHEDULE
                             }?.label()
-                    LifeTracingOutlinedTextField(
+                    TemporalInput(
                         form.date,
                         { onAction(PlanAction.ChangeScheduleDate(it, form.formId)) },
                         modifier =
@@ -181,7 +182,8 @@ internal fun PlanScheduleDialog(
                                     dateError?.let { error(it) }
                                 },
                         enabled = !isMutating,
-                        isError = dateError != null,
+                        part = TemporalPart.DATE,
+                        zone = form.schedulingZoneId,
                         label = { Text(stringResource(R.string.plan_date)) },
                     )
                     Text(stringResource(R.string.plan_scheduling_zone, form.schedulingZoneId.id))
@@ -193,7 +195,7 @@ internal fun PlanScheduleDialog(
                                         it != PlanMessage.INVALID_SCHEDULE &&
                                         it != PlanMessage.ZONE_CHANGED
                                 }?.label()
-                        LifeTracingOutlinedTextField(
+                        TemporalInput(
                             form.time,
                             { onAction(PlanAction.ChangeScheduleTime(it, form.formId)) },
                             modifier =
@@ -202,7 +204,9 @@ internal fun PlanScheduleDialog(
                                     timeError?.let { error(it) }
                                 },
                             enabled = !isMutating,
-                            isError = timeError != null,
+                            part = TemporalPart.TIME,
+                            minutePrecision = true,
+                            zone = form.schedulingZoneId,
                             label = { Text(stringResource(R.string.plan_time)) },
                         )
                         Column(Modifier.selectableGroup()) {

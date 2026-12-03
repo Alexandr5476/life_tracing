@@ -31,7 +31,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -42,7 +41,6 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -92,14 +90,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -120,125 +116,6 @@ class HistoryScreenPresentationTest {
     @After
     fun closeAdmissionScopes() {
         admissionScopes.forEach { it.cancel() }
-    }
-
-    @Test
-    fun sequenceDisposedRouteCannotReviveCapturedNativeControls() {
-        val f = admissionRoute()
-        val button = sequenceItem("sequence:timing", "sequence-history-timing").revealInViewport()
-        val click = button.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-        composeTestRule.runOnIdle { f.present.value = false }
-        button.assertDoesNotExist()
-        composeTestRule.runOnIdle {
-            click()
-            f.present.value = true
-        }
-        val reopened = sequenceItem("sequence:timing", "sequence-history-timing").revealInViewport().assertIsEnabled()
-        composeTestRule.runOnIdle {
-            click()
-            assertEquals(null, f.controller.state.value.timingDraft)
-        }
-        reopened.performClick()
-        composeTestRule.runOnIdle { assertTrue(f.controller.state.value.timingDraft != null) }
-    }
-
-    @Test
-    fun sequenceNativeActionsStayRevokedAfterHiddenForegroundRoundTripBeforeFrame() {
-        val f = admissionRoute()
-        val button = sequenceItem("sequence:timing", "sequence-history-timing").revealInViewport()
-        val click = button.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-        composeTestRule.runOnIdle {
-            f.visible.value = false
-            click()
-            f.visible.value = true
-            click()
-            assertEquals(null, f.controller.state.value.timingDraft)
-        }
-        keyboard.enter(button)
-        button.revealInViewport().assertIsEnabled().performSemanticsAction(SemanticsActions.RequestFocus) { it() }
-        keyboard.awaitFocus(button)
-        button.performKeyInput { pressKey(Key.Enter) }
-        composeTestRule.runOnIdle { assertTrue(f.controller.state.value.timingDraft != null) }
-    }
-
-    @Test
-    fun sequencePauseResumeBeforeFrameRevokesCapturedNativeAction() {
-        val f = admissionRoute()
-        val button = sequenceItem("sequence:timing", "sequence-history-timing").revealInViewport()
-        val click = button.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-        composeTestRule.runOnIdle {
-            f.lifecycle.registry.currentState = Lifecycle.State.STARTED
-            f.lifecycle.registry.currentState = Lifecycle.State.RESUMED
-            click()
-            assertEquals(null, f.controller.state.value.timingDraft)
-        }
-        button.assertIsEnabled().performClick()
-        composeTestRule.runOnIdle { assertTrue(f.controller.state.value.timingDraft != null) }
-    }
-
-    @Test
-    fun sequencePublicationCancellationAndSessionReplacementRevokeNativeControls() {
-        val f = admissionRoute()
-        val button = sequenceItem("sequence:timing", "sequence-history-timing").revealInViewport()
-        val click = button.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-        button.performClick()
-        composeTestRule.runOnIdle {
-            assertTrue(f.controller.state.value.timingDraft != null)
-            f.controller.dispatch(SequenceHistoryMutationAction.Cancel)
-            click()
-        }
-        composeTestRule.runOnIdle { assertEquals(null, f.controller.state.value.timingDraft) }
-        val current =
-            sequenceItem("sequence:timing", "sequence-history-timing")
-                .revealInViewport()
-                .fetchSemanticsNode()
-                .config[SemanticsActions.OnClick]
-                .action!!
-        composeTestRule.runOnIdle {
-            val old = f.session.value
-            f.session.value = SequenceHistoryMutationRouteSession(old.executionId, f.createController())
-            current()
-            assertEquals(null, old.controller.state.value.timingDraft)
-        }
-        composeTestRule.waitUntil(2_000) { f.session.value.controller.state.value.load is HistoryDetailLoad.Content }
-        sequenceItem("sequence:timing", "sequence-history-timing").revealInViewport().assertIsEnabled().performClick()
-        composeTestRule.runOnIdle { assertTrue(f.session.value.controller.state.value.timingDraft != null) }
-    }
-
-    @Test
-    fun sequenceNativeTimestampAcceptsRepeatedEventsAndRejectsReviewedOrDisposedEditor() {
-        val f = admissionRoute()
-        sequenceItem("sequence:timing", "sequence-history-timing").revealInViewport().performClick()
-        composeTestRule.onNodeWithTag("sequence-history-timing-list").performScrollToKey("root-ended")
-        val field = composeTestRule.onNodeWithTag("sequence-history-timestamp-root-ended").revealInViewport()
-        val edit = field.fetchSemanticsNode().config[SemanticsActions.SetText].action!!
-        composeTestRule.runOnIdle {
-            assertTrue(edit(AnnotatedString("2026-07-01T10:30:00")))
-            assertTrue(edit(AnnotatedString("2026-07-01T10:31:00")))
-            assertEquals(
-                "2026-07-01T10:31:00",
-                f.controller.state.value.timingDraft!!
-                    .timestamps[SequenceHistoryTimestampTarget.RootEndedAt]
-                    ?.text,
-            )
-            f.controller.dispatch(SequenceHistoryMutationAction.Cancel)
-            assertFalse(edit(AnnotatedString("stale")))
-        }
-        sequenceItem("sequence:timing", "sequence-history-timing").revealInViewport().performClick()
-        composeTestRule.onNodeWithTag("sequence-history-timing-list").performScrollToKey("root-ended")
-        val fresh =
-            field
-                .revealInViewport()
-                .fetchSemanticsNode()
-                .config[SemanticsActions.SetText]
-                .action!!
-        composeTestRule.runOnIdle { f.visible.value = false }
-        field.assertIsNotEnabled()
-        composeTestRule.runOnIdle {
-            assertFalse(fresh(AnnotatedString("hidden")))
-            f.visible.value = true
-        }
-        field.assertIsEnabled()
     }
 
     @Test
@@ -333,139 +210,6 @@ class HistoryScreenPresentationTest {
         composeTestRule.onNodeWithTag("sequence-child-child").assertDoesNotExist()
         composeTestRule.onNodeWithTag("sequence-history-delete-child-performed").assertDoesNotExist()
     }
-
-    @Test
-    fun sequenceReadOnlyNavigationDisablesHiddenControlsAndRevokesCapturedSection() {
-        val f = admissionRoute()
-        sequenceItem("sequence:navigation", "sequence-history-go-position").performTextReplacement("1")
-        composeTestRule.onNodeWithTag("sequence-history-go").assertIsEnabled()
-        val section = sequenceItem("sequence:navigation", "sequence-history-section-intervals")
-        val click = requireNotNull(section.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
-        val before = sequenceScrollPosition()
-        composeTestRule.runOnIdle { f.visible.value = false }
-        section.assertIsNotEnabled()
-        composeTestRule.onNodeWithTag("sequence-history-go-position").assertIsNotEnabled()
-        composeTestRule.onNodeWithTag("sequence-history-go").assertIsNotEnabled()
-        composeTestRule.runOnIdle { click() }
-        assertEquals(before, sequenceScrollPosition())
-        composeTestRule.runOnIdle { f.visible.value = true }
-        section.assertIsEnabled()
-        composeTestRule.runOnIdle { click() }
-        assertEquals(before, sequenceScrollPosition())
-        section.performClick()
-        keyboard.awaitFocus(
-            composeTestRule.onNode(
-                hasText(
-                    text(R.string.history_intervals),
-                ) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading),
-            ),
-        )
-        composeTestRule.runOnIdle {
-            assertEquals(1, f.reads)
-            assertEquals(0, f.writes)
-            assertEquals(null, f.controller.state.value.timingDraft)
-        }
-    }
-
-    @Test
-    fun sequenceReadOnlyNavigationRevokesPausedDisposedAndReplacedSessions() {
-        val f = admissionRoute()
-        val section = sequenceItem("sequence:navigation", "sequence-history-section-intervals")
-        val paused = requireNotNull(section.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
-        val before = sequenceScrollPosition()
-        composeTestRule.runOnIdle {
-            f.lifecycle.registry.currentState = Lifecycle.State.STARTED
-            f.lifecycle.registry.currentState = Lifecycle.State.RESUMED
-            paused()
-        }
-        assertEquals(before, sequenceScrollPosition())
-        val disposed = requireNotNull(section.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
-        composeTestRule.runOnIdle { f.present.value = false }
-        composeTestRule.runOnIdle {
-            disposed()
-            f.present.value = true
-        }
-        sequenceItem("sequence:navigation", "sequence-history-section-intervals").assertIsEnabled()
-        val replaced = requireNotNull(section.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
-        composeTestRule.runOnIdle {
-            val old = f.session.value
-            f.session.value = SequenceHistoryMutationRouteSession(old.executionId, f.createController())
-            replaced()
-        }
-        sequenceItem("sequence:navigation", "sequence-history-section-intervals").assertIsEnabled()
-        val replacementPosition = sequenceScrollPosition()
-        composeTestRule.runOnIdle {
-            paused()
-            disposed()
-            replaced()
-        }
-        assertEquals(replacementPosition, sequenceScrollPosition())
-        section.performClick()
-        keyboard.awaitFocus(
-            composeTestRule.onNode(
-                hasText(
-                    text(R.string.history_intervals),
-                ) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading),
-            ),
-        )
-        composeTestRule.runOnIdle { assertEquals(0, f.writes) }
-    }
-
-    @Test
-    fun sequenceQueuedReadOnlyJumpLosesHiddenRouteBeforeScrollAndCannotStealFocusOnReturn() {
-        val f = admissionRoute(foregroundTarget = true)
-        val section = sequenceItem("sequence:navigation", "sequence-history-section-intervals")
-        val click = requireNotNull(section.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
-        val before = sequenceScrollPosition()
-        val foreground = composeTestRule.onNodeWithTag("foreground-focus")
-        keyboard.enter(foreground)
-        foreground.performSemanticsAction(SemanticsActions.RequestFocus)
-        keyboard.awaitFocus(foreground)
-        composeTestRule.mainClock.autoAdvance = false
-        composeTestRule.runOnIdle {
-            click()
-            f.visible.value = false
-        }
-        composeTestRule.mainClock.autoAdvance = true
-        keyboard.awaitFocus(foreground)
-        assertEquals(before, sequenceScrollPosition())
-        composeTestRule.runOnIdle { f.visible.value = true }
-        keyboard.enter(composeTestRule.onNodeWithTag("history-heading"))
-        keyboard.awaitFocus(composeTestRule.onNodeWithTag("history-heading"))
-        assertEquals(before, sequenceScrollPosition())
-        composeTestRule.runOnIdle {
-            assertEquals(0, f.writes)
-            assertEquals(1, f.reads)
-        }
-    }
-
-    @Test
-    fun sequenceQueuedReadOnlyJumpCannotScrollReplacementSessionWithSameExecution() {
-        val f = admissionRoute()
-        val section = sequenceItem("sequence:navigation", "sequence-history-section-intervals")
-        val click = requireNotNull(section.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
-        composeTestRule.mainClock.autoAdvance = false
-        composeTestRule.runOnIdle {
-            click()
-            val old = f.session.value
-            f.session.value = SequenceHistoryMutationRouteSession(old.executionId, f.createController())
-        }
-        composeTestRule.mainClock.autoAdvance = true
-        sequenceItem("sequence:navigation", "sequence-history-section-intervals").assertIsEnabled()
-        keyboard.enter(composeTestRule.onNodeWithTag("history-heading"))
-        keyboard.awaitFocus(composeTestRule.onNodeWithTag("history-heading"))
-        composeTestRule.runOnIdle {
-            assertEquals(0, f.writes)
-            assertEquals(2, f.reads)
-        }
-    }
-
-    private fun sequenceScrollPosition(): Float =
-        composeTestRule
-            .onNodeWithTag("sequence-history-detail-list")
-            .fetchSemanticsNode()
-            .config[SemanticsProperties.VerticalScrollAxisRange]
-            .value()
 
     @Test
     fun childDeletionNativeConfirmationDisambiguatesEqualFactsAndCancelRetiresConfirm() {
@@ -761,30 +505,16 @@ class HistoryScreenPresentationTest {
                     )
             }
         }
-        val childSummary = sequenceItem("occurrence:performed", "sequence-child-child").revealInViewport()
-        keyboard.enter(childSummary)
-        childSummary.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
         sequenceItem(
             "occurrence:performed",
             "sequence-history-delete-child-performed",
         ).revealInViewport().performClick()
         composeTestRule.onNodeWithTag("sequence-history-confirm-delete-child").revealInViewport().performClick()
-        keyboard.awaitFocus(composeTestRule.onNodeWithTag("history-heading"))
-        sequenceItem("occurrence:performed", "sequence-deleted-performed").revealInViewport().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("sequence-child-child").assertDoesNotExist()
+        sequenceItem("occurrence:performed", "history-occurrence-performed").performClick()
+        composeTestRule.onNodeWithTag("sequence-deleted-performed").revealInViewport().assertIsDisplayed()
         composeTestRule.onNodeWithTag("sequence-history-delete-child-performed").assertDoesNotExist()
         composeTestRule.onNodeWithTag("sequence-history-remove-occurrence-performed").assertIsEnabled()
-        sequenceItem("sequence:timing", "sequence-history-timing").revealInViewport().performClick()
         composeTestRule.runOnIdle {
-            assertFalse(
-                f.controller.state.value.timingDraft!!.timestamps.keys.any {
-                    (it is SequenceHistoryTimestampTarget.ChildStartedAt && it.occurrenceId == selected.occurrenceId) ||
-                        (
-                            it is SequenceHistoryTimestampTarget.ChildCompletedAt &&
-                                it.occurrenceId == selected.occurrenceId
-                        )
-                },
-            )
             assertEquals(1, f.writes)
             assertEquals(1, f.refreshes)
         }
@@ -794,13 +524,41 @@ class HistoryScreenPresentationTest {
     fun childDeletionEntryPointerPressCannotCarryIntoNativeConfirmation() {
         val f = admissionRoute()
         val entry = sequenceItem("occurrence:performed", "sequence-history-delete-child-performed").revealInViewport()
-        val center = entry.fetchSemanticsNode().boundsInRoot.center
-        composeTestRule.onRoot().performTouchInput { down(center) }
+        val node = entry.fetchSemanticsNode()
+        val center =
+            node.layoutInfo.coordinates.localToScreen(
+                androidx.compose.ui.geometry
+                    .Offset(node.size.width / 2f, node.size.height / 2f),
+            )
+        val input =
+            androidx.test.platform.app.InstrumentationRegistry
+                .getInstrumentation()
+                .uiAutomation
+        val downTime = android.os.SystemClock.uptimeMillis()
+
+        fun touch(action: Int) {
+            val event =
+                android.view.MotionEvent.obtain(
+                    downTime,
+                    android.os.SystemClock.uptimeMillis(),
+                    action,
+                    center.x,
+                    center.y,
+                    0,
+                )
+            event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            try {
+                assertTrue(input.injectInputEvent(event, true))
+            } finally {
+                event.recycle()
+            }
+        }
+        touch(android.view.MotionEvent.ACTION_DOWN)
         try {
             entry.performSemanticsAction(SemanticsActions.OnClick) { it() }
             composeTestRule.onNodeWithTag("sequence-history-confirm-delete-child").assertExists()
         } finally {
-            composeTestRule.onRoot().performTouchInput { up() }
+            touch(android.view.MotionEvent.ACTION_UP)
         }
         composeTestRule.runOnIdle {
             assertEquals(0, f.writes)
@@ -1408,12 +1166,14 @@ class HistoryScreenPresentationTest {
             }
             composeTestRule.runOnIdle { detailMode.value = true }
             composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("occurrence:performed")
+            composeTestRule.onNodeWithTag("history-occurrence-performed").performClick()
             val childSummary = composeTestRule.onNodeWithTag("sequence-child-${child.executionId.value}")
             childSummary.assert(hasText(child.originalZoneId.id, substring = true))
             val clock = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(russian)
             for (endpoint in listOf(first, second)) {
                 childSummary.assert(hasText(clock.format(endpoint.atZone(child.originalZoneId)), substring = true))
             }
+            composeTestRule.onNodeWithTag("timeline-apply").performClick()
             composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:root")
             val rootSummary = composeTestRule.onNodeWithTag("sequence-history-root")
             for (endpoint in listOf(first, second)) {
@@ -1537,54 +1297,16 @@ class HistoryScreenPresentationTest {
         val detail = sequenceDetail(SequenceExecutionStatus.ENDED_EARLY, zone)
         composeTestRule.setContent { LifeTracingTheme { SequenceDetail(detail) } }
 
-        composeTestRule.onNodeWithText(text(R.string.history_ended_early)).assertIsDisplayed()
-        composeTestRule.onNodeWithText(text(R.string.history_active_duration, "10:00")).assertIsDisplayed()
-        composeTestRule.onNodeWithText(text(R.string.history_pause_duration, "02:00")).assertIsDisplayed()
-        composeTestRule.onNodeWithText(text(R.string.history_wall_duration, "15:00")).assertIsDisplayed()
-        composeTestRule
-            .onNodeWithTag("sequence-history-root")
-            .assert(
-                hasText(
-                    zone.id,
-                    substring = true,
-                ),
-            ).assertIsDisplayed()
-
-        sequenceItem("occurrence:performed", "history-occurrence-performed").assertIsDisplayed()
-        composeTestRule.onNodeWithText(text(R.string.history_occurrence_performed)).assertExists()
-        composeTestRule.onNodeWithText(text(R.string.sequence_history_source_id, "source-step")).assertDoesNotExist()
-        composeTestRule.onNodeWithText(text(R.string.history_timer_target, "00:30")).assertExists()
-        composeTestRule.onNodeWithText(text(R.string.history_actual_duration, "01:00")).assertExists()
-        composeTestRule
-            .onNodeWithContentDescription(
-                text(R.string.history_actual_field, "Reps", "7 reps"),
-                substring = true,
-            ).assertExists()
-        sequenceItem("occurrence:skipped", "history-occurrence-skipped").assertIsDisplayed()
-        composeTestRule
-            .onNodeWithText(
-                text(R.string.sequence_history_source_id, "source-repeat-step"),
-            ).assertDoesNotExist()
-        composeTestRule.onNodeWithText(text(R.string.history_repeat_iteration, 2)).assertExists()
-        composeTestRule.onNodeWithText(text(R.string.history_occurrence_skipped)).assertExists()
-        sequenceItem("occurrence:not-started", "history-occurrence-not-started").assertIsDisplayed()
-        composeTestRule.onNodeWithText(text(R.string.history_runtime_added)).assertExists()
-        composeTestRule.onNodeWithText(text(R.string.history_occurrence_not_started)).assertExists()
-        sequenceItem("occurrence:tombstone", "history-occurrence-tombstone").assertIsDisplayed()
-        composeTestRule.onNodeWithText(text(R.string.history_deleted_child)).assertExists()
+        composeTestRule.onNodeWithText(text(R.string.timeline_root_details)).performClick()
+        composeTestRule.onNodeWithText(text(R.string.history_ended_early)).assertExists()
+        composeTestRule.onNodeWithText(text(R.string.history_active_duration, "10:00")).assertExists()
+        composeTestRule.onNodeWithText(text(R.string.history_pause_duration, "02:00")).assertExists()
+        composeTestRule.onNodeWithText(text(R.string.history_wall_duration, "15:00")).assertExists()
+        composeTestRule.onNodeWithTag("timeline-apply").performClick()
+        sequenceItem("occurrence:tombstone", "history-occurrence-tombstone").performClick()
+        composeTestRule.onNodeWithTag("sequence-deleted-tombstone").assertExists()
+        composeTestRule.onNodeWithTag("timeline-apply").performClick()
         composeTestRule.onNodeWithText("Structurally removed").assertDoesNotExist()
-        val intervalLabels =
-            listOf(
-                R.string.history_interval_active_step,
-                R.string.history_interval_step_pause,
-                R.string.history_interval_explicit_pause,
-                R.string.history_interval_implicit_idle,
-                R.string.history_interval_transition_countdown,
-            )
-        detail.intervals.zip(intervalLabels).forEach { (interval, label) ->
-            sequenceItem("interval:${interval.id.value}", "history-interval-${interval.id.value}").assertIsDisplayed()
-            composeTestRule.onNodeWithText(text(label)).assertExists()
-        }
     }
 
     @Test
@@ -1606,314 +1328,11 @@ class HistoryScreenPresentationTest {
                 emptyList(),
             )
         setSequenceMutationDetail(base.copy(fields = listOf(field)))
+        composeTestRule.onNodeWithText(text(R.string.timeline_root_details)).performClick()
         composeTestRule
-            .onNodeWithTag("sequence-history-detail-list")
-            .performScrollToKey("sequence-field:empty")
-        composeTestRule
-            .onNodeWithContentDescription(
-                text(R.string.manual_history_present_empty),
-                substring = true,
+            .onNodeWithText(
+                text(R.string.history_actual_field, "Notes", text(R.string.manual_history_present_empty)),
             ).assertExists()
-    }
-
-    @Test
-    fun completedSequenceStatusIsPresented() {
-        val completed = sequenceDetail(SequenceExecutionStatus.COMPLETED, ZoneId.of("UTC"))
-        setSequenceMutationDetail(completed)
-        composeTestRule.onNodeWithText(text(R.string.history_completed)).assertIsDisplayed()
-    }
-
-    @Test
-    fun endedEarlySequenceUsesMutationAwareRoute() {
-        setSequenceMutationDetail(
-            sequenceMutationDetail().copy(
-                root = sequenceMutationDetail().root.copy(status = SequenceExecutionStatus.ENDED_EARLY),
-            ),
-        )
-        composeTestRule.onNodeWithText(text(R.string.history_ended_early)).assertIsDisplayed()
-        sequenceItem("sequence:timing", "sequence-history-timing").revealInViewport().assertIsDisplayed()
-    }
-
-    @Test
-    fun sequenceTimingCorrectionUsesControllerDraftAndCancelWritesNothing() {
-        var timingCommands = 0
-        val detail = sequenceMutationDetail()
-        setSequenceMutationDetail(detail, correct = { _, _, _ -> timingCommands++ })
-
-        sequenceItem("sequence:timing", "sequence-history-timing").revealInViewport().performClick()
-        composeTestRule
-            .onNodeWithTag("sequence-history-timestamp-root-ended")
-            .revealInViewport()
-            .assertIsDisplayed()
-        composeTestRule.onNodeWithText(text(R.string.history_active_duration, "10:00")).assertDoesNotExist()
-        composeTestRule.onNodeWithText(text(R.string.manual_history_cancel)).assertIsDisplayed().performClick()
-        sequenceItem("sequence:timing", "sequence-history-timing").revealInViewport().assertIsDisplayed()
-        assertEquals(0, timingCommands)
-    }
-
-    @Test
-    fun timingFieldErrorFocusAndDstSelectionKeepExactNativeTarget() {
-        val detail = sequenceMutationDetail().copy(originalZoneId = ZoneId.of("Europe/Berlin"))
-        val controller = setSequenceMutationDetail(detail, correct = { _, _, _ -> error("unexpected write") })
-        sequenceItem("sequence:timing", "sequence-history-timing").performClick()
-        val end = composeTestRule.onNodeWithTag("sequence-history-timestamp-root-ended")
-        end.revealInViewport().performTextReplacement("invalid")
-        composeTestRule.onNodeWithTag("sequence-history-review-timing").performClick()
-        end.assert(
-            SemanticsMatcher.expectValue(SemanticsProperties.Error, text(R.string.manual_history_invalid_datetime)),
-        )
-        keyboard.enter(composeTestRule.onNodeWithTag("sequence-timing-error-target"))
-        composeTestRule.onNodeWithTag("sequence-timing-error-target").performClick()
-        keyboard.awaitFocus(end)
-        val publication = controller.state.value.publication
-        end.performTextReplacement("2026-10-25T02:30:27.123")
-        composeTestRule.onNodeWithTag("sequence-history-review-timing").performClick()
-        val choice =
-            composeTestRule.onNode(
-                hasText(text(R.string.sequence_history_root_ended), substring = true) and
-                    hasText(text(R.string.manual_history_second_occurrence, "UTC+01:00")),
-            )
-        choice.revealInViewport().performClick()
-        choice.assertIsSelected()
-        choice.assert(hasText(text(R.string.sequence_history_root_ended), substring = true))
-        choice.assert(hasText(detail.root.executionId.value, substring = true))
-        assertTrue(controller.state.value.publication > publication)
-        assertEquals(
-            java.time.ZoneOffset.ofHours(1),
-            controller.state.value.timingDraft!!
-                .timestamps
-                .getValue(
-                    SequenceHistoryTimestampTarget.RootEndedAt,
-                ).selectedOffset,
-        )
-        assertEquals(0L, controller.state.value.refreshGeneration)
-        composeTestRule.onNodeWithTag("sequence-history-review-timing").performSemanticsAction(SemanticsActions.OnClick)
-        keyboard.awaitFocus(composeTestRule.onNodeWithText(text(R.string.sequence_history_timing_review)))
-        val oldSave =
-            composeTestRule
-                .onNodeWithTag(
-                    "sequence-history-confirm-timing",
-                ).fetchSemanticsNode()
-                .config[SemanticsActions.OnClick]
-                .action!!
-        androidx.test.espresso.Espresso
-            .pressBack()
-        composeTestRule.runOnIdle { oldSave() }
-        assertEquals(null, controller.state.value.timingDraft)
-        assertEquals(0L, controller.state.value.refreshGeneration)
-    }
-
-    @Test
-    fun approvingOverlapRetiresPressedProceedBeforeSaveIsAvailable() {
-        val base = sequenceMutationDetail()
-        val detail =
-            base.copy(
-                intervals =
-                    base.intervals +
-                        base.intervals.first().copy(
-                            id = SequenceIntervalId("overlapping-pause"),
-                            kind = SequenceIntervalKind.EXPLICIT_PAUSE,
-                            occurrenceId = null,
-                        ),
-            )
-        var writes = 0
-        val controller = setSequenceMutationDetail(detail, correct = { _, _, _ -> writes++ })
-        sequenceItem("sequence:timing", "sequence-history-timing").performClick()
-        val oldEnd =
-            controller.state.value.timingDraft!!.timestamps.getValue(
-                SequenceHistoryTimestampTarget.RootEndedAt,
-            )
-        composeTestRule
-            .onNodeWithTag(
-                "sequence-history-timestamp-root-ended",
-            ).revealInViewport()
-            .performTextReplacement(
-                LocalDateTime.parse(oldEnd.text).plusSeconds(1).toString(),
-            )
-        composeTestRule.onNodeWithTag("sequence-history-review-timing").performSemanticsAction(SemanticsActions.OnClick)
-        val proceed = composeTestRule.onNodeWithTag("sequence-history-overlap-proceed")
-        val center = proceed.fetchSemanticsNode().boundsInRoot.center
-        composeTestRule.onRoot().performTouchInput { down(center) }
-        try {
-            proceed.performSemanticsAction(SemanticsActions.OnClick)
-            composeTestRule.onNodeWithTag("sequence-history-confirm-timing").assertIsDisplayed()
-            assertFalse(controller.state.value.overlapWarning)
-        } finally {
-            composeTestRule.onRoot().performTouchInput { up() }
-        }
-        composeTestRule.runOnIdle {
-            assertEquals(0, writes)
-            assertEquals(0L, controller.state.value.refreshGeneration)
-            assertTrue(controller.state.value.timingProposal != null)
-        }
-        composeTestRule
-            .onNodeWithTag(
-                "sequence-history-confirm-timing",
-            ).performSemanticsAction(SemanticsActions.OnClick)
-        composeTestRule.waitUntil(2_000) { writes == 1 && controller.state.value.refreshGeneration == 1L }
-    }
-
-    @Test
-    fun timingEditorWithOnlyRootBoundariesDisablesEmptyOwnerSections() {
-        val base = sequenceMutationDetail()
-        val detail =
-            base.copy(
-                root = base.root.copy(activeDuration = Duration.ZERO, pauseDuration = base.root.wallDuration),
-                updatedAt = base.updatedAt.plusSeconds(1),
-                occurrences = emptyList(),
-                intervals = emptyList(),
-            )
-        val controller = setSequenceMutationDetail(detail, correct = { _, _, _ -> error("unexpected writer") })
-        sequenceItem("sequence:timing", "sequence-history-timing").performClick()
-        assertEquals(
-            setOf(SequenceHistoryTimestampTarget.RootStartedAt, SequenceHistoryTimestampTarget.RootEndedAt),
-            controller.state.value.timingDraft!!
-                .timestamps.keys,
-        )
-        composeTestRule.onNodeWithTag("sequence-timing-section").performSemanticsAction(SemanticsActions.OnClick)
-        for (resource in listOf(
-            R.string.sequence_timing_section_occurrences,
-            R.string.sequence_timing_section_children,
-            R.string.sequence_timing_section_intervals,
-        )) {
-            composeTestRule
-                .onNodeWithText(
-                    text(R.string.sequence_timing_empty_section, text(resource)),
-                ).assertIsNotEnabled()
-        }
-        composeTestRule.onNodeWithText(text(R.string.sequence_timing_section_root)).performClick()
-        composeTestRule.onNodeWithTag("sequence-timing-ordinal").performTextReplacement("2")
-        composeTestRule.onNodeWithTag("sequence-timing-go").performSemanticsAction(SemanticsActions.OnClick)
-        composeTestRule.onNodeWithTag("sequence-history-timestamp-root-ended").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("sequence-history-review-timing").performSemanticsAction(SemanticsActions.OnClick)
-        assertTrue(controller.state.value.noTimingChanges)
-        assertEquals(0L, controller.state.value.refreshGeneration)
-    }
-
-    @Test
-    fun timingEditorPresentsSyntaxDstNoChangeAndExplicitOffsetStates() {
-        val detail = sequenceMutationDetail().copy(originalZoneId = ZoneId.of("Europe/Berlin"))
-        setSequenceMutationDetail(detail, correct = { _, _, _ -> error("unexpected") })
-        sequenceItem("sequence:timing", "sequence-history-timing").revealInViewport().performClick()
-        val end = composeTestRule.onNodeWithTag("sequence-history-timestamp-root-ended")
-
-        end.revealInViewport().performTextReplacement("not-a-date")
-        composeTestRule.onNodeWithTag("sequence-history-review-timing").assertIsDisplayed().performClick()
-        composeTestRule.onNodeWithText(text(R.string.manual_history_invalid_datetime)).assertIsDisplayed()
-
-        end.revealInViewport().performTextReplacement("2026-03-29T02:30:00")
-        composeTestRule.onNodeWithTag("sequence-history-review-timing").assertIsDisplayed().performClick()
-        composeTestRule.onNodeWithText(text(R.string.manual_history_nonexistent_time)).assertIsDisplayed()
-
-        end.revealInViewport().performTextReplacement("2026-10-25T02:30:00")
-        composeTestRule.onNodeWithTag("sequence-history-review-timing").assertIsDisplayed().performClick()
-        composeTestRule
-            .onAllNodesWithText(text(R.string.manual_history_ambiguous_time))[0]
-            .revealInViewport()
-            .assertIsDisplayed()
-        composeTestRule
-            .onNode(
-                hasText(text(R.string.sequence_history_root_ended), substring = true) and
-                    hasText(text(R.string.manual_history_second_occurrence, "UTC+01:00")),
-            ).revealInViewport()
-            .performClick()
-        composeTestRule.onNodeWithTag("sequence-history-review-timing").assertIsDisplayed().performClick()
-        composeTestRule.onNodeWithText(text(R.string.sequence_history_timing_review)).assertIsDisplayed()
-
-        composeTestRule.onNodeWithText(text(R.string.manual_history_cancel)).assertIsDisplayed().performClick()
-        sequenceItem("sequence:timing", "sequence-history-timing").revealInViewport().performClick()
-        composeTestRule.onNodeWithTag("sequence-history-review-timing").assertIsDisplayed().performClick()
-        composeTestRule.onNodeWithText(text(R.string.sequence_history_no_timing_changes)).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("sequence-history-confirm-timing").assertDoesNotExist()
-    }
-
-    @Test
-    fun ambiguousTimingReviewKeepsSelectedOffsetVisibleAndInProposal() {
-        val berlin = ZoneId.of("Europe/Berlin")
-        val earlierOccurrence = Instant.parse("2026-10-25T00:30:00Z")
-        var committed: SequenceHistoryTimingCorrection? = null
-        val detail =
-            sequenceMutationDetail().copy(
-                originalZoneId = berlin,
-                root = sequenceMutationDetail().root.copy(completedAt = earlierOccurrence),
-            )
-        val controller = setSequenceMutationDetail(detail, correct = { _, correction, _ -> committed = correction })
-
-        sequenceItem("sequence:timing", "sequence-history-timing").revealInViewport().performClick()
-        composeTestRule
-            .onNodeWithTag("sequence-history-timestamp-root-ended")
-            .revealInViewport()
-            .assertIsDisplayed()
-        composeTestRule
-            .onNode(
-                hasText(text(R.string.sequence_history_root_ended), substring = true) and
-                    hasText(text(R.string.manual_history_first_occurrence, "UTC+02:00")),
-            ).revealInViewport()
-            .assertIsDisplayed()
-        composeTestRule
-            .onNode(
-                hasText(text(R.string.sequence_history_root_ended), substring = true) and
-                    hasText(text(R.string.manual_history_second_occurrence, "UTC+01:00")),
-            ).revealInViewport()
-            .performClick()
-        composeTestRule.onNodeWithTag("sequence-history-review-timing").assertIsDisplayed().performClick()
-
-        val proposal = requireNotNull(controller.state.value.timingProposal).correction
-        assertEquals(earlierOccurrence, detail.root.completedAt)
-        assertEquals(Instant.parse("2026-10-25T01:30:00Z"), proposal.endedAt)
-        composeTestRule
-            .onNodeWithText(
-                mutationPreviewTime(earlierOccurrence, berlin),
-                substring = true,
-            ).assertIsDisplayed()
-        composeTestRule
-            .onNodeWithText(
-                mutationPreviewTime(Instant.parse("2026-10-25T01:30:00Z"), berlin),
-                substring = true,
-            ).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("sequence-history-confirm-timing").assertIsDisplayed().performClick()
-        composeTestRule.waitUntil(2_000) { committed != null }
-        assertEquals(Instant.parse("2026-10-25T01:30:00Z"), committed?.endedAt)
-    }
-
-    @Test
-    fun timingValidationGenericAndStaleFailuresRemainVisibleInReview() {
-        var failure: Exception = IllegalArgumentException("validation")
-        val controller =
-            setSequenceMutationDetail(
-                sequenceMutationDetail(),
-                correct = { _, _, _ -> throw failure },
-            )
-        sequenceItem("sequence:timing", "sequence-history-timing").revealInViewport().performClick()
-        val draft =
-            requireNotNull(controller.state.value.timingDraft)
-                .timestamps
-                .getValue(SequenceHistoryTimestampTarget.RootEndedAt)
-        composeTestRule
-            .onNodeWithTag("sequence-history-timestamp-root-ended")
-            .revealInViewport()
-            .performTextReplacement(LocalDateTime.parse(draft.text).plusSeconds(1).toString())
-        composeTestRule.onNodeWithTag("sequence-history-review-timing").assertIsDisplayed().performClick()
-
-        fun confirmFailure(
-            expectedIssue: SequenceHistoryMutationIssue,
-            expectedMessage: Int,
-        ) {
-            composeTestRule.onNodeWithTag("sequence-history-confirm-timing").assertIsDisplayed().performClick()
-            composeTestRule.waitUntil(2_000) { controller.state.value.issue == expectedIssue }
-            if (expectedIssue == SequenceHistoryMutationIssue.STALE) {
-                composeTestRule.waitUntil(2_000) { controller.state.value.load is HistoryDetailLoad.Content }
-                composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:issue")
-            }
-            composeTestRule.onNodeWithText(text(expectedMessage)).assertIsDisplayed()
-        }
-
-        confirmFailure(SequenceHistoryMutationIssue.INVALID_PROPOSAL, R.string.sequence_history_invalid_proposal)
-        failure = IllegalStateException("persistence")
-        confirmFailure(SequenceHistoryMutationIssue.TIMING_FAILURE, R.string.sequence_history_timing_failure)
-        failure = ConcurrentModificationException("stale")
-        confirmFailure(SequenceHistoryMutationIssue.STALE, R.string.history_changed_review)
-        composeTestRule.onNodeWithTag("sequence-history-confirm-timing").assertDoesNotExist()
     }
 
     @Test
@@ -2160,17 +1579,12 @@ class HistoryScreenPresentationTest {
                 sequenceMutationDetail(),
                 correct = { _, _, _ -> gate.await() },
             )
-        sequenceItem("sequence:timing", "sequence-history-timing").revealInViewport().performClick()
-        val target = SequenceHistoryTimestampTarget.RootEndedAt
-        val draft = requireNotNull(controller.state.value.timingDraft).timestamps.getValue(target)
-        composeTestRule
-            .onNodeWithTag("sequence-history-timestamp-root-ended")
-            .revealInViewport()
-            .performTextReplacement(LocalDateTime.parse(draft.text).plusSeconds(1).toString())
-        composeTestRule.onNodeWithTag("sequence-history-review-timing").assertIsDisplayed().performClick()
-        composeTestRule.onNodeWithTag("sequence-history-confirm-timing").assertIsDisplayed().performClick()
+        sequenceItem("occurrence:performed", "history-occurrence-performed").performClick()
+        composeTestRule.onNodeWithTag("timeline-comment").performTextReplacement("Changed")
+        composeTestRule.onNodeWithTag("timeline-apply").performClick()
+        composeTestRule.onNodeWithTag("timeline-save").performClick()
         composeTestRule.waitUntil(2_000) { controller.state.value.isMutating }
-        composeTestRule.onNodeWithTag("sequence-history-confirm-timing").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("timeline-save").assertIsNotEnabled()
         gate.complete(Unit)
     }
 
@@ -2216,6 +1630,11 @@ class HistoryScreenPresentationTest {
         tag: String,
     ): androidx.compose.ui.test.SemanticsNodeInteraction {
         composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey(key)
+        if (key.startsWith("occurrence:") &&
+            (tag.startsWith("sequence-history-") || tag.startsWith("sequence-deleted-"))
+        ) {
+            composeTestRule.onNodeWithTag("history-occurrence-" + key.substringAfter(':')).performClick()
+        }
         return composeTestRule.onNodeWithTag(tag)
     }
 

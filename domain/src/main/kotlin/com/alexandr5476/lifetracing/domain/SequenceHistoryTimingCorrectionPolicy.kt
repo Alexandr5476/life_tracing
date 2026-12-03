@@ -17,25 +17,20 @@ object SequenceHistoryTimingCorrectionPolicy {
         val correctionTime = correctedAt.toPersistenceMillis()
         require(correctionTime > execution.updatedAt) { "Historical correction time must advance" }
 
-        val occurrences = correctOccurrences(execution.occurrences, correction.occurrenceTimings)
-        val childById = children.associateBy { it.execution.id }
-        require(childById.size == children.size) { "Child execution identities must be unique" }
-        val childTimingById = correction.childTimings.associateBy(SequenceChildTimingCorrection::executionId)
-        require(childTimingById.size == correction.childTimings.size) { "Child timing targets must be unique" }
-        require(childTimingById.keys.all(childById::contains)) { "Child correction must target a supplied child" }
-        childTimingById.keys.forEach { childId ->
-            val child = childById.getValue(childId).execution
-            require(child.status == ActivityExecutionStatus.COMPLETED && child.deletedAt == null) {
-                "Only completed non-deleted Sequence children can be corrected"
-            }
-        }
-        val correctedChildren = correctChildren(childById, childTimingById, correctionTime)
-        val startedAt = correction.startedAt?.toPersistenceMillis() ?: execution.startedAt
-        val endedAt = correction.endedAt?.toPersistenceMillis() ?: requireNotNull(execution.endedAt)
+        require(correction.childTimings.all { it.values == null && it.pauses == null })
+        val facts =
+            correction.timeline?.let { edit ->
+                require(correction == SequenceHistoryTimingCorrection(correction.expectedUpdatedAt, timeline = edit))
+                edit.resolve(execution, snapshot, children)
+            } ?: correction
+        val occurrences = correctOccurrences(execution.occurrences, facts.occurrenceTimings)
+        val correctedChildren = resolveChildTimings(children, facts.childTimings, correctionTime)
+        val startedAt = facts.startedAt?.toPersistenceMillis() ?: execution.startedAt
+        val endedAt = facts.endedAt?.toPersistenceMillis() ?: requireNotNull(execution.endedAt)
         require(endedAt >= startedAt && endedAt <= correctionTime) {
             "Corrected Sequence span must be ordered and historical"
         }
-        val intervals = correction.finalIntervals?.map { it.toPersistenceMillis() } ?: execution.intervals
+        val intervals = facts.finalIntervals?.map { it.toPersistenceMillis() } ?: execution.intervals
         val durations = SequenceTimelineCalculator.calculate(startedAt, endedAt, intervals)
         val correctedExecution =
             execution.copy(
@@ -45,13 +40,13 @@ object SequenceHistoryTimingCorrectionPolicy {
                 pauseDuration = durations.pause,
                 wallDuration = durations.wall,
                 originalUtcOffsetMinutes =
-                    if (correction.startedAt == null) {
+                    if (facts.startedAt == null) {
                         execution.originalUtcOffsetMinutes
                     } else {
                         startedAt.atZone(execution.originalZoneId).offset.totalSeconds / SECONDS_PER_MINUTE
                     },
                 primaryLocalDate =
-                    if (correction.startedAt == null) {
+                    if (facts.startedAt == null) {
                         execution.primaryLocalDate
                     } else {
                         startedAt.atZone(execution.originalZoneId).toLocalDate()
@@ -66,6 +61,25 @@ object SequenceHistoryTimingCorrectionPolicy {
         correctedChildren.forEach { ActivityExecutionValidator.requireValid(it.execution, it.snapshot) }
         SequenceHistoricalTimingGraphValidator.requireValid(correctedExecution, snapshot, correctedChildren)
         return SequenceHistoryTimingCorrectionResult(correctedExecution, childExecutions)
+    }
+
+    private fun resolveChildTimings(
+        children: List<SequenceHistoryChildExecution>,
+        facts: List<SequenceChildTimingCorrection>,
+        correctionTime: Instant,
+    ): List<SequenceHistoryChildExecution> {
+        val childById = children.associateBy { it.execution.id }
+        require(childById.size == children.size) { "Child execution identities must be unique" }
+        val childTimingById = facts.associateBy(SequenceChildTimingCorrection::executionId)
+        require(childTimingById.size == facts.size) { "Child timing targets must be unique" }
+        require(childTimingById.keys.all(childById::contains)) { "Child correction must target a supplied child" }
+        childTimingById.keys.forEach { childId ->
+            val child = childById.getValue(childId).execution
+            require(child.status == ActivityExecutionStatus.COMPLETED && child.deletedAt == null) {
+                "Only completed non-deleted Sequence children can be corrected"
+            }
+        }
+        return correctChildren(childById, childTimingById, correctionTime)
     }
 
     private fun correctOccurrences(
@@ -96,7 +110,15 @@ object SequenceHistoryTimingCorrectionPolicy {
     ): List<SequenceHistoryChildExecution> =
         children.values.map { child ->
             corrections[child.execution.id]?.let { correction ->
-                child.copy(execution = correctChild(child, correction.time, correctedAt))
+                val edited =
+                    child.copy(
+                        execution =
+                            child.execution.copy(
+                                pauses = correction.pauses ?: child.execution.pauses,
+                                values = correction.values ?: child.execution.values,
+                            ),
+                    )
+                child.copy(execution = correctChild(edited, correction.time, correctedAt))
             } ?: child
         }
 

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
@@ -154,14 +155,14 @@ class MainActivityStatisticsJourneyTest {
                 state.selectedPeriod is StatisticsPeriod.Day && state.load is StatisticsLoadState.Empty
             }
             setDate(overviewNode("statistics-period-input"))
-            activate(overviewNode("statistics-period-apply"))
-            val before = assertOverview(overview, "0:35:00", executions = "4")
+
+            val before = assertOverview(overview, "35 min 0 s", executions = "4")
             compose.runOnIdle {
                 assertFalse(oldRefresh())
                 assertSame(before, overview.state.value.load)
             }
             val oneOff = series(ActivityExecutionStatistics.ONE_OFF_BUCKET_ID)
-            oneOff.assertHasNoClickAction().assertTextContains(label(R.string.statistics_duration_total, "0:05:00"))
+            oneOff.assertHasNoClickAction().assertTextContains(label(R.string.statistics_duration_total, "5 min 0 s"))
             assertNull(sessionOrNull())
             return overview
         }
@@ -174,7 +175,7 @@ class MainActivityStatisticsJourneyTest {
                 .assertTextContains(duplicateSeriesLabel(history.activityId))
                 .assertTextContains(label(R.string.statistics_source_archived))
                 .assertTextContains(label(R.string.statistics_executions, "3"))
-                .assertTextContains(label(R.string.statistics_duration_total, "0:30:00"))
+                .assertTextContains(label(R.string.statistics_duration_total, "30 min 0 s"))
             val oldSeries = action(row)
             val before = overview.state.value
             keyboard.enter(row)
@@ -199,7 +200,7 @@ class MainActivityStatisticsJourneyTest {
             assertEquals(Duration.ofMinutes(30), detail.statistics.durations.total)
             detailNode("statistics-detail-series-${history.activityId.value}").assertIsDisplayed()
             detailText(R.string.statistics_duration_samples, "2").assertIsDisplayed()
-            detailText(R.string.statistics_duration_median, "0:15:00").assertIsDisplayed()
+            detailText(R.string.statistics_duration_median, "15 min 0 s").assertIsDisplayed()
             val numberId = StatisticsFieldId.Activity(history.mainNumber.id)
             detailNode("statistics-field-activity-${numberId.value}")
                 .assert(SemanticsMatcher.expectValue(DetailFieldIdentity, numberId))
@@ -268,7 +269,7 @@ class MainActivityStatisticsJourneyTest {
 
             activate(detailNode("statistics-detail-refresh"))
             canonicalDetail(detail, all)
-            detailText(R.string.statistics_duration_total, "0:35:00").assertIsDisplayed()
+            detailText(R.string.statistics_duration_total, "35 min 0 s").assertIsDisplayed()
             detailText(R.string.statistics_number_minimum, "${numberText("-1.25")} km").assertIsDisplayed()
             val outgoing = action(detailNode("statistics-detail-refresh"))
             scenario.onActivity {
@@ -281,10 +282,10 @@ class MainActivityStatisticsJourneyTest {
             assertEquals(day, overview.state.value.selectedPeriod)
 
             activate(overviewNode("statistics-refresh"))
-            assertOverview(overview, "0:15:00", executions = "3")
+            assertOverview(overview, "15 min 0 s", executions = "3")
             series(history.activityId)
                 .assertTextContains(label(R.string.statistics_executions, "2"))
-                .assertTextContains(label(R.string.statistics_duration_total, "0:10:00"))
+                .assertTextContains(label(R.string.statistics_duration_total, "10 min 0 s"))
         }
 
         fun deleteAndRefresh(previous: StatisticsSeriesDetailRouteSession) {
@@ -315,8 +316,8 @@ class MainActivityStatisticsJourneyTest {
             val session = requireNotNull(sessionOrNull())
             assertEquals(history.sequenceId, session.expectedSeriesId)
             canonicalDetail(session, day)
-            detailText(R.string.statistics_active_duration_total, "0:10:00").assertIsDisplayed()
-            detailText(R.string.statistics_total_pause_idle, "0:03:00").assertIsDisplayed()
+            detailText(R.string.statistics_active_duration_total, "10 min 0 s").assertIsDisplayed()
+            detailText(R.string.statistics_total_pause_idle, "3 min 0 s").assertIsDisplayed()
 
             // Save the real detail route first. Drop only its retained session as the old Activity is destroyed.
             scenario.onActivity { activity ->
@@ -365,7 +366,7 @@ class MainActivityStatisticsJourneyTest {
                 assertFalse(retry())
             }
             await { controller.state.value.load is StatisticsLoadState.Content }
-            reveal(OVERVIEW, hasText(label(R.string.statistics_tracked_time, "0:35:00"))).assertIsDisplayed()
+            reveal(OVERVIEW, hasText(label(R.string.statistics_tracked_time, "35 min 0 s"))).assertIsDisplayed()
             activate(overviewNode("statistics-refresh"))
             held.awaitEntry()
             history.correctStandalone(store)
@@ -375,7 +376,7 @@ class MainActivityStatisticsJourneyTest {
             assertEquals(store.statistics.overview(all), (refreshed.load as StatisticsLoadState.Content).overview)
             held.finish()
             assertSame(refreshed, controller.state.value)
-            reveal(OVERVIEW, hasText(label(R.string.statistics_tracked_time, "0:40:00"))).assertIsDisplayed()
+            reveal(OVERVIEW, hasText(label(R.string.statistics_tracked_time, "40 min 0 s"))).assertIsDisplayed()
             compose.runOnIdle { assertEquals(List(4) { all }, reads) }
         }
 
@@ -433,7 +434,7 @@ class MainActivityStatisticsJourneyTest {
             held.finish()
             assertSame(latest, session.controller.state.value)
             assertSame(session, sessionOrNull())
-            detailText(R.string.statistics_duration_total, "0:10:00").assertIsDisplayed()
+            detailText(R.string.statistics_duration_total, "10 min 0 s").assertIsDisplayed()
             compose.runOnIdle { assertEquals(listOf(all, all, all, selected), reads) }
         }
 
@@ -445,7 +446,10 @@ class MainActivityStatisticsJourneyTest {
         }
 
         private fun enterStatistics() {
-            activate(compose.onNodeWithText(label(R.string.daily_statistics)).assertIsDisplayed())
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithTag("primary-tab-statistics").fetchSemanticsNodes().isNotEmpty()
+            }
+            activate(compose.onNodeWithTag("primary-tab-statistics").assertIsDisplayed())
             compose.onNodeWithTag(OVERVIEW).assertIsDisplayed()
         }
 
@@ -462,7 +466,7 @@ class MainActivityStatisticsJourneyTest {
             assertEquals(store.statistics.overview(day), state.overview)
             reveal(OVERVIEW, hasText(label(R.string.statistics_tracked_time, duration))).assertIsDisplayed()
             reveal(OVERVIEW, hasText(label(R.string.statistics_top_level_executions, executions))).assertIsDisplayed()
-            reveal(OVERVIEW, hasText(label(R.string.statistics_sequence_pause_idle, "0:03:00"))).assertIsDisplayed()
+            reveal(OVERVIEW, hasText(label(R.string.statistics_sequence_pause_idle, "3 min 0 s"))).assertIsDisplayed()
             return state
         }
 

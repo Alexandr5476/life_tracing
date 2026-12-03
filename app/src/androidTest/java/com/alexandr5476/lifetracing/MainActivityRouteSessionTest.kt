@@ -217,7 +217,14 @@ class MainActivityRouteSessionTest {
         val authoring = TemplateAuthoringRepository.create(composeTestRule.activity)
         val live = LiveSessionRepository.create(composeTestRule.activity)
         clearLiveSession(live)
-        val at = Instant.now().minusSeconds(600)
+        val at =
+            Instant.parse(
+                when {
+                    structural -> "2026-01-13T12:00:00Z"
+                    childDeletion -> "2026-01-14T12:00:00Z"
+                    else -> "2026-01-15T12:00:00Z"
+                },
+            )
         val activity =
             authoring.createActivityTemplate(
                 ActivityTemplateDraft("History step ${System.nanoTime()}", null, TimeTrackingMode.STOPWATCH, null),
@@ -294,12 +301,14 @@ class MainActivityRouteSessionTest {
                     started.execution.id,
                 ) { controller }
             }
-            refreshToday()
+            val daily = LifeTracingRuntimeGraph.from(composeTestRule.activity).dailyController
             val tag = "daily-history-sequence-${started.execution.id.value}"
-            composeTestRule.waitUntil(
-                5_000,
-            ) { composeTestRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
-            composeTestRule.onNodeWithTag(tag).revealInViewport().performClick()
+            composeTestRule.showHistoryDate(daily, canonical.root.primaryLocalDate)
+            composeTestRule
+                .onLazyNode(
+                    androidx.compose.ui.test
+                        .hasTestTag(tag),
+                ).performClick()
             composeTestRule.waitUntil(5_000) {
                 composeTestRule.activity.sequenceHistoryMutationRouteSessions.activeSession
                     ?.controller
@@ -313,6 +322,7 @@ class MainActivityRouteSessionTest {
                     .onNodeWithTag(
                         "sequence-history-detail-list",
                     ).performScrollToKey("occurrence:${occurrence.occurrenceId.value}")
+                composeTestRule.onNodeWithTag("history-occurrence-${occurrence.occurrenceId.value}").performClick()
                 composeTestRule
                     .onNodeWithTag(
                         "sequence-history-remove-occurrence-${occurrence.occurrenceId.value}",
@@ -326,6 +336,7 @@ class MainActivityRouteSessionTest {
                     .onNodeWithTag(
                         "sequence-history-detail-list",
                     ).performScrollToKey("occurrence:${occurrence.occurrenceId.value}")
+                composeTestRule.onNodeWithTag("history-occurrence-${occurrence.occurrenceId.value}").performClick()
                 composeTestRule
                     .onNodeWithTag(
                         "sequence-history-delete-child-${occurrence.occurrenceId.value}",
@@ -333,20 +344,11 @@ class MainActivityRouteSessionTest {
                     .performClick()
                 composeTestRule.onNodeWithTag("sequence-history-confirm-delete-child").revealInViewport().performClick()
             } else {
-                composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:timing")
-                composeTestRule.onNodeWithTag("sequence-history-timing").revealInViewport().performClick()
-                composeTestRule
-                    .onNodeWithTag("sequence-history-timestamp-root-ended")
-                    .revealInViewport()
-                    .performTextReplacement(
-                        canonical.root.completedAt
-                            .plusMillis(1)
-                            .atOffset(ZoneOffset.UTC)
-                            .toLocalDateTime()
-                            .toString(),
-                    )
-                composeTestRule.onNodeWithTag("sequence-history-review-timing").assertIsDisplayed().performClick()
-                composeTestRule.onNodeWithTag("sequence-history-confirm-timing").assertIsDisplayed().performClick()
+                val occurrence = canonical.occurrences.single()
+                composeTestRule.onNodeWithTag("history-occurrence-${occurrence.occurrenceId.value}").performClick()
+                composeTestRule.onNodeWithTag("timeline-comment").performTextReplacement("Recorded on the route")
+                composeTestRule.onNodeWithTag("timeline-apply").performClick()
+                composeTestRule.onNodeWithTag("timeline-save").performClick()
             }
             composeTestRule.waitUntil(5_000) { entered.isCompleted }
             val session = requireNotNull(composeTestRule.activity.sequenceHistoryMutationRouteSessions.activeSession)
@@ -398,7 +400,12 @@ class MainActivityRouteSessionTest {
                 composeTestRule.activity.sequenceHistoryMutationRouteSessions.activeSession ==
                     null
             }
-            composeTestRule.onNodeWithTag(tag).revealInViewport().performClick()
+            composeTestRule.showHistoryDate(daily, canonical.root.primaryLocalDate)
+            composeTestRule
+                .onLazyNode(
+                    androidx.compose.ui.test
+                        .hasTestTag(tag),
+                ).performClick()
             composeTestRule.waitUntil(5_000) {
                 composeTestRule.activity.sequenceHistoryMutationRouteSessions.activeSession
                     ?.controller
@@ -418,16 +425,20 @@ class MainActivityRouteSessionTest {
                     .onNodeWithTag(
                         "sequence-history-detail-list",
                     ).performScrollToKey("occurrence:${occurrence.occurrenceId.value}")
+                composeTestRule.onNodeWithTag("history-occurrence-${occurrence.occurrenceId.value}").performClick()
                 composeTestRule
                     .onNodeWithTag(
                         "sequence-history-delete-child-${occurrence.occurrenceId.value}",
                     ).assertDoesNotExist()
                 composeTestRule.onNodeWithTag("sequence-deleted-${occurrence.occurrenceId.value}").assertExists()
             }
-            composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:timing")
-            composeTestRule.onNodeWithTag("sequence-history-timing").revealInViewport().performClick()
+            if (childDeletion) composeTestRule.onNodeWithTag("timeline-apply").performClick()
             assertTrue(composeTestRule.activity.sequenceHistoryMutationRouteSessions.activeSession !== session)
-            composeTestRule.onNodeWithTag("sequence-history-review-timing").assertIsDisplayed().assertIsEnabled()
+            composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:add-pause")
+            composeTestRule
+                .onNodeWithText(
+                    composeTestRule.activity.getString(R.string.timeline_add_pause),
+                ).assertIsEnabled()
         } finally {
             runBlocking { requireNotNull(scope.coroutineContext[kotlinx.coroutines.Job]).cancelAndJoin() }
         }
@@ -1729,7 +1740,7 @@ class MainActivityRouteSessionTest {
     }
 
     @Test
-    fun lateLiveConflictThroughProductionRoutePreservesTheUnrelatedRuntime() {
+    fun lateLiveConflictPreservesTheCurrentRuntimeUntilTheUserConfirmsThePlanStart() {
         val suffix = System.nanoTime().toString()
         val now = Instant.now()
         val zone = ZoneId.systemDefault()
@@ -1777,7 +1788,7 @@ class MainActivityRouteSessionTest {
         composeTestRule.waitUntil(5_000) {
             composeTestRule
                 .onAllNodesWithText(
-                    composeTestRule.activity.getString(R.string.plan_execution_conflict),
+                    composeTestRule.activity.getString(R.string.launcher_switch_current),
                 ).fetchSemanticsNodes()
                 .isNotEmpty()
         }
@@ -1786,10 +1797,15 @@ class MainActivityRouteSessionTest {
         assertEquals(PlanEntryStatus.PLANNED, plans.getPlan(plan.id)?.status)
         assertEquals(unrelatedExecution.id, live.getActiveSession()?.activityExecutionId)
         assertFalse(library.getRecent(100).any { it.id == LibraryTemplateId.Activity(planned.id) })
-        composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeTestRule.onNodeWithText(unrelated.name).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("primary-tab-library").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("live-switch-confirm").performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.planExecutionRouteSessions.activeSession == null
         }
+        val startedPlan = live.getActiveRuntime() as com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
+        assertEquals(plan.id, startedPlan.execution.planEntryId)
+        assertEquals(1, planExecutionCount(plan.id.value))
         clearLiveSession(live)
     }
 
@@ -2562,6 +2578,36 @@ class MainActivityRouteSessionTest {
         }
 
         composeTestRule.onNodeWithTag("primary-tab-library").assertIsDisplayed()
+    }
+
+    @Test
+    fun libraryConflictCanReturnToDayWithoutChangingEitherExecution() {
+        val fixture = returnFixture(countdown = Duration.ZERO, withMainValue = false)
+        val live = LiveSessionRepository.create(composeTestRule.activity)
+        clearLiveSession(live)
+        val now = Instant.now()
+        val existing =
+            fixture.authoring.createActivityTemplate(
+                ActivityTemplateDraft("Current ${System.nanoTime()}", null, TimeTrackingMode.STOPWATCH, null),
+                createdAt = now,
+            )
+        val running = fixture.library.startActivityFromTemplate(existing.id, now, now, ZoneId.systemDefault())
+        try {
+            enterFilteredFolderSearch(fixture)
+            composeTestRule.onNodeWithTag("library-quick-start").revealInViewport().performClick()
+            composeTestRule.waitUntil(5_000) {
+                composeTestRule.onAllNodesWithTag("live-switch-confirm").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeTestRule.onNodeWithText(existing.name).assertIsDisplayed()
+            composeTestRule.onNodeWithTag("primary-tab-day").performClick()
+            composeTestRule.waitUntil(
+                5_000,
+            ) { composeTestRule.activity.startActivityRouteSessions.activeSession == null }
+            assertEquals(running.id, live.getActiveSession()?.activityExecutionId)
+            assertEquals(0, durableCount("activity_executions", fixture.activity.id.value))
+        } finally {
+            clearLiveSession(live)
+        }
     }
 
     @Test

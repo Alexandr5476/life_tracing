@@ -106,6 +106,31 @@ class ActivityCommandRepositoryTest {
     fun tearDown() = database.close()
 
     @Test
+    fun launcherCommentOnlyOverridesThisPerformanceIncludingExplicitClear() {
+        template("note", TimeTrackingMode.STOPWATCH, shortComment = "Default")
+        val source = ActivityEntrySource.Template(ActivityTemplateId("note"))
+        val writer = repository("note")
+        val history = HistoryReadRepository(database)
+        val first =
+            writer.addManualTimed(
+                source,
+                instant(1),
+                instant(2),
+                instant(3),
+                ZoneOffset.UTC,
+                comment = "Before launch",
+            )
+        val blank = writer.addManualTimed(source, instant(4), instant(5), instant(6), ZoneOffset.UTC, comment = "")
+        val next = writer.startLive(source, instant(7), instant(8), ZoneOffset.UTC)
+        assertEquals("Before launch", history.getActivityDetail(first.id)?.root?.shortComment)
+        assertNull(requireNotNull(history.getActivityDetail(blank.id)).root.shortComment)
+        assertEquals(
+            "Default",
+            requireNotNull(database.activitySnapshotDao().getById(next.snapshotId.value)).shortComment,
+        )
+    }
+
+    @Test
     fun replacePausedPlanKeepsClockAndNotesButUsesNewDefaultsAndSeries() {
         template("first", TimeTrackingMode.STOPWATCH)
         template("second", TimeTrackingMode.STOPWATCH, fields = true, shortComment = "replacement")

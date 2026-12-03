@@ -53,6 +53,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -101,12 +102,14 @@ import com.alexandr5476.lifetracing.domain.SequenceHistoryTimingCorrection
 import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
 import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
 import com.alexandr5476.lifetracing.domain.SequenceTemplateSettings
+import com.alexandr5476.lifetracing.domain.SequenceTimelineEdit
 import com.alexandr5476.lifetracing.domain.StatisticsCategoryOptionId
 import com.alexandr5476.lifetracing.domain.StatisticsFieldDetail
 import com.alexandr5476.lifetracing.domain.StatisticsFieldId
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.domain.TimelineSpan
 import com.alexandr5476.lifetracing.domain.WallClock
 import com.alexandr5476.lifetracing.domain.cursor
 import com.alexandr5476.lifetracing.domain.toAuthoringDraft
@@ -121,7 +124,6 @@ import com.alexandr5476.lifetracing.history.ManualEntryLoad
 import com.alexandr5476.lifetracing.history.SequenceHistoryMutationController
 import com.alexandr5476.lifetracing.history.SequenceHistoryMutationIssue
 import com.alexandr5476.lifetracing.history.SequenceHistoryPreviewChange
-import com.alexandr5476.lifetracing.history.SequenceHistoryTimestampTarget
 import com.alexandr5476.lifetracing.launcher.LauncherCommandState
 import com.alexandr5476.lifetracing.launcher.LauncherLoad
 import com.alexandr5476.lifetracing.launcher.PreflightHandle
@@ -4242,7 +4244,7 @@ class PrimaryExecutionJourneyTest {
                         .historyControllerOwner
                         .get {
                             com.alexandr5476.lifetracing.history.HistoryController(
-                                f.historyUiScope(),
+                                f.uiScope(),
                                 { query ->
                                     if (controller.state.value.deleted &&
                                         failHistory.get()
@@ -4641,6 +4643,7 @@ class PrimaryExecutionJourneyTest {
                     .onNodeWithTag(
                         "sequence-history-detail-list",
                     ).performScrollToKey("occurrence:${target.occurrenceId.value}")
+                compose.onNodeWithTag("history-occurrence-${target.occurrenceId.value}").performClick()
                 compose
                     .onNodeWithTag(
                         "sequence-history-remove-occurrence-${target.occurrenceId.value}",
@@ -5090,6 +5093,7 @@ class PrimaryExecutionJourneyTest {
                     .onNodeWithTag(
                         "sequence-history-detail-list",
                     ).performScrollToKey("occurrence:${target.occurrenceId.value}")
+                compose.onNodeWithTag("history-occurrence-${target.occurrenceId.value}").performClick()
                 compose
                     .onNodeWithTag(
                         "sequence-history-delete-child-${target.occurrenceId.value}",
@@ -5164,10 +5168,12 @@ class PrimaryExecutionJourneyTest {
                 .onNodeWithTag(
                     "sequence-history-detail-list",
                 ).performScrollToKey("occurrence:${target.occurrenceId.value}")
+            compose.onNodeWithTag("history-occurrence-${target.occurrenceId.value}").performClick()
             compose.onNodeWithTag("sequence-deleted-${target.occurrenceId.value}").assertExists()
             compose.onNodeWithTag("sequence-child-${childBefore.id.value}").assertDoesNotExist()
             compose.onNodeWithTag("sequence-history-delete-child-${target.occurrenceId.value}").assertDoesNotExist()
             compose.onNodeWithTag("sequence-history-remove-occurrence-${target.occurrenceId.value}").assertIsEnabled()
+            compose.onNodeWithTag("timeline-apply").performClick()
             val after = f.store.history.getSequenceDetail(runtime.execution.id)!!
             val rootAfter = f.store.sequence(runtime.execution.id)
             val childAfter = f.store.activity(childBefore.id)
@@ -5307,11 +5313,7 @@ class PrimaryExecutionJourneyTest {
                     .toInstant()
                     .plusMillis(123)
             val changedEnd = before.root.completedAt.plusMillis(123)
-            val changedChildStart =
-                before.occurrences
-                    .first()
-                    .completedAt!!
-                    .minusMillis(123)
+            val changedChildStart = requireNotNull(target.enteredAt).plusMillis(123)
             f.launch()
             f.openHistoryFact(source.name)
             val controller =
@@ -5319,55 +5321,43 @@ class PrimaryExecutionJourneyTest {
                     .host()
                     .sequenceHistoryMutationRouteSessions.activeSession!!
                     .controller
-            compose.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:timing")
-            f.invoke(R.string.sequence_history_correct_timing)
-
-            fun edit(
-                key: String,
-                at: Instant,
-            ) {
-                compose.onNodeWithTag("sequence-history-timing-list").performScrollToKey(key)
-                inputHistoryText(
-                    "sequence-history-timestamp-$key",
-                    java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME
-                        .format(at.atZone(before.originalZoneId)),
+            val originalFirst = before.occurrences.first()
+            val staged =
+                SequenceTimelineEdit(
+                    stepTimes =
+                        mapOf(
+                            originalFirst.occurrenceId to
+                                TimelineSpan(changedStart, requireNotNull(originalFirst.completedAt)),
+                            target.occurrenceId to TimelineSpan(changedChildStart, changedEnd),
+                        ),
                 )
+
+            fun stage(edit: SequenceTimelineEdit) {
+                edit.stepTimes.forEach { (id, span) ->
+                    compose.onNodeWithTag("sequence-history-detail-list").performScrollToKey("occurrence:${id.value}")
+                    compose.onNodeWithTag("history-occurrence-${id.value}").performClick()
+                    listOf("timeline-start" to span.start, "timeline-end" to span.end).forEach { (tag, at) ->
+                        val local =
+                            java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(
+                                at.atZone(before.originalZoneId),
+                            )
+                        compose.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.SetText) { set ->
+                            assertTrue(
+                                set(
+                                    androidx.compose.ui.text
+                                        .AnnotatedString(local),
+                                ),
+                            )
+                        }
+                    }
+                    compose.onNodeWithTag("timeline-apply").performClick()
+                }
             }
-            val unchangedFacts = f.store.durableFacts()
-            f.invoke(R.string.sequence_history_review_timing)
-            assertTrue(controller.state.value.noTimingChanges)
-            compose.onNodeWithTag("sequence-history-confirm-timing").assertDoesNotExist()
-            assertEquals(unchangedFacts, f.store.durableFacts())
-            f.invoke(R.string.manual_history_cancel)
-
-            compose.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:timing")
-            f.invoke(R.string.sequence_history_correct_timing)
-            compose.onNodeWithTag("sequence-history-timing-list").performScrollToKey("root-ended")
-            inputHistoryText("sequence-history-timestamp-root-ended", "invalid")
-            f.invoke(R.string.sequence_history_review_timing)
-            assertEquals(SequenceHistoryMutationIssue.INVALID_DATE_TIME, controller.state.value.issue)
-            assertEquals(unchangedFacts, f.store.durableFacts())
-            f.invoke(R.string.manual_history_cancel)
-
-            compose.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:timing")
-            f.invoke(R.string.sequence_history_correct_timing)
-            edit("root-ended", started.minusMillis(1))
-            f.invoke(R.string.sequence_history_review_timing)
-            f.invoke(R.string.history_save_correction)
-            f.await { controller.state.value.issue == SequenceHistoryMutationIssue.INVALID_PROPOSAL }
-            assertNull(controller.state.value.invalidTimestampTarget)
-            assertEquals(before, f.store.history.getSequenceDetail(runtime.execution.id))
-            assertEquals(unchangedFacts, f.store.durableFacts())
-            f.invoke(R.string.manual_history_cancel)
-
-            compose.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:timing")
-            f.invoke(R.string.sequence_history_correct_timing)
-            edit("root-ended", before.root.completedAt.plusMillis(1))
-            f.invoke(R.string.sequence_history_review_timing)
+            stage(staged)
             val oldSave =
                 compose
                     .onNodeWithTag(
-                        "sequence-history-confirm-timing",
+                        "timeline-save",
                     ).fetchSemanticsNode()
                     .config[SemanticsActions.OnClick]
                     .action!!
@@ -5378,7 +5368,7 @@ class PrimaryExecutionJourneyTest {
             )
             val competing = f.store.history.getSequenceDetail(runtime.execution.id)!!
             val competingFacts = f.store.durableFacts()
-            f.invoke(R.string.history_save_correction)
+            compose.onNodeWithTag("timeline-save").performClick()
             f.await {
                 controller.state.value.issue == SequenceHistoryMutationIssue.STALE &&
                     controller.state.value.load is HistoryDetailLoad.Content
@@ -5388,21 +5378,8 @@ class PrimaryExecutionJourneyTest {
             assertEquals(competing, f.store.history.getSequenceDetail(runtime.execution.id))
             assertEquals(competingFacts, f.store.durableFacts())
             assertEquals(0L, controller.state.value.refreshGeneration)
-            compose.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:timing")
-            f.invoke(R.string.sequence_history_correct_timing)
-            edit("root-started", changedStart)
-            edit("root-ended", changedEnd)
-            edit("occurrence-${target.occurrenceId.value}-entered", changedChildStart)
-            edit("child-${target.occurrenceId.value}-started", changedChildStart)
-            edit("interval-${interval.id.value}-started", changedChildStart)
-            f.invoke(R.string.sequence_history_review_timing)
-            assertEquals(
-                5,
-                controller.state.value.timingProposal!!
-                    .changes.size,
-            )
-            f.invoke(R.string.history_overlap_proceed)
-            f.invoke(R.string.history_save_correction)
+            stage(staged)
+            compose.onNodeWithTag("timeline-save").performClick()
             f.await { controller.state.value.refreshGeneration == 1L && !controller.state.value.isMutating }
             assertTrue(controller.state.value.load is HistoryDetailLoad.Content)
             val after = f.store.history.getSequenceDetail(runtime.execution.id)!!
@@ -5425,10 +5402,12 @@ class PrimaryExecutionJourneyTest {
                         it.pauses
                 },
             )
-            assertEquals(Duration.ofMillis(2_900), after.root.activeDuration)
-            assertTrue(
-                after.occurrences.mapNotNull { it.child?.activeDuration }.fold(Duration.ZERO, Duration::plus) >
-                    after.root.activeDuration,
+            assertEquals(
+                after.occurrences
+                    .mapNotNull {
+                        it.child?.activeDuration
+                    }.fold(Duration.ZERO, Duration::plus),
+                after.root.activeDuration,
             )
             assertEquals(before.root.snapshotId, after.root.snapshotId)
             assertEquals(before.occurrences.map { it.activity }, after.occurrences.map { it.activity })
@@ -5548,37 +5527,20 @@ class PrimaryExecutionJourneyTest {
                 ) { controller }
             }
             f.openHistoryFact(source.name, before.root.primaryLocalDate)
-            compose.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:timing")
-            f.invoke(R.string.sequence_history_correct_timing)
-            assertFalse(
-                controller.state.value.timingDraft!!.timestamps.keys.any {
-                    it is SequenceHistoryTimestampTarget.ChildStartedAt
-                },
-            )
-            compose.onNodeWithTag("sequence-history-timing-list").performScrollToKey("root-ended")
-            inputHistoryText("sequence-history-timestamp-root-ended", "2026-10-25T02:35:27.456")
-            f.invoke(R.string.sequence_history_review_timing)
-            assertEquals(
-                SequenceHistoryTimestampTarget.RootEndedAt,
-                controller.state.value.invalidTimestampTarget,
-            )
-            val draftBeforeOffsetChoice = requireNotNull(controller.state.value.timingDraft)
-            val second =
-                compose.onNode(
-                    hasText(f.text(R.string.sequence_history_root_ended), substring = true) and
-                        hasText(f.text(R.string.manual_history_second_occurrence, "UTC+01:00")),
+            val secondOccurrence = Instant.parse("2026-10-25T01:35:27.456Z")
+            val step = before.occurrences.single()
+            compose.onNodeWithTag("history-occurrence-${step.occurrenceId.value}").performClick()
+            compose.onNodeWithTag("timeline-end").performSemanticsAction(SemanticsActions.SetText) {
+                assertTrue(
+                    it(
+                        androidx.compose.ui.text
+                            .AnnotatedString("2026-10-25T02:35:27.456"),
+                    ),
                 )
-            second.revealInViewport().performSemanticsAction(SemanticsActions.OnClick)
-            second.assertIsSelected()
-            val draftAfterOffsetChoice = requireNotNull(controller.state.value.timingDraft)
-            assertEquals(
-                draftBeforeOffsetChoice.timestamps.filterKeys { it != SequenceHistoryTimestampTarget.RootEndedAt },
-                draftAfterOffsetChoice.timestamps.filterKeys { it != SequenceHistoryTimestampTarget.RootEndedAt },
-            )
-            f.invoke(R.string.sequence_history_review_timing)
-            val reviewed = controller.state.value.timingProposal!!
-            assertEquals(Instant.parse("2026-10-25T01:35:27.456Z"), reviewed.correction.endedAt)
-            f.invoke(R.string.history_save_correction)
+            }
+            compose.onNodeWithTag("timeline-end-offset-+01:00").revealInViewport().performClick()
+            compose.onNodeWithTag("timeline-apply").performClick()
+            compose.onNodeWithTag("timeline-save").performClick()
             f.await { controller.state.value.load is HistoryDetailLoad.Failure }
             compose
                 .onNodeWithText(
@@ -5595,14 +5557,21 @@ class PrimaryExecutionJourneyTest {
             assertEquals(1, attempts.get())
             assertEquals(3, reads.get())
             val after = f.store.history.getSequenceDetail(runtime.execution.id)!!
-            assertEquals(reviewed.correction.endedAt, after.root.completedAt)
+            assertEquals(secondOccurrence, after.root.completedAt)
             assertNull(
                 after.occurrences
                     .single()
                     .child!!
                     .activeDuration,
             )
-            assertEquals(before.occurrences, after.occurrences)
+            assertEquals(
+                secondOccurrence,
+                after.occurrences
+                    .single()
+                    .child
+                    ?.completedAt,
+            )
+            assertEquals(step.occurrenceId, after.occurrences.single().occurrenceId)
             f.systemBack()
             f.systemBack()
             f.reopen(historyDay = after.root.primaryLocalDate, originalZone = zone) {

@@ -83,16 +83,15 @@ internal fun statisticsDuration(
     locale: Locale,
 ): String {
     val seconds = value.seconds
-    val clock =
-        String.format(
-            locale,
-            "%d:%02d:%02d",
-            seconds / SECONDS_PER_HOUR,
-            seconds / SECONDS_PER_MINUTE % SECONDS_PER_MINUTE,
-            seconds % SECONDS_PER_MINUTE,
-        )
-    val fraction = BigDecimal.valueOf(value.nano.toLong(), NANO_DECIMAL_SCALE).stripTrailingZeros()
-    return if (value.nano == 0) clock else clock + statisticsDecimal(fraction, locale).drop(1)
+    val units = if (locale.language == "ru") listOf("ч", "мин", "с") else listOf("h", "min", "s")
+    return listOf(
+        seconds / SECONDS_PER_HOUR,
+        seconds / SECONDS_PER_MINUTE % SECONDS_PER_MINUTE,
+        seconds % SECONDS_PER_MINUTE,
+    ).zip(units)
+        .dropWhile { it.first == 0L }
+        .ifEmpty { listOf(0L to units.last()) }
+        .joinToString(" ") { (number, unit) -> "${statisticsCount(number, locale)} $unit" }
 }
 
 internal fun statisticsCount(
@@ -110,8 +109,6 @@ internal fun statisticsPeriodDate(
     } else {
         DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).format(value)
     }
-
-private const val NANO_DECIMAL_SCALE = 9
 
 internal fun statisticsAverageDuration(
     value: ExactValue,

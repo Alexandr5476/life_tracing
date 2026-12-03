@@ -122,6 +122,35 @@ class LiveSessionRepository internal constructor(
 
     fun getActiveSession(): ActiveSession? = transaction(::getActiveSessionLocked)
 
+    /** Confirmation applies only to the displayed root; failure of either command rolls back both. */
+    fun <T> finishAndStart(
+        expected: ActiveSession,
+        at: Instant,
+        start: () -> T,
+    ): T =
+        transactionWithTimerStarts {
+            val current = database.activeSessionDao().get()
+            if (current == null ||
+                current.activityExecutionId != expected.activityExecutionId ||
+                current.sequenceExecutionId != expected.sequenceExecutionId
+            ) {
+                throw LiveSessionConflictException()
+            }
+            when (current.kind) {
+                ActiveSessionKind.ACTIVITY -> completeActiveActivity(at)
+                ActiveSessionKind.SEQUENCE -> {
+                    if (reconcileActiveSession(at).finalSession != null) {
+                        endSequenceEarly(requireNotNull(current.sequenceExecutionId), at)
+                    }
+                }
+            }
+            // Reconciliation may have entered an intermediate Timer in the outgoing Sequence.
+            timerWrite.get()?.start = null
+            val result = start()
+            check(database.activeSessionDao().get() != null) { "A switch requires a live destination" }
+            result
+        }
+
     fun getActiveRuntime(): ActiveRuntime? = transaction(::getActiveRuntimeLocked)
 
     /** Advisory projection for foreground presentation. Never qualifies a committed Timer start. */
@@ -194,7 +223,7 @@ class LiveSessionRepository internal constructor(
                     currentChild,
                     transitionCountdownTargetId(session, execution),
                 )
-            ExpandedLiveSequenceRead.Active(ExpandedLiveSequenceProjector.project(runtime, children))
+            ExpandedLiveSequenceRead.Active(ExpandedLiveSequenceProjector.project(withComments(runtime), children))
         }
 
     fun startStandaloneTimedActivityFromSnapshot(
@@ -1165,16 +1194,42 @@ class LiveSessionRepository internal constructor(
             }
             ActiveSessionKind.SEQUENCE -> {
                 val loaded = loadSequenceRuntime()
-                ActiveSequenceRuntime(
-                    session,
-                    loaded.state.execution,
-                    loaded.snapshot,
-                    loaded.activities,
-                    loaded.state.currentChild,
-                    transitionCountdownTargetId(session, loaded.state.execution),
+                withComments(
+                    ActiveSequenceRuntime(
+                        session,
+                        loaded.state.execution,
+                        loaded.snapshot,
+                        loaded.activities,
+                        loaded.state.currentChild,
+                        transitionCountdownTargetId(session, loaded.state.execution),
+                    ),
                 )
             }
         }
+    }
+
+    private fun withComments(runtime: ActiveSequenceRuntime): ActiveSequenceRuntime {
+        val notes =
+            database.sequenceExecutionDao().historyComments(runtime.execution.id.value).associate {
+                it.target to
+                    it.text
+            }
+        val root = notes[ROOT_COMMENT]
+        return runtime.copy(
+            snapshot =
+                if (root ==
+                    null
+                ) {
+                    runtime.snapshot
+                } else {
+                    runtime.snapshot.copy(shortComment = root.ifBlank { null })
+                },
+            stepComments =
+                runtime.execution.occurrences
+                    .mapNotNull { row ->
+                        notes[stepCommentKey(row.id.value)]?.let { row.id to it }
+                    }.toMap(),
+        )
     }
 
     private fun validateActivitySession(session: ActiveSession) {

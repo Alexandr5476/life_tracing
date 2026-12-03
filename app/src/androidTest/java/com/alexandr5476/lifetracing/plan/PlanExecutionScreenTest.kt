@@ -372,7 +372,7 @@ class PlanExecutionScreenTest {
                     PlanExecutionCommandState.Checking(1) to R.string.plan_execution_checking,
                     PlanExecutionCommandState.Committing(1) to R.string.plan_execution_committing,
                     PlanExecutionCommandState.Stale to R.string.plan_execution_stale,
-                    PlanExecutionCommandState.Conflict("conflict") to R.string.plan_execution_conflict,
+                    PlanExecutionCommandState.Conflict("conflict") to R.string.launcher_switch_ended,
                     PlanExecutionCommandState.Rejected("rejected") to R.string.plan_execution_rejected,
                     PlanExecutionCommandState.ExpiredFinish to R.string.plan_time_entry_expired_finish,
                     PlanExecutionCommandState.Committed(commit) to R.string.plan_execution_committed,
@@ -385,8 +385,13 @@ class PlanExecutionScreenTest {
                 compose
                     .onNode(hasText(context.getString(label)))
                     .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-                compose.onNode(hasText("Start") and hasClickAction()).assertIsNotEnabled()
-                compose.onNode(hasText("Enter time") and hasClickAction()).assertIsNotEnabled()
+                if (state is PlanExecutionCommandState.Conflict) {
+                    compose.onNodeWithText("Retry").assertDoesNotExist()
+                    compose.onNodeWithTag("live-switch-confirm").assertIsEnabled()
+                } else {
+                    compose.onNode(hasText("Start") and hasClickAction()).assertIsNotEnabled()
+                    compose.onNode(hasText("Enter time") and hasClickAction()).assertIsNotEnabled()
+                }
                 if (state is PlanExecutionCommandState.Committed ||
                     state is PlanExecutionCommandState.CommittedCoordinationFailure
                 ) {

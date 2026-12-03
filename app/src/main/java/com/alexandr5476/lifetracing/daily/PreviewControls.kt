@@ -35,14 +35,30 @@ internal val LocalPreviewRuntime = staticCompositionLocalOf<AndroidRuntimeCoordi
 @Composable
 internal fun SequenceNote(
     runtime: ActiveSequenceRuntime,
+    step: com.alexandr5476.lifetracing.domain.ExpandedLiveSequenceOccurrence? = null,
     close: () -> Unit,
 ) {
     val coordinator = LocalPreviewRuntime.current
     val scope = rememberCoroutineScope()
-    var note by remember { mutableStateOf(runtime.snapshot.shortComment.orEmpty()) }
+    val initial =
+        if (step ==
+            null
+        ) {
+            runtime.snapshot.shortComment
+        } else {
+            runtime.stepComments[step.occurrence.id] ?: step.activity.shortComment
+        }
+    var note by androidx.compose.runtime.saveable.rememberSaveable(
+        runtime.execution.id.value,
+        step?.occurrence?.id?.value,
+    ) {
+        mutableStateOf(initial.orEmpty())
+    }
     var failed by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text(runtime.snapshot.name) }, text = {
+    AlertDialog(onDismissRequest = {
+        if (!busy) close()
+    }, title = { Text(step?.activity?.name ?: runtime.snapshot.name) }, text = {
         Column {
             OutlinedTextField(note, { note = it }, label = { Text(stringResource(R.string.live_comment)) })
             if (failed) Text(stringResource(R.string.live_edit_failed))
@@ -53,7 +69,9 @@ internal fun SequenceNote(
             scope.launch {
                 try {
                     withContext(Dispatchers.IO) {
-                        requireNotNull(coordinator?.preview).sequenceNote(runtime.execution.id, note)
+                        requireNotNull(
+                            coordinator?.preview,
+                        ).sequenceNote(runtime.execution.id, note, step?.occurrence?.id)
                         requireNotNull(coordinator).onRuntimeStateChanged()
                     }
                     close()

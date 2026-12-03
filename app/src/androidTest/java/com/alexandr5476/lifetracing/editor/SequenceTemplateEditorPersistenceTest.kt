@@ -269,11 +269,16 @@ class SequenceTemplateEditorPersistenceTest {
                         .first { it.name == source.name }
                         .sourceTemplateId,
                 )
-                assertNull(
-                    reloaded.activitySnapshots.values
-                        .single { it.name == "Local note" }
-                        .sourceTemplateId,
-                )
+                val local = reloaded.activitySnapshots.values.single { it.name == "Local note" }
+                val savedSource =
+                    requireNotNull(
+                        TemplateAuthoringRepository
+                            .create(
+                                context,
+                            ).getActivityTemplate(requireNotNull(local.sourceTemplateId)),
+                    )
+                assertEquals(local.name, savedSource.name)
+                assertEquals(local.statisticsSeriesId, savedSource.statisticsSeriesId)
                 controller.close()
             } finally {
                 scope.cancel()

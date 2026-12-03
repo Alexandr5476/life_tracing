@@ -132,7 +132,8 @@ private fun LazyListScope.detailResults(
         DetailSectionHeading(R.string.statistics_detail_metrics, DetailAnchor.METRICS, focus, admission)
     }
     items(rows.metrics, key = { it }) { metric ->
-        Text(seriesMetric(detail, metric), detailReadTarget(focus, metric, admission))
+        val (label, value) = seriesMetric(detail, metric)
+        StatisticsMetric(label, value, detailReadTarget(focus, metric, admission))
     }
     if (rows.fields.isNotEmpty()) {
         item(DetailAnchor.FIELDS) {

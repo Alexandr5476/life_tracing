@@ -79,6 +79,7 @@ import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.TemporalInput
 import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import kotlinx.coroutines.delay
@@ -140,6 +141,7 @@ internal fun StartActivityRoute(
             onCreateTemplate = onCreateTemplate,
             onManualEntry = onManualEntry,
             optionsFromLibrary = session.optionsFromLibrary,
+            liveSwitchPreviews = controller.liveSwitchPreviews,
             onRouteBack = exitRoute,
             isRouteVisible = isRouteVisible,
         )
@@ -154,6 +156,7 @@ internal fun StartActivityScreen(
     interaction: StartActivityRouteInteraction,
     isRouteVisible: Boolean = true,
     optionsFromLibrary: Boolean = false,
+    liveSwitchPreviews: kotlinx.coroutines.flow.Flow<LiveSwitchPreview?> = emptyLiveSwitchPreviews,
     onManualEntry: () -> Unit = {},
     onCreateTemplate: () -> Unit = {},
     onRouteBack: () -> Unit = {},
@@ -214,6 +217,8 @@ internal fun StartActivityScreen(
     }
     var editorWasOpen by remember { mutableStateOf(false) }
     var preflightWasOpen by remember { mutableStateOf(false) }
+    val conflictOpen = state.command is LauncherCommandState.Conflict
+    LaunchedEffect(conflictOpen) { if (conflictOpen) listState.scrollToItem(0) }
     val preflightOpen = state.command is LauncherCommandState.Preflight
     LaunchedEffect(editorKind, preflightOpen) {
         val returning = (editorWasOpen && editorKind == null) || (preflightWasOpen && !preflightOpen)
@@ -238,11 +243,14 @@ internal fun StartActivityScreen(
                 item {
                     CommandPresentation(
                         state.command,
-                        (selected as? LauncherLoad.Content)?.value?.name,
+                        state.oneOff?.name ?: (state.options as? LauncherLoad.Content)?.value?.template?.name
+                            ?: (selected as? LauncherLoad.Content)?.value?.name,
+                        liveSwitchPreviews,
                         onAction,
                         showRetry = state.oneOff == null,
                     )
                 }
+                if (conflictOpen) return@LazyColumn
                 if (state.options !=
                     LauncherLoad.Idle
                 ) {
@@ -469,7 +477,7 @@ private fun LauncherHeader(backFocus: FocusRequester) {
 }
 
 @Composable
-private fun LauncherStatus(message: String) {
+internal fun LauncherStatus(message: String) {
     Text(message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
@@ -530,6 +538,7 @@ private fun TargetLoading(
 private fun CommandPresentation(
     command: LauncherCommandState,
     selectedTargetName: String?,
+    liveSwitchPreviews: kotlinx.coroutines.flow.Flow<LiveSwitchPreview?>,
     onAction: (StartActivityAction) -> Unit,
     showRetry: Boolean,
 ) {
@@ -544,14 +553,8 @@ private fun CommandPresentation(
             }
         is LauncherCommandState.Preflight -> PreflightCard(command, selectedTargetName, onAction)
         is LauncherCommandState.Conflict ->
-            LauncherCard(container = MaterialTheme.colorScheme.errorContainer) {
-                LauncherStatus(stringResource(R.string.launcher_conflict))
-                Text(stringResource(R.string.launcher_conflict_detail))
-                if (showRetry) {
-                    LifeTracingSecondaryButton(onClick = { onAction(StartActivityAction.RetryLaunch) }) {
-                        Text(stringResource(R.string.launcher_retry))
-                    }
-                }
+            LiveSwitchCard(liveSwitchPreviews, selectedTargetName) {
+                onAction(StartActivityAction.ConfirmSwitch(it))
             }
         is LauncherCommandState.Rejected ->
             LauncherCard(container = MaterialTheme.colorScheme.errorContainer) {
@@ -1015,7 +1018,7 @@ private fun SectionTitle(id: Int) =
     Text(stringResource(id), modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
 
 @Composable
-private fun LauncherCard(
+internal fun LauncherCard(
     modifier: Modifier = Modifier,
     container: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surfaceContainerLow,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
@@ -1067,19 +1070,18 @@ private fun StartOptionsForm(
     val initialFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { initialFocus.requestFocus() }
     if (draft.template.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING) {
-        LifeTracingOutlinedTextField(
+        TemporalInput(
             value = draft.startedText,
             onValueChange = { onAction(StartActivityAction.EditOptionStart(it)) },
             modifier = Modifier.fillMaxWidth().focusRequester(initialFocus).testTag("launcher-options-start"),
             enabled = enabled,
             label = { Text(stringResource(R.string.manual_history_started)) },
-            singleLine = true,
         )
         StartOptionsOffsets(R.string.manual_history_started, draft.startedOffsets, draft.startedOffset, enabled) {
             onAction(StartActivityAction.ChooseOptionStartOffset(it))
         }
     }
-    LifeTracingOutlinedTextField(
+    TemporalInput(
         value = draft.completedText,
         onValueChange = { onAction(StartActivityAction.EditOptionEnd(it)) },
         modifier =
@@ -1108,11 +1110,18 @@ private fun StartOptionsForm(
                 ),
             )
         },
-        singleLine = true,
+        optional = draft.template.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING,
     )
     StartOptionsOffsets(R.string.manual_history_completed, draft.completedOffsets, draft.completedOffset, enabled) {
         onAction(StartActivityAction.ChooseOptionEndOffset(it))
     }
+    LifeTracingOutlinedTextField(
+        value = draft.comment,
+        onValueChange = { onAction(StartActivityAction.EditOptionComment(it)) },
+        label = { Text(stringResource(R.string.live_comment)) },
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth(),
+    )
     draft.template.fields.filter { it.deletedAt == null }.forEach { field ->
         StartOptionsField(field, draft, enabled, onAction)
     }
@@ -1338,7 +1347,6 @@ private fun StartOptionsIssue.resource(): Int =
         StartOptionsIssue.INVALID_NUMBER -> R.string.manual_history_invalid_number
         StartOptionsIssue.INVALID_CATEGORY -> R.string.manual_history_invalid_category
         StartOptionsIssue.EXPIRED_FINISH -> R.string.launcher_options_expired_finish
-        StartOptionsIssue.LIVE_CONFLICT -> R.string.launcher_conflict_detail
         StartOptionsIssue.STALE_TEMPLATE -> R.string.manual_history_template_stale
         StartOptionsIssue.ZONE_CHANGED -> R.string.launcher_options_zone_changed
         StartOptionsIssue.READ_FAILURE -> R.string.manual_history_template_failure

@@ -541,7 +541,8 @@ internal interface StatisticsDao {
             "COALESCE(SUM(is_one_off), 0) AS one_off_count, " +
             "COALESCE(SUM(CASE WHEN is_one_off = 1 THEN COALESCE(duration_ms, 0) ELSE 0 END), 0) AS one_off_tracked_ms, " +
             "MIN(primary_local_date) AS first_primary_date, MAX(primary_local_date) AS last_primary_date FROM (" +
-            "SELECT active_duration_ms AS duration_ms, primary_local_date, 0 AS sequence_pause_ms, " +
+            "SELECT CASE WHEN id IN (SELECT id FROM history_groups) THEN NULL ELSE active_duration_ms END AS duration_ms, " +
+            "primary_local_date, 0 AS sequence_pause_ms, " +
             "CASE WHEN statistics_series_id = :oneOffSeriesId THEN 1 ELSE 0 END AS is_one_off " +
             "FROM activity_executions WHERE context_type = 'STANDALONE' AND status = 'COMPLETED' " +
             "AND deleted_at_ms IS NULL AND (:startDate IS NULL OR primary_local_date BETWEEN :startDate AND :endDate) " +

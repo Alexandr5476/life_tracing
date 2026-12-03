@@ -125,7 +125,7 @@ private fun LiveFields(
 }
 
 @Composable
-private fun LiveValueField(
+internal fun LiveValueField(
     field: ActivitySnapshotField,
     value: ActivityExecutionFieldValue?,
     enabled: Boolean,

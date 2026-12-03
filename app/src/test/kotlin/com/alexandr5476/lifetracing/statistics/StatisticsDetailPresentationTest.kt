@@ -12,10 +12,10 @@ import java.util.Locale
 
 class StatisticsDetailPresentationTest {
     @Test
-    fun overviewPreservesFractionalDurationInThePresentationLocale() {
+    fun overviewShowsWholeSecondsWithLocalizedUnits() {
         val duration = Duration.ofHours(12_345).plusMillis(125)
-        assertEquals("12345:00:00.125", statisticsDuration(duration, Locale.US))
-        assertEquals("12345:00:00,125", statisticsDuration(duration, Locale.forLanguageTag("ru")))
+        assertEquals("12,345 h 0 min 0 s", statisticsDuration(duration, Locale.US))
+        assertEquals("12\u00a0345 ч 0 мин 0 с", statisticsDuration(duration, Locale.forLanguageTag("ru")))
     }
 
     @Test
@@ -59,7 +59,7 @@ class StatisticsDetailPresentationTest {
         assertNull(statisticsPercent(CountRatio(0, 0), Locale.US))
         assertEquals("0%", statisticsPercent(CountRatio(0, 3), Locale.US))
         assertEquals("33.3%", statisticsPercent(CountRatio(1, 3), Locale.US))
-        assertEquals("0:00:00", statisticsDuration(Duration.ZERO, Locale.US))
-        assertEquals("0:00:00.001", statisticsDuration(Duration.ofMillis(1), Locale.US))
+        assertEquals("0 s", statisticsDuration(Duration.ZERO, Locale.US))
+        assertEquals("0 s", statisticsDuration(Duration.ofMillis(1), Locale.US))
     }
 }

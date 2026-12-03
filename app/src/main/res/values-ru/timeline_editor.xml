@@ -1,0 +1,10 @@
+<resources>
+    <string name="timeline_add_pause">Добавить паузу</string>
+    <string name="timeline_save">Сохранить последовательность</string>
+    <string name="timeline_discard">Отменить изменения</string>
+    <string name="timeline_start">Начало</string>
+    <string name="timeline_end">Конец</string>
+    <string name="timeline_overlap">Интервалы пересекаются. Измените время и сохраните последовательность ещё раз.</string>
+    <string name="timeline_root_details">Подробности последовательности</string>
+    <string name="timeline_invalid_pause">Конец паузы должен быть позже начала.</string>
+</resources>

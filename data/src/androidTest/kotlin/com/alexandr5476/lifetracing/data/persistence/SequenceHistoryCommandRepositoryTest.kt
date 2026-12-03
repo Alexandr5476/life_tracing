@@ -14,13 +14,16 @@ import com.alexandr5476.lifetracing.domain.ActivityExecutionId
 import com.alexandr5476.lifetracing.domain.ActivityExecutionPause
 import com.alexandr5476.lifetracing.domain.ActivityExecutionPauseId
 import com.alexandr5476.lifetracing.domain.ActivityExecutionStatus
+import com.alexandr5476.lifetracing.domain.ActivityHistoryActualValue
 import com.alexandr5476.lifetracing.domain.ActivityHistoryTimeCorrection
+import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
 import com.alexandr5476.lifetracing.domain.CompletedHistoryQuery
 import com.alexandr5476.lifetracing.domain.CompletedSequenceHistoryRoot
 import com.alexandr5476.lifetracing.domain.CurrentZoneIdProvider
 import com.alexandr5476.lifetracing.domain.DailyQuery
 import com.alexandr5476.lifetracing.domain.HistoryDateRange
+import com.alexandr5476.lifetracing.domain.NumberExecutionValue
 import com.alexandr5476.lifetracing.domain.OccurrenceCompletionReason
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrence
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceStatus
@@ -41,8 +44,11 @@ import com.alexandr5476.lifetracing.domain.SequenceOccurrenceTimingCorrection
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotId
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotNodeId
 import com.alexandr5476.lifetracing.domain.SequenceStructuralChildTimingCorrection
+import com.alexandr5476.lifetracing.domain.SequenceTimelineEdit
+import com.alexandr5476.lifetracing.domain.SequenceTimelineOverlapException
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
+import com.alexandr5476.lifetracing.domain.TimelineSpan
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -81,6 +87,69 @@ class SequenceHistoryCommandRepositoryTest {
 
     @After
     fun tearDown() = database.close()
+
+    @Test
+    fun timelineSavePublishesTimesFieldsAndCommentsTogetherAndRejectsStaleOrOverlappingDrafts() {
+        database.openHelper.writableDatabase.execSQL(
+            "INSERT INTO activity_snapshot_fields " +
+                "(id, snapshot_id, source_field_id, position, name_at_creation, local_name_override, " +
+                "field_type, unit, display_precision, default_number_scaled, " +
+                "default_category_option_id, default_text, is_main_value) " +
+                "VALUES ('score', 'activity-a', NULL, 0, 'Score', NULL, 'NUMBER', NULL, 0, NULL, NULL, NULL, 0)",
+        )
+        val read = HistoryReadRepository(database)
+
+        fun current() = requireNotNull(read.getSequenceDetail(SEQUENCE_ID))
+        val before = current()
+        val step = before.occurrences.first().occurrenceId
+        val draft =
+            SequenceTimelineEdit(
+                rootComment = "whole sequence",
+                stepComments = mapOf(step to "first only"),
+                stepValues = mapOf(step to listOf(NumberExecutionValue(ActivitySnapshotFieldId("score"), 3000))),
+                stepTimes = mapOf(step to TimelineSpan(second(9), second(21))),
+            )
+
+        fun save(edit: SequenceTimelineEdit) =
+            repository.correctTiming(
+                SEQUENCE_ID,
+                SequenceHistoryTimingCorrection(before.updatedAt, timeline = edit),
+                second(42),
+            )
+        assertThrows(SequenceTimelineOverlapException::class.java) { save(draft) }
+        assertEquals(before, current())
+        val other = before.occurrences.last().occurrenceId
+        save(draft.copy(stepTimes = draft.stepTimes + (other to TimelineSpan(second(22), second(31)))))
+        val after = current()
+        assertEquals("whole sequence", after.root.shortComment)
+        assertEquals(second(9), after.root.startedAt)
+        assertEquals(second(31), after.root.completedAt)
+        assertEquals(
+            second(21),
+            after.occurrences
+                .first()
+                .child!!
+                .completedAt,
+        )
+        assertEquals(
+            "first only",
+            after.occurrences
+                .first()
+                .activity.shortComment,
+        )
+        assertEquals(
+            ActivityHistoryActualValue.Number(3000),
+            after.occurrences
+                .first()
+                .child!!
+                .fields
+                .single()
+                .actualValue,
+        )
+        assertEquals(before.occurrences.last().activity, after.occurrences.last().activity)
+        assertThrows(ConcurrentModificationException::class.java) { save(draft.copy(rootComment = "stale")) }
+        assertEquals(after, current())
+    }
 
     @Test
     fun commentsAreLocalToTheRootAndIndividualOccurrence() {

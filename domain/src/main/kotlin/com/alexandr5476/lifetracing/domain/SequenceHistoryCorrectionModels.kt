@@ -9,6 +9,7 @@ data class SequenceHistoryTimingCorrection(
     val occurrenceTimings: List<SequenceOccurrenceTimingCorrection> = emptyList(),
     val finalIntervals: List<SequenceInterval>? = null,
     val childTimings: List<SequenceChildTimingCorrection> = emptyList(),
+    val timeline: SequenceTimelineEdit? = null,
 )
 
 data class SequenceOccurrenceTimingCorrection(
@@ -20,6 +21,8 @@ data class SequenceOccurrenceTimingCorrection(
 data class SequenceChildTimingCorrection(
     val executionId: ActivityExecutionId,
     val time: ActivityHistoryTimeCorrection,
+    val values: List<ActivityExecutionFieldValue>? = null,
+    val pauses: List<ActivityExecutionPause>? = null,
 )
 
 data class SequenceHistoryChildExecution(

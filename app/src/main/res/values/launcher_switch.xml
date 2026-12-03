@@ -1,0 +1,8 @@
+<resources>
+    <string name="launcher_switch_current">In progress</string>
+    <string name="launcher_switch_selected">Selected · %1$s</string>
+    <string name="launcher_switch_confirm">Finish current and start selected</string>
+    <string name="launcher_switch_start">Start selected</string>
+    <string name="launcher_switch_ended">The previous session has ended</string>
+    <string name="launcher_switch_read_failed">Couldn’t load the current session</string>
+</resources>

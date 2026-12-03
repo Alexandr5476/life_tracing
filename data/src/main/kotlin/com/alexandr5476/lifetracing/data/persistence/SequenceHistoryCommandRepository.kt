@@ -15,6 +15,7 @@ import com.alexandr5476.lifetracing.domain.SequenceHistoryStructuralRemovalResul
 import com.alexandr5476.lifetracing.domain.SequenceHistoryTimingCorrection
 import com.alexandr5476.lifetracing.domain.SequenceHistoryTimingCorrectionPolicy
 import com.alexandr5476.lifetracing.domain.SequenceHistoryTimingCorrectionResult
+import com.alexandr5476.lifetracing.domain.SequenceTimelineEdit
 import java.time.Instant
 import java.util.ConcurrentModificationException
 import java.util.concurrent.Callable
@@ -165,15 +166,33 @@ class SequenceHistoryCommandRepository internal constructor(
             val validationScope =
                 database.activityExecutionDao().sequenceChildValidationScope(changedChildren)
             changedChildren.forEach { after ->
-                database.activityExecutionDao().correctSequenceChildTiming(
-                    childBeforeById.getValue(after.execution.id),
-                    after,
-                    validationScope,
-                )
+                val previous = childBeforeById.getValue(after.execution.id)
+                if (correction.timeline != null) {
+                    database.activityExecutionDao().correctTimelineChild(previous, after, validationScope)
+                } else {
+                    database.activityExecutionDao().correctSequenceChildTiming(previous, after, validationScope)
+                }
             }
+            correction.timeline?.let { persistTimelineComments(id, it) }
             synchronizePlan(plan, beforeEntity.execution, result.execution.endedAt, result.execution.updatedAt)
             result
         }
+
+    private fun persistTimelineComments(
+        id: SequenceExecutionId,
+        edit: SequenceTimelineEdit,
+    ) {
+        edit.rootComment?.let { comment ->
+            database.sequenceExecutionDao().setHistoryComment(
+                SequenceHistoryComment(id.value, ROOT_COMMENT, comment.trim()),
+            )
+        }
+        edit.stepComments.forEach { (step, comment) ->
+            database.sequenceExecutionDao().setHistoryComment(
+                SequenceHistoryComment(id.value, stepCommentKey(step.value), comment.trim()),
+            )
+        }
+    }
 
     fun removeOccurrenceHistory(
         id: SequenceExecutionId,

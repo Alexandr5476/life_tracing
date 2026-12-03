@@ -13,37 +13,48 @@ package com.alexandr5476.lifetracing.statistics
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.GlobalStatistics
+import com.alexandr5476.lifetracing.domain.LibraryKindFilter
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesKind
@@ -120,6 +131,9 @@ internal fun StatisticsScreen(
     returnFocus: StatisticsOverviewReturnFocus = remember { StatisticsOverviewReturnFocus() },
 ) {
     val appliedPeriod = state.selectedPeriod
+    var kindFilter by androidx.compose.runtime.saveable.rememberSaveable {
+        androidx.compose.runtime.mutableStateOf(LibraryKindFilter.ALL)
+    }
     val editor = remember(appliedPeriod) { StatisticsPeriodEditor(appliedPeriod) }
     val periodFocus = remember { StatisticsPeriodFocus() }
     val listState = rememberLazyListState()
@@ -130,7 +144,21 @@ internal fun StatisticsScreen(
             is StatisticsLoadState.Empty -> load.overview
             else -> null
         }
-    RestoreStatisticsOverviewFocus(state, overview, admission, listState, focus, returnFocus)
+    val visibleOverview =
+        remember(overview, kindFilter) {
+            if (kindFilter == LibraryKindFilter.ALL) {
+                overview
+            } else {
+                overview?.copy(
+                    series =
+                        overview.series.filter { row ->
+                            val isSequence = row.series.kind == StatisticsSeriesKind.SEQUENCE
+                            isSequence == (kindFilter == LibraryKindFilter.SEQUENCES)
+                        },
+                )
+            }
+        }
+    RestoreStatisticsOverviewFocus(state, visibleOverview, admission, listState, focus, returnFocus)
     androidx.activity.compose.BackHandler(enabled = admission.isCurrent(), onBack = onBack)
     val periodDescription = statisticsPeriodDescription(appliedPeriod)
     val oneOffName = stringResource(R.string.statistics_kind_one_off)
@@ -183,16 +211,15 @@ internal fun StatisticsScreen(
                         focus.otherTarget().focusGroup(),
                     )
                 }
-                if (overview != null) {
-                    item(StatisticsOverviewItem.GLOBAL) { GlobalMetrics(overview.global) }
+                if (visibleOverview != null) {
+                    item(StatisticsOverviewItem.GLOBAL) { GlobalMetrics(visibleOverview.global) }
                     item(StatisticsOverviewItem.SERIES_HEADING) {
-                        Text(
-                            stringResource(R.string.statistics_series_title),
-                            Modifier.semantics { heading() },
-                            style = MaterialTheme.typography.titleMedium,
-                        )
+                        SeriesFilter(kindFilter) { kindFilter = it }
                     }
-                    items(overview.series, key = { StatisticsSeriesItemKey(it.series.id) }) { row ->
+                    items(
+                        visibleOverview.series,
+                        key = { StatisticsSeriesItemKey(it.series.id) },
+                    ) { row ->
                         val name = row.series.overviewDisplayName(oneOffName)
                         val title =
                             duplicateOrdinals[row.series.id]?.let { ordinal ->
@@ -393,5 +420,58 @@ private fun Metric(
     label: Int,
     value: String,
 ) {
-    Text(stringResource(label, value))
+    StatisticsMetric(stringResource(label, ""), value)
+}
+
+@Composable
+internal fun StatisticsMetric(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    val name = label.trimEnd().trimEnd(':')
+    Column(
+        modifier.clearAndSetSemantics {
+            text =
+                androidx.compose.ui.text
+                    .AnnotatedString("$name: $value")
+        },
+    ) {
+        Text(name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
+private fun SeriesFilter(
+    selectedKind: LibraryKindFilter,
+    change: (LibraryKindFilter) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+        LibraryKindFilter.entries.forEach { kind ->
+            val label =
+                when (kind) {
+                    LibraryKindFilter.ALL -> R.string.library_filter_all
+                    LibraryKindFilter.ACTIVITIES -> R.string.library_filter_activities
+                    LibraryKindFilter.SEQUENCES -> R.string.library_filter_sequences
+                }
+            TextButton(
+                onClick = { change(kind) },
+                modifier = Modifier.semantics { selected = kind == selectedKind },
+                colors =
+                    ButtonDefaults.textButtonColors(
+                        containerColor =
+                            if (kind ==
+                                selectedKind
+                            ) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                Color.Transparent
+                            },
+                    ),
+            ) {
+                Text(stringResource(label), style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
 }

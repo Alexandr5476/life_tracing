@@ -40,7 +40,7 @@ internal enum class PrimaryTab(
 @Composable
 @Suppress("FunctionNaming")
 internal fun PrimaryTabs(
-    selected: PrimaryTab,
+    selected: PrimaryTab?,
     settingsModifier: Modifier = Modifier,
     onSelect: (PrimaryTab) -> Unit,
 ) {

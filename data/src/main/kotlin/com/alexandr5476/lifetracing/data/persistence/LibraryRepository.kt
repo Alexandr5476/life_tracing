@@ -891,9 +891,13 @@ class LibraryRepository internal constructor(
         internal fun create(
             database: LifeTracingDatabase,
             onTimerStarted: ((CommittedLiveTimerStart) -> Unit)? = null,
-        ): LibraryRepository {
-            val live = LiveSessionRepository.create(database, onTimerStarted)
-            return LibraryRepository(
+        ): LibraryRepository = create(database, LiveSessionRepository.create(database, onTimerStarted))
+
+        internal fun create(
+            database: LifeTracingDatabase,
+            live: LiveSessionRepository,
+        ): LibraryRepository =
+            LibraryRepository(
                 database,
                 live,
                 ActivitySnapshotFactory(
@@ -916,7 +920,6 @@ class LibraryRepository internal constructor(
                 { SequenceNodeId(uuid()) },
                 { StatisticsSeriesId(uuid()) },
             )
-        }
 
         private fun uuid(): String = UUID.randomUUID().toString()
 

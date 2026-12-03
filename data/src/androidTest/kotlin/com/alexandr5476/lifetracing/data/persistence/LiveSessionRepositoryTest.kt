@@ -16,6 +16,7 @@ import com.alexandr5476.lifetracing.domain.ActivitySnapshotFactory
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldDraft
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
+import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.CompletedHistoryQuery
@@ -31,6 +32,7 @@ import com.alexandr5476.lifetracing.domain.NumberExecutionValue
 import com.alexandr5476.lifetracing.domain.OccurrenceCompletionReason
 import com.alexandr5476.lifetracing.domain.PlanEntryId
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
+import com.alexandr5476.lifetracing.domain.PlanSchedule
 import com.alexandr5476.lifetracing.domain.RuntimeDeadlineKind
 import com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline
 import com.alexandr5476.lifetracing.domain.RuntimeInsertionPlacement
@@ -194,6 +196,84 @@ class LiveSessionRepositoryTest {
             repository.endSequenceEarly(instant(100))
             assertFalse(repositorySequence(root.id.value).occurrences.single { it.id == first }.allowOvertime)
         }
+    }
+
+    @Test
+    fun switchPublishesOnlyCommittedDestinationTimerAndAtomicallyFulfillsThePreviousPlan() {
+        val receipts = mutableListOf<CommittedLiveTimerStart>()
+        val store = LifeTracingRepositories(database, receipts::add)
+
+        fun template(
+            name: String,
+            mode: TimeTrackingMode,
+            target: Duration? = null,
+        ) = store.authoring.createActivityTemplate(
+            ActivityTemplateDraft(name, null, mode, target),
+            createdAt = instant(0),
+        )
+        val first = template("Prepare", TimeTrackingMode.STOPWATCH)
+        val timer = template("Rest", TimeTrackingMode.TIMER, Duration.ofMinutes(1))
+        val plan =
+            store.plans.createActivityPlanFromTemplate(
+                first.id,
+                PlanSchedule.FloatingDay(LocalDate.ofEpochDay(0)),
+                instant(0),
+            )
+        val running = store.live.startActivityFromPlan(plan.id, instant(0), instant(0), ZoneOffset.UTC)
+        val expected = requireNotNull(store.live.getActiveSession())
+
+        fun startTimer() =
+            store.activityCommands.startLive(
+                ActivityEntrySource.Template(timer.id),
+                instant(10),
+                instant(10),
+                ZoneOffset.UTC,
+                expectedTemplateRevision = timer.revision,
+            )
+        assertThrows(IllegalStateException::class.java) {
+            store.live.finishAndStart(expected, instant(10)) {
+                startTimer()
+                error("Simulated destination failure")
+            }
+        }
+        assertTrue(receipts.isEmpty())
+        assertEquals(expected, store.live.getActiveSession())
+        assertEquals(PlanEntryStatus.PLANNED, store.plans.getPlan(plan.id)?.status)
+
+        val started = store.live.finishAndStart(expected, instant(10), ::startTimer)
+        assertEquals(listOf(CommittedLiveTimerStart(started.id)), receipts)
+        val fulfilled = requireNotNull(store.plans.getPlan(plan.id))
+        assertEquals(running.id, fulfilled.fulfilledActivityExecutionId)
+        assertEquals(instant(10), fulfilled.fulfilledAt)
+        assertEquals(started.id, store.live.getActiveSession()?.activityExecutionId)
+    }
+
+    @Test
+    fun switchingRollsBackAnInvalidTargetAndRejectsRepeatedConfirmationForAnotherRoot() {
+        val first = startRecoverySequence("sequence")
+        val expected = requireNotNull(repository.getActiveSession())
+
+        fun start(snapshot: String) =
+            repository.startStandaloneTimedActivityFromSnapshot(
+                ActivitySnapshotId(snapshot),
+                instant(10),
+                instant(10),
+                ZoneOffset.UTC,
+            )
+        assertThrows(IllegalArgumentException::class.java) {
+            repository.finishAndStart(expected, instant(10)) { start("missing") }
+        }
+        assertEquals(first.execution.id, repository.getActiveSession()?.sequenceExecutionId)
+        assertNull(activeSequence().execution.endedAt)
+
+        val next = repository.finishAndStart(expected, instant(10)) { start("stopwatch") }
+        assertEquals(next.id, repository.getActiveSession()?.activityExecutionId)
+        assertEquals("ENDED_EARLY", database.sequenceExecutionDao().getById(first.execution.id.value)?.status)
+        assertThrows(com.alexandr5476.lifetracing.domain.LiveSessionConflictException::class.java) {
+            repository.finishAndStart(expected, instant(12)) { start("timer") }
+        }
+        assertEquals(next.id, repository.getActiveSession()?.activityExecutionId)
+        assertNull(repositoryExecution(next.id.value).completedAt)
     }
 
     @Test

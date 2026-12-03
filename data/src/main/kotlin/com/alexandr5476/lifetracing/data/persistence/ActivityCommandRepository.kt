@@ -64,6 +64,7 @@ class ActivityCommandRepository internal constructor(
         valueOverrides: List<ActivityEntryValueOverride> = emptyList(),
         expectedTemplateRevision: Long? = null,
         overlapApproved: Boolean = true,
+        comment: String? = null,
     ): ActivityExecution =
         liveSessions.transactionWithTimerStarts {
             if (!overlapApproved &&
@@ -77,6 +78,7 @@ class ActivityCommandRepository internal constructor(
                     createdAt,
                     expectedTemplateRevision,
                     staleOnUnavailableTemplate = expectedTemplateRevision != null,
+                    comment = comment,
                 )
             require(prepared.snapshot.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING) {
                 "NO_LIVE_TRACKING Activity cannot start live"
@@ -119,6 +121,7 @@ class ActivityCommandRepository internal constructor(
         valueOverrides: List<ActivityEntryValueOverride> = emptyList(),
         expectedTemplateRevision: Long? = null,
         overlapApproved: Boolean = true,
+        comment: String? = null,
     ): ActivityExecution =
         transaction {
             val prepared =
@@ -127,6 +130,7 @@ class ActivityCommandRepository internal constructor(
                     createdAt,
                     expectedTemplateRevision,
                     staleOnUnavailableTemplate = expectedTemplateRevision != null,
+                    comment = comment,
                 )
             require(prepared.snapshot.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING) {
                 "Timed history requires a timed Activity"
@@ -153,6 +157,7 @@ class ActivityCommandRepository internal constructor(
         eventZoneId: ZoneId,
         valueOverrides: List<ActivityEntryValueOverride> = emptyList(),
         expectedTemplateRevision: Long? = null,
+        comment: String? = null,
     ): ActivityExecution =
         transaction {
             val prepared =
@@ -161,6 +166,7 @@ class ActivityCommandRepository internal constructor(
                     createdAt,
                     expectedTemplateRevision,
                     staleOnUnavailableTemplate = expectedTemplateRevision != null,
+                    comment = comment,
                 )
             require(prepared.snapshot.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) {
                 "No-live history requires a NO_LIVE_TRACKING Activity"
@@ -448,6 +454,17 @@ class ActivityCommandRepository internal constructor(
             if (current.execution.updatedAt != expectedUpdatedAt) {
                 throw ConcurrentModificationException("Activity history changed concurrently")
             }
+            if (database.previewDao().isGroup(id.value)) {
+                val time = correction.time as? ActivityHistoryTimeCorrection.Timed
+                require(
+                    time != null &&
+                        time.startedAt == current.execution.startedAt &&
+                        time.completedAt == current.execution.completedAt &&
+                        correction.eventZoneId == current.execution.originalZoneId,
+                ) {
+                    "History group dates are derived from its members"
+                }
+            }
             ActivityHistoryCorrectionPolicy.requireEligible(current.execution)
             if (ActivityHistoryCorrectionPolicy.isNoOp(current.execution, current.snapshot, correction)) {
                 return@transaction current
@@ -548,6 +565,7 @@ class ActivityCommandRepository internal constructor(
         createdAt: Instant,
         expectedTemplateRevision: Long? = null,
         staleOnUnavailableTemplate: Boolean = false,
+        comment: String? = null,
     ): PreparedSource =
         when (source) {
             is ActivityEntrySource.Template -> {
@@ -562,7 +580,10 @@ class ActivityCommandRepository internal constructor(
                 if (expectedTemplateRevision != null && template.revision != expectedTemplateRevision) {
                     throw StaleLauncherTargetException()
                 }
-                val snapshot = snapshotFactory.fromTemplate(template, createdAt)
+                val snapshot =
+                    snapshotFactory.fromTemplate(template, createdAt).let { frozen ->
+                        if (comment == null) frozen else frozen.copy(shortComment = comment.trim().ifEmpty { null })
+                    }
                 database.activitySnapshotDao().insertAggregate(snapshot.toEntityAggregate())
                 PreparedSource(snapshot, directTemplateId = source.id.value)
             }
@@ -617,9 +638,16 @@ class ActivityCommandRepository internal constructor(
         ): ActivityCommandRepository =
             create(LifeTracingDatabase.builder(context.applicationContext, "lifetracing.db").build(), onTimerStarted)
 
-        internal fun create(database: LifeTracingDatabase, onTimerStarted: ((CommittedLiveTimerStart) -> Unit)? = null): ActivityCommandRepository {
-            val live = LiveSessionRepository.create(database, onTimerStarted)
-            return ActivityCommandRepository(
+        internal fun create(
+            database: LifeTracingDatabase,
+            onTimerStarted: ((CommittedLiveTimerStart) -> Unit)? = null,
+        ): ActivityCommandRepository = create(database, LiveSessionRepository.create(database, onTimerStarted))
+
+        internal fun create(
+            database: LifeTracingDatabase,
+            live: LiveSessionRepository,
+        ): ActivityCommandRepository =
+            ActivityCommandRepository(
                 database,
                 live,
                 ActivitySnapshotFactory(
@@ -629,7 +657,6 @@ class ActivityCommandRepository internal constructor(
                 ),
                 { ActivityExecutionId(uuid()) },
             )
-        }
 
         private fun uuid(): String = UUID.randomUUID().toString()
     }

@@ -38,7 +38,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.Density
 import androidx.lifecycle.Lifecycle
@@ -85,7 +84,6 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import java.text.DecimalFormatSymbols
 import java.text.NumberFormat
 import java.time.Duration
 import java.time.Instant
@@ -169,38 +167,27 @@ class StatisticsScreenPresentationTest {
                 compose.runOnIdle { appearance.value = mode }
                 val resources = mode.resourcesContext(compose.activity)
                 val locale = resources.resources.configuration.locales[0]
-                val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
-                val description =
-                    resources.getString(
-                        R.string.statistics_period_date_range,
-                        resources.getString(R.string.statistics_period_custom),
-                        date.format(period.startDate),
-                        date.format(period.endDateInclusive),
-                    )
+                val date = DateTimeFormatter.ofPattern("d MMMM yyyy", locale)
                 list.performScrollToKey(StatisticsOverviewItem.PERIOD)
-                compose
-                    .onNodeWithText(
-                        resources.getString(R.string.statistics_period_applied, description),
-                        useUnmergedTree = true,
-                    ).assertTextFullyVisible()
-                overviewNode("statistics-custom-start").assertTextContains("2027-11-07")
+                overviewNode("statistics-custom-start").assertTextContains(date.format(period.startDate))
+                overviewNode("statistics-custom-end").assertTextContains(date.format(period.endDateInclusive))
                 overviewNode("statistics-custom-apply").assertIsEnabled()
                 overviewNode("statistics-period-custom").assertIsSelected()
 
                 list.performScrollToKey(StatisticsOverviewItem.GLOBAL)
-                val separator = DecimalFormatSymbols.getInstance(locale).decimalSeparator
                 val integers = NumberFormat.getIntegerInstance(locale)
                 val metrics =
                     mapOf(
-                        R.string.statistics_tracked_time to "12345:00:00${separator}125",
+                        R.string.statistics_tracked_time to statisticsDuration(duration, locale),
                         R.string.statistics_top_level_executions to integers.format(count + 2),
                     )
                 metrics.forEach { (label, value) ->
                     compose
                         .onNodeWithText(
-                            resources.getString(label, value),
+                            resources.getString(label, "").trimEnd().trimEnd(':'),
                             useUnmergedTree = true,
                         ).assertTextFullyVisible()
+                    compose.onNodeWithText(value, useUnmergedTree = true).assertTextFullyVisible()
                 }
                 list.performScrollToKey(StatisticsSeriesItemKey(archived.series.id))
                 compose
@@ -218,10 +205,9 @@ class StatisticsScreenPresentationTest {
                         useUnmergedTree = true,
                     ).assertTextFullyVisible()
                 val missing = resources.getString(R.string.statistics_no_duration_samples)
-                val durationLabel = resources.getString(R.string.statistics_duration_total, missing)
                 compose
                     .onNode(
-                        hasText(durationLabel) and
+                        hasText(missing) and
                             hasAnyAncestor(hasTestTag("statistics-series-${archived.series.id.value}")),
                         useUnmergedTree = true,
                     ).assertTextFullyVisible()
@@ -232,7 +218,7 @@ class StatisticsScreenPresentationTest {
                 series("system").assertHasNoClickAction()
                 compose
                     .onNodeWithText(
-                        resources.getString(R.string.statistics_duration_total, "0:00:00"),
+                        statisticsDuration(Duration.ZERO, locale),
                         useUnmergedTree = true,
                     ).assertTextFullyVisible()
             }
@@ -261,8 +247,9 @@ class StatisticsScreenPresentationTest {
         compose.setContent {
             LifeTracingTheme { StatisticsScreen(StatisticsPresentationState(period), { selected += it }, {}) }
         }
-        compose.onNodeWithTag("statistics-custom-start").assertTextContains("2026-08-03")
-        compose.onNodeWithTag("statistics-custom-end").assertTextContains("2026-08-10")
+        val date = DateTimeFormatter.ofPattern("d MMMM yyyy", compose.activity.resources.configuration.locales[0])
+        compose.onNodeWithTag("statistics-custom-start").assertTextContains(date.format(period.startDate))
+        compose.onNodeWithTag("statistics-custom-end").assertTextContains(date.format(period.endDateInclusive))
         overviewNode("statistics-custom-apply").performClick()
         assertEquals(listOf(period), selected)
     }
@@ -354,7 +341,7 @@ class StatisticsScreenPresentationTest {
                 ),
             )
         series("sampled-zero")
-            .assertTextContains(compose.activity.getString(R.string.statistics_duration_total, "0:00:00"))
+            .assertTextContains(compose.activity.getString(R.string.statistics_duration_total, "0 s"))
         series("archived")
             .assertTextContains(compose.activity.getString(R.string.statistics_source_archived))
         series("missing")
@@ -538,7 +525,7 @@ class StatisticsScreenPresentationTest {
 
         series("system").assertHasNoClickAction()
         val hiddenOverview = routes.overviewActions() + nativeAction("statistics-series-sequence")
-        val boundedApply = nativeAction("statistics-period-apply")
+        val boundedApply = nativeAction("statistics-previous")
         val draft = nativeAction("statistics-period-custom")
         compose.runOnIdle {
             assertTrue(draft())
@@ -774,20 +761,20 @@ class StatisticsScreenPresentationTest {
         compose.setContent { LifeTracingTheme { StatisticsScreen(state.value, { dispatched += it }, {}) } }
         val label = { id: Int -> compose.activity.getString(id) }
         compose.onNodeWithText(label(R.string.statistics_period_day)).revealInViewport().performClick()
-        overviewNode("statistics-period-apply").performClick()
+
         assertEquals(StatisticsPeriod.Day(LocalDate.parse("2026-08-01")), dispatched.last())
         compose.onNodeWithText(label(R.string.statistics_period_week)).revealInViewport().performClick()
-        overviewNode("statistics-period-apply").performClick()
+
         assertEquals(StatisticsPeriod.Week(LocalDate.parse("2026-07-27")), dispatched.last())
         compose.onNodeWithText(label(R.string.statistics_period_month)).revealInViewport().performClick()
-        overviewNode("statistics-period-apply").performClick()
+
         assertEquals(initial, dispatched.last())
         compose.onNodeWithText(label(R.string.statistics_period_year)).revealInViewport().performClick()
-        overviewNode("statistics-period-apply").performClick()
+
         assertEquals(StatisticsPeriod.Year(java.time.Year.of(2026)), dispatched.last())
         compose.onNodeWithText(label(R.string.statistics_period_custom)).revealInViewport().performClick()
-        overviewNode("statistics-custom-start").performTextInput("2026-08-03")
-        overviewNode("statistics-custom-end").performTextInput("2026-08-10")
+        overviewNode("statistics-custom-start").setCalendarValue("2026-08-03")
+        overviewNode("statistics-custom-end").setCalendarValue("2026-08-10")
         overviewNode("statistics-custom-apply").performClick()
         assertEquals(
             StatisticsPeriod.Custom(LocalDate.parse("2026-08-03"), LocalDate.parse("2026-08-10")),
@@ -808,8 +795,8 @@ class StatisticsScreenPresentationTest {
                 compose.activity.getString(R.string.statistics_period_custom),
             ).revealInViewport()
             .performClick()
-        overviewNode("statistics-custom-start").performTextInput("bad")
-        overviewNode("statistics-custom-end").performTextInput("2026-08-01")
+        overviewNode("statistics-custom-start").setCalendarValue("bad", accepted = false)
+        overviewNode("statistics-custom-end").setCalendarValue("2026-08-01")
         overviewNode("statistics-custom-apply").performClick()
         assertTrue(dispatched.isEmpty())
         compose.onNodeWithText(compose.activity.getString(R.string.statistics_invalid_range)).assertIsDisplayed()
@@ -827,8 +814,8 @@ class StatisticsScreenPresentationTest {
             .performClick()
         overviewNode("statistics-custom-apply").performClick()
         assertTrue(dispatched.isEmpty())
-        overviewNode("statistics-custom-start").performTextInput("2026-08-10")
-        overviewNode("statistics-custom-end").performTextInput("2026-08-01")
+        overviewNode("statistics-custom-start").setCalendarValue("2026-08-10")
+        overviewNode("statistics-custom-end").setCalendarValue("2026-08-01")
         overviewNode("statistics-custom-apply").performClick()
         assertTrue(dispatched.isEmpty())
         compose.onNodeWithText(compose.activity.getString(R.string.statistics_invalid_range)).assertIsDisplayed()
@@ -995,11 +982,11 @@ class StatisticsScreenPresentationTest {
             compose.onNodeWithTag("statistics-list").performScrollToKey(StatisticsOverviewItem.GLOBAL)
             val metrics =
                 mapOf(
-                    R.string.statistics_tracked_time to "0:10:00",
+                    R.string.statistics_tracked_time to "10 min 0 s",
                     R.string.statistics_top_level_executions to "4",
                     R.string.statistics_active_days to "2",
-                    R.string.statistics_average_per_active_day to "0:05:00",
-                    R.string.statistics_sequence_pause_idle to "0:00:00",
+                    R.string.statistics_average_per_active_day to "5 min 0 s",
+                    R.string.statistics_sequence_pause_idle to "0 s",
                 )
             metrics.forEach { (resource, value) ->
                 compose.onNodeWithText(compose.activity.getString(resource, value)).assertExists()

@@ -20,6 +20,8 @@ import com.alexandr5476.lifetracing.domain.SequenceHistoryStructuralRemovalMode
 import com.alexandr5476.lifetracing.domain.SequenceHistoryTimingCorrection
 import com.alexandr5476.lifetracing.domain.SequenceIntervalId
 import com.alexandr5476.lifetracing.domain.SequenceOccurrenceId
+import com.alexandr5476.lifetracing.domain.SequenceTimelineEdit
+import com.alexandr5476.lifetracing.domain.SequenceTimelineOverlapException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -36,6 +38,7 @@ enum class SequenceHistoryMutationIssue {
     NONEXISTENT_LOCAL_TIME,
     AMBIGUOUS_LOCAL_TIME,
     INVALID_PROPOSAL,
+    TIMELINE_OVERLAP,
     STALE,
     READ_FAILURE,
     TIMING_FAILURE,
@@ -62,6 +65,7 @@ data class SequenceHistoryMutationState(
     val committedMutation: SequenceHistoryCommittedMutation? = null,
     val refreshGeneration: Long = 0,
     val publication: Long = 0,
+    val timelineEdit: SequenceTimelineEdit = SequenceTimelineEdit(),
 )
 
 sealed interface SequenceHistoryMutationAction {
@@ -123,13 +127,6 @@ class SequenceHistoryMutationController internal constructor(
         Instant,
     ) -> Unit,
     private val now: () -> Instant = Instant::now,
-    private val writeComment: suspend (
-        SequenceExecutionId,
-        SequenceOccurrenceId?,
-        Instant,
-        String,
-        Instant,
-    ) -> Unit = { _, _, _, _, _ -> error("Comment writer unavailable") },
 ) {
     private val mutableState = MutableStateFlow(SequenceHistoryMutationState())
     val state: StateFlow<SequenceHistoryMutationState> = mutableState
@@ -185,19 +182,24 @@ class SequenceHistoryMutationController internal constructor(
         }
     }
 
-    internal suspend fun saveComment(
-        occurrence: SequenceOccurrenceId?,
-        expected: Instant,
-        comment: String,
+    internal fun updateTimeline(
+        expected: SequenceHistoryDetail,
+        edit: SequenceTimelineEdit,
     ) {
-        check(!closed && !state.value.isMutating && detail()?.updatedAt == expected)
-        mutableState.update { it.copy(isMutating = true) }
-        try {
-            writeComment(executionId, occurrence, expected, comment, now())
-            mutableState.update { it.copy(refreshGeneration = it.refreshGeneration + 1) }
-            loadCanonical(null)
-        } finally {
-            mutableState.update { it.copy(isMutating = false) }
+        if (!closed &&
+            !state.value.isMutating &&
+            detail() === expected
+        ) {
+            mutableState.update { it.copy(timelineEdit = edit, issue = null) }
+        }
+    }
+
+    internal fun saveTimeline(expected: SequenceHistoryDetail) {
+        if (closed || state.value.isMutating || detail() !== expected) return
+        val edit = state.value.timelineEdit
+        if (edit == SequenceTimelineEdit()) return
+        mutate(SequenceHistoryMutationIssue.TIMING_FAILURE) { at ->
+            correctTiming(executionId, SequenceHistoryTimingCorrection(expected.updatedAt, timeline = edit), at)
         }
     }
 
@@ -486,6 +488,7 @@ class SequenceHistoryMutationController internal constructor(
                         mutableState.update {
                             it.copy(
                                 load = HistoryDetailLoad.Loading,
+                                timelineEdit = SequenceTimelineEdit(),
                                 timingDraft = null,
                                 timingProposal = null,
                                 noTimingChanges = false,
@@ -515,6 +518,15 @@ class SequenceHistoryMutationController internal constructor(
                     if (!closed) {
                         clearTransient(HistoryDetailLoad.Loading, SequenceHistoryMutationIssue.STALE, isMutating = true)
                         loadCanonical(SequenceHistoryMutationIssue.STALE)
+                    }
+                } catch (_: SequenceTimelineOverlapException) {
+                    if (!closed) {
+                        mutableState.update {
+                            it.copy(
+                                isMutating = false,
+                                issue = SequenceHistoryMutationIssue.TIMELINE_OVERLAP,
+                            )
+                        }
                     }
                 } catch (_: IllegalArgumentException) {
                     if (!closed) {
@@ -568,6 +580,7 @@ class SequenceHistoryMutationController internal constructor(
         mutableState.update {
             it.copy(
                 load = load,
+                timelineEdit = SequenceTimelineEdit(),
                 timingDraft = null,
                 timingProposal = null,
                 noTimingChanges = false,

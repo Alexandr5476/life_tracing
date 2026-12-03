@@ -12,7 +12,8 @@ import androidx.room.Query
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-internal const val PREVIEW_GROUPS_VERSION = 13
+internal const val FLAT_HISTORY_GROUPS_VERSION = 13
+internal const val PREVIEW_GROUPS_VERSION = 14
 
 @Entity(tableName = "history_groups")
 internal data class HistoryGroupEntity(
@@ -22,6 +23,7 @@ internal data class HistoryGroupEntity(
 
 @Entity(
     tableName = "history_group_members",
+    primaryKeys = ["execution_id", "group_id"],
     foreignKeys = [
         ForeignKey(
             entity = ActivityExecutionEntity::class,
@@ -39,7 +41,7 @@ internal data class HistoryGroupEntity(
     indices = [Index("group_id")],
 )
 internal data class HistoryGroupMember(
-    @PrimaryKey @ColumnInfo(name = "execution_id") val executionId: String,
+    @ColumnInfo(name = "execution_id") val executionId: String,
     @ColumnInfo(name = "group_id") val groupId: String,
 )
 
@@ -56,6 +58,7 @@ internal data class GroupDisplayRow(
     val name: String,
     val firstMs: Long,
     val lastMs: Long,
+    val memberCount: Int,
 )
 
 @Dao
@@ -77,38 +80,34 @@ internal interface PreviewDao {
     @Insert fun attach(members: List<HistoryGroupMember>)
 
     @Query(
-        """SELECT marker FROM (
-        SELECT a.id AS id, a.completed_at_ms AS ended, 0 AS kind, COALESCE(m.group_id,'') AS marker
-        FROM activity_executions a LEFT JOIN history_group_members m ON m.execution_id = a.id
-        WHERE a.context_type='STANDALONE' AND a.status='COMPLETED' AND a.deleted_at_ms IS NULL
-        AND a.primary_local_date=:day
-        UNION ALL SELECT id, ended_at_ms, 1, '' FROM sequence_executions
-        WHERE status IN ('COMPLETED','ENDED_EARLY') AND primary_local_date=:day
-        ) ORDER BY ended DESC, kind ASC, id ASC""",
+        """WITH selected AS (
+            SELECT execution_id,group_id FROM history_group_members WHERE execution_id IN (:ids)
+        ), totals AS (
+            SELECT m.group_id, COUNT(*) AS totalMembers,
+                COUNT(CASE WHEN a.deleted_at_ms IS NULL THEN 1 END) AS visibleMembers
+            FROM history_group_members m JOIN activity_executions a ON a.id=m.execution_id
+            WHERE m.group_id IN (SELECT group_id FROM selected) GROUP BY m.group_id
+        )
+        SELECT m.execution_id AS executionId, g.id AS groupId, g.name, e.started_at_ms AS firstMs,
+            e.completed_at_ms AS lastMs, totals.visibleMembers AS memberCount
+        FROM selected m JOIN history_groups g ON g.id=m.group_id JOIN totals ON totals.group_id=g.id
+        JOIN activity_executions e ON e.id=g.id WHERE e.deleted_at_ms IS NULL
+        ORDER BY totals.totalMembers DESC, g.id""",
     )
-    fun groupOrder(day: String): List<String>
+    fun groups(ids: List<String>): List<GroupDisplayRow>
 
     @Query(
-        "SELECT COUNT(*) FROM history_group_members m JOIN activity_executions a ON a.id=m.execution_id " +
-            "WHERE m.group_id=:id AND a.deleted_at_ms IS NULL",
+        """DELETE FROM history_group_members WHERE group_id IN (
+            SELECT m.group_id FROM history_group_members m JOIN activity_executions g ON g.id=m.group_id
+            WHERE g.deleted_at_ms IS NOT NULL AND m.execution_id IN (:ids))""",
     )
-    fun groupSize(id: String): Int
+    fun detachInvalidGroups(ids: List<String>)
 
-    @Query("DELETE FROM history_groups WHERE id=:id")
-    fun removeGroup(id: String)
+    @Query("SELECT EXISTS(SELECT 1 FROM history_groups)")
+    fun hasGroups(): Boolean
 
-    @Query(
-        """SELECT m.execution_id AS executionId, g.id AS groupId, g.name, totals.firstMs, totals.lastMs
-        FROM history_group_members m JOIN history_groups g ON g.id=m.group_id
-        JOIN (SELECT gm.group_id, MIN(COALESCE(a.started_at_ms,a.completed_at_ms)) AS firstMs, MAX(a.completed_at_ms) AS lastMs
-        FROM history_group_members gm JOIN activity_executions a ON a.id=gm.execution_id
-        WHERE a.primary_local_date=:day AND a.deleted_at_ms IS NULL GROUP BY gm.group_id) totals ON totals.group_id=g.id
-        WHERE m.execution_id IN (:ids)""",
-    )
-    fun groups(
-        day: String,
-        ids: List<String>,
-    ): List<GroupDisplayRow>
+    @Query("SELECT EXISTS(SELECT 1 FROM history_groups WHERE id=:id)")
+    fun isGroup(id: String): Boolean
 }
 
 internal fun installContinuousTriggers(db: SupportSQLiteDatabase) {
@@ -126,7 +125,7 @@ internal fun installContinuousTriggers(db: SupportSQLiteDatabase) {
 }
 
 internal val MIGRATION_12_13 =
-    object : Migration(LIVE_DETAILS_VERSION, PREVIEW_GROUPS_VERSION) {
+    object : Migration(LIVE_DETAILS_VERSION, FLAT_HISTORY_GROUPS_VERSION) {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL("CREATE TABLE history_groups (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL)")
             db.execSQL(

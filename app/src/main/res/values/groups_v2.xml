@@ -1,0 +1,5 @@
+<resources>
+    <string name="group_pick_activity">Choose library activity</string>
+    <string name="group_create_activity">Create library activity</string>
+    <string name="group_edit_activity">Edit group activity</string>
+</resources>

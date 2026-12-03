@@ -100,6 +100,7 @@ internal abstract class LifeTracingDatabase : RoomDatabase() {
                     MIGRATION_10_11,
                     MIGRATION_11_12,
                     MIGRATION_12_13,
+                    MIGRATION_13_14,
                 )
 
         fun builder(
@@ -122,10 +123,15 @@ internal abstract class LifeTracingDatabase : RoomDatabase() {
                     MIGRATION_10_11,
                     MIGRATION_11_12,
                     MIGRATION_12_13,
+                    MIGRATION_13_14,
                 )
 
         private val FRESH_SCHEMA_CALLBACK =
             object : Callback() {
+                override fun onOpen(db: SupportSQLiteDatabase) {
+                    reconcileHistoryGroupHooks(db)
+                }
+
                 override fun onCreate(db: SupportSQLiteDatabase) {
                     PlanEntrySchemaV9.dropPlan(db)
                     ActiveSessionSchemaV8.drop(db)

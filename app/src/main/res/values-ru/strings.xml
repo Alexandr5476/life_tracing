@@ -55,10 +55,10 @@
     <string name="daily_statistics">Статистика</string>
     <string name="statistics_title">Статистика</string><string name="statistics_back">Назад</string>
     <string name="statistics_period_day">День</string><string name="statistics_period_week">Неделя</string><string name="statistics_period_month">Месяц</string><string name="statistics_period_year">Год</string><string name="statistics_period_custom">Период</string><string name="statistics_period_all_time">За всё время</string>
-    <string name="statistics_day_date">Дата (ГГГГ-ММ-ДД)</string><string name="statistics_week_date">Дата недели (ГГГГ-ММ-ДД)</string><string name="statistics_month_date">Месяц (ГГГГ-ММ)</string><string name="statistics_year_date">Год (ГГГГ)</string><string name="statistics_custom_start">Начало периода</string><string name="statistics_custom_end">Конец периода</string>
-    <string name="statistics_apply">Применить</string><string name="statistics_apply_range">Применить период</string><string name="statistics_invalid_range">Введите даты в формате ГГГГ-ММ-ДД. Конец должен быть не раньше начала.</string>
+    <string name="statistics_day_date">Дата</string><string name="statistics_week_date">Дата недели</string><string name="statistics_month_date">Месяц</string><string name="statistics_year_date">Год</string><string name="statistics_custom_start">Начало периода</string><string name="statistics_custom_end">Конец периода</string>
+    <string name="statistics_apply">Применить</string><string name="statistics_apply_range">Применить период</string><string name="statistics_invalid_range">Выберите обе даты. Конец периода должен быть не раньше начала.</string>
     <string name="statistics_previous">Назад</string><string name="statistics_next">Вперёд</string><string name="statistics_loading">Загрузка статистики…</string><string name="statistics_failure">Не удалось загрузить статистику.</string><string name="statistics_retry">Повторить</string><string name="statistics_empty">За этот период нет выполнений.</string>
-    <string name="statistics_tracked_time">Учтённое время: %1$s</string><string name="statistics_top_level_executions">Выполнения верхнего уровня: %1$s</string><string name="statistics_active_days">Активные дни: %1$s</string><string name="statistics_average_per_active_day">Среднее время за активный день: %1$s</string><string name="statistics_sequence_pause_idle">Паузы и ожидание последовательностей: %1$s</string><string name="statistics_series_title">Серии</string><string name="statistics_executions">Выполнения: %1$s</string><string name="statistics_duration_total">Общее время: %1$s</string><string name="statistics_duration_average">Среднее время: %1$s</string>
+    <string name="statistics_tracked_time">Учтённое время: %1$s</string><string name="statistics_top_level_executions">Завершённые дела и последовательности: %1$s</string><string name="statistics_active_days">Активные дни: %1$s</string><string name="statistics_average_per_active_day">Среднее время за активный день: %1$s</string><string name="statistics_sequence_pause_idle">Паузы и ожидание последовательностей: %1$s</string><string name="statistics_series_title">Серии</string><string name="statistics_executions">Выполнения: %1$s</string><string name="statistics_duration_total">Общее время: %1$s</string><string name="statistics_duration_average">Среднее время: %1$s</string>
     <string name="statistics_unavailable">Недоступно</string><string name="statistics_no_duration_samples">Нет измерений длительности</string><string name="statistics_kind_activity">Занятие</string><string name="statistics_kind_sequence">Последовательность</string><string name="statistics_kind_one_off">Разовые занятия</string><string name="statistics_source_active">Текущий источник</string><string name="statistics_source_archived">Источник в архиве</string><string name="statistics_source_missing">Нет текущего источника</string><string name="statistics_source_system">Системная сводка разовых занятий</string>
     <string name="statistics_refresh">Обновить</string><string name="statistics_detail_title">Подробности серии</string><string name="statistics_duration_median">Медианная длительность: %1$s</string><string name="statistics_duration_minimum">Минимальная длительность: %1$s</string><string name="statistics_duration_maximum">Максимальная длительность: %1$s</string><string name="statistics_total_pause_idle">Общая длительность пауз и ожидания: %1$s</string><string name="statistics_average_pause_idle">Средняя длительность пауз и ожидания: %1$s</string><string name="statistics_average_per_active_day_count">Выполнений в среднем за активный день: %1$s</string><string name="statistics_first_performed">Первое выполнение: %1$s</string><string name="statistics_last_performed">Последнее выполнение: %1$s</string><string name="statistics_field_title">Поля</string><string name="statistics_field_recorded">Записано: %1$s</string><string name="statistics_field_missing">Нет значения: %1$s</string><string name="statistics_field_coverage">Заполнено: %1$s</string><string name="statistics_number_total">Сумма: %1$s</string><string name="statistics_number_average">Среднее: %1$s</string><string name="statistics_number_median">Медиана: %1$s</string><string name="statistics_number_minimum">Минимум: %1$s</string><string name="statistics_number_maximum">Максимум: %1$s</string><string name="statistics_category_values">Значения</string><string name="statistics_field_text">Текстовые значения не агрегируются.</string><string name="statistics_period_title">Период</string>
     <string name="history_title">История</string>
@@ -132,8 +132,8 @@
     <string name="plan_load_more">Ещё</string>
     <string name="plan_close">Закрыть</string>
     <string name="plan_schedule">Запланировать</string>
-    <string name="plan_date">Дата (ГГГГ-ММ-ДД)</string>
-    <string name="plan_time">Время (ЧЧ:ММ)</string>
+    <string name="plan_date">Дата</string>
+    <string name="plan_time">Время</string>
     <string name="plan_save">Сохранить</string>
     <string name="plan_floating_day">В любое время</string>
     <string name="plan_exact_day">Точное время</string>
@@ -295,7 +295,7 @@
     <string name="activity_editor_reload">Перезагрузить</string>
     <string name="activity_editor_back">Назад</string>
     <string name="activity_editor_name">Название</string>
-    <string name="activity_editor_short_comment">Короткий комментарий</string>
+    <string name="activity_editor_short_comment">Комментарий по умолчанию</string>
     <string name="activity_editor_tracking">Учёт времени</string>
     <string name="activity_editor_stopwatch">Секундомер</string>
     <string name="activity_editor_timer">Таймер</string>
@@ -334,7 +334,7 @@
     <string name="sequence_editor_retry">Повторить</string>
     <string name="sequence_editor_back">Назад</string>
     <string name="sequence_editor_name">Название</string>
-    <string name="sequence_editor_short_comment">Короткий комментарий</string>
+    <string name="sequence_editor_short_comment">Комментарий по умолчанию</string>
     <string name="sequence_editor_settings">Настройки</string>
     <string name="sequence_editor_no_live_pause">Шаг без учёта времени считается паузой</string>
     <string name="sequence_editor_auto_advance">Автопереход</string>
@@ -463,8 +463,8 @@
     <string name="manual_history_loading">Загрузка действий…</string>
     <string name="manual_history_load_more">Загрузить ещё</string>
     <string name="manual_history_template_loading">Загрузка действия…</string>
-    <string name="manual_history_started">Начало (ГГГГ-ММ-ДД ЧЧ:ММ)</string>
-    <string name="manual_history_completed">Завершение (ГГГГ-ММ-ДД ЧЧ:ММ)</string>
+    <string name="manual_history_started">Начало</string>
+    <string name="manual_history_completed">Завершение</string>
     <string name="manual_history_datetime_hint">Местные дата и время</string>
     <string name="manual_history_timer_target">Настроенная длительность таймера: %1$s</string>
     <string name="manual_history_configured">Настроено: %1$s</string>
@@ -507,8 +507,8 @@
     <string name="history_changed_review">История изменилась; проверьте текущие значения перед повторным сохранением.</string>
     <string name="history_correction_failure">Не удалось сохранить исправление истории.</string>
     <string name="history_delete_failure">Не удалось удалить действие из истории.</string>
-    <string name="history_correction_started">Начало (ГГГГ-ММ-ДД ЧЧ:ММ[:СС[.ССС]])</string>
-    <string name="history_correction_completed">Завершение (ГГГГ-ММ-ДД ЧЧ:ММ[:СС[.ССС]])</string>
+    <string name="history_correction_started">Начало</string>
+    <string name="history_correction_completed">Завершение</string>
     <string name="sequence_history_correct_timing">Исправить время</string>
     <string name="sequence_history_review_timing">Проверить изменения</string>
     <string name="sequence_history_timing_review">Проверка исправления времени</string>
@@ -669,8 +669,8 @@
     <string name="archived_templates_row_with_comment">Архивный шаблон. %1$s. Краткий комментарий: %2$s</string>
     <string name="archived_templates_restore_target">Восстановить шаблон: %1$s</string>
     <string name="archived_templates_retry_target">Повторить восстановление шаблона: %1$s</string>
-    <string name="plan_invalid_date">Введите корректную дату (ГГГГ-ММ-ДД).</string>
-    <string name="plan_invalid_time">Введите корректное местное время (ЧЧ:мм).</string>
+    <string name="plan_invalid_date">Выберите дату.</string>
+    <string name="plan_invalid_time">Выберите местное время.</string>
     <string name="plan_unsupported_time_precision">Укажите время с точностью до целых миллисекунд, например 10:00:00.123.</string>
     <string name="plan_nonexistent_time">Такого местного времени нет.</string>
     <string name="plan_ambiguous_time">Это местное время встречается дважды. Выберите один из вариантов.</string>
@@ -1066,10 +1066,10 @@
     <string name="statistics_period_unbounded">%1$s, без ограничения по датам</string>
     <string name="statistics_period_single_date">%1$s, %2$s</string>
     <string name="statistics_period_date_range">%1$s, с %2$s по %3$s включительно</string>
-    <string name="statistics_invalid_date">Введите корректную дату в формате ГГГГ-ММ-ДД.</string>
-    <string name="statistics_invalid_week">Введите дату в формате ГГГГ-ММ-ДД, которая входит в полную неделю.</string>
-    <string name="statistics_invalid_month">Введите корректный месяц в формате ГГГГ-ММ.</string>
-    <string name="statistics_invalid_year">Введите полный год в формате ГГГГ.</string>
+    <string name="statistics_invalid_date">Выберите дату.</string>
+    <string name="statistics_invalid_week">Выберите дату нужной недели.</string>
+    <string name="statistics_invalid_month">Выберите месяц.</string>
+    <string name="statistics_invalid_year">Выберите год.</string>
     <string name="statistics_detail_kind">Тип серии: %1$s</string>
     <string name="statistics_detail_metrics">Показатели серии</string>
     <string name="statistics_duration_samples">Выполнения с длительностью: %1$s</string>
@@ -1127,4 +1127,12 @@
     <string name="group_failed">Выбери соседние дела, которые ещё не входят в группу.</string>
     <string name="step_choose_existing">Выбрать из библиотеки</string>
     <string name="library_close_menu">Закрыть меню</string>
+    <string name="pick_value">Выбрать</string>
+    <string name="wheel_day">День</string>
+    <string name="wheel_month">Месяц</string>
+    <string name="wheel_year">Год</string>
+    <string name="wheel_hour">Часы</string>
+    <string name="wheel_minute">Минуты</string>
+    <string name="wheel_second">Секунды</string>
+    <string name="wheel_clear">Убрать значение</string>
 </resources>

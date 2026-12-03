@@ -378,20 +378,20 @@ class StatisticsSeriesDetailAccessibilityTest {
             assertMetric(R.string.statistics_last_performed, timestamp.format(Instant.EPOCH.plusSeconds(86_400)))
             if (sequence) {
                 assertMetric(R.string.statistics_active_duration_samples, "1")
-                assertMetric(R.string.statistics_active_duration_total, "0:00:00")
-                assertMetric(R.string.statistics_active_duration_average, "0:00:00")
-                assertMetric(R.string.statistics_active_duration_median, "0:00:00")
-                assertMetric(R.string.statistics_active_duration_minimum, "0:00:00")
-                assertMetric(R.string.statistics_active_duration_maximum, "0:00:00")
-                assertMetric(R.string.statistics_total_pause_idle, "0:00:00")
-                assertMetric(R.string.statistics_average_pause_idle, "0:00:00")
+                assertMetric(R.string.statistics_active_duration_total, "0 s")
+                assertMetric(R.string.statistics_active_duration_average, "0 s")
+                assertMetric(R.string.statistics_active_duration_median, "0 s")
+                assertMetric(R.string.statistics_active_duration_minimum, "0 s")
+                assertMetric(R.string.statistics_active_duration_maximum, "0 s")
+                assertMetric(R.string.statistics_total_pause_idle, "0 s")
+                assertMetric(R.string.statistics_average_pause_idle, "0 s")
             } else {
                 assertMetric(R.string.statistics_duration_samples, "3")
-                assertMetric(R.string.statistics_duration_total, "0:01:30")
-                assertMetric(R.string.statistics_duration_average, "0:00:30")
-                assertMetric(R.string.statistics_duration_median, "0:00:30")
-                assertMetric(R.string.statistics_duration_minimum, "0:00:15")
-                assertMetric(R.string.statistics_duration_maximum, "0:00:45")
+                assertMetric(R.string.statistics_duration_total, "1 min 30 s")
+                assertMetric(R.string.statistics_duration_average, "30 s")
+                assertMetric(R.string.statistics_duration_median, "30 s")
+                assertMetric(R.string.statistics_duration_minimum, "15 s")
+                assertMetric(R.string.statistics_duration_maximum, "45 s")
             }
         }
 

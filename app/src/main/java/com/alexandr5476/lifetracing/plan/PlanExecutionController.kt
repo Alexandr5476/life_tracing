@@ -10,6 +10,7 @@
 
 package com.alexandr5476.lifetracing.plan
 
+import com.alexandr5476.lifetracing.domain.ActiveSession
 import com.alexandr5476.lifetracing.domain.ActivityExecutionId
 import com.alexandr5476.lifetracing.domain.ActivityExecutionValueOverride
 import com.alexandr5476.lifetracing.domain.EffectiveSequenceStepSettingsResolver
@@ -27,8 +28,10 @@ import com.alexandr5476.lifetracing.domain.StalePlanActionException
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.WallClock
 import com.alexandr5476.lifetracing.domain.firstEffectiveStep
+import com.alexandr5476.lifetracing.launcher.LiveSwitchPreview
 import com.alexandr5476.lifetracing.launcher.PreflightHandle
 import com.alexandr5476.lifetracing.launcher.PreflightScheduler
+import com.alexandr5476.lifetracing.launcher.emptyLiveSwitchPreviews
 import com.alexandr5476.lifetracing.runtime.RuntimeMutationAdmission
 import com.alexandr5476.lifetracing.runtime.RuntimeMutationGate
 import kotlinx.coroutines.CancellationException
@@ -87,6 +90,8 @@ sealed interface PlanExecutionCommandState {
 
     data class Conflict(
         val message: String,
+        val values: List<ActivityExecutionValueOverride> = emptyList(),
+        val timeEntry: PlanTimeEntryRequest? = null,
     ) : PlanExecutionCommandState
 
     data object ExpiredFinish : PlanExecutionCommandState
@@ -156,6 +161,9 @@ class PlanExecutionController internal constructor(
     private val preflightScheduler: PreflightScheduler,
     private val mutationGate: RuntimeMutationGate = RuntimeMutationGate(),
     private val overlapsCompletedHistory: suspend (Instant, Instant) -> Boolean = { _, _ -> false },
+    internal val liveSwitchPreviews: kotlinx.coroutines.flow.Flow<LiveSwitchPreview?> = emptyLiveSwitchPreviews,
+    private val switchLive: suspend (ActiveSession, PlanExecutionDurableCommand) -> PlanExecutionCommit =
+        { _, _ -> error("Switch unavailable") },
 ) {
     private val lock = Any()
     private val generation = AtomicLong()
@@ -166,6 +174,31 @@ class PlanExecutionController internal constructor(
     private var closed = false
     private var job: Job? = null
     private var preflight: PreflightHandle? = null
+
+    @Volatile private var approvedSwitch: Pair<Long, ActiveSession>? = null
+
+    private fun expectedSession(attempt: Long) = approvedSwitch?.takeIf { it.first == attempt }?.second
+
+    fun confirmSwitch(expected: ActiveSession?) {
+        synchronized(lock) {
+            if (closed || !visible) return
+            val state = mutableState.value
+            val conflict = state.command as? PlanExecutionCommandState.Conflict ?: return
+            val target = (state.prepared as? PlanExecutionLoad.Content)?.value ?: return
+            val attempt = generation.incrementAndGet()
+            approvedSwitch = expected?.let { attempt to it }
+            mutableState.update { it.copy(command = PlanExecutionCommandState.Checking(attempt)) }
+            job =
+                scope.launch {
+                    val entry = conflict.timeEntry
+                    if (entry == null) {
+                        checkAndStart(attempt, target, conflict.values)
+                    } else {
+                        checkTimeEntry(attempt, target, entry, entry.overlapApproved)
+                    }
+                }
+        }
+    }
 
     init {
         prepare()
@@ -244,8 +277,8 @@ class PlanExecutionController internal constructor(
             require(
                 request.startedAt == null || request.completedAt == null || request.startedAt <= request.completedAt,
             )
-            if (request.completedAt == null && hasLiveSession()) {
-                publish(attempt, PlanExecutionCommandState.Conflict("Another live session is already active"))
+            if (request.completedAt == null && expectedSession(attempt) == null && hasLiveSession()) {
+                publish(attempt, PlanExecutionCommandState.Conflict("Active session", request.values, request))
                 return
             }
             if (request.completedAt == null && request.startedAt == commandBoundary) {
@@ -356,8 +389,8 @@ class PlanExecutionController internal constructor(
         values: List<ActivityExecutionValueOverride>,
     ) {
         try {
-            if (target.isLive && hasLiveSession()) {
-                publish(attempt, PlanExecutionCommandState.Conflict("Another live session is already active"))
+            if (target.isLive && expectedSession(attempt) == null && hasLiveSession()) {
+                publish(attempt, PlanExecutionCommandState.Conflict("Active session", values))
             } else if (target.countdown.isZero) {
                 beginCommit(attempt, target, values, false)
             } else {
@@ -433,14 +466,16 @@ class PlanExecutionController internal constructor(
         }
         val committed =
             try {
-                admission.turn.run { execute(admission.command) }
+                admission.turn.run {
+                    expectedSession(attempt)?.let { switchLive(it, admission.command) } ?: execute(admission.command)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: StalePlanActionException) {
                 publishCommit(attempt, PlanExecutionCommandState.Stale)
                 return
             } catch (conflict: LiveSessionConflictException) {
-                publishCommit(attempt, PlanExecutionCommandState.Conflict(conflict.message()))
+                publishCommit(attempt, PlanExecutionCommandState.Conflict(conflict.message(), values, timeEntry))
                 return
             } catch (_: ExpiredFinishTimerStartException) {
                 publishCommit(attempt, PlanExecutionCommandState.ExpiredFinish)

@@ -1,0 +1,8 @@
+<resources>
+    <string name="launcher_switch_current">Сейчас выполняется</string>
+    <string name="launcher_switch_selected">Выбрано · %1$s</string>
+    <string name="launcher_switch_confirm">Завершить текущее и начать выбранное</string>
+    <string name="launcher_switch_start">Начать выбранное</string>
+    <string name="launcher_switch_ended">Предыдущее занятие завершено</string>
+    <string name="launcher_switch_read_failed">Не удалось загрузить текущее занятие</string>
+</resources>

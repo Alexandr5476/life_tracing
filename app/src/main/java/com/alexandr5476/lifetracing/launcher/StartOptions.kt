@@ -32,7 +32,6 @@ enum class StartOptionsIssue {
     INVALID_NUMBER,
     INVALID_CATEGORY,
     EXPIRED_FINISH,
-    LIVE_CONFLICT,
     STALE_TEMPLATE,
     ZONE_CHANGED,
     READ_FAILURE,
@@ -52,6 +51,7 @@ data class StartOptionsDraft(
     val overlap: StartOptionsProposal? = null,
     val draftVersion: Long = 0,
     val stale: Boolean = false,
+    val comment: String = template.shortComment.orEmpty(),
 )
 
 data class StartOptionsProposal(
@@ -63,6 +63,7 @@ data class StartOptionsProposal(
     val zoneId: ZoneId,
     val values: List<ActivityEntryValueOverride>,
     val draftVersion: Long,
+    val comment: String? = null,
 ) {
     val isLive: Boolean get() = startedAt != null && completedAt == null
     val interval: Pair<Instant, Instant>? get() = startedAt?.let { it to (completedAt ?: commandAt) }
@@ -169,6 +170,7 @@ internal fun StartOptionsDraft.validate(
             zone,
             overrides,
             draftVersion,
+            comment,
         ),
     )
 }

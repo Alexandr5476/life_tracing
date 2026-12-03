@@ -510,7 +510,14 @@ class TemplateAuthoringRepository internal constructor(
                     }
                     is StepActivityDraft.Local -> {
                         require(previous == null) { "Existing Step must preserve its committed snapshot identity" }
-                        snapshotFromDraft(activity.configuration, null, true, savedAt).also { newSnapshots += it }.id
+                        val configuration = snapshotFromDraft(activity.configuration, null, true, savedAt)
+                        val template =
+                            createActivityTemplateLocked(
+                                configuration.toNewTemplateDraft(null),
+                                TemplateLibraryPlacement(),
+                                savedAt,
+                            )
+                        activitySnapshotFactory().fromTemplate(template, savedAt).also { newSnapshots += it }.id
                     }
                     is StepActivityDraft.Duplicate -> {
                         require(draft.identity is DraftIdentity.New) { "Duplicate Step must receive a new identity" }

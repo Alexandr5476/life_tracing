@@ -74,6 +74,7 @@ import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.TemporalInput
 import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import kotlinx.coroutines.delay
@@ -168,9 +169,18 @@ internal fun PlanExecutionScreen(
                         FailureCard(R.string.plan_execution_load_failed) {
                             session.controller.retryPreparation()
                         }
-                    is PlanExecutionLoad.Content -> PreparedContent(prepared.value, state.command, session)
+                    is PlanExecutionLoad.Content ->
+                        if (state.command !is PlanExecutionCommandState.Conflict) {
+                            PreparedContent(prepared.value, state.command, session)
+                        }
                 }
-                CommandContent(state.command, session.controller::retryPreparation, onBack, onReloadOrigin)
+                val selectedName =
+                    when (val target = (state.prepared as? PlanExecutionLoad.Content)?.value?.action?.snapshot) {
+                        is FocusedPlanAction.Snapshot.Activity -> target.value.name
+                        is FocusedPlanAction.Snapshot.Sequence -> target.value.name
+                        null -> null
+                    }
+                CommandContent(state.command, session.controller, selectedName, onBack, onReloadOrigin)
             }
         }
     }
@@ -393,7 +403,7 @@ private fun TimeEntryEditor(
     )
     Text(stringResource(R.string.plan_time_entry_zone, draft.zoneId.id))
     if (snapshot.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING) {
-        LifeTracingOutlinedTextField(
+        TemporalInput(
             value = draft.startedText,
             onValueChange = session::editStarted,
             enabled = editable,
@@ -405,11 +415,11 @@ private fun TimeEntryEditor(
                     ).bringIntoViewRequester(firstInView)
                     .testTag("plan-time-start"),
             label = { Text(stringResource(R.string.plan_time_entry_start)) },
-            supportingText = { Text(stringResource(R.string.manual_history_datetime_hint)) },
+            zone = draft.zoneId,
         )
         TimeOffsetChoices(draft.startedText, draft.zoneId, draft.startedOffset, editable, true, session)
     }
-    LifeTracingOutlinedTextField(
+    TemporalInput(
         value = draft.completedText,
         onValueChange = session::editCompleted,
         enabled = editable,
@@ -434,7 +444,8 @@ private fun TimeEntryEditor(
                 ),
             )
         },
-        supportingText = { Text(stringResource(R.string.manual_history_datetime_hint)) },
+        zone = draft.zoneId,
+        optional = snapshot.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING,
     )
     if (draft.completedText.isNotBlank()) {
         TimeOffsetChoices(draft.completedText, draft.zoneId, draft.completedOffset, editable, false, session)
@@ -642,7 +653,8 @@ private fun CategoryEditor(
 @Composable
 private fun CommandContent(
     command: PlanExecutionCommandState,
-    retry: () -> Unit,
+    controller: PlanExecutionController,
+    selectedName: String?,
     cancel: () -> Unit,
     reload: () -> Unit,
 ) {
@@ -654,8 +666,17 @@ private fun CommandContent(
         is PlanExecutionCommandState.Committing -> MessageCard(R.string.plan_execution_committing)
         PlanExecutionCommandState.Stale ->
             FailureCard(R.string.plan_execution_stale, R.string.plan_execution_reload, reload)
-        is PlanExecutionCommandState.Conflict -> FailureCard(R.string.plan_execution_conflict, action = retry)
-        is PlanExecutionCommandState.Rejected -> FailureCard(R.string.plan_execution_rejected, action = retry)
+        is PlanExecutionCommandState.Conflict ->
+            com.alexandr5476.lifetracing.launcher.LiveSwitchCard(
+                controller.liveSwitchPreviews,
+                selectedName,
+                controller::confirmSwitch,
+            )
+        is PlanExecutionCommandState.Rejected ->
+            FailureCard(
+                R.string.plan_execution_rejected,
+                action = controller::retryPreparation,
+            )
         PlanExecutionCommandState.ExpiredFinish -> MessageCard(R.string.plan_time_entry_expired_finish)
         PlanExecutionCommandState.ZoneChanged -> Unit
         is PlanExecutionCommandState.Committed -> MessageCard(R.string.plan_execution_committed)

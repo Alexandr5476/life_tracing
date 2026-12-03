@@ -3,49 +3,43 @@
 package com.alexandr5476.lifetracing.statistics
 
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isShiftPressed
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.dateRangeOrNull
+import com.alexandr5476.lifetracing.ui.components.TemporalInput
+import com.alexandr5476.lifetracing.ui.components.TemporalPart
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.DayOfWeek
@@ -260,28 +254,31 @@ internal fun StatisticsPeriodControls(
         }
     }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-        Text(
-            stringResource(R.string.statistics_period_title),
-            Modifier.semantics { heading() },
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Text(
-            stringResource(R.string.statistics_period_applied, statisticsPeriodDescription(editor.applied)),
-            Modifier.testTag("$tag-applied-period"),
-        )
         PeriodKindButtons(editor, focus, admission, tag, onSelectPeriod)
-        Text(
-            stringResource(R.string.statistics_period_editing, stringResource(kind.label)),
-            Modifier.testTag("$tag-editing-period"),
-        )
-        if (kind.inputLabel != null) {
-            key(kind) {
-                PeriodDraftControls(editor, focus, admission, tag, error, onSelectPeriod)
+        if (kind.showsNavigation) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                PeriodNavigation(editor, focus, admission, tag, -1, currentEditor, onSelectPeriod)
+                Box(Modifier.weight(1f)) {
+                    PeriodInput(
+                        editor.draft.start,
+                        requireNotNull(
+                            kind.inputLabel,
+                        ),
+                        error,
+                        Modifier.testTag("$tag-period-input"),
+                        admission.isCurrent(),
+                        { value ->
+                            admission.run(currentEditor()) {
+                                editor.edit(value, end = false)
+                                editor.apply(onSelectPeriod)
+                            }
+                        },
+                    )
+                }
+                PeriodNavigation(editor, focus, admission, tag, 1, currentEditor, onSelectPeriod)
             }
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-            PeriodNavigation(editor, focus, admission, tag, -1, currentEditor, onSelectPeriod)
-            PeriodNavigation(editor, focus, admission, tag, 1, currentEditor, onSelectPeriod)
+        } else if (kind == StatisticsPeriodKind.CUSTOM) {
+            PeriodDraftControls(editor, focus, admission, tag, error, onSelectPeriod)
         }
     }
 }
@@ -294,22 +291,34 @@ private fun PeriodKindButtons(
     tag: String,
     onSelectPeriod: (StatisticsPeriod) -> Unit,
 ) {
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         StatisticsPeriodKind.entries.forEach { kind ->
             val isEditing = editor.kind == kind
-            StatisticsChoiceButton(
-                admission,
-                selected = isEditing,
-                onClick = {
+            val select =
+                admission.action(applicable = { editor.kind != kind }) {
                     if (focus.editorFocused || !kind.showsNavigation && focus.owner !is StatisticsPeriodKind) {
                         focus.recover = focus.owner != null
                     }
                     editor.select(kind, onSelectPeriod)
-                },
-                applicable = { editor.kind != kind },
+                }
+            androidx.compose.material3.TextButton(
+                onClick = { select() },
+                enabled = admission.isCurrent(),
+                colors =
+                    androidx.compose.material3.ButtonDefaults.textButtonColors(
+                        containerColor =
+                            if (isEditing) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                androidx.compose.ui.graphics.Color.Transparent
+                            },
+                    ),
+                contentPadding =
+                    androidx.compose.foundation.layout
+                        .PaddingValues(horizontal = 8.dp),
                 modifier =
                     Modifier
                         .focusRequester(focus.kindButtons.getValue(kind))
@@ -318,7 +327,8 @@ private fun PeriodKindButtons(
                                 focus.owner = kind
                             }
                         }.semantics { selected = isEditing }
-                        .testTag("$tag-period-${kind.name.lowercase(Locale.ROOT)}"),
+                        .testTag("$tag-period-${kind.name.lowercase(Locale.ROOT)}")
+                        .statisticsActionSemantics(select),
             ) { Text(stringResource(kind.label)) }
         }
     }
@@ -337,7 +347,6 @@ private fun PeriodDraftControls(
     val draft = editor.draft
     val custom = kind == StatisticsPeriodKind.CUSTOM
     val applicable = { editor.kind == kind }
-    val apply = admission.action(applicable = applicable) { editor.apply(onSelectPeriod) }
     val startError = error?.takeIf { !custom || runCatching { LocalDate.parse(draft.start) }.isFailure }
     val endError = error?.takeIf { startError == null || runCatching { LocalDate.parse(draft.end) }.isFailure }
     Column(
@@ -351,7 +360,6 @@ private fun PeriodDraftControls(
             Modifier.testTag(if (custom) "$tag-custom-start" else "$tag-period-input"),
             admission.isCurrent(),
             { value -> admission.run(applicable()) { editor.edit(value, end = false) } },
-            apply,
         )
         if (custom) {
             PeriodInput(
@@ -361,7 +369,6 @@ private fun PeriodDraftControls(
                 Modifier.testTag("$tag-custom-end"),
                 admission.isCurrent(),
                 { value -> admission.run(applicable()) { editor.edit(value, end = true) } },
-                apply,
             )
         }
         if (error != null) {
@@ -390,39 +397,19 @@ private fun PeriodInput(
     modifier: Modifier,
     enabled: Boolean,
     onValueChange: (String) -> Unit,
-    onApply: () -> Boolean,
 ) {
-    val focusManager = LocalFocusManager.current
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .semantics { if (validation != null) error(validation) }
-                .onPreviewKeyEvent {
-                    when (it.key) {
-                        Key.Tab -> {
-                            if (it.type == KeyEventType.KeyDown) {
-                                val direction = if (it.isShiftPressed) FocusDirection.Previous else FocusDirection.Next
-                                focusManager.moveFocus(direction)
-                            }
-                            true
-                        }
-                        Key.Enter, Key.NumPadEnter -> {
-                            if (it.type == KeyEventType.KeyUp) onApply()
-                            true
-                        }
-                        else -> false
-                    }
-                },
+    TemporalInput(
+        value,
+        onValueChange,
+        modifier.semantics { validation?.let { error(it) } },
         label = { Text(stringResource(label)) },
-        isError = validation != null,
         enabled = enabled,
-        singleLine = true,
-        shape = MaterialTheme.shapes.small,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { onApply() }),
+        part =
+            when (label) {
+                R.string.statistics_year_date -> TemporalPart.YEAR
+                R.string.statistics_month_date -> TemporalPart.MONTH
+                else -> TemporalPart.DATE
+            },
     )
 }
 
@@ -440,12 +427,21 @@ private fun PeriodNavigation(
     if (!editor.kind.showsNavigation) return
     val target = navigate(editor.applied, direction) ?: return
     val previous = direction < 0
-    StatisticsSecondaryButton(
-        admission,
-        onClick = { onSelectPeriod(target) },
-        applicable = applicable,
-        modifier = focus.recoverOnRemoval().testTag(if (previous) "$tag-previous" else "$tag-next"),
-    ) { Text(stringResource(if (previous) R.string.statistics_previous else R.string.statistics_next)) }
+    val label = stringResource(if (previous) R.string.statistics_previous else R.string.statistics_next)
+    val move = admission.action(applicable = applicable) { onSelectPeriod(target) }
+    androidx.compose.material3.IconButton(
+        onClick = { move() },
+        enabled = admission.isCurrent(),
+        modifier =
+            focus
+                .recoverOnRemoval()
+                .testTag(if (previous) "$tag-previous" else "$tag-next")
+                .semantics {
+                    contentDescription = label
+                }.statisticsActionSemantics(move),
+    ) {
+        Text(if (previous) "‹" else "›", style = MaterialTheme.typography.headlineSmall)
+    }
 }
 
 @Composable

@@ -55,33 +55,14 @@ class DailyReadRepository internal constructor(
 ) {
     private val history = HistoryReadRepository(database)
 
+    fun getActive(): DailyActive? = liveSessionRepository.getActiveRuntime()?.toDailyActive()
+
     fun getDaily(query: DailyQuery): DailyRead =
         database.runInTransaction(
             Callable {
                 val zone = query.zoneId ?: zoneIdProvider.currentZoneId()
                 val today = query.now.atZone(zone).toLocalDate()
-                val activeRuntime =
-                    liveSessionRepository.getActiveRuntimeLocked().let { runtime ->
-                        if (runtime is com.alexandr5476.lifetracing.domain.ActiveSequenceRuntime) {
-                            val note =
-                                database
-                                    .sequenceExecutionDao()
-                                    .rootComments(
-                                        listOf(runtime.execution.id.value),
-                                    ).firstOrNull()
-                            if (note !=
-                                null
-                            ) {
-                                runtime.copy(
-                                    snapshot = runtime.snapshot.copy(shortComment = note.text.ifBlank { null }),
-                                )
-                            } else {
-                                runtime
-                            }
-                        } else {
-                            runtime
-                        }
-                    }
+                val activeRuntime = liveSessionRepository.getActiveRuntimeLocked()
                 val plans = loadPlans(query.selectedDate, query.now, zone, activeRuntime)
                 DailyRead(
                     dayPlans =

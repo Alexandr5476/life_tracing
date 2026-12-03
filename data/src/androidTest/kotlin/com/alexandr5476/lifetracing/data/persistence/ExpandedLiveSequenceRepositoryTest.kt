@@ -71,6 +71,30 @@ class ExpandedLiveSequenceRepositoryTest {
     fun tearDown() = database.close()
 
     @Test
+    fun commentsStayWithTheExecutionAndOccurrenceWhenReopenedInHistory() {
+        val started = live.startSequenceFromSnapshot(SequenceSnapshotId("expanded"), at(0), at(0), ZoneOffset.UTC)
+        val id = started.execution.id
+        val occurrence = requireNotNull(started.execution.currentOccurrenceId)
+        val preview = PreviewRepository(database)
+        preview.sequenceNote(id, "Root note")
+        preview.sequenceNote(id, "Step note", occurrence)
+        val reopened = (repository().getExpandedSequence(id) as ExpandedLiveSequenceRead.Active).value.runtime
+        assertEquals("Root note", reopened.snapshot.shortComment)
+        assertEquals(mapOf(occurrence to "Step note"), reopened.stepComments)
+        live.completeCurrentSequenceStep(occurrence, at(2))
+        live.endSequenceEarly(at(3))
+        val history = requireNotNull(HistoryReadRepository(database).getSequenceDetail(id))
+        assertEquals("Root note", history.root.shortComment)
+        assertEquals(
+            "Step note",
+            history.occurrences
+                .single { it.occurrenceId == occurrence }
+                .activity.shortComment,
+        )
+        assertThrows(IllegalArgumentException::class.java) { preview.sequenceNote(id, "stale", occurrence) }
+    }
+
+    @Test
     fun exactExpandedReadHydratesFrozenRepresentativeGraphInBulk() {
         val started =
             live.startSequenceFromSnapshot(SequenceSnapshotId("expanded"), at(0), at(0), ZoneOffset.UTC)

@@ -440,6 +440,22 @@ Each explicit pause can carry an optional comment. The active pause timer measur
 
 Day shows pending plans and completed roots in separate sections. Sequence wall time includes pauses and waiting. Local steps belong only to their sequence. The launcher offers backdated live starts with a blank end and manual history with an explicit end.
 
-History groups organize consecutive standalone completed activities on one history day. They measure elapsed time from the earliest start to the latest completion, including gaps. Group membership does not change statistics or activity records.
+History groups organize consecutive standalone completed activities on one history day. They measure elapsed time from the earliest start to the latest completion, including gaps. Groups may contain whole groups or be created wholly inside an existing group. At most three groups may surround a leaf, and boundaries cannot cross. Each group is a completed performance of a selected or newly created library Activity. Its frozen comment and actual custom fields can be edited independently. A group contributes its elapsed span to its Activity series. The global execution count includes group and member performances. Global tracked time includes the original activities once. Inserting an intervening unrelated execution hides a group while its members are no longer consecutive.
 
 Continuous measurement is opt-in. An idle interval of one minute starts a normal stopwatch named «Потеря времени» at the beginning of the interval. Finishing it restarts the grace period. A paused live activity or waiting sequence occupies the live slot. Disabling the setting ends only the automatically started execution. At five hours from its original start that execution ends and measurement switches off. Recovery applies these boundaries at their logical timestamps.
+
+### Preview input and local sequence steps (2026-12-04)
+
+Saving a newly authored local step creates a reusable library activity in the sequence save transaction. Its frozen step configuration links to that source and statistics series. Discarding the draft creates no library entry, and subsequent structure-only saves retain the original link. Older source-less frozen steps retain their identity.
+
+The start-options form initializes its comment from the reusable activity. A change, including clearing that comment, applies to this performance. Live sequence comments belong to the execution or a specific occurrence, including repeated uses of the same step. They remain available after completion.
+
+When a live start from the launcher or a Plan encounters an occupied slot, show the current root with its Day clock and keep primary navigation available. Explicit confirmation finishes that Activity or ends that Sequence early and starts the selected destination in one transaction. Confirmation applies only to the displayed root execution. The existing countdown, frozen Plan linkage, time-entry validation, and post-commit Timer notification rules apply.
+
+Date/time controls present localized calendar and clock wheels. Confirming an unchanged time preserves the stored precision. Statistics display whole seconds with unit labels, while calculations retain the stored precision.
+
+### Editing completed Sequence steps (2026-12-04)
+
+The completed Sequence detail orders performed steps and separately recorded pauses, waiting and countdown intervals by their historical start. Unperformed occurrences retain their status and runtime order. Each step opens its own local editor. Applying that editor stages its comment, actual frozen-field values and endpoints in the Sequence draft. Saving the Sequence commits all staged changes in one transaction with its existing revision check.
+
+The step editor admits temporary overlaps. Saving changed times requires a disjoint final classification timeline and disjoint performed steps. This rule applies to edits through the step timeline. Existing overlapping histories remain readable with their recorded interval-union totals. Root boundaries derive from the earliest and latest retained facts when time changes. A gap stays unclassified unless the user explicitly enters a pause. Timed child bounds follow the occurrence, including its original timezone attribution. No-live children retain completion-only timing.

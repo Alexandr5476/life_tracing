@@ -54,8 +54,8 @@ android {
         manifestPlaceholders["lifeTracingLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = reviewedTargetSdk.get().trim().toInt()
-        versionCode = if (previewInstall) 6 else 1
-        versionName = if (previewInstall) "0.4.0-preview" else "0.1.0"
+        versionCode = if (previewInstall) 7 else 1
+        versionName = if (previewInstall) "0.4.1-preview" else "0.1.0"
         testInstrumentationRunner =
             if (productionStartup) {
                 "androidx.test.runner.AndroidJUnitRunner"

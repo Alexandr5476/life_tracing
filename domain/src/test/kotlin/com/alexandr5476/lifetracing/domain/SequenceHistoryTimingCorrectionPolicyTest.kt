@@ -13,6 +13,95 @@ import java.time.ZoneId
 
 class SequenceHistoryTimingCorrectionPolicyTest {
     @Test
+    fun `timeline saves all steps together and leaves an explicit pause in the edited gap`() {
+        val graph = graph()
+        val draft =
+            SequenceTimelineEdit(
+                stepTimes = mapOf(SequenceOccurrenceId("a") to TimelineSpan(minute(9), minute(16))),
+            )
+
+        fun correct(edit: SequenceTimelineEdit) =
+            SequenceHistoryTimingCorrectionPolicy.correct(
+                graph.execution,
+                graph.snapshot,
+                graph.children,
+                SequenceHistoryTimingCorrection(graph.execution.updatedAt, timeline = edit),
+                minute(30),
+            )
+        assertThrows(SequenceTimelineOverlapException::class.java) { correct(draft) }
+        val pause = interval("new", SequenceIntervalKind.EXPLICIT_PAUSE, minute(16), minute(17), null)
+        val resolved =
+            draft.copy(
+                stepTimes = draft.stepTimes + (SequenceOccurrenceId("b") to TimelineSpan(minute(18), minute(23))),
+                addedPauses = listOf(pause),
+            )
+        val result = correct(resolved)
+        assertEquals(minute(9), result.execution.startedAt)
+        assertEquals(minute(23), result.execution.endedAt)
+        assertEquals(minute(16), result.children.first().completedAt)
+        assertEquals(minute(18), result.children.last().startedAt)
+        assertEquals(Duration.ofMinutes(12), result.execution.activeDuration)
+        assertEquals(3, result.execution.intervals.size)
+        assertTrue(pause in result.execution.intervals)
+        assertEquals(
+            minute(15),
+            graph.children
+                .last()
+                .execution.startedAt,
+        )
+    }
+
+    @Test
+    fun `editing a recorded pause moves its adjacent segments and the same durable child pause`() {
+        val pause = interval("pause-row", SequenceIntervalKind.EXPLICIT_PAUSE, minute(12), minute(14), null)
+        val graph =
+            pausedGraph(
+                listOf(
+                    interval("before", SequenceIntervalKind.ACTIVE_STEP, minute(10), minute(12), "a"),
+                    pause,
+                    interval("after", SequenceIntervalKind.ACTIVE_STEP, minute(14), minute(20), "a"),
+                ),
+            )
+        val result =
+            SequenceHistoryTimingCorrectionPolicy.correct(
+                graph.execution,
+                graph.snapshot,
+                graph.children,
+                SequenceHistoryTimingCorrection(
+                    graph.execution.updatedAt,
+                    timeline =
+                        SequenceTimelineEdit(
+                            intervalTimes = mapOf(pause.id to TimelineSpan(minute(11), minute(15))),
+                        ),
+                ),
+                minute(31),
+            )
+        val child = result.children.first()
+        assertEquals(
+            graph.children
+                .first()
+                .execution.pauses
+                .single()
+                .copy(startedAt = minute(11), endedAt = minute(15)),
+            child.pauses.single(),
+        )
+        assertEquals(Duration.ofMinutes(6), child.activeDuration)
+        assertEquals(
+            minute(11),
+            result.execution.intervals
+                .single { it.id.value == "before" }
+                .endedAt,
+        )
+        assertEquals(
+            minute(15),
+            result.execution.intervals
+                .single { it.id.value == "after" }
+                .startedAt,
+        )
+        assertEquals(graph.children.last().execution, result.children.last())
+    }
+
+    @Test
     fun `child deletion preserves history facts and creates a millisecond tombstone`() {
         val graph =
             pausedGraph(

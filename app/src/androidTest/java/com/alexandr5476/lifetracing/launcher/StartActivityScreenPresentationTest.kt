@@ -147,8 +147,8 @@ class StartActivityScreenPresentationTest {
         composeTestRule.onLazyNode(hasTestTag("launcher-one-off-execute")).performClick()
         assertEquals(StartActivityAction.ExecuteOneOff, actions.last())
         state = state.copy(command = LauncherCommandState.Conflict("active"))
-        composeTestRule.onLazyNode(hasTestTag("launcher-one-off-execute")).performClick()
-        assertEquals(StartActivityAction.RetryLaunch, actions.last())
+        composeTestRule.onLazyNode(hasTestTag("live-switch-confirm")).performClick()
+        assertEquals(StartActivityAction.ConfirmSwitch(null), actions.last())
     }
 
     @Test
@@ -358,11 +358,12 @@ class StartActivityScreenPresentationTest {
         state = state.copy(command = LauncherCommandState.Conflict("conflict"))
         composeTestRule
             .onNodeWithText(
-                text(com.alexandr5476.lifetracing.R.string.launcher_conflict),
+                text(com.alexandr5476.lifetracing.R.string.launcher_switch_ended),
             ).assertIsDisplayed()
         composeTestRule.onNodeWithText(text(com.alexandr5476.lifetracing.R.string.launcher_cancel)).assertDoesNotExist()
-        composeTestRule.onNodeWithText(text(com.alexandr5476.lifetracing.R.string.launcher_retry)).performClick()
-        assertEquals(StartActivityAction.RetryLaunch, actions.last())
+        composeTestRule.onNodeWithText(text(R.string.launcher_retry)).assertDoesNotExist()
+        composeTestRule.onLazyNode(hasTestTag("live-switch-confirm")).performClick()
+        assertEquals(StartActivityAction.ConfirmSwitch(null), actions.last())
 
         state = state.copy(command = LauncherCommandState.Rejected("rejected"))
         composeTestRule
@@ -1080,7 +1081,7 @@ class StartActivityScreenPresentationTest {
         for ((command, label) in listOf(
             LauncherCommandState.Checking(1) to R.string.launcher_checking,
             LauncherCommandState.Committing(1) to R.string.launcher_committing,
-            LauncherCommandState.Conflict("busy") to R.string.launcher_conflict,
+            LauncherCommandState.Conflict("busy") to R.string.launcher_switch_ended,
             LauncherCommandState.Rejected("invalid") to R.string.launcher_rejected,
             LauncherCommandState.Committed(result) to R.string.launcher_committed,
             LauncherCommandState.CommittedCoordinationFailure(result, "coordination") to

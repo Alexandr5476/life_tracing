@@ -478,8 +478,11 @@ class TemplateAuthoringRepositoryTest {
         assertEquals(source.statisticsSeriesId, sourceSnapshot.statisticsSeriesId)
         assertFalse(sourceSnapshot.locallyModified)
         val localStep = sequence.nodes.flatMap { it.stepIds() }.last()
-        assertNull(repository.getStepSnapshot(sequence.id, localStep)?.sourceTemplateId)
-        assertNull(repository.getStepSnapshot(sequence.id, localStep)?.statisticsSeriesId)
+        val savedStep = requireNotNull(repository.getStepSnapshot(sequence.id, localStep))
+        val localTemplate = requireNotNull(repository.getActivityTemplate(requireNotNull(savedStep.sourceTemplateId)))
+        assertEquals(savedStep.name, localTemplate.name)
+        assertEquals(localTemplate.statisticsSeriesId, savedStep.statisticsSeriesId)
+        val templateCount = count("activity_templates")
 
         val reorderedDraft =
             sequence.toAuthoringDraft(snapshots).let { draft ->
@@ -497,6 +500,7 @@ class TemplateAuthoringRepositoryTest {
             }
         val reordered = repository.saveSequenceTemplate(sequence.id, 1, reorderedDraft, at(3))
         assertEquals(2L, reordered.revision)
+        assertEquals(templateCount, count("activity_templates"))
         assertEquals(originalIds, snapshots(reordered.id).keys)
         val noOp =
             repository.saveSequenceTemplate(

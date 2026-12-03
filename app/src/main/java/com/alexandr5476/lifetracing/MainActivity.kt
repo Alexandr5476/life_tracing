@@ -74,8 +74,8 @@ import com.alexandr5476.lifetracing.history.ManualEntryCommand
 import com.alexandr5476.lifetracing.history.SequenceHistoryDetailRoute
 import com.alexandr5476.lifetracing.history.SequenceHistoryMutationRouteSessionOwner
 import com.alexandr5476.lifetracing.launcher.LauncherCommandState
-import com.alexandr5476.lifetracing.launcher.StartActivityAction
 import com.alexandr5476.lifetracing.launcher.LauncherCommit
+import com.alexandr5476.lifetracing.launcher.StartActivityAction
 import com.alexandr5476.lifetracing.launcher.StartActivityRoute
 import com.alexandr5476.lifetracing.launcher.StartActivityRouteSessionOwner
 import com.alexandr5476.lifetracing.library.LibraryControllerOwner
@@ -158,6 +158,7 @@ class MainActivity : AppCompatActivity() {
         }
         return heldTouch || super.dispatchTouchEvent(event)
     }
+
     private lateinit var runtimeAuthorization: ActivityRuntimeAuthorization
     private val timerOfferContinuity by lazy { ViewModelProvider(this)[TimerOfferContinuity::class.java] }
 
@@ -641,11 +642,11 @@ internal fun LifeTracingApp(
                                     activeVisit.get() &&
                                         backStack.lastOrNull() === DailyRoot &&
                                         navigationLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-                            val covered = timerVisit.blockingInput
-                            val inputAllowed =
-                                remember(timerVisit, timerVisit.inputGeneration, visible) {
-                                    timerVisit.inputAdmission { visible && backStack.owns(timerVisit) }
-                                }
+                                val covered = timerVisit.blockingInput
+                                val inputAllowed =
+                                    remember(timerVisit, timerVisit.inputGeneration, visible) {
+                                        timerVisit.inputAdmission { visible && backStack.owns(timerVisit) }
+                                    }
                                 val canReturnFocus = visible && foreground && resumed && !covered
                                 LaunchedEffect(canReturnFocus, returnToDailySettings, keyboard) {
                                     if (canReturnFocus && returnToDailySettings) {
@@ -797,46 +798,46 @@ internal fun LifeTracingApp(
                                             launcherSessions.release(session)
                                             backStack.removeStartActivity()
                                         },
-                                    onCommitted = committed@{
-                                        val setup = backStack.visit
-                                        if (!backStack.owns(setup) ||
-                                            setup.destination !== StartActivityRoot ||
-                                            launcherSessions.activeSession !== session
-                                        ) {
-                                            return@committed
-                                        }
-                                        val result =
-                                            when (val command = session.controller.state.value.command) {
-                                                is LauncherCommandState.Committed -> command.result
-                                                is LauncherCommandState.CommittedCoordinationFailure -> {
-                                                    controller.onCommittedCoordinationFailure(command.message)
-                                                    command.result
-                                                }
-                                                else -> null
+                                        onCommitted = committed@{
+                                            val setup = backStack.visit
+                                            if (!backStack.owns(setup) ||
+                                                setup.destination !== StartActivityRoot ||
+                                                launcherSessions.activeSession !== session
+                                            ) {
+                                                return@committed
                                             }
-                                        val offer =
-                                            runtimeGraph.timerNotificationOpportunity?.state?.value?.takeIf {
-                                                val start = it.start
-                                                when (result) {
-                                                    is LauncherCommit.Activity -> {
-                                                        val id = start?.activityExecutionId
-                                                        result.isLive && id == result.executionId
+                                            val result =
+                                                when (val command = session.controller.state.value.command) {
+                                                    is LauncherCommandState.Committed -> command.result
+                                                    is LauncherCommandState.CommittedCoordinationFailure -> {
+                                                        controller.onCommittedCoordinationFailure(command.message)
+                                                        command.result
                                                     }
-                                                    is LauncherCommit.Sequence -> {
-                                                        val id = start?.sequenceExecutionId
-                                                        id == result.executionId
+                                                    else -> null
+                                                }
+                                            val offer =
+                                                runtimeGraph.timerNotificationOpportunity?.state?.value?.takeIf {
+                                                    val start = it.start
+                                                    when (result) {
+                                                        is LauncherCommit.Activity -> {
+                                                            val id = start?.activityExecutionId
+                                                            result.isLive && id == result.executionId
+                                                        }
+                                                        is LauncherCommit.Sequence -> {
+                                                            val id = start?.sequenceExecutionId
+                                                            id == result.executionId
+                                                        }
+                                                        null -> false
                                                     }
-                                                    null -> false
+                                                }
+                                            backStack.bridgeAcceptedStart(setup, offer) {
+                                                launcherSessions.release(session)
+                                                backStack.completeStartActivity {
+                                                    controller.dispatch(DailyAction.Today)
+                                                    libraryOwner.refreshIfInitialized()
                                                 }
                                             }
-                                        backStack.bridgeAcceptedStart(setup, offer) {
-                                            launcherSessions.release(session)
-                                            backStack.completeStartActivity {
-                                                controller.dispatch(DailyAction.Today)
-                                                libraryOwner.refreshIfInitialized()
-                                            }
-                                        }
-                                    },
+                                        },
                                     )
                                 }
                             }
@@ -1270,31 +1271,31 @@ internal fun LifeTracingApp(
                                         }
                                     }
                                 val close = { closeExpanded(route.executionId) }
-                            val ownsExpandedRoute = {
-                                val ownsVisit = timerVisit.destination === route && backStack.owns(timerVisit)
-                                ownsVisit && expandedSequenceSessions.activeSession === session
-                            }
-                            val covered = timerVisit.blockingInput
-                            val inputAllowed =
-                                remember(timerVisit, timerVisit.inputGeneration, route, session) {
-                                    timerVisit.inputAdmission(ownsExpandedRoute)
+                                val ownsExpandedRoute = {
+                                    val ownsVisit = timerVisit.destination === route && backStack.owns(timerVisit)
+                                    ownsVisit && expandedSequenceSessions.activeSession === session
                                 }
-                            ExpandedLiveSequenceRoute(
-                                session.controller,
-                                onBack = close,
-                                onStale = {
-                                    if (ownsExpandedRoute()) {
-                                        val offer =
-                                            runtimeGraph.timerNotificationOpportunity?.state?.value?.takeIf {
-                                                it.start?.sequenceExecutionId == executionId
-                                            }
-                                        backStack.bridgeAcceptedStart(timerVisit, offer, close)
+                                val covered = timerVisit.blockingInput
+                                val inputAllowed =
+                                    remember(timerVisit, timerVisit.inputGeneration, route, session) {
+                                        timerVisit.inputAdmission(ownsExpandedRoute)
                                     }
-                                },
-                                isRouteVisible = backStack.lastOrNull() === route,
-                                inputAllowed = inputAllowed,
-                                inputCovered = covered,
-                            )
+                                ExpandedLiveSequenceRoute(
+                                    session.controller,
+                                    onBack = close,
+                                    onStale = {
+                                        if (ownsExpandedRoute()) {
+                                            val offer =
+                                                runtimeGraph.timerNotificationOpportunity?.state?.value?.takeIf {
+                                                    it.start?.sequenceExecutionId == executionId
+                                                }
+                                            backStack.bridgeAcceptedStart(timerVisit, offer, close)
+                                        }
+                                    },
+                                    isRouteVisible = backStack.lastOrNull() === route,
+                                    inputAllowed = inputAllowed,
+                                    inputCovered = covered,
+                                )
                             }
                         },
                 )
@@ -1322,11 +1323,54 @@ internal fun LifeTracingApp(
                     LibraryRoot -> PrimaryTab.LIBRARY
                     else -> null
                 }
-            if (tab != null) {
+            val conflictLauncher = launcherSessions.activeSession?.takeIf { displayedRoute === StartActivityRoot }
+            val conflictPlan =
+                planExecutionSessions.activeSession?.takeIf {
+                    (displayedRoute as? PlanExecutionRoot)?.matches(it) == true
+                }
+            val conflictVisible =
+                conflictLauncher
+                    ?.controller
+                    ?.state
+                    ?.collectAsState()
+                    ?.value
+                    ?.command is LauncherCommandState.Conflict ||
+                    conflictPlan
+                        ?.controller
+                        ?.state
+                        ?.collectAsState()
+                        ?.value
+                        ?.command is
+                        PlanExecutionCommandState.Conflict
+            if (tab != null || conflictVisible) {
                 PrimaryTabs(tab) { next ->
-                    if (backStack.lastOrNull() === displayedRoute) {
+                    if (backStack.lastOrNull() === displayedRoute &&
+                        backStack.owns(timerVisit) &&
+                        !timerVisit.blockingInput
+                    ) {
+                        if (conflictLauncher != null) {
+                            if (launcherSessions.activeSession !== conflictLauncher ||
+                                conflictLauncher.controller.state.value.command !is LauncherCommandState.Conflict
+                            ) {
+                                return@PrimaryTabs
+                            }
+                            launcherSessions.release(conflictLauncher)
+                        }
+                        if (conflictPlan != null) {
+                            if (planExecutionSessions.activeSession !== conflictPlan ||
+                                conflictPlan.controller.state.value.command !is PlanExecutionCommandState.Conflict
+                            ) {
+                                return@PrimaryTabs
+                            }
+                            planExecutionSessions.release(conflictPlan)
+                        }
                         if (displayedRoute === StatisticsRoot) statisticsOwner.onRouteExited()
                         backStack.removeAt(backStack.lastIndex)
+                        if (conflictVisible) {
+                            while (backStack.size > 1 && backStack.lastOrNull() !== DailyRoot) {
+                                backStack.removeAt(backStack.lastIndex)
+                            }
+                        }
                         when (next) {
                             PrimaryTab.SETTINGS -> {
                                 settingsVisit += 1

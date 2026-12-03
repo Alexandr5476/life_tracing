@@ -15,7 +15,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performTextInput
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivitySeriesStatistics
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
@@ -100,20 +99,20 @@ class StatisticsSeriesDetailScreenTest {
             }
         }
         compose.scrollToTag("statistics-detail-period-day").performClick()
-        compose.scrollToTag("statistics-period-apply").performClick()
+
         assertEquals(StatisticsPeriod.Day(LocalDate.parse("2026-08-01")), selected.last())
         compose.scrollToTag("statistics-detail-period-week").performClick()
-        compose.scrollToTag("statistics-period-apply").performClick()
+
         assertEquals(StatisticsPeriod.Week(LocalDate.parse("2026-07-27")), selected.last())
         compose.scrollToTag("statistics-detail-period-month").performClick()
-        compose.scrollToTag("statistics-period-apply").performClick()
+
         assertEquals(StatisticsPeriod.Month(YearMonth.of(2026, 8)), selected.last())
         compose.scrollToTag("statistics-detail-period-year").performClick()
-        compose.scrollToTag("statistics-period-apply").performClick()
+
         assertEquals(StatisticsPeriod.Year(java.time.Year.of(2026)), selected.last())
         compose.scrollToTag("statistics-detail-period-custom").performClick()
-        compose.scrollToTag("statistics-detail-custom-start").performTextInput("2026-08-03")
-        compose.scrollToTag("statistics-detail-custom-end").performTextInput("2026-08-10")
+        compose.scrollToTag("statistics-detail-custom-start").setCalendarValue("2026-08-03")
+        compose.scrollToTag("statistics-detail-custom-end").setCalendarValue("2026-08-10")
         compose.scrollToTag("statistics-detail-custom-apply").performClick()
         assertEquals(
             StatisticsPeriod.Custom(LocalDate.parse("2026-08-03"), LocalDate.parse("2026-08-10")),
@@ -181,7 +180,7 @@ class StatisticsSeriesDetailScreenTest {
                     ),
                 )
         }
-        val sampledZero = compose.activity.getString(R.string.statistics_duration_total, "0:00:00")
+        val sampledZero = compose.activity.getString(R.string.statistics_duration_total, "0 s")
         compose.scrollToText(sampledZero).assertIsDisplayed()
         assertEquals(1, compose.onAllNodesWithText(sampledZero).fetchSemanticsNodes().size)
         compose
@@ -435,15 +434,15 @@ class StatisticsSeriesDetailScreenTest {
             .assertIsDisplayed()
         compose
             .scrollToText(
-                compose.activity.getString(R.string.statistics_total_pause_idle, "0:00:30"),
+                compose.activity.getString(R.string.statistics_total_pause_idle, "30 s"),
             ).assertIsDisplayed()
         compose
             .scrollToText(
-                compose.activity.getString(R.string.statistics_average_pause_idle, "0:00:15"),
+                compose.activity.getString(R.string.statistics_average_pause_idle, "15 s"),
             ).assertIsDisplayed()
         compose
             .scrollToText(
-                compose.activity.getString(R.string.statistics_active_duration_total, "0:01:30"),
+                compose.activity.getString(R.string.statistics_active_duration_total, "1 min 30 s"),
             ).assertIsDisplayed()
 
         compose.runOnIdle {

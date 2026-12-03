@@ -17,16 +17,19 @@ import com.alexandr5476.lifetracing.data.persistence.LibraryRepository
 import com.alexandr5476.lifetracing.data.persistence.LifeTracingRepositories
 import com.alexandr5476.lifetracing.data.persistence.LiveSessionRepository
 import com.alexandr5476.lifetracing.data.persistence.PlanRepository
+import com.alexandr5476.lifetracing.domain.ActiveSession
 import com.alexandr5476.lifetracing.domain.ActivityEntryFieldReference
 import com.alexandr5476.lifetracing.domain.ActivityEntrySource
 import com.alexandr5476.lifetracing.domain.ActivityEntryValueOverride
 import com.alexandr5476.lifetracing.domain.ActivityExecution
 import com.alexandr5476.lifetracing.domain.ActivityExecutionPauseId
 import com.alexandr5476.lifetracing.domain.PlanActionIdentity
+import com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline
 import com.alexandr5476.lifetracing.domain.SequenceExecutionId
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.domain.WallMonotonicAnchor
 import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorController
 import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorTarget
 import com.alexandr5476.lifetracing.editor.SequenceEditorActivityChoice
@@ -39,6 +42,7 @@ import com.alexandr5476.lifetracing.history.SequenceHistoryMutationController
 import com.alexandr5476.lifetracing.launcher.CoroutinePreflightScheduler
 import com.alexandr5476.lifetracing.launcher.LauncherCommit
 import com.alexandr5476.lifetracing.launcher.LauncherDurableCommand
+import com.alexandr5476.lifetracing.launcher.LiveSwitchPreview
 import com.alexandr5476.lifetracing.launcher.StartActivityController
 import com.alexandr5476.lifetracing.launcher.toEntryValue
 import com.alexandr5476.lifetracing.library.LibraryController
@@ -68,6 +72,8 @@ import com.alexandr5476.lifetracing.settings.SettingsAppearanceMutations
 import com.alexandr5476.lifetracing.statistics.StatisticsController
 import com.alexandr5476.lifetracing.statistics.StatisticsSeriesDetailController
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
@@ -304,6 +310,7 @@ class LifeTracingRuntimeGraph internal constructor(
             val sequenceHistoryCommandRepository = repositories.sequenceHistoryCommands
             val statisticsRepository = repositories.statistics
             val coordinator = runtimeCoordinator(context, repositories, scope, wallClock, notificationCue)
+            val liveSwitchPreviews = repositories.liveSwitchPreviews(coordinator, wallClock)
             // Statistics uses the runtime Room owner. Its reads must drain before that owner closes.
             val statisticsScope =
                 kotlinx.coroutines.CoroutineScope(
@@ -424,6 +431,8 @@ class LifeTracingRuntimeGraph internal constructor(
                                 activityCommandRepository.overlapsCompletedHistory(started, completed)
                             }
                         },
+                        liveSwitchPreviews = liveSwitchPreviews,
+                        switchLive = repositories::switchLauncher,
                     )
                 },
                 {
@@ -645,6 +654,8 @@ class LifeTracingRuntimeGraph internal constructor(
                                 activityCommandRepository.overlapsCompletedHistory(startedAt, completedAt)
                             }
                         },
+                        liveSwitchPreviews = liveSwitchPreviews,
+                        switchLive = repositories::switchPlan,
                     )
                 },
                 {
@@ -811,11 +822,6 @@ class LifeTracingRuntimeGraph internal constructor(
                             }
                         },
                         java.time.Instant::now,
-                        writeComment = { id, occurrence, expected, comment, at ->
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                sequenceHistoryCommandRepository.setComment(id, occurrence, expected, comment, at)
-                            }
-                        },
                     )
                 },
                 { initialPeriod ->
@@ -860,6 +866,43 @@ class LifeTracingRuntimeGraph internal constructor(
 }
 
 @Suppress("TooGenericExceptionCaught") // The presentation probe is independent of canonical writes.
+private fun LifeTracingRepositories.liveSwitchPreviews(
+    coordinator: AndroidRuntimeCoordinator,
+    wallClock: AndroidWallClock,
+) =
+    coordinator.semanticGeneration
+        .map {
+            daily.getActive()?.let { active ->
+                val elapsed = AndroidMonotonicClock.elapsedRealtimeMillis()
+                val baseline =
+                    coordinator.displayBaseline?.takeIf { it.matches(active.runtime) }
+                        ?: RuntimeDisplayBaseline.capture(
+                            active.runtime,
+                            WallMonotonicAnchor(wallClock.now(), elapsed),
+                            elapsed,
+                        )
+                LiveSwitchPreview(active, baseline)
+            }
+        }.flowOn(kotlinx.coroutines.Dispatchers.IO)
+
+private suspend fun LifeTracingRepositories.switchLauncher(
+    expected: ActiveSession,
+    command: LauncherDurableCommand,
+): LauncherCommit =
+    withContext(kotlinx.coroutines.Dispatchers.IO) {
+        live.finishAndStart(expected, command.at) {
+            executeLauncherCommand(command, activityCommands, library)
+        }
+    }
+
+private suspend fun LifeTracingRepositories.switchPlan(
+    expected: ActiveSession,
+    command: PlanExecutionDurableCommand,
+): PlanExecutionCommit =
+    withContext(kotlinx.coroutines.Dispatchers.IO) {
+        live.finishAndStart(expected, command.at) { executePlanCommand(command, live, activityCommands) }
+    }
+
 private fun LiveSessionRepository.inspectCurrentTimer(expectedSequence: SequenceExecutionId?): Boolean =
     try {
         hasCurrentTimer(expectedSequence)
@@ -1075,6 +1118,7 @@ internal fun executeLauncherCommand(
                     proposal.values,
                     proposal.expectedRevision,
                     overlapApproved = command.overlapApproved,
+                    comment = proposal.comment,
                 )
             LauncherCommit.Activity(execution.id, true)
         }
@@ -1090,6 +1134,7 @@ internal fun executeLauncherCommand(
                     proposal.values,
                     proposal.expectedRevision,
                     command.overlapApproved,
+                    comment = proposal.comment,
                 )
             LauncherCommit.Activity(execution.id, false)
         }
@@ -1103,6 +1148,7 @@ internal fun executeLauncherCommand(
                     proposal.zoneId,
                     proposal.values,
                     proposal.expectedRevision,
+                    comment = proposal.comment,
                 )
             LauncherCommit.Activity(execution.id, false)
         }

@@ -21,7 +21,7 @@ import java.util.Locale
 internal fun seriesMetric(
     detail: StatisticsSeriesDetail,
     metric: DetailSeriesMetric,
-): String {
+): Pair<String, String> {
     val locale = LocalConfiguration.current.locales[0]
     val unavailable = stringResource(R.string.statistics_unavailable)
     val noSamples = stringResource(R.string.statistics_no_duration_samples)
@@ -50,7 +50,7 @@ internal fun seriesMetric(
             else -> durationMetric(detail.fact({ durations }, { activeDurations }), metric, locale, noSamples)
         }
     val label = if (detail is StatisticsSeriesDetail.Sequence) metric.sequenceLabel else metric.activityLabel
-    return stringResource(label, value ?: unavailable)
+    return stringResource(label, "") to (value ?: unavailable)
 }
 
 private inline fun <T> StatisticsSeriesDetail.fact(

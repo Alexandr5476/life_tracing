@@ -85,6 +85,7 @@ internal abstract class ActivityExecutionDao {
         "SELECT id, snapshot_id, plan_entry_id, started_at_ms, completed_at_ms, active_duration_ms, " +
             "primary_local_date, original_zone_id, original_utc_offset_minutes FROM activity_executions " +
             "WHERE context_type = 'STANDALONE' AND status = 'COMPLETED' AND deleted_at_ms IS NULL " +
+            "AND id NOT IN (SELECT id FROM history_groups) " +
             "AND primary_local_date BETWEEN :startDate AND :endDate " +
             "AND (:cursorDate IS NULL OR primary_local_date < :cursorDate " +
             "OR (primary_local_date = :cursorDate AND completed_at_ms < :cursorCompletedAtMs) " +
@@ -106,6 +107,7 @@ internal abstract class ActivityExecutionDao {
         "SELECT primary_local_date FROM activity_executions " +
             "INDEXED BY activity_executions_history_latest_root " +
             "WHERE context_type = 'STANDALONE' AND status = 'COMPLETED' AND deleted_at_ms IS NULL " +
+            "AND id NOT IN (SELECT id FROM history_groups) " +
             "ORDER BY primary_local_date DESC LIMIT 1",
     )
     abstract fun getLatestCompletedStandaloneHistoryRootDate(): String?
@@ -146,6 +148,7 @@ internal abstract class ActivityExecutionDao {
     @Query(
         "SELECT EXISTS(SELECT 1 FROM activity_executions " +
             "WHERE context_type = 'STANDALONE' AND status = 'COMPLETED' AND deleted_at_ms IS NULL " +
+            "AND id NOT IN (SELECT id FROM history_groups) " +
             "AND started_at_ms IS NOT NULL AND completed_at_ms IS NOT NULL " +
             "AND started_at_ms <= :endMs AND completed_at_ms >= :startMs " +
             "AND (:excludeId IS NULL OR id != :excludeId) LIMIT 1)",
@@ -850,6 +853,38 @@ internal abstract class ActivityExecutionDao {
         ) {
             throw ConcurrentModificationException("Sequence child history changed concurrently")
         }
+    }
+
+    @Transaction
+    open fun correctTimelineChild(
+        before: ActivityExecutionAggregateEntity,
+        after: ActivityExecutionAggregateEntity,
+        validationScope: SequenceChildValidationScope,
+    ) {
+        require(before.execution.status == "COMPLETED" && before.execution.deletedAtMs == null)
+        val oldPauses = before.pauses.associateBy { it.id }
+        require(oldPauses.keys == after.pauses.map { it.id }.toSet() && before.pauses.size == after.pauses.size)
+        after.pauses.forEach { pause ->
+            val old = oldPauses.getValue(pause.id)
+            require(old.copy(startedAtMs = pause.startedAtMs, endedAtMs = pause.endedAtMs) == pause)
+            if (old != pause) {
+                check(
+                    structurallyCorrectSequenceChildPauseUnchecked(
+                        old.id,
+                        old.activityExecutionId,
+                        old.startedAtMs,
+                        old.endedAtMs,
+                        pause.startedAtMs,
+                        pause.endedAtMs,
+                    ) == 1,
+                )
+            }
+        }
+        if (before.values != after.values) {
+            deleteValuesUnchecked(before.execution.id)
+            if (after.values.isNotEmpty()) insertValuesUnchecked(after.values)
+        }
+        correctSequenceChildTiming(before.copy(pauses = after.pauses, values = after.values), after, validationScope)
     }
 
     @Transaction

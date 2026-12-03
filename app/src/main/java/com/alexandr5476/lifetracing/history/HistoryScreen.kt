@@ -219,13 +219,16 @@ internal fun SequenceHistoryDetailRoute(
             }
         LifeTracingAccessibleTargets {
             CompositionLocalProvider(
-                LocalSequenceCommentEditor provides
-                    (load as? HistoryDetailLoad.Content)?.value?.let { detail ->
-                        { occurrence, text ->
-                            check(owner())
-                            controller.saveComment(occurrence, detail.updatedAt, text)
-                        }
-                    },
+                LocalTimelineActions provides
+                    TimelineActions(
+                        change = {
+                            detail,
+                            edit,
+                            ->
+                            if (admission.isShowing(detail)) controller.updateTimeline(detail, edit)
+                        },
+                        save = { detail -> if (admission.isShowing(detail)) controller.saveTimeline(detail) },
+                    ),
                 LocalSequenceHistoryAdmission provides admission,
                 LocalHistoryFocus provides focus,
             ) {
@@ -677,8 +680,6 @@ private fun SequenceHistoryMutationSurface(
             Column(Modifier.fillMaxSize()) {
                 SequenceStructuralSurface(detail, state, onAction)
             }
-        state.timingProposal != null -> Column(Modifier.fillMaxSize()) { SequenceTimingReview(detail, state, onAction) }
-        state.timingDraft != null -> Column(Modifier.fillMaxSize()) { SequenceTimingEditor(detail, state, onAction) }
         else -> state.issue?.let { SequenceMutationIssue(it) }
     }
 }
@@ -702,6 +703,7 @@ internal fun SequenceMutationIssue(issue: SequenceHistoryMutationIssue) {
             SequenceHistoryMutationIssue.INVALID_DATE_TIME -> R.string.manual_history_invalid_datetime
             SequenceHistoryMutationIssue.NONEXISTENT_LOCAL_TIME -> R.string.manual_history_nonexistent_time
             SequenceHistoryMutationIssue.AMBIGUOUS_LOCAL_TIME -> R.string.manual_history_ambiguous_time
+            SequenceHistoryMutationIssue.TIMELINE_OVERLAP -> R.string.timeline_overlap
             SequenceHistoryMutationIssue.INVALID_PROPOSAL -> R.string.sequence_history_invalid_proposal
             SequenceHistoryMutationIssue.STALE -> R.string.history_changed_review
             SequenceHistoryMutationIssue.READ_FAILURE -> R.string.history_read_failure

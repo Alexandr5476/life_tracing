@@ -42,6 +42,7 @@ import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.components.TemporalInput
 import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.ZoneOffset
@@ -61,7 +62,7 @@ internal fun ActivityCorrectionEditor(
     Text(stringResource(R.string.history_event_zone, draft.eventZoneId.id))
     if (detail.root.planEntryId == null) {
         draft.startedText?.let { started ->
-            CorrectionInput(
+            CorrectionTimeInput(
                 started,
                 ActivityHistoryMutationAction::EditStarted,
                 stringResource(R.string.history_correction_started),
@@ -72,7 +73,7 @@ internal fun ActivityCorrectionEditor(
             )
             CorrectionOffsets(draft.startedOffsets, draft.startedOffset, true, enabled)
         }
-        CorrectionInput(
+        CorrectionTimeInput(
             draft.completedText,
             ActivityHistoryMutationAction::EditCompleted,
             stringResource(R.string.history_correction_completed),
@@ -144,6 +145,28 @@ private fun CorrectionEditorFocus(
             if (admission.canFocus() && window.isWindowFocused) recovery.requestFocus()
         }
     }
+}
+
+@Composable
+private fun CorrectionTimeInput(
+    value: String,
+    action: (String) -> ActivityHistoryMutationAction,
+    label: String,
+    tag: String,
+    enabled: Boolean,
+    issue: ActivityHistoryMutationIssue?,
+    requester: FocusRequester?,
+) {
+    val input = LocalActivityCorrectionAdmission.current.input(action)
+    val focus = requester?.let { Modifier.focusRequester(it) } ?: Modifier
+    TemporalInput(
+        value,
+        { input(it) },
+        focus.testTag(tag),
+        { Text(label) },
+        enabled,
+        supportingText = issue?.let { { MutationIssue(it) } },
+    )
 }
 
 @Composable

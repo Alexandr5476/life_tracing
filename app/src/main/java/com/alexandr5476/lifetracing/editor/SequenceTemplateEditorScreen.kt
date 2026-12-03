@@ -593,7 +593,7 @@ private fun SequenceEditorForm(
         val present = dialogPresentation()
         androidx.compose.ui.window.Dialog(onDismissRequest = discard) {
             present {
-                androidx.compose.material3.Surface(shape = MaterialTheme.shapes.large) {
+                Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Column(Modifier.fillMaxWidth().heightIn(max = 640.dp).padding(12.dp)) {
                         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                             if (isNew) {

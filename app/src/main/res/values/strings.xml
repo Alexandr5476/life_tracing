@@ -113,10 +113,10 @@
     <string name="daily_statistics">Statistics</string>
     <string name="statistics_title">Statistics</string><string name="statistics_back">Back</string>
     <string name="statistics_period_day">Day</string><string name="statistics_period_week">Week</string><string name="statistics_period_month">Month</string><string name="statistics_period_year">Year</string><string name="statistics_period_custom">Custom</string><string name="statistics_period_all_time">All Time</string>
-    <string name="statistics_day_date">Date (YYYY-MM-DD)</string><string name="statistics_week_date">Week date (YYYY-MM-DD)</string><string name="statistics_month_date">Month (YYYY-MM)</string><string name="statistics_year_date">Year (YYYY)</string><string name="statistics_custom_start">Start date</string><string name="statistics_custom_end">End date</string>
-    <string name="statistics_apply">Apply</string><string name="statistics_apply_range">Apply range</string><string name="statistics_invalid_range">Enter dates in YYYY-MM-DD format with the end on or after the start.</string>
+    <string name="statistics_day_date">Date</string><string name="statistics_week_date">Week date</string><string name="statistics_month_date">Month</string><string name="statistics_year_date">Year</string><string name="statistics_custom_start">Start date</string><string name="statistics_custom_end">End date</string>
+    <string name="statistics_apply">Apply</string><string name="statistics_apply_range">Apply range</string><string name="statistics_invalid_range">Choose both dates. The end must be on or after the start.</string>
     <string name="statistics_previous">Previous</string><string name="statistics_next">Next</string><string name="statistics_loading">Loading statistics…</string><string name="statistics_failure">Statistics could not be loaded.</string><string name="statistics_retry">Retry</string><string name="statistics_empty">No executions in this period.</string>
-    <string name="statistics_tracked_time">Tracked time: %1$s</string><string name="statistics_top_level_executions">Top-level executions: %1$s</string><string name="statistics_active_days">Active days: %1$s</string><string name="statistics_average_per_active_day">Average tracked time per active day: %1$s</string><string name="statistics_sequence_pause_idle">Sequence pause and idle: %1$s</string><string name="statistics_series_title">Series</string><string name="statistics_executions">Executions: %1$s</string><string name="statistics_duration_total">Duration total: %1$s</string><string name="statistics_duration_average">Average duration: %1$s</string>
+    <string name="statistics_tracked_time">Tracked time: %1$s</string><string name="statistics_top_level_executions">Completed activities and sequences: %1$s</string><string name="statistics_active_days">Active days: %1$s</string><string name="statistics_average_per_active_day">Average tracked time per active day: %1$s</string><string name="statistics_sequence_pause_idle">Sequence pause and idle: %1$s</string><string name="statistics_series_title">Series</string><string name="statistics_executions">Executions: %1$s</string><string name="statistics_duration_total">Duration total: %1$s</string><string name="statistics_duration_average">Average duration: %1$s</string>
     <string name="statistics_unavailable">Unavailable</string><string name="statistics_no_duration_samples">No duration samples</string><string name="statistics_kind_activity">Activity</string><string name="statistics_kind_sequence">Sequence</string><string name="statistics_kind_one_off">One-off activities</string><string name="statistics_source_active">Current source</string><string name="statistics_source_archived">Archived source</string><string name="statistics_source_missing">No current source</string><string name="statistics_source_system">System one-off summary</string>
     <string name="statistics_refresh">Refresh</string><string name="statistics_detail_title">Series details</string><string name="statistics_duration_median">Median duration: %1$s</string><string name="statistics_duration_minimum">Minimum duration: %1$s</string><string name="statistics_duration_maximum">Maximum duration: %1$s</string><string name="statistics_total_pause_idle">Total pause and idle duration: %1$s</string><string name="statistics_average_pause_idle">Average pause and idle duration: %1$s</string><string name="statistics_average_per_active_day_count">Average executions per active day: %1$s</string><string name="statistics_first_performed">First performed: %1$s</string><string name="statistics_last_performed">Last performed: %1$s</string><string name="statistics_field_title">Fields</string><string name="statistics_field_recorded">Recorded: %1$s</string><string name="statistics_field_missing">Missing: %1$s</string><string name="statistics_field_coverage">Coverage: %1$s</string><string name="statistics_number_total">Total: %1$s</string><string name="statistics_number_average">Average: %1$s</string><string name="statistics_number_median">Median: %1$s</string><string name="statistics_number_minimum">Minimum: %1$s</string><string name="statistics_number_maximum">Maximum: %1$s</string><string name="statistics_category_values">Values</string><string name="statistics_field_text">Text values are not aggregated.</string><string name="statistics_period_title">Period</string>
     <string name="history_title">History</string>
@@ -190,8 +190,8 @@
     <string name="plan_load_more">Load more</string>
     <string name="plan_close">Close</string>
     <string name="plan_schedule">Schedule</string>
-    <string name="plan_date">Date (YYYY-MM-DD)</string>
-    <string name="plan_time">Time (HH:MM)</string>
+    <string name="plan_date">Date</string>
+    <string name="plan_time">Time</string>
     <string name="plan_save">Save</string>
     <string name="plan_floating_day">Any time</string>
     <string name="plan_exact_day">Exact time</string>
@@ -296,7 +296,7 @@
     <string name="activity_editor_reload">Reload</string>
     <string name="activity_editor_back">Back</string>
     <string name="activity_editor_name">Name</string>
-    <string name="activity_editor_short_comment">Short comment</string>
+    <string name="activity_editor_short_comment">Default comment</string>
     <string name="activity_editor_tracking">Time tracking</string>
     <string name="activity_editor_stopwatch">Stopwatch</string>
     <string name="activity_editor_timer">Timer</string>
@@ -334,7 +334,7 @@
     <string name="sequence_editor_retry">Retry</string>
     <string name="sequence_editor_back">Back</string>
     <string name="sequence_editor_name">Name</string>
-    <string name="sequence_editor_short_comment">Short comment</string>
+    <string name="sequence_editor_short_comment">Default comment</string>
     <string name="sequence_editor_settings">Settings</string>
     <string name="sequence_editor_no_live_pause">No-live step counts as pause</string>
     <string name="sequence_editor_auto_advance">Auto-advance</string>
@@ -463,8 +463,8 @@
     <string name="manual_history_loading">Loading activities…</string>
     <string name="manual_history_load_more">Load more</string>
     <string name="manual_history_template_loading">Loading activity…</string>
-    <string name="manual_history_started">Started (YYYY-MM-DD HH:MM)</string>
-    <string name="manual_history_completed">Completed (YYYY-MM-DD HH:MM)</string>
+    <string name="manual_history_started">Started</string>
+    <string name="manual_history_completed">Completed</string>
     <string name="manual_history_datetime_hint">Local date and time</string>
     <string name="manual_history_timer_target">Configured timer target: %1$s</string>
     <string name="manual_history_configured">Configured: %1$s</string>
@@ -507,8 +507,8 @@
     <string name="history_changed_review">History changed; review the current values before saving again.</string>
     <string name="history_correction_failure">The historical correction could not be saved.</string>
     <string name="history_delete_failure">The historical activity could not be deleted.</string>
-    <string name="history_correction_started">Start (YYYY-MM-DD HH:MM[:SS[.SSS]])</string>
-    <string name="history_correction_completed">Completion (YYYY-MM-DD HH:MM[:SS[.SSS]])</string>
+    <string name="history_correction_started">Start</string>
+    <string name="history_correction_completed">Completion</string>
     <string name="sequence_history_correct_timing">Correct timing</string>
     <string name="sequence_history_review_timing">Review changes</string>
     <string name="sequence_history_timing_review">Review timing correction</string>
@@ -667,8 +667,8 @@
     <string name="archived_templates_row_with_comment">Archived template. %1$s. Short comment: %2$s</string>
     <string name="archived_templates_restore_target">Restore %1$s</string>
     <string name="archived_templates_retry_target">Retry restoring %1$s</string>
-    <string name="plan_invalid_date">Enter a valid date (YYYY-MM-DD).</string>
-    <string name="plan_invalid_time">Enter a valid local time (HH:mm).</string>
+    <string name="plan_invalid_date">Choose a date.</string>
+    <string name="plan_invalid_time">Choose a local time.</string>
     <string name="plan_unsupported_time_precision">Use whole milliseconds for the time, for example 10:00:00.123.</string>
     <string name="plan_nonexistent_time">This local time does not exist.</string>
     <string name="plan_ambiguous_time">This local time occurs twice. Choose an occurrence.</string>
@@ -1064,10 +1064,10 @@
     <string name="statistics_period_unbounded">%1$s, without date limits</string>
     <string name="statistics_period_single_date">%1$s, %2$s</string>
     <string name="statistics_period_date_range">%1$s, %2$s to %3$s inclusive</string>
-    <string name="statistics_invalid_date">Enter a valid date in YYYY-MM-DD format.</string>
-    <string name="statistics_invalid_week">Enter a valid date in YYYY-MM-DD format within a complete week.</string>
-    <string name="statistics_invalid_month">Enter a valid month in YYYY-MM format.</string>
-    <string name="statistics_invalid_year">Enter a complete year in YYYY format.</string>
+    <string name="statistics_invalid_date">Choose a date.</string>
+    <string name="statistics_invalid_week">Choose a day in the week.</string>
+    <string name="statistics_invalid_month">Choose a month.</string>
+    <string name="statistics_invalid_year">Choose a year.</string>
     <string name="statistics_detail_kind">Series type: %1$s</string>
     <string name="statistics_detail_metrics">Series metrics</string>
     <string name="statistics_duration_samples">Executions with duration: %1$s</string>
@@ -1125,4 +1125,12 @@
     <string name="group_failed">Could not group these activities. Select consecutive activities.</string>
     <string name="step_choose_existing">Choose from library</string>
     <string name="library_close_menu">Close menu</string>
+    <string name="pick_value">Select</string>
+    <string name="wheel_day">Day</string>
+    <string name="wheel_month">Month</string>
+    <string name="wheel_year">Year</string>
+    <string name="wheel_hour">Hours</string>
+    <string name="wheel_minute">Minutes</string>
+    <string name="wheel_second">Seconds</string>
+    <string name="wheel_clear">Clear</string>
 </resources>

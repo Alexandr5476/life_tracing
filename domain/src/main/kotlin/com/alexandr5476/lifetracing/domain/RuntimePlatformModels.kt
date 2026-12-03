@@ -53,6 +53,7 @@ data class ActiveSequenceRuntime(
     val activitySnapshots: Map<ActivitySnapshotId, ActivityConfigSnapshot>,
     val currentChild: ActivityExecution?,
     val transitionCountdownTargetId: SequenceOccurrenceId?,
+    val stepComments: Map<SequenceOccurrenceId, String> = emptyMap(),
 ) : ActiveRuntime
 
 enum class ActiveSequenceState {

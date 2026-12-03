@@ -234,6 +234,34 @@ class DailyScreenPresentationTest {
     }
 
     @Test
+    fun nestedHistoryGroupsExpandOneLevelAtATime() {
+        val outer =
+            com.alexandr5476.lifetracing.domain
+                .CompletedActivityGroup("outer", "Trip", at, instant(600), 3)
+        val inner =
+            com.alexandr5476.lifetracing.domain
+                .CompletedActivityGroup("inner", "Station", at, instant(400), 2)
+        val records =
+            listOf("Train", "Platform", "Walk").mapIndexed { index, title ->
+                completedActivity(title, Duration.ofMinutes(2)).copy(
+                    group = outer,
+                    nestedGroups = if (index < 2) listOf(inner) else emptyList(),
+                )
+            }
+        screen(state(DailyDateRelation.PAST, DailyRead(emptyList(), emptyList(), records, null)))
+        composeTestRule.onNodeWithText("Station").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Trip").performClick()
+        composeTestRule.onNodeWithText("Walk").assertExists()
+        composeTestRule.onNodeWithText("Train").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Station").performClick()
+        composeTestRule.onNodeWithText("Train").assertExists()
+        composeTestRule.onNodeWithText("Platform").assertExists()
+        composeTestRule.onNodeWithText("Trip").performClick()
+        composeTestRule.onNodeWithText("Station").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Train").assertDoesNotExist()
+    }
+
+    @Test
     fun ordinaryPlanTimeOmitsOffsetAndOnlyPendingRowsAreDisplayed() {
         val pending =
             plan(
@@ -744,13 +772,13 @@ class DailyScreenPresentationTest {
         val runningBaseline = baseline(running.runtime, 12)
         val expanded = mutableListOf<SequenceExecutionId>()
         val harness = screen(daily(running, runningBaseline), actions, 12_000, expanded)
-        composeTestRule.onNodeWithText(string(R.string.daily_sequence_total, durationText(12))).assertIsDisplayed()
+        composeTestRule.onNodeWithText(durationText(12)).assertIsDisplayed()
         composeTestRule.onNodeWithText(durationText(2)).assertIsDisplayed()
         composeTestRule.onNodeWithTag("daily-expand-sequence").performClick()
         assertEquals(listOf(running.runtime.execution.id), expanded)
 
         composeTestRule.runOnIdle { harness.tick.longValue = 15_000 }
-        composeTestRule.onNodeWithText(string(R.string.daily_sequence_total, durationText(15))).assertIsDisplayed()
+        composeTestRule.onNodeWithText(durationText(15)).assertIsDisplayed()
         composeTestRule.onNodeWithText(durationText(5)).assertIsDisplayed()
         composeTestRule.onNodeWithText(string(R.string.daily_complete_step)).performClick()
         assertEquals(
@@ -766,10 +794,10 @@ class DailyScreenPresentationTest {
         val pausedBaseline = baseline(paused.runtime, 20)
         harness.state.value = daily(paused, pausedBaseline)
         composeTestRule.runOnIdle { harness.tick.longValue = 20_000 }
-        composeTestRule.onNodeWithText(string(R.string.daily_sequence_total, durationText(20))).assertIsDisplayed()
+        composeTestRule.onNodeWithText(durationText(20)).assertIsDisplayed()
         composeTestRule.onNodeWithText(durationText(2)).assertIsDisplayed()
         composeTestRule.runOnIdle { harness.tick.longValue = 200_000 }
-        composeTestRule.onNodeWithText(string(R.string.daily_sequence_total, durationText(200))).assertIsDisplayed()
+        composeTestRule.onNodeWithText(durationText(200)).assertIsDisplayed()
         composeTestRule.onNodeWithText(durationText(2)).assertIsDisplayed()
         composeTestRule.onNodeWithText(string(R.string.daily_resume)).assertIsDisplayed()
         composeTestRule.onNodeWithText(string(R.string.daily_complete_step)).assertDoesNotExist()
@@ -947,13 +975,25 @@ class DailyScreenPresentationTest {
             .onNodeWithContentDescription(
                 string(R.string.daily_stopwatch_elapsed, string(R.string.daily_duration_minutes, 0, 1)),
             ).assertExists()
-        composeTestRule.onNodeWithText(string(R.string.daily_running)).assertExists()
+        composeTestRule
+            .onNode(
+                androidx.compose.ui.test.SemanticsMatcher.expectValue(
+                    androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
+                    string(R.string.daily_running),
+                ),
+            ).assertExists()
         runtimeAction(R.string.daily_resume).assertDoesNotExist()
         runtimeAction(R.string.daily_pause).performSemanticsAction(SemanticsActions.OnClick)
         val paused = activity("Frozen stopwatch", TimeTrackingMode.STOPWATCH, pausedAtSeconds = 65, showSeconds = false)
         harness.state.value = daily(DailyActive.Activity(paused), baseline(paused, 70))
         composeTestRule.runOnIdle { harness.tick.longValue = 700_000 }
-        composeTestRule.onNodeWithText(string(R.string.daily_paused)).assertExists()
+        composeTestRule
+            .onNode(
+                androidx.compose.ui.test.SemanticsMatcher.expectValue(
+                    androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
+                    string(R.string.daily_paused),
+                ),
+            ).assertExists()
         composeTestRule
             .onNodeWithContentDescription(
                 string(R.string.daily_stopwatch_elapsed, string(R.string.daily_duration_minutes, 0, 1)),
@@ -1200,10 +1240,8 @@ class DailyScreenPresentationTest {
         harness.state.value = daily(running.copy(current = null), null)
         runtimeAction(R.string.daily_complete_step).assertDoesNotExist()
         composeTestRule
-            .onAllNodesWithText(
-                string(R.string.daily_timing_unavailable),
-                useUnmergedTree = true,
-            ).assertCountEquals(2)
+            .onNodeWithText(string(R.string.daily_timing_unavailable), useUnmergedTree = true)
+            .assertExists()
         val timer = singleStepSequence(snapshot("Missing child", TimeTrackingMode.TIMER)).active()
         harness.state.value =
             daily(timer.copy(runtime = timer.runtime.copy(currentChild = null)), baseline(timer.runtime, 2))

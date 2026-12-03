@@ -72,7 +72,10 @@ data class CompletedActivityHistoryRoot(
     override val originalZoneId: ZoneId,
     override val originalUtcOffsetMinutes: Int?,
     val group: CompletedActivityGroup? = null,
-) : CompletedHistoryRoot
+    val nestedGroups: List<CompletedActivityGroup> = emptyList(),
+) : CompletedHistoryRoot {
+    val groupPath: List<CompletedActivityGroup> get() = listOfNotNull(group) + nestedGroups
+}
 
 data class CompletedSequenceHistoryRoot(
     val executionId: SequenceExecutionId,

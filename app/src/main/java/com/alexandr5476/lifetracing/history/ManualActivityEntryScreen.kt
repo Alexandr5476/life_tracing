@@ -56,6 +56,7 @@ import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.TemporalInput
 import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.Duration
@@ -361,11 +362,11 @@ private fun TimeInput(
     action: (String) -> ManualActivityEntryAction,
 ) {
     val input = LocalManualEntryAdmission.current.input(action)
-    LifeTracingOutlinedTextField(
+    TemporalInput(
         value,
         { input(it) },
         enabled = enabled,
-        isError = issue != null,
+        minutePrecision = true,
         modifier =
             manualEntryInputTarget(enabled)
                 .fillMaxWidth()
@@ -374,15 +375,7 @@ private fun TimeInput(
                     setText { enabled && input(it.text) }
                 },
         label = { Text(stringResource(label)) },
-        supportingText = {
-            if (issue !=
-                null
-            ) {
-                IssueText(issue)
-            } else {
-                Text(stringResource(R.string.manual_history_datetime_hint))
-            }
-        },
+        supportingText = issue?.let { { IssueText(it) } },
     )
 }
 

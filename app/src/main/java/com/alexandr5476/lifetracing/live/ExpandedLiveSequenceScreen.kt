@@ -191,6 +191,7 @@ private fun ExpandedSequenceContent(
         ) {
             item {
                 SequenceHeader(sequence, state.displayBaseline, elapsedNow, backFocus)
+                EditSequenceComment(sequence.runtime, null, !state.commandInFlight, controller::refresh)
             }
             item { RouteFeedback(state, controller) }
             state.commandFailure?.let { failure ->
@@ -226,6 +227,7 @@ private fun ExpandedSequenceContent(
                     ui.editorFocus,
                     isSuspended = { suspended },
                 )
+                EditSequenceComment(sequence.runtime, row, !state.commandInFlight, controller::refresh)
             }
         }
     }
@@ -1352,4 +1354,31 @@ private fun Duration.accessibleDuration(spoken: Boolean): String {
         totalSeconds / 60 % 60,
         totalSeconds % 60,
     )
+}
+
+@Composable
+private fun EditSequenceComment(
+    runtime: com.alexandr5476.lifetracing.domain.ActiveSequenceRuntime,
+    step: ExpandedLiveSequenceOccurrence?,
+    enabled: Boolean,
+    refresh: () -> Unit,
+) {
+    var editing by remember(runtime.execution.id, step?.occurrence?.id) { mutableStateOf(false) }
+    val note =
+        if (step ==
+            null
+        ) {
+            runtime.snapshot.shortComment
+        } else {
+            runtime.stepComments[step.occurrence.id] ?: step.activity.shortComment
+        }
+    TextButton(enabled = enabled, onClick = { editing = true }) {
+        Text(note?.takeIf { it.isNotBlank() } ?: stringResource(R.string.live_comment))
+    }
+    if (editing) {
+        com.alexandr5476.lifetracing.daily.SequenceNote(runtime, step) {
+            editing = false
+            refresh()
+        }
+    }
 }

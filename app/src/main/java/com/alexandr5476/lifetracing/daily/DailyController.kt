@@ -380,13 +380,13 @@ class DailyController internal constructor(
             val context = CalendarTemporalContext(now, zoneId())
             val semantic = semanticGeneration.value
             if (!keepCurrentDay || !canRetainDay(context, semantic)) {
-            publishTemporalState(
-                mutableState.value.copy(
-                    dateRelation = relation(selectedDate, context.today),
-                    load = DailyLoadState.Loading,
-                    runtimeDisplayBaseline = null,
-                ),
-            )
+                publishTemporalState(
+                    mutableState.value.copy(
+                        dateRelation = relation(selectedDate, context.today),
+                        load = DailyLoadState.Loading,
+                        runtimeDisplayBaseline = null,
+                    ),
+                )
             }
             armDateBoundary(
                 context = context,

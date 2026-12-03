@@ -11,6 +11,7 @@
 
 package com.alexandr5476.lifetracing.launcher
 
+import com.alexandr5476.lifetracing.domain.ActiveSession
 import com.alexandr5476.lifetracing.domain.ActivityEntryValue
 import com.alexandr5476.lifetracing.domain.ActivityExecutionId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
@@ -116,6 +117,7 @@ sealed interface LauncherCommandState {
 
     data class Conflict(
         val message: String,
+        val overlapApproved: Boolean = false,
     ) : LauncherCommandState
 
     data class Rejected(
@@ -231,11 +233,19 @@ sealed interface StartActivityAction {
 
     data object RetryLaunch : StartActivityAction
 
+    data class ConfirmSwitch(
+        val expected: ActiveSession?,
+    ) : StartActivityAction
+
     data class OpenOptions(
         val id: ActivityTemplateId,
     ) : StartActivityAction
 
     data object CloseOptions : StartActivityAction
+
+    data class EditOptionComment(
+        val value: String,
+    ) : StartActivityAction
 
     data class EditOptionStart(
         val text: String,
@@ -395,6 +405,9 @@ class StartActivityController internal constructor(
     private val mutationGate: RuntimeMutationGate = RuntimeMutationGate(),
     private val readActivityTemplate: suspend (ActivityTemplateId) -> ActivityTemplate? = { null },
     private val overlapsCompletedHistory: suspend (Instant, Instant) -> Boolean = { _, _ -> false },
+    internal val liveSwitchPreviews: kotlinx.coroutines.flow.Flow<LiveSwitchPreview?> = emptyLiveSwitchPreviews,
+    private val switchLive: suspend (ActiveSession, LauncherDurableCommand) -> LauncherCommit =
+        { _, _ -> error("Switch unavailable") },
 ) {
     internal var replaceCommand: (suspend (LauncherDurableCommand) -> LauncherCommit)? = null
         private set
@@ -424,6 +437,35 @@ class StartActivityController internal constructor(
     private var preflightHandle: PreflightHandle? = null
     private var lastOverride: QuickMainValueOverride? = null
 
+    @Volatile private var approvedSwitch: Pair<Long, ActiveSession>? = null
+
+    private fun nextAttempt(expected: ActiveSession?): Long =
+        attemptGeneration.incrementAndGet().also { attempt ->
+            approvedSwitch = expected?.let { attempt to it }
+        }
+
+    private fun expectedSession(attempt: Long) = approvedSwitch?.takeIf { it.first == attempt }?.second
+
+    private suspend fun executeAttempt(
+        attempt: Long,
+        command: LauncherDurableCommand,
+    ): LauncherCommit =
+        expectedSession(attempt)?.let { switchLive(it, command) } ?: (replaceCommand ?: execute)(command)
+
+    private fun confirmSwitch(expected: ActiveSession?) {
+        synchronized(lifecycleLock) {
+            if (closed || !visible) return
+            val state = mutableState.value
+            val conflict = state.command as? LauncherCommandState.Conflict ?: return
+            mutableState.update { it.copy(command = LauncherCommandState.Idle) }
+            when {
+                state.oneOff != null -> executeOneOff(expected)
+                state.options is LauncherLoad.Content -> submitOptions(conflict.overlapApproved, expected)
+                else -> launch(lastOverride, expected)
+            }
+        }
+    }
+
     init {
         require(recentLimit > 0) { "Launcher Recent limit must be positive" }
         refreshHome()
@@ -438,6 +480,7 @@ class StartActivityController internal constructor(
             is StartActivityAction.ReorderPinned -> reorder(action.completeOrderedIds)
             is StartActivityAction.Launch -> launch(action.mainValueOverride)
             StartActivityAction.RetryLaunch -> retryLaunch()
+            is StartActivityAction.ConfirmSwitch -> confirmSwitch(action.expected)
             StartActivityAction.OpenOneOff -> openOneOff()
             StartActivityAction.CloseOneOff -> closeOneOff()
             is StartActivityAction.EditOneOffName -> editOneOff { it.copy(name = action.value) }
@@ -447,6 +490,7 @@ class StartActivityController internal constructor(
             StartActivityAction.ExecuteOneOff -> executeOneOff()
             is StartActivityAction.OpenOptions -> openOptions(action.id)
             StartActivityAction.CloseOptions -> closeOptions()
+            is StartActivityAction.EditOptionComment -> editOptions { it.copy(comment = action.value) }
             is StartActivityAction.EditOptionStart ->
                 editOptions {
                     it.copy(startedText = action.text, startedOffset = null, startedOffsets = emptyList())
@@ -752,7 +796,7 @@ class StartActivityController internal constructor(
         }
     }
 
-    private fun executeOneOff() {
+    private fun executeOneOff(expected: ActiveSession? = null) {
         synchronized(lifecycleLock) {
             if (closed || !visible || mutableState.value.command != LauncherCommandState.Idle) return
             val draft = mutableState.value.oneOff ?: return
@@ -765,7 +809,7 @@ class StartActivityController internal constructor(
                     }
                     return
                 }
-            val attempt = attemptGeneration.incrementAndGet()
+            val attempt = nextAttempt(expected)
             mutableState.update { it.copy(command = LauncherCommandState.Committing(attempt)) }
             pendingLaunchJob = scope.launch { commitOneOff(attempt, configuration) }
         }
@@ -781,7 +825,7 @@ class StartActivityController internal constructor(
                     mutationGate.admit {
                         LauncherDurableCommand.OneOff(draft, wallClock.now(), zoneId())
                     }
-                requireNotNull(admission).turn.run { (replaceCommand ?: execute)(admission.command) }
+                requireNotNull(admission).turn.run { executeAttempt(attempt, admission.command) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (conflict: LiveSessionConflictException) {
@@ -916,12 +960,15 @@ class StartActivityController internal constructor(
         openOptions(id)
     }
 
-    private fun submitOptions(approvedOverlap: Boolean) {
+    private fun submitOptions(
+        approvedOverlap: Boolean,
+        expected: ActiveSession? = null,
+    ) {
         val draft = (mutableState.value.options as? LauncherLoad.Content)?.value ?: return
         val approved = draft.overlap.takeIf { approvedOverlap }
         synchronized(lifecycleLock) {
             if (closed || !visible || mutableState.value.command != LauncherCommandState.Idle || draft.stale) return
-            val attempt = attemptGeneration.incrementAndGet()
+            val attempt = nextAttempt(expected)
             mutableState.update { it.copy(command = LauncherCommandState.Checking(attempt)) }
             pendingLaunchJob = scope.launch { prepareOptions(attempt, draft, approved) }
         }
@@ -942,8 +989,15 @@ class StartActivityController internal constructor(
                         return
                     }
                 }
-            if (first.isLive && hasLiveSession()) {
-                optionIssue(attempt, StartOptionsValidation.Invalid(StartOptionsIssue.LIVE_CONFLICT))
+            if (first.isLive && expectedSession(attempt) == null && hasLiveSession()) {
+                publishAttempt(
+                    attempt,
+                    checkingAttempt(attempt),
+                    LauncherCommandState.Conflict(
+                        "Active session",
+                        approved?.approves(first) == true,
+                    ),
+                )
                 return
             }
             val interval = first.interval
@@ -1067,7 +1121,7 @@ class StartActivityController internal constructor(
                             is StartOptionsValidation.Invalid -> throw StartOptionsValidationException(validated)
                         }
                     }
-                requireNotNull(admission).turn.run { (replaceCommand ?: execute)(admission.command) }
+                requireNotNull(admission).turn.run { executeAttempt(attempt, admission.command) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (invalid: StartOptionsValidationException) {
@@ -1095,8 +1149,8 @@ class StartActivityController internal constructor(
             } catch (_: ExpiredFinishTimerStartException) {
                 optionIssue(attempt, StartOptionsValidation.Invalid(StartOptionsIssue.EXPIRED_FINISH))
                 return
-            } catch (_: LiveSessionConflictException) {
-                optionIssue(attempt, StartOptionsValidation.Invalid(StartOptionsIssue.LIVE_CONFLICT))
+            } catch (conflict: LiveSessionConflictException) {
+                publishCommitResult(attempt, LauncherCommandState.Conflict(conflict.message(), overlapApproved))
                 return
             } catch (_: StaleLauncherTargetException) {
                 optionIssue(attempt, StartOptionsValidation.Invalid(StartOptionsIssue.STALE_TEMPLATE))
@@ -1126,7 +1180,10 @@ class StartActivityController internal constructor(
         val validation: StartOptionsValidation.Invalid,
     ) : IllegalArgumentException()
 
-    private fun launch(override: QuickMainValueOverride?) {
+    private fun launch(
+        override: QuickMainValueOverride?,
+        expected: ActiveSession? = null,
+    ) {
         val target = (mutableState.value.selected as? LauncherLoad.Content)?.value ?: return
         synchronized(lifecycleLock) {
             if (closed ||
@@ -1142,7 +1199,7 @@ class StartActivityController internal constructor(
                 mutableState.update { it.copy(command = LauncherCommandState.Rejected(rejection)) }
                 return
             }
-            val attemptId = attemptGeneration.incrementAndGet()
+            val attemptId = nextAttempt(expected)
             mutableState.update { it.copy(command = LauncherCommandState.Checking(attemptId)) }
             pendingLaunchJob = scope.launch { prepareLaunch(attemptId, target, override) }
         }
@@ -1160,7 +1217,7 @@ class StartActivityController internal constructor(
                 return
             }
             val hasConflict = initialLiveConflict?.invoke(target) ?: (target.isLive && hasLiveSession())
-            if (hasConflict) {
+            if (hasConflict && expectedSession(attemptId) == null) {
                 publishAttempt(
                     attemptId,
                     { it is LauncherCommandState.Checking && it.attemptId == attemptId },
@@ -1267,7 +1324,7 @@ class StartActivityController internal constructor(
             }
         val committed =
             try {
-                requireNotNull(admission).turn.run { (replaceCommand ?: execute)(admission.command) }
+                requireNotNull(admission).turn.run { executeAttempt(attemptId, admission.command) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (conflict: LiveSessionConflictException) {

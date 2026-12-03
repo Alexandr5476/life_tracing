@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
@@ -766,14 +767,20 @@ class StartActivityAccessibilityPersistenceTest {
     }
 
     @Test
-    fun semanticConflictRetryAndCommittedCoordinationFailureNeverDuplicateLaunch() {
+    fun confirmingTheDisplayedSessionSwitchStartsOnceEvenWhenCoordinationFails() {
         Fixture().use { fixture ->
             val active =
                 fixture.store.authoring.createActivityTemplate(
                     ActivityTemplateDraft("Existing", null, TimeTrackingMode.STOPWATCH, null),
                     createdAt = fixture.now,
                 )
-            fixture.store.library.startActivityFromTemplate(active.id, fixture.now, fixture.now, fixture.zone)
+            val previous =
+                fixture.store.library.startActivityFromTemplate(
+                    active.id,
+                    fixture.now,
+                    fixture.now,
+                    fixture.zone,
+                )
             val candidate =
                 fixture.store.authoring.createActivityTemplate(
                     ActivityTemplateDraft("Candidate", null, TimeTrackingMode.STOPWATCH, null),
@@ -784,11 +791,16 @@ class StartActivityAccessibilityPersistenceTest {
             fixture.start()
             invoke("Candidate")
             compose.waitUntil(10_000) { fixture.controller.state.value.command is LauncherCommandState.Conflict }
-            invoke(R.string.launcher_retry)
-            compose.waitUntil(10_000) { fixture.controller.state.value.command is LauncherCommandState.Conflict }
+            compose.onLazyNode(hasText(active.name)).assertIsDisplayed()
+            val clockPrefix = compose.activity.getString(R.string.daily_stopwatch_elapsed, "")
+            val clock = compose.onNodeWithContentDescription(clockPrefix, substring = true)
+
+            fun clockValue() =
+                clock.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription]
+            val initialValue = clockValue()
+            compose.waitUntil(5_000) { clockValue() != initialValue }
             assertTrue(fixture.writes.isEmpty())
-            fixture.store.live.completeActiveActivity(fixture.now)
-            invoke(R.string.launcher_retry)
+            invoke(R.string.launcher_switch_confirm)
             compose.waitUntil(10_000) { fixture.commits.get() == 1 }
             assertTrue(fixture.controller.state.value.command is LauncherCommandState.CommittedCoordinationFailure)
             assertEquals(candidate.id, (fixture.writes.single() as LauncherDurableCommand.StartActivity).templateId)
@@ -798,6 +810,13 @@ class StartActivityAccessibilityPersistenceTest {
             )
             fixture.reopen()
             assertEquals(2L to 0L, fixture.store.executionCounts())
+            assertEquals(
+                fixture.now,
+                fixture.store.activityCommands
+                    .getHistory(previous.id)
+                    ?.execution
+                    ?.completedAt,
+            )
             assertEquals(1, fixture.commits.get())
         }
     }
@@ -903,6 +922,32 @@ class StartActivityAccessibilityPersistenceTest {
                         end,
                         ->
                         withContext(Dispatchers.IO) { store.activityCommands.overlapsCompletedHistory(start, end) }
+                    },
+                    liveSwitchPreviews =
+                        kotlinx.coroutines.flow.flow {
+                            val active = withContext(Dispatchers.IO) { store.daily.getActive() }
+                            emit(
+                                active?.let {
+                                    val elapsed = android.os.SystemClock.elapsedRealtime()
+                                    com.alexandr5476.lifetracing.launcher.LiveSwitchPreview(
+                                        it,
+                                        com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline.capture(
+                                            it.runtime,
+                                            com.alexandr5476.lifetracing.domain
+                                                .WallMonotonicAnchor(now, elapsed),
+                                            elapsed,
+                                        ),
+                                    )
+                                },
+                            )
+                        },
+                    switchLive = { expected, command ->
+                        withContext(Dispatchers.IO) {
+                            store.live.finishAndStart(expected, command.at) {
+                                writes += command
+                                executeLauncherCommand(command, store.activityCommands, store.library)
+                            }
+                        }
                     },
                 )
             session =

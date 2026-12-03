@@ -8,7 +8,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
-import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.alexandr5476.lifetracing.LifeTracingRuntimeGraph
 import com.alexandr5476.lifetracing.MainActivity
@@ -19,6 +19,7 @@ import com.alexandr5476.lifetracing.data.persistence.LibraryRepository
 import com.alexandr5476.lifetracing.data.persistence.LiveSessionRepository
 import com.alexandr5476.lifetracing.data.persistence.PlanReadRepository
 import com.alexandr5476.lifetracing.data.persistence.PlanRepository
+import com.alexandr5476.lifetracing.data.persistence.SequenceHistoryCommandRepository
 import com.alexandr5476.lifetracing.data.persistence.StatisticsRepository
 import com.alexandr5476.lifetracing.data.persistence.TemplateAuthoringRepository
 import com.alexandr5476.lifetracing.domain.ActiveSessionKind
@@ -36,6 +37,7 @@ import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceStatus
 import com.alexandr5476.lifetracing.domain.SequenceExecutionStatus
 import com.alexandr5476.lifetracing.domain.SequenceHistoryDetail
 import com.alexandr5476.lifetracing.domain.SequenceHistoryStructuralRemovalMode
+import com.alexandr5476.lifetracing.domain.SequenceHistoryTimingCorrection
 import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
 import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
@@ -245,15 +247,9 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
 
         openSequence(timing)
         val timingBefore = requireNotNull(history.getSequenceDetail(timing))
-        composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:timing")
-        composeTestRule.onNodeWithTag("sequence-history-timing").revealInViewport().performClick()
-        replaceTimestamp(
-            "sequence-history-timestamp-root-ended",
-            timingBefore.root.completedAt.plusSeconds(1),
-            timingBefore.originalZoneId,
-        )
-        composeTestRule.onNodeWithTag("sequence-history-review-timing").assertIsDisplayed().performClick()
-        composeTestRule.onNodeWithTag("sequence-history-confirm-timing").assertIsDisplayed().performClick()
+        val timingStep = timingBefore.occurrences.single()
+        stageStep(timingStep, end = timingBefore.root.completedAt.plusSeconds(1))
+        composeTestRule.onNodeWithTag("timeline-save").performClick()
         composeTestRule.waitUntil(5_000) {
             history.getSequenceDetail(timing)?.root?.completedAt == timingBefore.root.completedAt.plusSeconds(1)
         }
@@ -374,7 +370,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         }
 
     @Test
-    fun productionRouteOverlapUsesIntervalUnionAndDateMoveRefreshesCanonicalProjections() {
+    fun productionRouteRejectsOverlappingDraftAndDateMoveRefreshesCanonicalProjections() {
         val context = composeTestRule.activity
         clearActiveSession(context)
         val suffix = System.nanoTime().toString()
@@ -391,53 +387,27 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         val overlapBefore = requireNotNull(history.getSequenceDetail(overlap))
         val later = overlapBefore.occurrences.last()
         val earlierStart = requireNotNull(later.enteredAt).minusSeconds(5)
-        composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:timing")
-        composeTestRule.onNodeWithTag("sequence-history-timing").revealInViewport().performClick()
-        replaceTimestamp(
-            "sequence-history-timestamp-occurrence-${later.occurrenceId.value}-entered",
-            earlierStart,
-            overlapBefore.originalZoneId,
+        stageStep(later, start = earlierStart)
+        composeTestRule.onNodeWithTag("timeline-save").performClick()
+        composeTestRule.waitUntil {
+            activeController().state.value.issue ==
+                SequenceHistoryMutationIssue.TIMELINE_OVERLAP
+        }
+        assertEquals(overlapBefore, history.getSequenceDetail(overlap))
+        stageStep(
+            later,
+            start = requireNotNull(later.enteredAt),
+            end = requireNotNull(later.completedAt).plusSeconds(1),
         )
-        replaceTimestamp(
-            "sequence-history-timestamp-child-${later.occurrenceId.value}-started",
-            earlierStart,
-            overlapBefore.originalZoneId,
-        )
-        val laterInterval = overlapBefore.intervals.single { it.occurrenceId == later.occurrenceId }
-        replaceTimestamp(
-            "sequence-history-timestamp-interval-${laterInterval.id.value}-started",
-            earlierStart,
-            overlapBefore.originalZoneId,
-        )
-        composeTestRule.onNodeWithTag("sequence-history-review-timing").assertIsDisplayed().performClick()
-        composeTestRule.onNodeWithTag("sequence-history-overlap-cancel").assertIsDisplayed().performClick()
-        assertEquals(overlapBefore.updatedAt, history.getSequenceDetail(overlap)?.updatedAt)
-        composeTestRule.onNodeWithTag("sequence-history-review-timing").assertIsDisplayed().performClick()
-        composeTestRule.onNodeWithTag("sequence-history-overlap-proceed").assertIsDisplayed().performClick()
-        composeTestRule.onNodeWithTag("sequence-history-confirm-timing").assertIsDisplayed().performClick()
-        composeTestRule.waitUntil(5_000) { history.getSequenceDetail(overlap)?.updatedAt != overlapBefore.updatedAt }
-        val overlapAfter = requireNotNull(history.getSequenceDetail(overlap))
-        assertEquals(java.time.Duration.ofSeconds(20), overlapAfter.root.activeDuration)
-        assertTrue(
-            overlapAfter.occurrences
-                .mapNotNull { it.child?.activeDuration }
-                .fold(java.time.Duration.ZERO) { total, duration -> total.plus(duration) } >
-                overlapAfter.root.activeDuration,
-        )
+        composeTestRule.onNodeWithTag("timeline-save").performClick()
+        composeTestRule.waitUntil { history.getSequenceDetail(overlap)?.updatedAt != overlapBefore.updatedAt }
         backToHistory()
 
         openSequence(moved)
         val movedBefore = requireNotNull(history.getSequenceDetail(moved))
         assertEquals(utcDate, movedBefore.root.primaryLocalDate)
-        composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:timing")
-        composeTestRule.onNodeWithTag("sequence-history-timing").revealInViewport().performClick()
-        replaceTimestamp(
-            "sequence-history-timestamp-root-started",
-            midnight.minusSeconds(30),
-            movedBefore.originalZoneId,
-        )
-        composeTestRule.onNodeWithTag("sequence-history-review-timing").assertIsDisplayed().performClick()
-        composeTestRule.onNodeWithTag("sequence-history-confirm-timing").assertIsDisplayed().performClick()
+        stageStep(movedBefore.occurrences.first(), start = midnight.minusSeconds(30))
+        composeTestRule.onNodeWithTag("timeline-save").performClick()
         composeTestRule.waitUntil(5_000) {
             history.getSequenceDetail(moved)?.root?.primaryLocalDate == utcDate.minusDays(1)
         }
@@ -482,28 +452,49 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         val third = original.occurrences[2]
         val overlappingStart = requireNotNull(second.enteredAt).plusSeconds(5)
         val thirdInterval = original.intervals.single { it.occurrenceId == third.occurrenceId }
-        composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:timing")
-        composeTestRule.onNodeWithTag("sequence-history-timing").revealInViewport().performClick()
-        replaceTimestamp(
-            "sequence-history-timestamp-occurrence-${third.occurrenceId.value}-entered",
-            overlappingStart,
-            original.originalZoneId,
-        )
-        replaceTimestamp(
-            "sequence-history-timestamp-child-${third.occurrenceId.value}-started",
-            overlappingStart,
-            original.originalZoneId,
-        )
-        replaceTimestamp(
-            "sequence-history-timestamp-interval-${thirdInterval.id.value}-started",
-            overlappingStart,
-            original.originalZoneId,
-        )
-        composeTestRule.onNodeWithTag("sequence-history-review-timing").assertIsDisplayed().performClick()
-        composeTestRule.onNodeWithTag("sequence-history-overlap-proceed").assertIsDisplayed().performClick()
-        composeTestRule.onNodeWithTag("sequence-history-confirm-timing").assertIsDisplayed().performClick()
-        composeTestRule.waitUntil(5_000) { history.getSequenceDetail(execution)?.updatedAt != original.updatedAt }
-
+        // This fixture predates disjoint step editing. Its union semantics remain reviewable during structural removal.
+        val controller = activeController()
+        val scope = composeTestRule.activity
+        val child = requireNotNull(third.child)
+        val overlapping =
+            SequenceHistoryTimingCorrection(
+                original.updatedAt,
+                occurrenceTimings =
+                    listOf(
+                        com.alexandr5476.lifetracing.domain.SequenceOccurrenceTimingCorrection(
+                            third.occurrenceId,
+                            overlappingStart,
+                            third.completedAt,
+                        ),
+                    ),
+                childTimings =
+                    listOf(
+                        com.alexandr5476.lifetracing.domain.SequenceChildTimingCorrection(
+                            child.executionId,
+                            com.alexandr5476.lifetracing.domain.ActivityHistoryTimeCorrection.Timed(
+                                overlappingStart,
+                                requireNotNull(third.completedAt),
+                            ),
+                        ),
+                    ),
+                finalIntervals =
+                    original.intervals.map {
+                        if (it.id ==
+                            thirdInterval.id
+                        ) {
+                            it.copy(startedAt = overlappingStart)
+                        } else {
+                            it
+                        }
+                    },
+            )
+        SequenceHistoryCommandRepository.create(scope).correctTiming(execution, overlapping, Instant.now())
+        composeTestRule.runOnIdle { controller.dispatch(SequenceHistoryMutationAction.Retry) }
+        composeTestRule.waitUntil {
+            (controller.state.value.load as? HistoryDetailLoad.Content)?.value?.updatedAt !=
+                null &&
+                (controller.state.value.load as? HistoryDetailLoad.Content)?.value?.updatedAt != original.updatedAt
+        }
         val beforeStructural = requireNotNull(history.getSequenceDetail(execution))
         val target = beforeStructural.occurrences.first()
         scrollToHistoryOccurrence(target.occurrenceId.value)
@@ -588,15 +579,8 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         val before = requireNotNull(HistoryReadRepository.create(context).getSequenceDetail(executionId))
 
         openSequence(executionId)
-        composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:timing")
-        composeTestRule.onNodeWithTag("sequence-history-timing").revealInViewport().performClick()
-        replaceTimestamp(
-            "sequence-history-timestamp-root-ended",
-            before.root.completedAt.plusSeconds(1),
-            before.originalZoneId,
-        )
-        composeTestRule.onNodeWithTag("sequence-history-review-timing").assertIsDisplayed().performClick()
-        composeTestRule.onNodeWithTag("sequence-history-confirm-timing").assertIsDisplayed().performClick()
+        stageStep(before.occurrences.last(), end = before.root.completedAt.plusSeconds(1))
+        composeTestRule.onNodeWithTag("timeline-save").performClick()
         composeTestRule.waitUntil(
             5_000,
         ) { plans.getPlan(plan.id)?.fulfilledAt == before.root.completedAt.plusSeconds(1) }
@@ -637,7 +621,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
             composeTestRule.onAllNodesWithTag("sequence-history-detail-list").fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("occurrence:$occurrenceId")
-        composeTestRule.onNodeWithTag(tag).revealInViewport()
+        composeTestRule.onNodeWithTag(tag).revealInViewport().performClick()
     }
 
     private fun backToHistory() {
@@ -659,20 +643,37 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         }
     }
 
-    private fun replaceTimestamp(
-        tag: String,
-        instant: Instant,
-        zoneId: ZoneId,
+    private fun activeController() =
+        requireNotNull(composeTestRule.activity.sequenceHistoryMutationRouteSessions.activeSession).controller
+
+    private fun stageStep(
+        step: com.alexandr5476.lifetracing.domain.SequenceHistoryOccurrence,
+        start: Instant = requireNotNull(step.enteredAt),
+        end: Instant = requireNotNull(step.completedAt),
     ) {
-        composeTestRule
-            .onNodeWithTag("sequence-history-timing-list")
-            .performScrollToKey(tag.removePrefix("sequence-history-timestamp-"))
-        composeTestRule
-            .onNodeWithTag(tag)
-            .revealInViewport()
-            .performTextReplacement(
-                DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(LocalDateTime.ofInstant(instant, zoneId)),
-            )
+        scrollToHistoryOccurrence(step.occurrenceId.value)
+        val zone = (activeController().state.value.load as HistoryDetailLoad.Content).value.originalZoneId
+
+        fun pick(
+            tag: String,
+            instant: Instant,
+        ) {
+            val text = DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(instant.atZone(zone))
+            composeTestRule
+                .onNodeWithTag(
+                    tag,
+                ).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetText) {
+                    assertTrue(
+                        it(
+                            androidx.compose.ui.text
+                                .AnnotatedString(text),
+                        ),
+                    )
+                }
+        }
+        pick("timeline-start", start)
+        pick("timeline-end", end)
+        composeTestRule.onNodeWithTag("timeline-apply").performClick()
     }
 
     private fun assertStructuralOverlapWarning() {
