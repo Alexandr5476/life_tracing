@@ -149,6 +149,11 @@ class RuntimePlatformModelsTest {
         assertEquals(Duration.ofSeconds(3), baseline.currentPauseElapsed(500))
         assertEquals(Duration.ofSeconds(5), baseline.currentPauseElapsed(2_500))
         assertEquals(Duration.ofSeconds(15), baseline.activeElapsed(2_500))
+        assertEquals(Duration.ofSeconds(25), baseline.wallElapsed(2_500))
+        val running = ActiveActivityRuntime(activitySession(resumed), resumed, watch)
+        val afterResume = RuntimeDisplayBaseline.capture(running, WallMonotonicAnchor(instant(16), 500), 500)
+        assertEquals(Duration.ofSeconds(18), afterResume.wallElapsed(2_500))
+        assertEquals(Duration.ofSeconds(13), afterResume.activeElapsed(2_500))
     }
 
     @Test

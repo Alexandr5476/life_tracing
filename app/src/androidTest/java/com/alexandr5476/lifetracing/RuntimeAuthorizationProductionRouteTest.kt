@@ -59,7 +59,6 @@ import com.alexandr5476.lifetracing.runtime.RuntimeNotificationCapability
 import com.alexandr5476.lifetracing.runtime.RuntimeNotificationChannelAvailability
 import com.alexandr5476.lifetracing.settings.CapabilitySection
 import com.alexandr5476.lifetracing.settings.SETTINGS_ARCHIVE
-import com.alexandr5476.lifetracing.settings.SETTINGS_BACK
 import com.alexandr5476.lifetracing.settings.exactAlarmStatus
 import com.alexandr5476.lifetracing.settings.notificationStatuses
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
@@ -140,8 +139,8 @@ class RuntimeAuthorizationProductionRouteTest {
                 assertTrue(archive())
                 assertFalse(retired())
             }
-            await("archived-back")
-            touch("archived-back", scroll = false)
+            await("archived-heading")
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             await(notifications.actionTag)
             compose.runOnIdle { assertFalse(retired()) }
 
@@ -178,8 +177,8 @@ class RuntimeAuthorizationProductionRouteTest {
             actual.notificationStatuses().forEach { assertText(scenario, it) }
             assertText(scenario, actual.capabilities.exactAlarmAuthorization.exactAlarmStatus())
             compose.runOnIdle { assertFalse(preRecreation()) }
-            touch(SETTINGS_BACK)
-            await("daily-settings")
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            await("primary-tab-settings")
             scenario.onActivity { assertEquals(2, fixture.registry.launches.size) }
         }
 
@@ -188,8 +187,8 @@ class RuntimeAuthorizationProductionRouteTest {
         withSettings { scenario, fixture ->
             scenario.onActivity { with(fixture) { facts = facts.withFailedInspection() } }
             touch(SETTINGS_ARCHIVE)
-            await("archived-back")
-            touch("archived-back", scroll = false)
+            await("archived-heading")
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             await(notifications.retryTag)
             assertText(scenario, R.string.settings_notification_inspection_failed)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -269,9 +268,10 @@ class RuntimeAuthorizationProductionRouteTest {
                 }
 
                 touch(notifications.actionTag)
-                val departedAction = nativeClick(SETTINGS_BACK)
-                compose.runOnIdle { assertTrue(departedAction()) }
-                await("daily-settings")
+                val departedAction = nativeClick(SETTINGS_ARCHIVE)
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                await("primary-tab-settings")
+                compose.runOnIdle { assertFalse(departedAction()) }
                 scenario.onActivity {
                     fixture.facts = fixture.facts.deliverable()
                     timer.notification.allowed = true
@@ -459,8 +459,8 @@ class RuntimeAuthorizationProductionRouteTest {
             heading.performKeyInput { pressKey(Key.Tab) }
             keyboard.awaitFocus(compose.onNodeWithTag(notifications.retryTag))
             touch(SETTINGS_ARCHIVE)
-            await("archived-back")
-            touch("archived-back", scroll = false)
+            await("archived-heading")
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             await(notifications.tag)
             assertText(scenario, R.string.settings_notification_delivery_available)
             compose.onNodeWithTag(notifications.retryTag).assertDoesNotExist()
@@ -646,9 +646,9 @@ class RuntimeAuthorizationProductionRouteTest {
                     fixture.registry = RecordingRegistry(it)
                     it.showContent(fixture.attach(it).controller)
                 }
-                await("daily-settings")
-                keyboard.awaitWindowFocus(compose.onNodeWithTag("daily-settings"))
-                touch("daily-settings")
+                await("primary-tab-settings")
+                keyboard.awaitWindowFocus(compose.onNodeWithTag("primary-tab-settings"))
+                touch("primary-tab-settings")
                 await("settings-page")
                 await(notifications.actionTag)
                 block(scenario, fixture)

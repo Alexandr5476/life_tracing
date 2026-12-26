@@ -59,10 +59,21 @@ class DailyHistoricalRangePersistenceTest {
         verifyRange("2026-10-25T00:30:00Z", "2026-10-25T01:30:00Z", includeDate = false)
     }
 
+    @Test
+    fun differentEndpointZonesRemainVisibleAfterReloadInAnotherZone() {
+        verifyRange(
+            "2026-06-01T21:30:00Z",
+            "2026-06-01T22:30:00Z",
+            includeDate = false,
+            endZone = ZoneId.of("America/New_York"),
+        )
+    }
+
     private fun verifyRange(
         startText: String,
         endText: String,
         includeDate: Boolean,
+        endZone: ZoneId = ZoneId.of("Europe/Berlin"),
     ) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "daily-historical-range-${UUID.randomUUID()}.db"
@@ -75,6 +86,7 @@ class DailyHistoricalRangePersistenceTest {
         val duration = Duration.between(start, end)
         var store = RuntimeRecoveryStore(context, name)
         try {
+            TimeZone.setDefault(TimeZone.getTimeZone(endZone))
             val activityTemplate =
                 store.authoring.createActivityTemplate(
                     ActivityTemplateDraft("Timed Activity", null, TimeTrackingMode.STOPWATCH, null),
@@ -135,6 +147,7 @@ class DailyHistoricalRangePersistenceTest {
                     assertEquals(primaryDate, root.primaryLocalDate)
                     assertEquals(end, root.completedAt)
                     assertEquals(zone, root.originalZoneId)
+                    assertEquals(endZone, root.endZoneId)
                     assertEquals(start.atZone(zone).offset.totalSeconds / 60, root.originalUtcOffsetMinutes)
                     when (root) {
                         is CompletedActivityHistoryRoot -> {
@@ -154,10 +167,10 @@ class DailyHistoricalRangePersistenceTest {
                     presentation.value =
                         DailyPresentationState(primaryDate, DailyDateRelation.PAST, DailyLoadState.Content(read))
                 }
-                val offsetChanges = start.atZone(zone).offset != end.atZone(zone).offset
-                val expected =
-                    endpoint(start, zone, false, offsetChanges) + " – " +
-                        endpoint(end, zone, includeDate, offsetChanges)
+                val offsetChanges = start.atZone(zone).offset != end.atZone(endZone).offset
+                val first = endpoint(start, zone, false, offsetChanges)
+                val last = endpoint(end, endZone, includeDate, offsetChanges)
+                val expected = if (zone == endZone) "$first – $last" else "$first · $zone – $last · $endZone"
                 val rows = compose.onAllNodesWithText(expected)
                 rows.assertCountEquals(3)
                 repeat(3) { rows[it].revealInViewport().assertIsDisplayed() }

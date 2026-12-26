@@ -39,6 +39,7 @@ import com.alexandr5476.lifetracing.history.ActivityHistoryMutationController
 import com.alexandr5476.lifetracing.history.HistoryController
 import com.alexandr5476.lifetracing.history.ManualActivityEntryController
 import com.alexandr5476.lifetracing.history.SequenceHistoryMutationController
+import com.alexandr5476.lifetracing.launcher.AuthoredLaunch
 import com.alexandr5476.lifetracing.launcher.CoroutinePreflightScheduler
 import com.alexandr5476.lifetracing.launcher.LauncherCommit
 import com.alexandr5476.lifetracing.launcher.LauncherDurableCommand
@@ -175,7 +176,7 @@ class LifeTracingRuntimeGraph internal constructor(
     },
     private val planControllerFactory: () -> PlanController = { error("Plan is unavailable") },
     private val historyControllerFactory: () -> HistoryController = { error("History is unavailable") },
-    private val manualActivityEntryControllerFactory: () -> ManualActivityEntryController = {
+    private val manualActivityEntryControllerFactory: (java.time.LocalDate?) -> ManualActivityEntryController = {
         error("Manual History entry is unavailable")
     },
     private val activityHistoryDetailControllerFactory: (
@@ -233,7 +234,8 @@ class LifeTracingRuntimeGraph internal constructor(
 
     fun createHistoryController(): HistoryController = historyControllerFactory()
 
-    fun createManualActivityEntryController(): ManualActivityEntryController = manualActivityEntryControllerFactory()
+    fun createManualActivityEntryController(date: java.time.LocalDate? = null): ManualActivityEntryController =
+        manualActivityEntryControllerFactory(date)
 
     fun createActivityHistoryDetailController(
         executionId: com.alexandr5476.lifetracing.domain.ActivityExecutionId,
@@ -647,7 +649,7 @@ class LifeTracingRuntimeGraph internal constructor(
                         coordinator.semanticGeneration,
                     )
                 },
-                {
+                { entryDate ->
                     ManualActivityEntryController(
                         uiScope,
                         { after ->
@@ -696,6 +698,7 @@ class LifeTracingRuntimeGraph internal constructor(
                         },
                         java.time.Instant::now,
                         ZoneId::systemDefault,
+                        entryDate = entryDate,
                     )
                 },
                 { executionId ->
@@ -759,6 +762,26 @@ class LifeTracingRuntimeGraph internal constructor(
                             }
                         },
                         java.time.Instant::now,
+                        previewDraft = { id, expected, edit ->
+                            withContext(
+                                kotlinx.coroutines.Dispatchers.IO,
+                            ) { historyReadRepository.readDraft(id, expected, edit) }
+                        },
+                        choices = { query, offset ->
+                            withContext(
+                                kotlinx.coroutines.Dispatchers.IO,
+                            ) { sequenceHistoryCommandRepository.replacementChoices(query, offset) }
+                        },
+                        prepare = { id ->
+                            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                sequenceHistoryCommandRepository.prepareReplacement(id, java.time.Instant.now())
+                            }
+                        },
+                        deleteRoot = { id, expected, at ->
+                            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                sequenceHistoryCommandRepository.deleteSequence(id, expected, at)
+                            }
+                        },
                     )
                 },
                 { initialPeriod ->
@@ -783,7 +806,7 @@ class LifeTracingRuntimeGraph internal constructor(
                 },
                 replaceActivity = { expected, command ->
                     withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        executeReplacement(expected, command, activityCommandRepository)
+                        executeReplacement(expected, command, activityCommandRepository, libraryRepository)
                     }
                 },
                 saveLiveDetails = { runtime, comment, values, pauseComment ->
@@ -979,6 +1002,14 @@ internal fun executeExpandedSequenceCommand(
             repository.makeNext(command.executionId, command.occurrenceId, command.at)
         is ExpandedSequenceCommand.DoAgain ->
             repository.doAgain(command.executionId, command.occurrenceId, command.placement, command.at)
+        is ExpandedSequenceCommand.RuntimeAddAuthored ->
+            repository.runtimeAddNewActivity(
+                command.executionId,
+                command.draft,
+                command.saveToLibrary,
+                command.placement,
+                command.at,
+            )
         is ExpandedSequenceCommand.RuntimeAdd ->
             repository.runtimeAdd(command.executionId, command.source, command.placement, command.at)
         is ExpandedSequenceCommand.SaveValues ->
@@ -1078,6 +1109,29 @@ internal fun executeLauncherCommand(
                 )
             LauncherCommit.Activity(execution.id, false)
         }
+        is LauncherDurableCommand.Authored ->
+            when (val creation = command.creation) {
+                is AuthoredLaunch.Activity -> {
+                    val execution =
+                        libraryRepository.executeNewActivity(
+                            creation.draft,
+                            creation.saveToLibrary,
+                            command.at,
+                            command.zoneId,
+                        )
+                    LauncherCommit.Activity(execution.id, creation.isLive)
+                }
+                is AuthoredLaunch.Sequence -> {
+                    val state =
+                        libraryRepository.startNewSequence(
+                            creation.draft,
+                            creation.saveToLibrary,
+                            command.at,
+                            command.zoneId,
+                        )
+                    LauncherCommit.Sequence(state.execution.id)
+                }
+            }
         is LauncherDurableCommand.OneOff -> {
             val source = ActivityEntrySource.OneOff(command.draft)
             val execution =
@@ -1169,6 +1223,7 @@ private fun executeReplacement(
     expected: com.alexandr5476.lifetracing.domain.ActivityExecution,
     command: LauncherDurableCommand,
     repo: ActivityCommandRepository,
+    library: LibraryRepository,
 ): LauncherCommit.Activity {
     val result =
         when (command) {
@@ -1179,6 +1234,10 @@ private fun executeReplacement(
                     command.at,
                     command.expectedRevision,
                 )
+            is LauncherDurableCommand.Authored -> {
+                val creation = command.creation as AuthoredLaunch.Activity
+                library.executeNewActivity(creation.draft, creation.saveToLibrary, command.at, command.zoneId, expected)
+            }
             is LauncherDurableCommand.OneOff ->
                 repo.replaceLive(
                     expected,

@@ -86,6 +86,7 @@ object ActivityExecutionValidator {
     }
 
     fun requireValidState(execution: ActivityExecution) {
+        require(execution.endZoneId == null || execution.completedAt != null) { "End zone requires completion" }
         val openPauses = execution.pauses.count { it.endedAt == null }
         when (execution.status) {
             ActivityExecutionStatus.RUNNING -> {
@@ -236,6 +237,7 @@ class ActivityExecutionFactory(
                 status = ActivityExecutionStatus.COMPLETED,
                 startedAt = persistedStart,
                 completedAt = persistedCompletion,
+                endZoneId = zoneId,
                 activeDuration =
                     ActivityExecutionDurationCalculator.calculate(
                         persistedStart,
@@ -588,7 +590,7 @@ object ActivityExecutionTransitions {
     }
 }
 
-private fun ActivityConfigSnapshot.materializedDefaults(): List<ActivityExecutionFieldValue> =
+fun ActivityConfigSnapshot.materializedDefaults(): List<ActivityExecutionFieldValue> =
     fields.mapNotNull { field ->
         when (field.type) {
             CustomFieldType.NUMBER -> field.defaultNumberScaled?.let { NumberExecutionValue(field.id, it) }

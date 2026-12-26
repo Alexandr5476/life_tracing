@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.alexandr5476.lifetracing.R
 
 @Composable
 internal fun PlayButton(
@@ -16,6 +17,7 @@ internal fun PlayButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    markComplete: Boolean = false,
 ) {
     FilledIconButton(
         onClick = onClick,
@@ -25,7 +27,7 @@ internal fun PlayButton(
         androidx.compose.material3.Icon(
             painter =
                 androidx.compose.ui.res
-                    .painterResource(com.alexandr5476.lifetracing.R.drawable.ic_play_filled),
+                    .painterResource(if (markComplete) R.drawable.ic_check else R.drawable.ic_play_filled),
             contentDescription = null,
             modifier = Modifier.size(20.dp),
         )

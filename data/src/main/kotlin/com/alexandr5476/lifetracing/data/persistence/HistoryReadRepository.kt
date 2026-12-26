@@ -22,12 +22,9 @@ import com.alexandr5476.lifetracing.domain.PlanEntryId
 import com.alexandr5476.lifetracing.domain.SequenceConfigSnapshot
 import com.alexandr5476.lifetracing.domain.SequenceExecutionId
 import com.alexandr5476.lifetracing.domain.SequenceExecutionStatus
-import com.alexandr5476.lifetracing.domain.SequenceExecutionValidator
-import com.alexandr5476.lifetracing.domain.SequenceHistoricalTimingGraphValidator
 import com.alexandr5476.lifetracing.domain.SequenceHistoryActualValue
 import com.alexandr5476.lifetracing.domain.SequenceHistoryCategoryOption
 import com.alexandr5476.lifetracing.domain.SequenceHistoryChildActivity
-import com.alexandr5476.lifetracing.domain.SequenceHistoryChildExecution
 import com.alexandr5476.lifetracing.domain.SequenceHistoryChildMutationFacts
 import com.alexandr5476.lifetracing.domain.SequenceHistoryConfiguredValue
 import com.alexandr5476.lifetracing.domain.SequenceHistoryDetail
@@ -161,60 +158,37 @@ class HistoryReadRepository internal constructor(
             )
         }
 
-    @Suppress("LongMethod") // Point detail intentionally composes one owned historical graph.
-    fun getSequenceDetail(id: SequenceExecutionId): SequenceHistoryDetail? =
+    fun getSequenceDetail(id: SequenceExecutionId): SequenceHistoryDetail? = readDraft(id, null, null)
+
+    @Suppress("LongMethod") // Projects the same frozen graph for the historical reader and draft editor.
+    fun readDraft(
+        id: SequenceExecutionId,
+        expected: Instant?,
+        edit: com.alexandr5476.lifetracing.domain.SequenceTimelineEdit?,
+    ): SequenceHistoryDetail? =
         transaction {
-            val execution =
-                database.sequenceExecutionDao().getHistoryAggregate(id.value)?.toDomain() ?: return@transaction null
+            val before = database.sequenceExecutionDao().getHistoryAggregate(id.value) ?: return@transaction null
+            val source = HistoryDraftGraph.load(database, before)
+            if (expected != null &&
+                source.root.updatedAt != expected
+            ) {
+                throw ConcurrentModificationException("Sequence history changed")
+            }
+            val graph = edit?.let { source.apply(it, Instant.now()) } ?: source
+            val execution = graph.root
             require(
                 execution.status == SequenceExecutionStatus.COMPLETED ||
                     execution.status == SequenceExecutionStatus.ENDED_EARLY,
-            ) { "Sequence detail is available only for terminal history" }
-            val snapshot =
-                requireNotNull(database.sequenceSnapshotDao().getAggregate(execution.snapshotId.value)) {
-                    "Sequence history references a missing snapshot: ${execution.snapshotId.value}"
-                }.toDomain()
-            SequenceExecutionValidator.requireValid(execution, snapshot)
-            val activitySnapshots =
-                execution.occurrences
-                    .map { it.activitySnapshotId.value }
-                    .distinct()
-                    .chunked(SQLITE_BIND_CHUNK_SIZE)
-                    .flatMap(database.activitySnapshotDao()::getAggregates)
-                    .map(ActivitySnapshotAggregateEntity::toDomain)
-                    .associateBy(ActivityConfigSnapshot::id)
-            require(activitySnapshots.keys.containsAll(execution.occurrences.map { it.activitySnapshotId })) {
-                "Sequence occurrence references a missing Activity snapshot"
-            }
-            val childAggregates =
-                database
-                    .activityExecutionDao()
-                    .getSequenceChildAggregates(id.value)
+            )
+            val snapshot = graph.snapshot
+            val activitySnapshots = graph.activities
             val children =
-                childAggregates
-                    .map(ActivityExecutionAggregateEntity::toDomain)
-                    .associateBy { child ->
-                        require(child.context == ActivityExecutionContext.SEQUENCE_CHILD) {
-                            "Sequence child query returned a non-child execution"
-                        }
-                        require(child.sequenceExecutionId == id) {
-                            "Sequence child belongs to another Sequence execution"
-                        }
-                        requireNotNull(child.sequenceOccurrenceId) {
-                            "Sequence child is missing its occurrence linkage"
-                        }
-                    }
-            require(children.size == childAggregates.size) {
-                "Multiple children reference one Sequence occurrence"
-            }
-            val historyChildren =
-                children.values.map { child ->
-                    SequenceHistoryChildExecution(child, activitySnapshots.getValue(child.snapshotId)).also {
-                        ActivityExecutionValidator.requireValid(child, it.snapshot)
-                    }
+                graph.children.associate {
+                    requireNotNull(
+                        it.execution.sequenceOccurrenceId,
+                    ) to it.execution
                 }
-            SequenceHistoricalTimingGraphValidator.requireValid(execution, snapshot, historyChildren)
-            val comments = database.sequenceExecutionDao().historyComments(id.value).associate { it.target to it.text }
+            val comments = graph.comments
             SequenceHistoryDetail(
                 root =
                     execution.toHistoryRoot(snapshot).copy(
@@ -224,7 +198,7 @@ class HistoryReadRepository internal constructor(
                                     ?: snapshot.shortComment
                             )?.ifEmpty { null },
                     ),
-                updatedAt = execution.updatedAt,
+                updatedAt = source.root.updatedAt,
                 originalZoneId = execution.originalZoneId,
                 settings = snapshot.settings,
                 fields = snapshot.toHistoryFields(execution.values),
@@ -272,7 +246,7 @@ class HistoryReadRepository internal constructor(
             )
         }
 
-    private fun ActivityConfigSnapshot.toHistoryFields(
+    internal fun ActivityConfigSnapshot.toHistoryFields(
         values: List<com.alexandr5476.lifetracing.domain.ActivityExecutionFieldValue>,
         fields: List<com.alexandr5476.lifetracing.domain.ActivitySnapshotField> = this.fields,
     ): List<ActivityHistoryField> {
@@ -310,6 +284,7 @@ class HistoryReadRepository internal constructor(
             snapshot.toHistoryFields(values),
             originalZoneId,
             originalUtcOffsetMinutes,
+            endZoneId = endZoneId,
         )
 
     private fun ActivityExecution.toHistoryMutationFacts() =
@@ -404,6 +379,7 @@ class HistoryReadRepository internal constructor(
             snapshot.shortComment,
             originalZoneId,
             originalUtcOffsetMinutes,
+            endZoneId = endZoneId,
         )
 
     private fun requireTerminalDuration(
@@ -461,6 +437,7 @@ class HistoryReadRepository internal constructor(
             timerTarget = snapshot.timerTarget,
             originalZoneId = originalZoneId,
             originalUtcOffsetMinutes = originalUtcOffsetMinutes,
+            endZoneId = endZoneId,
         )
 
     private fun ActivityHistoryRootEntity.toDomain(snapshot: ActivitySnapshotSummaryEntity) =
@@ -476,6 +453,7 @@ class HistoryReadRepository internal constructor(
             shortComment = snapshot.shortComment,
             timeTrackingMode = snapshot.timeTrackingMode.toTimeTrackingMode(),
             timerTarget = snapshot.timerTargetMs?.let(Duration::ofMillis),
+            endZoneId = endZoneId?.let(ZoneId::of),
             originalZoneId = historicalZone(originalZoneId, originalUtcOffsetMinutes, startedAtMs ?: completedAtMs),
             originalUtcOffsetMinutes = originalUtcOffsetMinutes,
         )
@@ -499,6 +477,7 @@ class HistoryReadRepository internal constructor(
         planEntryId = planEntryId?.let(::PlanEntryId),
         title = snapshot.name,
         shortComment = (comment ?: snapshot.shortComment)?.ifEmpty { null },
+        endZoneId = endZoneId?.let(ZoneId::of),
         originalZoneId = historicalZone(originalZoneId, originalUtcOffsetMinutes, startedAtMs),
         originalUtcOffsetMinutes = originalUtcOffsetMinutes,
     )
@@ -544,7 +523,6 @@ class HistoryReadRepository internal constructor(
 
     companion object {
         const val MAXIMUM_RESULT_LIMIT = 500
-        private const val SQLITE_BIND_CHUNK_SIZE = 900
         private const val SECONDS_PER_MINUTE = 60
 
         private val HISTORY_ORDER =

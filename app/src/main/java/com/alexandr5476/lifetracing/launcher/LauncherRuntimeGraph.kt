@@ -19,6 +19,10 @@ internal fun LifeTracingRepositories.createLauncherController(
 ): StartActivityController =
     StartActivityController(
         scope = uiScope,
+        hasBrowseableContents = { withContext(Dispatchers.IO) { library.hasBrowseableContents() } },
+        setPinned = { id, pinned ->
+            withContext(Dispatchers.IO) { if (pinned) library.pin(id) else library.unpin(id) }
+        },
         readRecent = { limit -> withContext(Dispatchers.IO) { library.getRecent(limit) } },
         readPinned = { withContext(Dispatchers.IO) { library.getPinned() } },
         searchLibrary = { query -> withContext(Dispatchers.IO) { library.search(query) } },

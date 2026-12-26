@@ -109,4 +109,5 @@ data class SequenceHistoryChildActivity(
     val fields: List<ActivityHistoryField>,
     val originalZoneId: ZoneId,
     val originalUtcOffsetMinutes: Int?,
+    val endZoneId: ZoneId? = null,
 )

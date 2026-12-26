@@ -1,5 +1,5 @@
 <resources>
-    <string name="group_pick_activity">Выбрать активность из библиотеки</string>
-    <string name="group_create_activity">Создать активность в библиотеке</string>
-    <string name="group_edit_activity">Изменить активность группы</string>
+    <string name="group_pick_activity">Выбрать дело из библиотеки</string>
+    <string name="group_create_activity">Создать дело в библиотеке</string>
+    <string name="group_edit_activity">Изменить дело группы</string>
 </resources>

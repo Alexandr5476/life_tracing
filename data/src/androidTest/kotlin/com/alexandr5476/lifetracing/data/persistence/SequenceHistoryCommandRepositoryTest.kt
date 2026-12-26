@@ -89,6 +89,250 @@ class SequenceHistoryCommandRepositoryTest {
     fun tearDown() = database.close()
 
     @Test
+    fun deletingWholeSequenceExcludesRootAndChildrenAndRetainsFulfillment() {
+        val plan = linkFulfilledPlan("whole-deletion-plan")
+        val read = HistoryReadRepository(database)
+        val detail = requireNotNull(read.getSequenceDetail(SEQUENCE_ID))
+        val oldPlan = database.planEntryDao().getById(plan.id)
+        assertThrows(ConcurrentModificationException::class.java) {
+            repository.deleteSequence(SEQUENCE_ID, detail.updatedAt.minusMillis(1), second(45))
+        }
+        assertEquals(detail, read.getSequenceDetail(SEQUENCE_ID))
+        repository.deleteSequence(SEQUENCE_ID, detail.updatedAt, second(45))
+        assertNull(read.getSequenceDetail(SEQUENCE_ID))
+        assertFalse(read.roots(detail.root.primaryLocalDate).any { it == detail.root })
+        assertEquals(45_000L, database.sequenceExecutionDao().getById(SEQUENCE_ID.value)?.deletedAtMs)
+        assertTrue(
+            database.activityExecutionDao().getSequenceChildAggregates(SEQUENCE_ID.value).all {
+                it.execution.deletedAtMs == 45_000L
+            },
+        )
+        val stats = StatisticsRepository(database) { StatisticsSeriesId("unused") }
+        assertEquals(0L, stats.overview(StatisticsPeriod.AllTime).global.topLevelExecutionCount)
+        assertEquals(
+            0L,
+            stats.activitySeries(StatisticsSeriesId("activity-series"), StatisticsPeriod.AllTime).executionCount,
+        )
+        assertEquals(
+            0L,
+            stats.sequenceSeries(StatisticsSeriesId("sequence-series"), StatisticsPeriod.AllTime).executionCount,
+        )
+        assertEquals(oldPlan, database.planEntryDao().getById(plan.id))
+    }
+
+    @Test
+    fun wholeSequenceDeleteRejectsAChildChangedAfterCommandTimeWithoutPartialDeletion() {
+        val root = requireNotNull(database.sequenceExecutionDao().getById(SEQUENCE_ID.value))
+        database.openHelper.writableDatabase.execSQL(
+            "UPDATE activity_executions SET updated_at_ms = 46000 WHERE id = 'child-b'",
+        )
+        assertThrows(ConcurrentModificationException::class.java) {
+            repository.deleteSequence(SEQUENCE_ID, Instant.ofEpochMilli(root.updatedAtMs), second(45))
+        }
+        assertEquals(root, database.sequenceExecutionDao().getById(SEQUENCE_ID.value))
+        assertTrue(
+            database.activityExecutionDao().getSequenceChildAggregates(SEQUENCE_ID.value).all {
+                it.execution.deletedAtMs ==
+                    null
+            },
+        )
+    }
+
+    @Test
+    fun stagedReplacementUsesNewDefaultsAndSeriesAndDoesNotPersistUntilSequenceSave() {
+        database.statisticsSeriesDao().insert(StatisticsSeriesEntity("new-series", "ACTIVITY", "New activity", 0, null))
+        database.activityTemplateDao().insertAggregate(
+            ActivityTemplateAggregateEntity(
+                ActivityTemplateEntity(
+                    "new-template",
+                    "Walk",
+                    "outside",
+                    "STOPWATCH",
+                    null,
+                    "new-series",
+                    createdAtMs = 0,
+                    updatedAtMs = 0,
+                    deletedAtMs = null,
+                    folderId = null,
+                ),
+                ActivityTemplateSettingsEntity("new-template"),
+                fields =
+                    listOf(
+                        ActivityTemplateFieldEntity(
+                            "new-field",
+                            "new-template",
+                            0,
+                            "Distance",
+                            "NUMBER",
+                            "km",
+                            1,
+                            2_500,
+                            null,
+                            null,
+                            createdAtMs = 0,
+                            updatedAtMs = 0,
+                            deletedAtMs = null,
+                        ),
+                    ),
+            ),
+        )
+        val read = HistoryReadRepository(database)
+        val before = requireNotNull(read.getSequenceDetail(SEQUENCE_ID))
+        val original = before.occurrences.first()
+        val choice = repository.replacementChoices("Walk", 0).single()
+        val candidate = repository.prepareReplacement(choice.id, second(40))
+        val op =
+            com.alexandr5476.lifetracing.domain.SequenceHistoryDraftOperation.Replace(
+                original.occurrenceId,
+                candidate,
+            )
+        assertEquals(ActivityHistoryActualValue.Number(2_500), candidate.fields.single().actualValue)
+        val edit =
+            SequenceTimelineEdit(
+                operations = listOf(op),
+                rootComment = "walked",
+                stepValues =
+                    mapOf(
+                        original.occurrenceId to listOf(NumberExecutionValue(candidate.fields.single().id, 3_500)),
+                    ),
+            )
+        val projected = requireNotNull(read.readDraft(SEQUENCE_ID, before.updatedAt, edit))
+        assertEquals(
+            "Walk",
+            projected.occurrences
+                .first()
+                .activity.title,
+        )
+        assertEquals(
+            ActivityHistoryActualValue.Number(3_500),
+            projected.occurrences
+                .first()
+                .child!!
+                .fields
+                .single()
+                .actualValue,
+        )
+        assertEquals(original.enteredAt, projected.occurrences.first().enteredAt)
+        assertEquals(original.completedAt, projected.occurrences.first().completedAt)
+        assertEquals(before, read.getSequenceDetail(SEQUENCE_ID))
+        assertNull(database.activitySnapshotDao().getAggregate(candidate.snapshot.id.value))
+        val saved =
+            repository.correctTiming(
+                SEQUENCE_ID,
+                SequenceHistoryTimingCorrection(before.updatedAt, timeline = edit),
+                second(45).plusNanos(123),
+            )
+        assertEquals(second(45), saved.execution.updatedAt)
+        val after = requireNotNull(read.getSequenceDetail(SEQUENCE_ID))
+        assertEquals(projected.copy(updatedAt = second(45)), after)
+        val stats = StatisticsRepository(database) { StatisticsSeriesId("unused") }
+        assertEquals(
+            1L,
+            stats.activitySeries(StatisticsSeriesId("new-series"), StatisticsPeriod.AllTime).executionCount,
+        )
+        assertEquals(
+            1L,
+            stats.activitySeries(StatisticsSeriesId("activity-series"), StatisticsPeriod.AllTime).executionCount,
+        )
+    }
+
+    @Test
+    fun timedReplacementWithNoLiveKeepsPriorPauseOnSequenceAndMissingChildDuration() {
+        seedPausedGraph()
+        database.activityTemplateDao().insertAggregate(
+            ActivityTemplateAggregateEntity(
+                ActivityTemplateEntity(
+                    "no-live",
+                    "Check",
+                    null,
+                    "NO_LIVE_TRACKING",
+                    null,
+                    "activity-series",
+                    createdAtMs = 0,
+                    updatedAtMs = 0,
+                    deletedAtMs = null,
+                    folderId = null,
+                ),
+                ActivityTemplateSettingsEntity("no-live"),
+            ),
+        )
+        val history = HistoryReadRepository(database)
+        val original = requireNotNull(history.getSequenceDetail(PAUSED_SEQUENCE_ID))
+        val first = original.occurrences.first()
+        val pause = requireNotNull(first.childMutationFacts).pauses.single()
+        val selected = repository.prepareReplacement("no-live", second(40))
+        val edit =
+            SequenceTimelineEdit(
+                operations =
+                    listOf(
+                        com.alexandr5476.lifetracing.domain.SequenceHistoryDraftOperation
+                            .Replace(first.occurrenceId, selected),
+                    ),
+            )
+        repository.correctTiming(
+            PAUSED_SEQUENCE_ID,
+            SequenceHistoryTimingCorrection(original.updatedAt, timeline = edit),
+            second(45),
+        )
+        val updated = requireNotNull(history.getSequenceDetail(PAUSED_SEQUENCE_ID))
+        val replaced = updated.occurrences.first()
+        assertEquals(first.enteredAt, replaced.enteredAt)
+        assertEquals(first.completedAt, replaced.completedAt)
+        assertNull(replaced.child!!.startedAt)
+        assertNull(replaced.child!!.activeDuration)
+        val explicit = updated.intervals.single { it.kind == SequenceIntervalKind.EXPLICIT_PAUSE }
+        assertEquals(pause.startedAt, explicit.startedAt)
+        assertEquals(pause.endedAt, explicit.endedAt)
+    }
+
+    @Test
+    fun convertingPerformedStepToPausePreservesRootSpanAndCommitsOtherEditsAtomically() {
+        val read = HistoryReadRepository(database)
+        val before = requireNotNull(read.getSequenceDetail(SEQUENCE_ID))
+        val target = before.occurrences.first()
+        val remaining = before.intervals.filterNot { it.occurrenceId == target.occurrenceId }
+        val command =
+            SequenceHistoryStructuralRemovalCommand(
+                before.updatedAt,
+                target.occurrenceId,
+                requireNotNull(target.child).executionId,
+                SequenceHistoryStructuralRemovalMode.LEAVE_GAP,
+                before.root.completedAt,
+                remaining,
+            )
+        val pause =
+            SequenceInterval(
+                SequenceIntervalId("replacement-pause"),
+                SequenceIntervalKind.EXPLICIT_PAUSE,
+                requireNotNull(target.enteredAt),
+                requireNotNull(target.completedAt),
+                null,
+            )
+        val edit =
+            SequenceTimelineEdit(
+                rootComment = "rested",
+                operations =
+                    listOf(
+                        com.alexandr5476.lifetracing.domain.SequenceHistoryDraftOperation
+                            .Remove(command, listOf(pause)),
+                    ),
+            )
+        val projected = requireNotNull(read.readDraft(SEQUENCE_ID, before.updatedAt, edit))
+        assertEquals(before, read.getSequenceDetail(SEQUENCE_ID))
+        assertEquals(before.root.startedAt, projected.root.startedAt)
+        assertEquals(before.root.completedAt, projected.root.completedAt)
+        assertEquals(before.occurrences.last(), projected.occurrences.single())
+        assertTrue(pause in projected.intervals)
+        assertEquals(Duration.ofSeconds(10), projected.root.pauseDuration)
+        repository.correctTiming(
+            SEQUENCE_ID,
+            SequenceHistoryTimingCorrection(before.updatedAt, timeline = edit),
+            second(44),
+        )
+        assertEquals(projected.copy(updatedAt = second(44)), read.getSequenceDetail(SEQUENCE_ID))
+    }
+
+    @Test
     fun timelineSavePublishesTimesFieldsAndCommentsTogetherAndRejectsStaleOrOverlappingDrafts() {
         database.openHelper.writableDatabase.execSQL(
             "INSERT INTO activity_snapshot_fields " +
@@ -96,6 +340,11 @@ class SequenceHistoryCommandRepositoryTest {
                 "field_type, unit, display_precision, default_number_scaled, " +
                 "default_category_option_id, default_text, is_main_value) " +
                 "VALUES ('score', 'activity-a', NULL, 0, 'Score', NULL, 'NUMBER', NULL, 0, NULL, NULL, NULL, 0)",
+        )
+        database.openHelper.writableDatabase.execSQL(
+            "INSERT INTO sequence_snapshot_fields (id, sequence_snapshot_id, position, name_at_creation, field_type) " +
+                "VALUES ('root-note', ?, 0, 'Note', 'TEXT')",
+            arrayOf(SNAPSHOT_ID.value),
         )
         val read = HistoryReadRepository(database)
 
@@ -105,6 +354,14 @@ class SequenceHistoryCommandRepositoryTest {
         val draft =
             SequenceTimelineEdit(
                 rootComment = "whole sequence",
+                rootValues =
+                    listOf(
+                        com.alexandr5476.lifetracing.domain.TextSequenceExecutionValue(
+                            com.alexandr5476.lifetracing.domain
+                                .SequenceSnapshotFieldId("root-note"),
+                            "root value",
+                        ),
+                    ),
                 stepComments = mapOf(step to "first only"),
                 stepValues = mapOf(step to listOf(NumberExecutionValue(ActivitySnapshotFieldId("score"), 3000))),
                 stepTimes = mapOf(step to TimelineSpan(second(9), second(21))),
@@ -122,6 +379,11 @@ class SequenceHistoryCommandRepositoryTest {
         save(draft.copy(stepTimes = draft.stepTimes + (other to TimelineSpan(second(22), second(31)))))
         val after = current()
         assertEquals("whole sequence", after.root.shortComment)
+        assertEquals(
+            com.alexandr5476.lifetracing.domain.SequenceHistoryActualValue
+                .Text("root value"),
+            after.fields.single().actualValue,
+        )
         assertEquals(second(9), after.root.startedAt)
         assertEquals(second(31), after.root.completedAt)
         assertEquals(

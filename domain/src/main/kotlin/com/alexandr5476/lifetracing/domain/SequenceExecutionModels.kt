@@ -72,6 +72,7 @@ data class RuntimeOccurrence(
     val isDeletedFromHistory: Boolean,
     val allowOvertime: Boolean = false,
     val pendingValues: List<ActivityExecutionFieldValue>? = null,
+    val isHistoryReplacement: Boolean = false,
 )
 
 data class SequenceInterval(
@@ -122,6 +123,7 @@ data class SequenceExecution(
     val intervals: List<SequenceInterval> = emptyList(),
     val values: List<SequenceExecutionFieldValue> = emptyList(),
     val planEntryId: PlanEntryId? = null,
+    val endZoneId: ZoneId? = null,
 )
 
 data class SequenceTimelineDurations(

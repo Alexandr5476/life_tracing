@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Looper
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -40,6 +41,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -55,12 +57,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -123,7 +127,6 @@ import com.alexandr5476.lifetracing.history.ManualEntryIssue
 import com.alexandr5476.lifetracing.history.ManualEntryLoad
 import com.alexandr5476.lifetracing.history.SequenceHistoryMutationController
 import com.alexandr5476.lifetracing.history.SequenceHistoryMutationIssue
-import com.alexandr5476.lifetracing.history.SequenceHistoryPreviewChange
 import com.alexandr5476.lifetracing.launcher.LauncherCommandState
 import com.alexandr5476.lifetracing.launcher.LauncherLoad
 import com.alexandr5476.lifetracing.launcher.PreflightHandle
@@ -409,32 +412,61 @@ class PrimaryExecutionJourneyTest {
         }
 
     @Test
-    fun createFromLauncherReturnsWithSavedTemplateReadyToStart() =
+    fun createFromLauncherStartsAndSavesTheNewActivity() =
         journey { f ->
             val name = "Launcher-created activity"
             f.launch()
             f.invoke(R.string.daily_start_activity)
-            compose.onLazyNode(hasTestTag("launcher-create-template")).performClick()
+            compose.onNodeWithTag("launcher-create-template").performClick()
             val nameField = hasText(f.text(R.string.activity_editor_name)) and hasSetTextAction()
             compose.onNode(nameField).performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString(name)) }
-            f.invoke(R.string.activity_editor_done)
-            f.await {
-                f.host().activityTemplateEditorRouteSessions.activeSession == null &&
-                    f
-                        .host()
-                        .startActivityRouteSessions.activeSession
-                        ?.controller
-                        ?.state
-                        ?.value
-                        ?.searchQuery == name
-            }
-            assertNull(f.store.live.getActiveSession())
-            val result = hasText(name) and hasText(f.text(R.string.launcher_activity)) and hasClickAction()
-            compose.onLazyNode(result).performClick()
+            f.invoke(R.string.launcher_one_off_start)
             f.awaitDailyRuntime()
             val runtime = f.store.live.getActiveRuntime() as ActiveActivityRuntime
             assertEquals(name, runtime.snapshot.name)
             assertNotNull(runtime.snapshot.sourceTemplateId)
+        }
+
+    @Test
+    fun launcherCanStartAnUnsavedSequenceWithOneReusableStep() =
+        journey { f ->
+            f.launch()
+            f.invoke(R.string.daily_start_activity)
+            compose.onNodeWithTag("launcher-create-sequence").performClick()
+            compose
+                .onNodeWithTag("sequence-editor-name")
+                .performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString("One-time routine")) }
+            f.invoke(R.string.creation_save_to_library)
+            compose.onLazyNode(hasText(f.text(R.string.sequence_editor_add_step)) and hasClickAction()).performClick()
+            val stepName =
+                hasText(f.text(R.string.sequence_editor_name)) and hasSetTextAction() and
+                    hasAnyAncestor(
+                        androidx.compose.ui.test
+                            .isDialog(),
+                    )
+            compose
+                .onNode(
+                    stepName,
+                ).performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString("Reusable warmup")) }
+            compose.onNodeWithTag("step-editor-done").performClick()
+            compose.onLazyNode(hasTestTag("sequence-editor-save")).performClick()
+            f.awaitDailyRuntime()
+            val runtime = f.store.live.getActiveRuntime() as ActiveSequenceRuntime
+            assertNull(runtime.snapshot.sourceTemplateId)
+            assertNull(runtime.execution.statisticsSeriesId)
+            assertEquals("One-time routine", runtime.snapshot.name)
+            assertTrue(
+                f.store.library
+                    .search("One-time routine")
+                    .isEmpty(),
+            )
+            assertEquals(
+                "Reusable warmup",
+                f.store.library
+                    .search("Reusable warmup")
+                    .single()
+                    .name,
+            )
         }
 
     @Test
@@ -847,7 +879,7 @@ class PrimaryExecutionJourneyTest {
             assertNull(completed.activeDuration)
             f.planAction(source.name, true).assertDoesNotExist()
             if (origin == PlanExecutionOrigin.PLAN) {
-                compose.onNodeWithText(f.text(R.string.plan_title)).assertExists()
+                compose.onNodeWithTag("plan-displayed-week-action").assertExists()
                 f.invoke(R.string.plan_back)
             }
             f.dailyLanding()
@@ -1155,7 +1187,7 @@ class PrimaryExecutionJourneyTest {
             val before = f.store.durableFacts()
             f.launch()
             f.applyAppearance(PrimaryWorkflowAppearance.RussianMaximum)
-            val empty = f.text(R.string.daily_no_completed)
+            val empty = f.text(R.string.day_empty)
             compose.waitUntil(5_000) { compose.onAllNodesWithText(empty).fetchSemanticsNodes().size == 1 }
             compose.onNodeWithText(empty).assertTextFullyVisible()
             f.selectPinned(preflight.name)
@@ -1171,7 +1203,8 @@ class PrimaryExecutionJourneyTest {
             compose.onNode(hasText(remaining, substring = true)).assertTextFullyVisible()
             f.invoke(R.string.daily_pause)
             f.awaitDailyRuntime()
-            compose.onNodeWithText(f.text(R.string.daily_paused)).assertTextFullyVisible()
+            val pausePrefix = f.text(R.string.live_pause_clock, "").trim()
+            compose.onNode(hasText(pausePrefix, substring = true)).assertTextFullyVisible()
             f.invoke(R.string.daily_resume)
             f.awaitDailyRuntime()
             f.invoke(R.string.daily_finish)
@@ -1213,7 +1246,7 @@ class PrimaryExecutionJourneyTest {
                 allow.performSemanticsAction(SemanticsActions.OnClick) { obsolete = it }
                 val admission = compose.runOnIdle { platform.deferNextWindowAdmission() }
                 fixture.recreate()
-                keyboard.awaitWindowFocus(compose.onNodeWithTag("daily-settings"))
+                keyboard.awaitWindowFocus(compose.onNodeWithTag("primary-tab-settings"))
                 fixture.await { admission.observed }
                 compose.onNodeWithTag("timer_notification_explanation").assertDoesNotExist()
                 assertEquals(TimerOpportunityStatus.PENDING, platform.status())
@@ -1392,7 +1425,7 @@ class PrimaryExecutionJourneyTest {
             val plan = fixture.planFor(source.id)
             val action = fixture.store.planReads.getFocusedAction(plan.id)
             fixture.launch()
-            compose.onNodeWithTag("daily-settings").performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithTag("primary-tab-settings").performSemanticsAction(SemanticsActions.OnClick)
             val exact = compose.onNodeWithTag(CapabilitySection.EXACT_ALARMS.actionTag)
             exact.performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             val now = Instant.now()
@@ -1469,7 +1502,7 @@ class PrimaryExecutionJourneyTest {
             val source = fixture.timerTemplate("Timer with Settings pending")
             val action = fixture.store.planReads.getFocusedAction(fixture.planFor(source.id).id)
             fixture.launch()
-            compose.onNodeWithTag("daily-settings").performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithTag("primary-tab-settings").performSemanticsAction(SemanticsActions.OnClick)
             compose
                 .onNodeWithTag(CapabilitySection.EXACT_ALARMS.actionTag)
                 .performScrollTo()
@@ -1548,7 +1581,7 @@ class PrimaryExecutionJourneyTest {
             compose
                 .onNodeWithContentDescription(fixture.text(R.string.daily_next_day))
                 .performSemanticsAction(SemanticsActions.OnClick)
-            compose.onNodeWithText(fixture.text(R.string.daily_title)).assertIsDisplayed()
+            compose.onNodeWithTag("primary-tab-day").assertIsDisplayed().assertIsSelected()
             val returned = checkNotNull(app.timerAuthorizationAccess?.foregroundJourney)
             assertTrue(returned != originalJourney)
             compose.runOnIdle {
@@ -1996,8 +2029,7 @@ class PrimaryExecutionJourneyTest {
 
     private fun Fixture.openLibraryForTimerOffer() {
         invoke(R.string.daily_library)
-        val heading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
-        compose.onNode(hasText(text(R.string.library_title)) and heading).assertIsDisplayed()
+        compose.onNodeWithTag("library-search").assertIsDisplayed()
     }
 
     private fun Fixture.startTimerForOffer() {
@@ -2473,7 +2505,7 @@ class PrimaryExecutionJourneyTest {
                     (controller.state.value.load as HistoryDetailLoad.Content)
                         .value.root.executionId,
                 )
-                f.await { tryInvokeCurrent(hasTestTag("history-correct")) }
+                f.await { compose.onAllNodes(hasTestTag("history-correction-save")).fetchSemanticsNodes().isNotEmpty() }
                 val obsoleteInput =
                     compose
                         .onNodeWithTag(
@@ -2491,7 +2523,7 @@ class PrimaryExecutionJourneyTest {
                     obsoleteSave()
                 }
                 assertEquals(stableBefore, f.store.durableFacts())
-                f.await { tryInvokeCurrent(hasTestTag("history-correct")) }
+                f.await { compose.onAllNodes(hasTestTag("history-correction-save")).fetchSemanticsNodes().isNotEmpty() }
 
                 fun input(
                     tag: String,
@@ -2699,7 +2731,11 @@ class PrimaryExecutionJourneyTest {
                             ActivityHistoryMutationIssue.STALE &&
                             controller.state.value.load is HistoryDetailLoad.Content
                     }
-                    assertNull(controller.state.value.draft)
+                    f.await {
+                        val state = controller.state.value
+                        val canonical = (state.load as? HistoryDetailLoad.Content)?.value
+                        canonical != null && state.draft?.expectedUpdatedAt == canonical.updatedAt
+                    }
                     assertEquals(afterCompeting, f.store.durableFacts())
                 } else {
                     f.await { controller.state.value.refreshGeneration == 1L }
@@ -2749,7 +2785,13 @@ class PrimaryExecutionJourneyTest {
                             ?.value
                             ?.load is HistoryDetailLoad.Content
                     }
-                    f.await { tryInvokeCurrent(hasTestTag("history-correct")) }
+                    f.await {
+                        compose
+                            .onAllNodes(
+                                hasTestTag("history-correction-save"),
+                            ).fetchSemanticsNodes()
+                            .isNotEmpty()
+                    }
                     val other =
                         f
                             .host()
@@ -2977,7 +3019,7 @@ class PrimaryExecutionJourneyTest {
             val fields = source.fields.sortedBy { it.position }
             val before = f.store.durableFacts()
             f.launch()
-            f.invoke(R.string.manual_history_title)
+            f.invoke(R.string.day_add_record)
             f.await { f.host().manualActivityEntryRouteSessions.activeSession != null }
             val controller =
                 f
@@ -3150,7 +3192,7 @@ class PrimaryExecutionJourneyTest {
             val before = f.store.durableFacts()
             f.launch()
             f.applyAppearance(language, 1f, 100, 100)
-            f.invoke(R.string.manual_history_title)
+            f.invoke(R.string.day_add_record)
             f.await { f.host().manualActivityEntryRouteSessions.activeSession != null }
             val controller =
                 f
@@ -3404,7 +3446,7 @@ class PrimaryExecutionJourneyTest {
                 f.useProductionAppearance(if (language == "en") 90 else 120, if (language == "en") 90 else 130)
                 f.launch()
                 if (language != "en") f.applyAppearance(language, font, 120, 130)
-                f.invoke(R.string.manual_history_title)
+                f.invoke(R.string.day_add_record)
                 f.await { f.host().manualActivityEntryRouteSessions.activeSession != null }
                 val entryController =
                     f
@@ -3547,7 +3589,7 @@ class PrimaryExecutionJourneyTest {
                     retainedSave()
                     retainedSave()
                 }
-                keyboard.awaitFocus(compose.onNodeWithTag("launcher-heading"))
+                f.dailyLanding()
                 val day =
                     if (mode ==
                         TimeTrackingMode.NO_LIVE_TRACKING
@@ -3743,7 +3785,7 @@ class PrimaryExecutionJourneyTest {
                     },
                 )
             f.host().manualActivityEntryRouteSessions.acquire { controller }
-            f.invoke(R.string.manual_history_title)
+            f.invoke(R.string.day_add_record)
             f.await { catalogReads.get() == 1 }
             compose.onNodeWithText(f.text(R.string.manual_history_loading)).assertExists()
             assertTrue(sourceReads.isEmpty())
@@ -4433,7 +4475,7 @@ class PrimaryExecutionJourneyTest {
                 if (case ==
                     DeletionCase.LAST
                 ) {
-                    compose.onNodeWithText(f.text(R.string.daily_no_completed)).assertExists()
+                    compose.onNodeWithText(f.text(R.string.day_add_record)).assertExists()
                 }
                 f.reopen(
                     historyDay = original.primaryLocalDate,
@@ -4491,15 +4533,15 @@ class PrimaryExecutionJourneyTest {
         }
 
     @Test
-    fun nativeSequenceChildDeletionPreservesFulfilledPlanAndCanonicalProjectionsAfterPhysicalReopen() =
+    fun nativeTimedChildTombstonePreservesFulfilledPlanAndCanonicalProjectionsAfterDiscardAndReopen() =
         sequenceChildDeletionJourney(noLive = false)
 
     @Test
-    fun russianScaledEndedEarlyNoLiveChildDeletionRecoversReadOnlyAndPhysicallyReopensTombstone() =
+    fun russianScaledEndedEarlyNoLiveChildTombstoneSurvivesDiscardAndPhysicalReopen() =
         sequenceChildDeletionJourney(noLive = true)
 
     @Test
-    fun nativeStructuralLeaveGapRemovesChildTombstoneAndPhysicallyReopensCanonicalProjections() =
+    fun nativeStructuralPauseRemovesChildTombstoneAndPhysicallyReopensCanonicalProjections() =
         sequenceStructuralJourney(closeGap = false)
 
     @Test
@@ -4609,26 +4651,31 @@ class PrimaryExecutionJourneyTest {
             val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
             val written =
                 java.util.concurrent.atomic
-                    .AtomicReference<com.alexandr5476.lifetracing.domain.SequenceHistoryStructuralRemovalCommand>()
+                    .AtomicReference<SequenceHistoryTimingCorrection>()
             val controller =
                 SequenceHistoryMutationController(
                     f.uiScope(),
                     runtime.execution.id,
                     { id ->
                         if (writes.get() > 0 && readFailure.get()) error("committed structural read failure")
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            f.store.history.getSequenceDetail(id)
-                        }
+                        kotlinx.coroutines.withContext(
+                            kotlinx.coroutines.Dispatchers.IO,
+                        ) { f.store.history.getSequenceDetail(id) }
                     },
-                    { _, _, _ -> error("unexpected timing") },
-                    { _, _, _ -> error("unexpected deletion") },
                     { id, command, at ->
                         written.set(command)
                         gate.await()
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            f.store.sequenceHistoryCommands.removeOccurrenceHistory(id, command, at)
+                            f.store.sequenceHistoryCommands.correctTiming(id, command, at)
                         }
                         writes.incrementAndGet()
+                    },
+                    { _, _, _ -> error("Unexpected child-only write") },
+                    { _, _, _ -> error("Structural changes belong to the sequence draft") },
+                    previewDraft = { id, expected, edit ->
+                        kotlinx.coroutines.withContext(
+                            kotlinx.coroutines.Dispatchers.IO,
+                        ) { f.store.history.readDraft(id, expected, edit) }
                     },
                 )
             compose.runOnIdle {
@@ -4646,62 +4693,57 @@ class PrimaryExecutionJourneyTest {
                 compose.onNodeWithTag("history-occurrence-${target.occurrenceId.value}").performClick()
                 compose
                     .onNodeWithTag(
-                        "sequence-history-remove-occurrence-${target.occurrenceId.value}",
+                        "sequence-history-delete-child-${target.occurrenceId.value}",
                     ).revealInViewport()
                     .performSemanticsAction(SemanticsActions.OnClick) {
                         it()
                     }
             }
             select()
-            compose.onNodeWithTag("sequence-structural-cancel").performClick()
+            compose.onNodeWithTag("sequence-history-overlap-cancel").performClick()
             assertEquals(factsBefore, f.store.durableFacts())
             select()
             compose
                 .onNodeWithTag(
-                    if (closeGap) "sequence-history-close-gap" else "sequence-history-leave-gap",
-                ).assertIsDisplayed()
+                    if (closeGap) "sequence-history-close-gap" else "history-step-pause",
+                ).revealInViewport()
                 .performClick()
             if (closeGap) {
-                val choices =
-                    controller.state.value.structuralProposal!!
-                        .ownerlessChoices
-                assertTrue(choices.isNotEmpty())
-                choices.forEach { choice ->
-                    compose
-                        .onNodeWithTag(
-                            "sequence-structural-placements-list",
-                        ).performScrollToKey("choice:${choice.intervalId.value}")
+                val proposal =
+                    requireNotNull(
+                        com.alexandr5476.lifetracing.history.SequenceHistoryProposalBuilder.structural(
+                            before,
+                            target.occurrenceId,
+                            com.alexandr5476.lifetracing.domain.SequenceHistoryStructuralRemovalMode.CLOSE_GAP,
+                        ),
+                    )
+                assertTrue(proposal.ownerlessChoices.isNotEmpty())
+                proposal.ownerlessChoices.forEach { choice ->
                     compose
                         .onNodeWithTag(
                             "sequence-history-ownerless-${choice.intervalId.value}-fixed",
-                        ).performSemanticsAction(SemanticsActions.OnClick) {
-                            it()
-                        }
+                        ).revealInViewport()
+                        .performClick()
                 }
+                compose.onNodeWithTag("sequence-history-overlap-proceed").revealInViewport().performClick()
             }
-            val proposal = controller.state.value.structuralProposal!!
-            assertEquals(before.updatedAt, proposal.command!!.expectedUpdatedAt)
-            assertEquals(target.occurrenceId, proposal.command!!.occurrenceId)
-            assertEquals(removedChild.id, proposal.command!!.childExecutionId)
-            assertEquals(
-                before.intervals.filter { it.occurrenceId == target.occurrenceId }.map { it.id },
-                proposal.changes
-                    .filterIsInstance<SequenceHistoryPreviewChange.RemovedInterval>()
-                    .map {
-                        it.interval.intervalId
-                    },
-            )
-            if (closeGap) assertTrue(controller.state.value.overlapWarning)
-            if (controller.state.value.overlapWarning) f.invoke(R.string.history_overlap_proceed)
-            val confirm = compose.onNodeWithTag("sequence-history-confirm-structural").assertIsDisplayed()
+            compose.onNodeWithTag("sequence-history-confirm-structural").revealInViewport().performClick()
+            f.await { controller.state.value.draftDetail != null }
+            val staged =
+                controller.state.value.timelineEdit.operations
+                    .single() as com.alexandr5476.lifetracing.domain.SequenceHistoryDraftOperation.Remove
+            assertEquals(before.updatedAt, staged.command.expectedUpdatedAt)
+            assertEquals(target.occurrenceId, staged.command.occurrenceId)
+            assertEquals(removedChild.id, staged.command.childExecutionId)
+            assertEquals(factsBefore, f.store.durableFacts())
+            val confirm = compose.onNodeWithTag("timeline-save").revealInViewport().assertIsEnabled()
             val oldConfirm = confirm.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
             keyboard.enter(confirm)
             confirm.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
             keyboard.awaitFocus(confirm)
             confirm.performKeyInput { pressKey(Key.Enter) }
             f.await { controller.state.value.isMutating }
-            compose.onNodeWithTag("sequence-history-confirm-structural").assertIsNotEnabled()
-            compose.onNodeWithTag("sequence-structural-cancel").assertIsNotEnabled()
+            compose.onNodeWithTag("timeline-save").assertIsNotEnabled()
             f.systemBack()
             assertEquals(factsBefore, f.store.durableFacts())
             compose.runOnIdle {
@@ -4711,7 +4753,7 @@ class PrimaryExecutionJourneyTest {
             f.await { controller.state.value.refreshGeneration == 1L && !controller.state.value.isMutating }
             assertEquals(1, writes.get())
             assertEquals(
-                com.alexandr5476.lifetracing.history.SequenceHistoryCommittedMutation.STRUCTURAL,
+                com.alexandr5476.lifetracing.history.SequenceHistoryCommittedMutation.TIMING,
                 controller.state.value.committedMutation,
             )
             if (closeGap) {
@@ -4731,7 +4773,14 @@ class PrimaryExecutionJourneyTest {
             }
             compose.runOnIdle { oldConfirm() }
             assertEquals(1, writes.get())
-            assertEquals(proposal.command, written.get())
+            assertEquals(
+                staged,
+                written
+                    .get()
+                    .timeline!!
+                    .operations
+                    .single(),
+            )
             val after = f.store.history.getSequenceDetail(runtime.execution.id)!!
             val rootAfter = f.store.sequence(runtime.execution.id)
             val childrenAfter = f.store.children(runtime.execution.id)
@@ -4811,22 +4860,32 @@ class PrimaryExecutionJourneyTest {
                 },
                 laterAfter.pauses,
             )
+            if (closeGap) {
+                assertTrue(staged.pauses.isEmpty())
+            } else {
+                val added = staged.pauses.single()
+                assertEquals(target.enteredAt, added.startedAt)
+                assertEquals(target.completedAt, added.endedAt)
+                assertEquals(com.alexandr5476.lifetracing.domain.SequenceIntervalKind.EXPLICIT_PAUSE, added.kind)
+            }
             // Moving owned intervals past fixed ownerless intervals changes canonical read order.
             assertEquals(
-                before.intervals
-                    .filter { it.occurrenceId != target.occurrenceId }
-                    .map {
-                        if (it.occurrenceId ==
-                            laterChild.sequenceOccurrenceId
-                        ) {
-                            it.copy(
-                                startedAt = it.startedAt.minusMillis(shift),
-                                endedAt = it.endedAt?.minusMillis(shift),
-                            )
-                        } else {
-                            it
-                        }
-                    }.sortedWith(compareBy({ it.startedAt }, { it.id.value })),
+                (
+                    before.intervals
+                        .filter { it.occurrenceId != target.occurrenceId }
+                        .map {
+                            if (it.occurrenceId ==
+                                laterChild.sequenceOccurrenceId
+                            ) {
+                                it.copy(
+                                    startedAt = it.startedAt.minusMillis(shift),
+                                    endedAt = it.endedAt?.minusMillis(shift),
+                                )
+                            } else {
+                                it
+                            }
+                        } + staged.pauses
+                ).sortedWith(compareBy({ it.startedAt }, { it.id.value })),
                 after.intervals,
             )
             assertEquals(Duration.ofMillis(2_900), after.root.activeDuration)
@@ -4861,7 +4920,6 @@ class PrimaryExecutionJourneyTest {
                     .getDaily(dailyQuery)
                     .completedHistory
             val historyAfter = f.roots(f.store, after.root.primaryLocalDate)
-            f.systemBack()
             f.systemBack()
             f.reopen(historyDay = after.root.primaryLocalDate) {
                 assertEquals(rootAfter, sequence(runtime.execution.id))
@@ -4977,7 +5035,7 @@ class PrimaryExecutionJourneyTest {
                     ZoneId.systemDefault(),
                 )
             if (noLive) {
-                f.store.live.endSequenceEarly(started.plusSeconds(1))
+                f.store.live.endSequenceEarly(started)
             } else {
                 f.store.live.pauseActiveSequence(started.plusMillis(100))
                 f.store.live.resumeActiveSequence(started.plusMillis(200))
@@ -5026,69 +5084,23 @@ class PrimaryExecutionJourneyTest {
             } else {
                 assertTrue(childBefore.pauses.isNotEmpty())
             }
-            f.launch()
+            // Earlier versions kept a visible occurrence after the child execution was soft-deleted.
+            f.store.sequenceHistoryCommands.deleteChildHistory(
+                runtime.execution.id,
+                com.alexandr5476.lifetracing.domain.SequenceChildHistoryDeletionCommand(
+                    before.updatedAt,
+                    target.occurrenceId,
+                    childBefore.id,
+                ),
+                Instant.now(),
+            )
+            val tombstoneFacts = f.store.durableFacts()
+            f.launch(languageTag = if (noLive) "ru" else null)
             if (noLive) f.applyAppearance("ru", 1.5f, 120, 130) else f.applyAppearance("en", 1f, 90, 90)
-            val writes =
-                java.util.concurrent.atomic
-                    .AtomicInteger()
-            val failRead =
-                java.util.concurrent.atomic
-                    .AtomicBoolean(noLive)
-            val written =
-                java.util.concurrent.atomic
-                    .AtomicReference<com.alexandr5476.lifetracing.domain.SequenceChildHistoryDeletionCommand>()
-            val controller =
-                SequenceHistoryMutationController(
-                    f.uiScope(),
-                    runtime.execution.id,
-                    { id ->
-                        if (writes.get() > 0 &&
-                            failRead.get()
-                        ) {
-                            error("canonical read failed after committed child deletion")
-                        }
-                        kotlinx.coroutines.withContext(
-                            kotlinx.coroutines.Dispatchers.IO,
-                        ) { f.store.history.getSequenceDetail(id) }
-                    },
-                    { _, _, _ -> error("unexpected timing writer") },
-                    { id, command, at ->
-                        assertEquals(runtime.execution.id, id)
-                        written.set(command)
-                        writes.incrementAndGet()
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            f.store.sequenceHistoryCommands.deleteChildHistory(id, command, at)
-                        }
-                    },
-                    { _, _, _ -> error("unexpected structural writer") },
-                )
-            compose.runOnIdle {
-                f.host().sequenceHistoryMutationRouteSessions.acquire(
-                    runtime.execution.id,
-                ) { controller }
-            }
             f.openHistoryFact(source.name, before.root.primaryLocalDate)
-            if (noLive) {
-                compose
-                    .onNodeWithTag(
-                        "sequence-history-detail-list",
-                    ).performScrollToKey("occurrence:${target.occurrenceId.value}")
-                val displayed =
-                    compose
-                        .onNodeWithTag("sequence-child-${childBefore.id.value}")
-                        .revealInViewport()
-                        .fetchSemanticsNode()
-                        .config[SemanticsProperties.Text]
-                assertTrue(
-                    displayed.any {
-                        it.text ==
-                            f.text(R.string.history_actual_duration, f.text(R.string.history_missing_value))
-                    },
-                )
-                assertFalse(displayed.any { it.text.startsWith(f.text(R.string.history_child_started, "")) })
-            }
+            val controller = requireNotNull(f.host().sequenceHistoryMutationRouteSessions.activeSession).controller
 
-            fun select() {
+            fun openTombstone() {
                 compose
                     .onNodeWithTag(
                         "sequence-history-detail-list",
@@ -5096,84 +5108,34 @@ class PrimaryExecutionJourneyTest {
                 compose.onNodeWithTag("history-occurrence-${target.occurrenceId.value}").performClick()
                 compose
                     .onNodeWithTag(
-                        "sequence-history-delete-child-${target.occurrenceId.value}",
+                        "sequence-deleted-${target.occurrenceId.value}",
                     ).revealInViewport()
-                    .performSemanticsAction(SemanticsActions.OnClick) {
-                        it()
-                    }
-            }
-            select()
-            compose
-                .onNodeWithText(
-                    f.text(R.string.sequence_history_occurrence_id, target.occurrenceId.value),
-                ).assertDoesNotExist()
-            compose
-                .onNodeWithText(
-                    f.text(R.string.sequence_child_deletion_child, childBefore.id.value),
-                ).assertDoesNotExist()
-            compose
-                .onNodeWithText(
-                    f.text(R.string.sequence_history_activity_snapshot_id, childBefore.snapshotId.value),
-                ).assertDoesNotExist()
-            f.systemBack()
-            assertEquals(0, writes.get())
-            assertEquals(factsBefore, f.store.durableFacts())
-            select()
-            val confirm =
-                compose
-                    .onNodeWithTag(
-                        "sequence-history-confirm-delete-child",
-                    ).revealInViewport()
-                    .assertIsEnabled()
-            val oldConfirm = confirm.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-            keyboard.enter(confirm)
-            confirm.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
-            keyboard.awaitFocus(confirm)
-            confirm.performKeyInput { pressKey(Key.Enter) }
-            f.await { !controller.state.value.isMutating && controller.state.value.refreshGeneration == 1L }
-            assertEquals(1, writes.get())
-            assertEquals(
-                com.alexandr5476.lifetracing.domain.SequenceChildHistoryDeletionCommand(
-                    before.updatedAt,
-                    target.occurrenceId,
-                    childBefore.id,
-                ),
-                written.get(),
-            )
-            assertEquals(
-                com.alexandr5476.lifetracing.history.SequenceHistoryCommittedMutation.CHILD_DELETION,
-                controller.state.value.committedMutation,
-            )
-            if (noLive) {
-                assertTrue(controller.state.value.load is HistoryDetailLoad.Failure)
-                compose
-                    .onNodeWithText(
-                        f.text(
-                            R.string.sequence_timing_committed_read_failure,
-                            f.text(R.string.sequence_timing_child_deleted),
-                        ),
-                    ).assertExists()
-                compose.runOnIdle {
-                    oldConfirm()
-                    failRead.set(false)
+                    .assertIsDisplayed()
+                childBefore.values.forEach { value ->
+                    compose.onNodeWithTag("timeline-field-${value.snapshotFieldId.value}").assertDoesNotExist()
                 }
-                compose
-                    .onNodeWithTag(
-                        "history-retry",
-                    ).revealInViewport()
-                    .performSemanticsAction(SemanticsActions.OnClick) { it() }
-                f.await { controller.state.value.load is HistoryDetailLoad.Content }
             }
+            openTombstone()
             compose
                 .onNodeWithTag(
-                    "sequence-history-detail-list",
-                ).performScrollToKey("occurrence:${target.occurrenceId.value}")
-            compose.onNodeWithTag("history-occurrence-${target.occurrenceId.value}").performClick()
-            compose.onNodeWithTag("sequence-deleted-${target.occurrenceId.value}").assertExists()
-            compose.onNodeWithTag("sequence-child-${childBefore.id.value}").assertDoesNotExist()
-            compose.onNodeWithTag("sequence-history-delete-child-${target.occurrenceId.value}").assertDoesNotExist()
-            compose.onNodeWithTag("sequence-history-remove-occurrence-${target.occurrenceId.value}").assertIsEnabled()
-            compose.onNodeWithTag("timeline-apply").performClick()
+                    "sequence-history-delete-child-${target.occurrenceId.value}",
+                ).revealInViewport()
+                .performClick()
+            compose.onNodeWithTag("history-step-replace").assertDoesNotExist()
+            compose.onNodeWithTag("history-step-pause").revealInViewport().performClick()
+            if (noLive) compose.onNodeWithText(f.text(R.string.history_step_instant_delete_preview)).assertExists()
+            compose.onNodeWithTag("sequence-history-confirm-structural").revealInViewport().performClick()
+            f.await { controller.state.value.draftDetail != null }
+            assertFalse(
+                controller.state.value.draftDetail!!
+                    .occurrences
+                    .any { it.occurrenceId == target.occurrenceId },
+            )
+            assertEquals(tombstoneFacts, f.store.durableFacts())
+            f.invoke(R.string.timeline_discard)
+            f.await { controller.state.value.draftDetail == null }
+            openTombstone()
+            compose.onNodeWithTag("timeline-apply").revealInViewport().performClick()
             val after = f.store.history.getSequenceDetail(runtime.execution.id)!!
             val rootAfter = f.store.sequence(runtime.execution.id)
             val childAfter = f.store.activity(childBefore.id)
@@ -5228,9 +5190,8 @@ class PrimaryExecutionJourneyTest {
             assertEquals(before.root, after.root)
             assertEquals(before.intervals, after.intervals)
             assertEquals(before.fields, after.fields)
-            assertEquals(1, writes.get())
-            assertEquals(1L, controller.state.value.refreshGeneration)
-            f.systemBack()
+            assertEquals(tombstoneFacts, f.store.durableFacts())
+            assertEquals(0L, controller.state.value.refreshGeneration)
             f.systemBack()
             f.reopen(historyDay = before.root.primaryLocalDate) {
                 assertEquals(rootAfter, sequence(runtime.execution.id))
@@ -5336,20 +5297,23 @@ class PrimaryExecutionJourneyTest {
                 edit.stepTimes.forEach { (id, span) ->
                     compose.onNodeWithTag("sequence-history-detail-list").performScrollToKey("occurrence:${id.value}")
                     compose.onNodeWithTag("history-occurrence-${id.value}").performClick()
-                    listOf("timeline-start" to span.start, "timeline-end" to span.end).forEach { (tag, at) ->
-                        val local =
-                            java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(
-                                at.atZone(before.originalZoneId),
-                            )
-                        compose.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.SetText) { set ->
-                            assertTrue(
-                                set(
-                                    androidx.compose.ui.text
-                                        .AnnotatedString(local),
-                                ),
-                            )
+                    val child = before.occurrences.single { it.occurrenceId == id }.child!!
+                    val startZone = child.originalZoneId ?: before.originalZoneId
+                    val endZone = child.endZoneId ?: startZone
+                    listOf("timeline-start" to span.start.atZone(startZone), "timeline-end" to span.end.atZone(endZone))
+                        .forEach { (tag, at) ->
+                            val local =
+                                java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME
+                                    .format(at)
+                            compose.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.SetText) { set ->
+                                assertTrue(
+                                    set(
+                                        androidx.compose.ui.text
+                                            .AnnotatedString(local),
+                                    ),
+                                )
+                            }
                         }
-                    }
                     compose.onNodeWithTag("timeline-apply").performClick()
                 }
             }
@@ -5417,7 +5381,6 @@ class PrimaryExecutionJourneyTest {
             assertEquals(runtime.execution.id, correctedPlan.fulfilledSequenceExecutionId)
             val children = f.store.children(runtime.execution.id)
             f.systemBack()
-            f.systemBack()
             f.reopen(historyDay = after.root.primaryLocalDate) {
                 assertEquals(after, history.getSequenceDetail(runtime.execution.id))
                 assertEquals(children, children(runtime.execution.id))
@@ -5474,11 +5437,24 @@ class PrimaryExecutionJourneyTest {
                     createdAt = started.minusSeconds(1),
                 )
             val runtime = f.store.library.startSequenceFromTemplate(source.id, started, started, zone, source.revision)
-            f.store.live.completeCurrentSequenceStep(
-                requireNotNull(runtime.execution.currentOccurrenceId),
-                started.plusSeconds(60),
-            )
+            val previousZone = TimeZone.getDefault()
+            try {
+                TimeZone.setDefault(TimeZone.getTimeZone(zone))
+                f.store.live.completeCurrentSequenceStep(
+                    requireNotNull(runtime.execution.currentOccurrenceId),
+                    started.plusSeconds(60),
+                )
+            } finally {
+                TimeZone.setDefault(previousZone)
+            }
             val before = f.store.history.getSequenceDetail(runtime.execution.id)!!
+            assertEquals(
+                zone,
+                before.occurrences
+                    .single()
+                    .child!!
+                    .endZoneId,
+            )
             assertNull(
                 before.occurrences
                     .single()
@@ -5573,7 +5549,6 @@ class PrimaryExecutionJourneyTest {
             )
             assertEquals(step.occurrenceId, after.occurrences.single().occurrenceId)
             f.systemBack()
-            f.systemBack()
             f.reopen(historyDay = after.root.primaryLocalDate, originalZone = zone) {
                 assertEquals(after, history.getSequenceDetail(runtime.execution.id))
                 assertNull(
@@ -5639,6 +5614,7 @@ class PrimaryExecutionJourneyTest {
         var store = RuntimeRecoveryStore(app, "lifetracing.db")
         private var scenario: ActivityScenario<MainActivity>? = null
         private var activity: MainActivity? = null
+        private var originalLocales: LocaleListCompat? = null
 
         fun host() = requireNotNull(activity)
 
@@ -5774,17 +5750,9 @@ class PrimaryExecutionJourneyTest {
                 systemBack()
                 return
             }
-            if (id == R.string.manual_history_title) {
-                if (host().startActivityRouteSessions.activeSession == null) invoke(R.string.daily_start_activity)
-                compose
-                    .onLazyNode(
-                        hasText(text(id)) and hasClickAction(),
-                    ).performSemanticsAction(SemanticsActions.OnClick)
-                return
-            }
             await {
                 tryInvokeCurrent(
-                    hasText(text(id)) and hasClickAction() and
+                    (hasText(text(id)) or hasContentDescription(text(id))) and hasClickAction() and
                         androidx.compose.ui.test
                             .isEnabled(),
                 )
@@ -5825,15 +5793,38 @@ class PrimaryExecutionJourneyTest {
             compose.onNodeWithContentDescription(text(R.string.daily_previous_day)).assertIsFocused()
         }
 
-        fun launch(keyboardNavigation: Boolean = true) {
+        fun launch(
+            keyboardNavigation: Boolean = true,
+            languageTag: String? = null,
+        ) {
             scenario = ActivityScenario.launch(MainActivity::class.java)
             scenario!!.onActivity { activity = it }
-            if (keyboardNavigation) {
-                keyboard.enter()
-                compose
-                    .onNodeWithContentDescription(text(R.string.daily_previous_day))
-                    .performSemanticsAction(SemanticsActions.RequestFocus)
+            languageTag?.let {
+                scenario!!.onActivity { originalLocales = AppCompatDelegate.getApplicationLocales() }
+                setLocales(LocaleListCompat.forLanguageTags(it))
             }
+            if (keyboardNavigation) {
+                val previous = hasContentDescription(text(R.string.daily_previous_day))
+                await { compose.onAllNodes(previous).fetchSemanticsNodes().size == 1 }
+                val dayControl = compose.onNode(previous)
+                keyboard.enter(dayControl)
+                dayControl.performSemanticsAction(SemanticsActions.RequestFocus)
+            }
+        }
+
+        private fun setLocales(locales: LocaleListCompat) {
+            val active = requireNotNull(scenario)
+            awaitAppLocaleRecreation(compose, active, locales.toLanguageTags()) {
+                active.onActivity { AppCompatDelegate.setApplicationLocales(locales) }
+            }
+            active.onActivity { activity = it }
+        }
+
+        private fun closeActivity() {
+            originalLocales?.let(::setLocales)
+            originalLocales = null
+            scenario?.close()
+            scenario = null
         }
 
         fun moveTo(state: Lifecycle.State) {
@@ -5864,11 +5855,11 @@ class PrimaryExecutionJourneyTest {
                     ?.home is LauncherLoad.Content
             }
             // Large text can leave Pinned outside the lazy list's composed viewport.
-            val pinned = hasAnyAncestor(hasTestTag("launcher-pinned"))
-            compose
-                .onLazyNode(hasText(name) and hasClickAction() and pinned)
-                .assertIsDisplayed()
-                .performSemanticsAction(SemanticsActions.OnClick)
+            val pinned = hasText(name) and hasClickAction() and hasAnyAncestor(hasTestTag("launcher-pinned"))
+            if (compose.onAllNodes(pinned).fetchSemanticsNodes().isEmpty()) {
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(pinned)
+            }
+            await { tryInvokeCurrent(pinned) }
         }
 
         fun awaitDailyRuntime() {
@@ -5926,9 +5917,17 @@ class PrimaryExecutionJourneyTest {
             // Daily's header/focus survives Loading; wait for the refreshed active card after Back.
             awaitDailyRuntime()
             compose.onNodeWithTag("daily-expand-sequence").performSemanticsAction(SemanticsActions.OnClick)
-            await { host().expandedLiveSequenceRouteSessions.activeSession != null }
-            compose.waitForIdle()
-            compose.onNodeWithTag("expanded-heading").assertIsFocused()
+            await {
+                host()
+                    .expandedLiveSequenceRouteSessions.activeSession
+                    ?.controller
+                    ?.state
+                    ?.value
+                    ?.confirmedSequence !=
+                    null &&
+                    compose.onAllNodesWithTag("expanded-heading").fetchSemanticsNodes().size == 1
+            }
+            keyboard.awaitFocus(compose.onNodeWithTag("expanded-heading"))
         }
 
         fun planAction(
@@ -6103,8 +6102,7 @@ class PrimaryExecutionJourneyTest {
             }
             val statistics = store.statistics.global(StatisticsPeriod.AllTime)
             val daily = store.daily.getDaily(DailyQuery(day, Instant.now(), 20, zone))
-            scenario?.close()
-            scenario = null
+            closeActivity()
             closeGraph()
             store.close()
             store = RuntimeRecoveryStore(app, "lifetracing.db")
@@ -6121,7 +6119,7 @@ class PrimaryExecutionJourneyTest {
 
         override fun close() {
             try {
-                scenario?.close()
+                closeActivity()
                 // Wait for graph-owned, potentially non-cancellable repository reads before closure.
                 closeGraph()
                 store.close()

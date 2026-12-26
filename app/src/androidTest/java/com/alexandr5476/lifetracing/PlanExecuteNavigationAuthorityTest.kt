@@ -156,7 +156,7 @@ class PlanExecuteNavigationAuthorityTest {
                 f.assertNoExecution()
             }
             compose.waitForIdle()
-            compose.onNodeWithTag("library-heading").assertIsDisplayed()
+            compose.onNodeWithTag("library-search").assertIsDisplayed()
             androidx.test.espresso.Espresso
                 .pressBack()
             compose.waitForIdle()

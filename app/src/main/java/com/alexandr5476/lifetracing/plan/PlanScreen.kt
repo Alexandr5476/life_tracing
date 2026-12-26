@@ -4,7 +4,7 @@ package com.alexandr5476.lifetracing.plan
 
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -103,7 +103,6 @@ fun PlanScreen(
                         .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 72.dp),
                     verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
                 ) {
-                    Text(stringResource(R.string.plan_title), style = MaterialTheme.typography.headlineSmall)
                     WeekNavigation(state, onAction)
                     when (val load = state.week) {
                         PlanLoad.Loading -> Text(stringResource(R.string.plan_loading))
@@ -440,10 +439,11 @@ private fun PlanRow(
                     Modifier
                         .weight(1f)
                         .semantics { testTag = "plan-details-" + row.plan.id.value }
-                        .clickable {
-                            details =
-                                !details
-                        }.padding(vertical = 8.dp),
+                        .combinedClickable(
+                            onClick = { details = !details },
+                            onLongClickLabel = stringResource(R.string.plan_manage_entry),
+                            onLongClick = managementContext?.let { { details = true } },
+                        ).padding(vertical = 8.dp),
                 ) {
                     Text(row.title, style = MaterialTheme.typography.titleMedium)
                     row.shortComment?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -461,6 +461,7 @@ private fun PlanRow(
                     com.alexandr5476.lifetracing.ui.components.PlayButton(
                         executionDescription,
                         { onExecute(row) },
+                        markComplete = row.actionTarget().noLive,
                         modifier =
                             planCalendarFocusTarget().semantics {
                                 testTag =

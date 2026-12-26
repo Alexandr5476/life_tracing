@@ -434,10 +434,14 @@ class PlanController internal constructor(
             cancelledGeneration.incrementAndGet()
         }
 
-    fun onRouteEntered(): Unit =
+    fun onRouteEntered(scheduleOn: LocalDate? = null): Unit =
         synchronized(recoveryLock) {
             if (closed) return
             visible = true
+            if (scheduleOn != null) {
+                mutableState.update { it.copy(weekStart = scheduleOn.monday(), selectedDate = scheduleOn) }
+                openCatalog()
+            }
             checkDraftZone()
             if (recovery == null) loadWeek(clearFailure = true) else retryRecovery()
         }
@@ -1166,11 +1170,26 @@ internal class PlanControllerOwner : ViewModel() {
             if (routeVisible) it.onRouteEntered()
         }
 
+    private var nextScheduleDate: LocalDate? = null
+
+    fun scheduleOnNextEntry(
+        date: LocalDate,
+        factory: () -> PlanController,
+    ) {
+        get(factory)
+        nextScheduleDate = date
+    }
+
     /** The top navigation entry owns visibility, independently of outgoing Compose transition content. */
     fun onRouteVisibilityChanged(visible: Boolean) {
         if (routeVisible == visible) return
         routeVisible = visible
-        controller?.let { if (visible) it.onRouteEntered() else it.onRouteExited() }
+        if (visible) {
+            controller?.onRouteEntered(nextScheduleDate)
+            nextScheduleDate = null
+        } else {
+            controller?.onRouteExited()
+        }
     }
 
     override fun onCleared() {

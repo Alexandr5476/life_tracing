@@ -35,6 +35,17 @@ internal data class ActivityTemplateSourceStatusRow(
 @Dao
 @Suppress("TooManyFunctions") // A single feature DAO keeps aggregate transaction boundaries explicit.
 internal abstract class ActivityTemplateDao {
+    @Query(
+        "SELECT id, name FROM activity_templates WHERE deleted_at_ms IS NULL " +
+            "AND instr(lower(name), lower(:query)) > 0 " +
+            "ORDER BY name COLLATE NOCASE, id LIMIT :limit OFFSET :offset",
+    )
+    abstract fun historyReplacementChoices(
+        query: String,
+        limit: Int,
+        offset: Int,
+    ): List<com.alexandr5476.lifetracing.domain.HistoryLibraryChoice>
+
     @Query("SELECT * FROM activity_templates WHERE id = :id")
     abstract fun getById(id: String): ActivityTemplateEntity?
 

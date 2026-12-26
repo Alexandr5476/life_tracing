@@ -35,6 +35,8 @@ import com.alexandr5476.lifetracing.domain.ActivitySnapshotCategoryOptionId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFactory
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
+import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
+import com.alexandr5476.lifetracing.domain.CurrentZoneIdProvider
 import com.alexandr5476.lifetracing.domain.EffectiveSequenceStepSettingsResolver
 import com.alexandr5476.lifetracing.domain.ExpandedLiveSequenceProjector
 import com.alexandr5476.lifetracing.domain.ExpandedLiveSequenceRead
@@ -66,6 +68,7 @@ import com.alexandr5476.lifetracing.domain.SequenceSnapshotRepeatBlock
 import com.alexandr5476.lifetracing.domain.StalePlanActionException
 import com.alexandr5476.lifetracing.domain.StaleSequenceRouteException
 import com.alexandr5476.lifetracing.domain.StaleSequenceTargetException
+import com.alexandr5476.lifetracing.domain.TemplateLibraryPlacement
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.TimerDeadlineCalculator
 import com.alexandr5476.lifetracing.domain.TimerZeroBehavior
@@ -73,6 +76,7 @@ import com.alexandr5476.lifetracing.domain.actionIdentity
 import com.alexandr5476.lifetracing.domain.nextRemainingOccurrence
 import com.alexandr5476.lifetracing.domain.previousCompletedStep
 import com.alexandr5476.lifetracing.domain.returnToPreviousStep
+import com.alexandr5476.lifetracing.domain.toOneOffDraft
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
@@ -100,6 +104,7 @@ class LiveSessionRepository internal constructor(
             { ActivitySnapshotCategoryOptionId(UUID.randomUUID().toString()) },
         ),
     private val onTimerStarted: ((CommittedLiveTimerStart) -> Unit)? = null,
+    private val endpointZones: CurrentZoneIdProvider? = null,
 ) {
     private class TimerWrite(
         var start: CommittedLiveTimerStart? = null,
@@ -432,7 +437,7 @@ class LiveSessionRepository internal constructor(
                 } else {
                     at.toEpochMilli()
                 }
-            database.activityExecutionDao().complete(id, end)
+            completeObservedActivity(id, end, at)
             fulfillActivityPlanIfLinked(requireNotNull(session.activityExecutionId))
             check(database.activeSessionDao().clear() == 1)
         }
@@ -519,6 +524,12 @@ class LiveSessionRepository internal constructor(
         internal fun create(
             database: LifeTracingDatabase,
             onTimerStarted: ((CommittedLiveTimerStart) -> Unit)? = null,
+        ): LiveSessionRepository = create(database, CurrentZoneIdProvider { ZoneId.systemDefault() }, onTimerStarted)
+
+        internal fun create(
+            database: LifeTracingDatabase,
+            endpointZones: CurrentZoneIdProvider,
+            onTimerStarted: ((CommittedLiveTimerStart) -> Unit)? = null,
         ): LiveSessionRepository =
             LiveSessionRepository(
                 database,
@@ -527,6 +538,7 @@ class LiveSessionRepository internal constructor(
                 { SequenceExecutionId(UUID.randomUUID().toString()) },
                 { SequenceOccurrenceId(UUID.randomUUID().toString()) },
                 { SequenceIntervalId(UUID.randomUUID().toString()) },
+                endpointZones = endpointZones,
                 onTimerStarted = onTimerStarted,
             )
 
@@ -574,7 +586,7 @@ class LiveSessionRepository internal constructor(
             requireSequenceSession(expectedExecutionId)
             val loaded = loadSequenceRuntime(expectedExecutionId)
             val reconciled = sequenceEngine.reconcile(loaded.state, loaded.snapshot, loaded.activities, at)
-            persistSequenceRuntime(loaded, reconciled)
+            persistSequenceRuntime(loaded, reconciled, at)
             try {
                 if (reconciled.execution.currentOccurrenceId != expectedOccurrenceId) {
                     throw StaleSequenceTargetException("Current value target changed before the command")
@@ -682,38 +694,58 @@ class LiveSessionRepository internal constructor(
             )
         }
 
-    @Suppress("TooGenericExceptionCaught") // Any late Room failure must roll back the manual savepoint.
     fun runtimeAdd(
         source: ActivityEntrySource,
         placement: RuntimeInsertionPlacement,
         at: Instant,
-    ): SequenceRuntimeState = runtimeAddFor(null, source, placement, at)
+    ): SequenceRuntimeState = runtimeAddFor(null, placement, at) { source }
 
     fun runtimeAdd(
         expectedExecutionId: SequenceExecutionId,
         source: ActivityEntrySource,
         placement: RuntimeInsertionPlacement,
         at: Instant,
-    ): SequenceRuntimeState = runtimeAddFor(expectedExecutionId, source, placement, at)
+    ): SequenceRuntimeState = runtimeAddFor(expectedExecutionId, placement, at) { source }
 
-    private fun runtimeAddFor(
-        expectedExecutionId: SequenceExecutionId?,
-        source: ActivityEntrySource,
+    fun runtimeAddNewActivity(
+        expectedExecutionId: SequenceExecutionId,
+        draft: ActivityTemplateDraft,
+        saveToLibrary: Boolean,
         placement: RuntimeInsertionPlacement,
         at: Instant,
+    ): SequenceRuntimeState =
+        runtimeAddFor(expectedExecutionId, placement, at) { commandAt ->
+            require(draft.name.isNotBlank()) { "Activity name is required" }
+            if (saveToLibrary) {
+                val authoring = TemplateAuthoringRepository(database, TemplateAuthoringIds.random())
+                val template = authoring.createActivityTemplateLocked(draft, TemplateLibraryPlacement(), commandAt)
+                ActivityEntrySource.Template(template.id)
+            } else {
+                ActivityEntrySource.OneOff(draft.toOneOffDraft())
+            }
+        }
+
+    // Roll back the insertion while retaining elapsed timer reconciliation.
+    @Suppress("TooGenericExceptionCaught")
+    private fun runtimeAddFor(
+        expectedExecutionId: SequenceExecutionId?,
+        placement: RuntimeInsertionPlacement,
+        at: Instant,
+        source: (Instant) -> ActivityEntrySource,
     ): SequenceRuntimeState =
         transaction {
             requireSequenceSession(expectedExecutionId)
             val loaded = loadSequenceRuntime(expectedExecutionId)
             val commandAt = persisted(at)
             val reconciled = sequenceEngine.reconcile(loaded.state, loaded.snapshot, loaded.activities, commandAt)
-            persistSequenceRuntime(loaded, reconciled)
-            val reconciledLoaded = loaded.copy(state = reconciled)
-            val preparedResult =
+            persistSequenceRuntime(loaded, reconciled, at)
+            val sql = database.openHelper.writableDatabase
+            sql.execSQL("SAVEPOINT runtime_add")
+            val result =
                 try {
-                    val prepared = prepareRuntimeAdd(source, commandAt)
+                    val prepared = prepareRuntimeAdd(source(commandAt), commandAt)
                     val activities = loaded.activities + (prepared.snapshot.id to prepared.snapshot)
-                    val preparedLoaded = reconciledLoaded.copy(activities = activities)
+                    val preparedLoaded = loaded.copy(state = reconciled, activities = activities)
                     val updated =
                         sequenceEngine.addRuntimeOccurrence(
                             reconciled,
@@ -723,35 +755,23 @@ class LiveSessionRepository internal constructor(
                             loaded.snapshot,
                             activities,
                         )
-                    Result.success(RuntimeAddMutation(preparedLoaded, updated, prepared))
-                } catch (failure: IllegalArgumentException) {
-                    Result.failure(failure)
-                } catch (failure: IllegalStateException) {
-                    Result.failure(failure)
-                } catch (failure: NoSuchElementException) {
-                    Result.failure(failure)
-                }
-            val prepared = preparedResult.getOrElse { return@transaction Result.failure(it) }
-            val sql = database.openHelper.writableDatabase
-            sql.execSQL("SAVEPOINT runtime_add")
-            val result =
-                try {
-                    database.activitySnapshotDao().insertAggregate(prepared.source.snapshot.toEntityAggregate())
-                    persistSequenceRuntime(prepared.loaded, prepared.updated, recordTimer = false)
-                    prepared.source.templateId?.let { templateId ->
+                    database.activitySnapshotDao().insertAggregate(prepared.snapshot.toEntityAggregate())
+                    persistSequenceRuntime(preparedLoaded, updated, commandAt, recordTimer = false)
+                    prepared.templateId?.let { templateId ->
                         check(database.libraryDao().touchActivity(templateId, commandAt.toEpochMilli()) == 1) {
                             "ActivityTemplate is missing user state"
                         }
                     }
                     sql.execSQL("RELEASE SAVEPOINT runtime_add")
-                    Result.success(prepared.updated)
+                    Result.success(RuntimeAddMutation(preparedLoaded, updated))
                 } catch (failure: RuntimeException) {
                     sql.execSQL("ROLLBACK TO SAVEPOINT runtime_add")
                     sql.execSQL("RELEASE SAVEPOINT runtime_add")
                     Result.failure(failure)
                 }
-            result.onSuccess {
-                recordSequenceTimerStart(prepared.loaded.state.children, it, prepared.loaded.activities)
+            result.map {
+                recordSequenceTimerStart(it.loaded.state.children, it.updated, it.loaded.activities)
+                it.updated
             }
         }.getOrThrow()
 
@@ -818,7 +838,7 @@ class LiveSessionRepository internal constructor(
                 execution = root.copy(intervals = root.intervals.filter { afterById[it.id] == it }),
                 children = priorChildren,
             )
-        persistSequenceRuntime(loaded.copy(state = persistedBefore), result)
+        persistSequenceRuntime(loaded.copy(state = persistedBefore), result, at)
     }
 
     fun setSequencePauseComment(
@@ -851,7 +871,7 @@ class LiveSessionRepository internal constructor(
             requireSequenceSession(expectedExecutionId, ActiveSessionState.WAITING_NEXT)
             val loaded = loadSequenceRuntime(expectedExecutionId)
             val updated = sequenceEngine.startNext(loaded.state, at, loaded.snapshot, loaded.activities)
-            persistSequenceRuntime(loaded, updated)
+            persistSequenceRuntime(loaded, updated, at)
             updated
         }
 
@@ -872,7 +892,7 @@ class LiveSessionRepository internal constructor(
                 val loaded = loadSequenceRuntime(expectedExecutionId)
                 val reconciled = sequenceEngine.reconcile(loaded.state, loaded.snapshot, loaded.activities, at)
                 if (reconciled.execution.status == SequenceExecutionStatus.COMPLETED) {
-                    persistSequenceRuntime(loaded, reconciled)
+                    persistSequenceRuntime(loaded, reconciled, at)
                     return@transaction PauseSequenceResult(reconciled, true)
                 }
                 if (reconciled.execution.currentOccurrenceId == null &&
@@ -881,11 +901,11 @@ class LiveSessionRepository internal constructor(
                         ?.kind ==
                     SequenceIntervalKind.IMPLICIT_IDLE
                 ) {
-                    persistSequenceRuntime(loaded, reconciled)
+                    persistSequenceRuntime(loaded, reconciled, at)
                     return@transaction PauseSequenceResult(reconciled, false)
                 }
                 val paused = sequenceEngine.pause(reconciled, at, loaded.snapshot, loaded.activities)
-                persistSequenceRuntime(loaded, paused)
+                persistSequenceRuntime(loaded, paused, at)
                 PauseSequenceResult(paused, true)
             }
         require(result.applied) { "WAITING_NEXT is already an idle state" }
@@ -907,7 +927,7 @@ class LiveSessionRepository internal constructor(
             requireSequenceSession(expectedExecutionId, ActiveSessionState.PAUSED)
             val loaded = loadSequenceRuntime(expectedExecutionId)
             val resumed = sequenceEngine.resume(loaded.state, at, loaded.snapshot, loaded.activities)
-            persistSequenceRuntime(loaded, resumed)
+            persistSequenceRuntime(loaded, resumed, at)
             resumed
         }
 
@@ -929,7 +949,7 @@ class LiveSessionRepository internal constructor(
                 snapshot.settings.timerZeroBehavior,
             ) ?: return emptyList()
         if (deadline <= persisted(now)) {
-            database.activityExecutionDao().complete(id, deadline.toEpochMilli())
+            completeObservedActivity(id, deadline.toEpochMilli(), now)
             fulfillActivityPlanIfLinked(ActivityExecutionId(id))
             check(database.activeSessionDao().clear() == 1)
             return listOf(
@@ -948,6 +968,18 @@ class LiveSessionRepository internal constructor(
         return emptyList()
     }
 
+    private fun completeObservedActivity(
+        id: String,
+        endMs: Long,
+        observedAt: Instant,
+    ) {
+        val dao = database.activityExecutionDao()
+        dao.complete(id, endMs)
+        if (endMs == observedAt.toEpochMilli()) {
+            endpointZones?.currentZoneId()?.let { zone -> dao.recordEndZone(id, endMs, zone.id) }
+        }
+    }
+
     private fun reconcileSequenceLocked(
         now: Instant,
         beforeRuntime: ActiveSequenceRuntime? = null,
@@ -956,7 +988,7 @@ class LiveSessionRepository internal constructor(
         val before = beforeRuntime?.execution ?: loaded.state.execution
         val after = sequenceEngine.reconcile(loaded.state, loaded.snapshot, loaded.activities, now)
         val events = sequenceEvents(before, after.execution, loaded.snapshot, loaded.activities)
-        persistSequenceRuntime(loaded, after)
+        persistSequenceRuntime(loaded, after, now)
         return events
     }
 
@@ -1041,6 +1073,7 @@ class LiveSessionRepository internal constructor(
     private fun persistSequenceRuntime(
         loaded: LoadedSequenceRuntime,
         after: SequenceRuntimeState,
+        observedAt: Instant,
         recordTimer: Boolean = true,
     ) {
         val before = loaded.state
@@ -1070,7 +1103,26 @@ class LiveSessionRepository internal constructor(
             before.execution.toEntityAggregate(),
             after.execution.toEntityAggregate(),
         )
-        val children = after.children.mapValues { (_, child) -> child.toEntityAggregate() }
+        val zone = endpointZones?.currentZoneId()
+        val boundary = persisted(observedAt)
+        if (zone != null && after.execution.endedAt == boundary && before.execution.endedAt == null) {
+            database.sequenceExecutionDao().recordEndZone(after.execution.id.value, boundary.toEpochMilli(), zone.id)
+        }
+        val children =
+            after.children.mapValues { (occurrence, child) ->
+                val primaryInstant = child.startedAt ?: child.completedAt
+                if (zone != null && before.children[occurrence] == null && primaryInstant == boundary) {
+                    val local = boundary.atZone(zone)
+                    child
+                        .copy(
+                            originalZoneId = zone,
+                            originalUtcOffsetMinutes = local.offset.totalSeconds / 60,
+                            primaryLocalDate = local.toLocalDate(),
+                        ).toEntityAggregate()
+                } else {
+                    child.toEntityAggregate()
+                }
+            }
         val childDao = database.activityExecutionDao()
         val validationScope = childDao.sequenceChildValidationScope(children.values.toList())
         children.forEach { (occurrenceId, child) ->
@@ -1083,6 +1135,12 @@ class LiveSessionRepository internal constructor(
                     child,
                     validationScope,
                 )
+            }
+            if (zone != null &&
+                child.execution.completedAtMs == boundary.toEpochMilli() &&
+                previous?.completedAt == null
+            ) {
+                childDao.recordEndZone(child.execution.id, boundary.toEpochMilli(), zone.id)
             }
         }
         when (after.execution.status) {
@@ -1125,7 +1183,7 @@ class LiveSessionRepository internal constructor(
                 } catch (failure: NoSuchElementException) {
                     Result.failure(failure)
                 }
-            persistSequenceRuntime(loaded, result.getOrElse { reconciled })
+            persistSequenceRuntime(loaded, result.getOrElse { reconciled }, at)
             result
         }.getOrThrow()
 
@@ -1566,7 +1624,6 @@ class LiveSessionRepository internal constructor(
     private data class RuntimeAddMutation(
         val loaded: LoadedSequenceRuntime,
         val updated: SequenceRuntimeState,
-        val source: RuntimeAddSource,
     )
 }
 

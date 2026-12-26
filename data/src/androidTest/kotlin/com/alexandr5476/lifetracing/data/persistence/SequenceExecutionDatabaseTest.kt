@@ -906,7 +906,7 @@ class SequenceExecutionDatabaseTest {
 
     private fun insertRawRoot(root: SequenceExecutionEntity) {
         database.openHelper.writableDatabase.execSQL(
-            "INSERT INTO sequence_executions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO sequence_executions (id, snapshot_id, plan_entry_id, statistics_series_id, status, started_at_ms, ended_at_ms, active_duration_ms, pause_duration_ms, wall_duration_ms, original_zone_id, original_utc_offset_minutes, primary_local_date, current_occurrence_id, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             arrayOf<Any?>(
                 root.id,
                 root.snapshotId,

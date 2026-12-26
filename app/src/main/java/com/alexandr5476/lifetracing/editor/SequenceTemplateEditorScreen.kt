@@ -87,6 +87,7 @@ import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.TimerZeroBehavior
+import com.alexandr5476.lifetracing.domain.firstEffectiveStep
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
@@ -239,6 +240,7 @@ private fun SequenceEditorForm(
             state.save !is SequenceTemplateEditorSave.Committed &&
             !recoveryPending &&
             !state.discardConfirmationVisible
+    val creation = LocalLauncherCreation.current
     val formEditable = editable && state.manipulation == null
     val manipulating = state.manipulation != null
     val visible = LocalEditorVisible.current
@@ -368,7 +370,13 @@ private fun SequenceEditorForm(
                                         if (recoveryPending) {
                                             controller.retry()
                                         } else if (controller.state.value.manipulation != null) {
-                                            controller.applyManipulation()
+                                            if (creation ==
+                                                null
+                                            ) {
+                                                controller.applyManipulation()
+                                            } else {
+                                                controller.stageManipulation()
+                                            }
                                         }
                                     }
                                 },
@@ -393,6 +401,9 @@ private fun SequenceEditorForm(
         }
         item {
             key(formActions) {
+                if (creation != null) {
+                    SaveToLibrarySwitch(creation.saveToLibrary, formEditable) { creation.saveToLibrary = it }
+                }
                 LifeTracingOutlinedTextField(
                     value = draft.name,
                     onValueChange = { name -> formActions.update { it.copy(name = name) } },
@@ -536,23 +547,40 @@ private fun SequenceEditorForm(
                                     controller::retry,
                                 )
                             } else {
-                                formActions.invoke(controller::save)
+                                formActions.invoke {
+                                    if (creation == null) {
+                                        controller.save()
+                                    } else {
+                                        controller.submitCreation {
+                                            creation.submit(
+                                                com.alexandr5476.lifetracing.launcher.AuthoredLaunch.Sequence(
+                                                    it,
+                                                    creation.saveToLibrary,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         },
                         modifier =
                             editorFocusTarget()
+                                .testTag("sequence-editor-save")
                                 .then(if (recoveryPending) Modifier.focusRequester(focus.landing) else Modifier)
                                 .fillMaxWidth(),
                         enabled =
                             recoveryPending ||
                                 editable &&
                                 state.save !is SequenceTemplateEditorSave.Committed &&
-                                !state.hasInvalidInput(draft),
+                                !state.hasInvalidInput(draft) &&
+                                (creation == null || draft.name.isNotBlank() && draft.firstEffectiveStep() != null),
                     ) {
                         val label =
                             when {
                                 recoveryPending -> R.string.sequence_editor_retry
                                 state.save is SequenceTemplateEditorSave.Saving -> R.string.sequence_editor_saving
+                                creation != null -> R.string.launcher_one_off_start
+                                controller.target == SequenceTemplateEditorTarget.New -> R.string.creation_save
                                 else -> R.string.sequence_editor_done
                             }
                         Text(
@@ -1086,6 +1114,20 @@ private fun StepCard(
                     disclosureEpoch.value == epoch && stepKey in expandedSteps.value && stepActions.exists()
                 },
             ) {
+                (step.activity as? StepActivityDraft.Local)?.let { localStep ->
+                    SaveToLibrarySwitch(localStep.saveToLibrary, editable) { checked ->
+                        stepActions.step { current ->
+                            val authored = current.activity as? StepActivityDraft.Local
+                            if (authored ==
+                                null
+                            ) {
+                                current
+                            } else {
+                                current.copy(activity = authored.copy(saveToLibrary = checked))
+                            }
+                        }
+                    }
+                }
                 if (local != null) {
                     LocalActivityDetails(step, local, state, controller, editable)
                 } else if (step.activity is StepActivityDraft.FromTemplate) {

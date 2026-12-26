@@ -14,9 +14,12 @@ import com.alexandr5476.lifetracing.domain.ActivityEntryValueOverride
 import com.alexandr5476.lifetracing.domain.ActivityExecutionContext
 import com.alexandr5476.lifetracing.domain.ActivityExecutionId
 import com.alexandr5476.lifetracing.domain.ActivityExecutionPauseId
+import com.alexandr5476.lifetracing.domain.ActivityExecutionStatistics
 import com.alexandr5476.lifetracing.domain.ActivityExecutionStatus
+import com.alexandr5476.lifetracing.domain.ActivityFieldDraft
 import com.alexandr5476.lifetracing.domain.ActivityHistoryActualValue
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotCategoryOptionId
+import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFactory
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
@@ -29,6 +32,7 @@ import com.alexandr5476.lifetracing.domain.ActivityTemplateSettings
 import com.alexandr5476.lifetracing.domain.CategoryOptionId
 import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.CurrentZoneIdProvider
+import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DailyActive
 import com.alexandr5476.lifetracing.domain.DailyQuery
 import com.alexandr5476.lifetracing.domain.DraftIdentity
@@ -43,6 +47,7 @@ import com.alexandr5476.lifetracing.domain.SequenceIntervalId
 import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
 import com.alexandr5476.lifetracing.domain.SequenceNodeId
 import com.alexandr5476.lifetracing.domain.SequenceOccurrenceId
+import com.alexandr5476.lifetracing.domain.SequenceSnapshotActivityStep
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotCategoryOptionId
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotFactory
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotFieldId
@@ -93,6 +98,156 @@ class LibraryRepositoryTest {
 
     @After
     fun tearDown() = database.close()
+
+    @Test
+    fun authoredSequenceRetainsOnlyTheSelectedStepSourcesAndRollsBackAnOccupiedStart() {
+        val store = LifeTracingRepositories(database)
+        val draft =
+            SequenceTemplateDraft(
+                "Morning",
+                null,
+                nodes =
+                    listOf(true, false).mapIndexed { index, save ->
+                        val name = if (save) "Reusable" else "Local"
+                        val config = ActivitySnapshotDraft(name, "step comment", TimeTrackingMode.STOPWATCH, null)
+                        SequenceNodeDraft.Step(
+                            ActivityStepDraft(DraftIdentity.New(name), index, StepActivityDraft.Local(config, save)),
+                        )
+                    },
+            )
+        val result = store.library.startNewSequence(draft, false, instant(1), ZoneOffset.UTC)
+        val snapshot =
+            requireNotNull(
+                database.sequenceSnapshotDao().getAggregate(result.execution.snapshotId.value),
+            ).toDomain()
+        assertNull(snapshot.sourceTemplateId)
+        assertNull(result.execution.statisticsSeriesId)
+        val steps =
+            snapshot.nodes.filterIsInstance<SequenceSnapshotActivityStep>().map {
+                requireNotNull(database.activitySnapshotDao().getAggregate(it.activitySnapshotId.value)).toDomain()
+            }
+        val saved = store.library.getAll().single()
+        assertEquals("Reusable", saved.name)
+        assertEquals(saved.id.value, steps.first().sourceTemplateId?.value)
+        assertFalse(steps.first().locallyModified)
+        assertTrue(steps.last().locallyModified)
+        assertNull(steps.last().sourceTemplateId)
+        assertNull(steps.last().statisticsSeriesId)
+        val counts = listOf("sequence_snapshots", "activity_snapshots", "statistics_series").associateWith(::count)
+        assertThrows(LiveSessionConflictException::class.java) {
+            store.library.startNewSequence(draft, true, instant(2), ZoneOffset.UTC)
+        }
+        assertEquals(counts, counts.keys.associateWith(::count))
+        assertEquals(listOf(saved), store.library.getAll())
+    }
+
+    @Test
+    fun insertingNewLiveStepsSavesOnlySelectedActivitiesWithTheirFullConfiguration() {
+        val store = LifeTracingRepositories(database)
+        val local =
+            StepActivityDraft.Local(
+                ActivitySnapshotDraft("First", null, TimeTrackingMode.STOPWATCH, null),
+                false,
+            )
+        val draft =
+            SequenceTemplateDraft(
+                "Sequence",
+                null,
+                nodes =
+                    listOf(
+                        SequenceNodeDraft.Step(ActivityStepDraft(DraftIdentity.New("first"), 0, local)),
+                    ),
+            )
+        val running = store.library.startNewSequence(draft, false, instant(1), ZoneOffset.UTC)
+        val atEnd = com.alexandr5476.lifetracing.domain.RuntimeInsertionPlacement.TO_END
+        val authored = ActivityTemplateDraft("Added", "comment", TimeTrackingMode.TIMER, Duration.ofSeconds(12))
+        listOf(false, true).forEachIndexed { index, save ->
+            val result =
+                store.live.runtimeAddNewActivity(
+                    running.execution.id,
+                    authored,
+                    save,
+                    atEnd,
+                    instant(
+                        2 + index.toLong(),
+                    ),
+                )
+            val snapshot =
+                requireNotNull(
+                    database.activitySnapshotDao().getAggregate(
+                        result.execution.occurrences
+                            .last()
+                            .activitySnapshotId.value,
+                    ),
+                ).toDomain()
+            assertEquals("comment", snapshot.shortComment)
+            assertEquals(authored.timerTarget, snapshot.timerTarget)
+            assertEquals(save, snapshot.sourceTemplateId != null)
+            assertEquals(if (save) 1 else 0, store.library.getAll().size)
+        }
+        store.live.endSequenceEarly(running.execution.id, instant(4))
+        assertThrows(RuntimeException::class.java) {
+            store.live.runtimeAddNewActivity(running.execution.id, authored, true, atEnd, instant(5))
+        }
+        assertEquals(1, store.library.getAll().size)
+    }
+
+    @Test
+    fun markingAuthoredActivitiesKeepsDefaultsAndUsesOnlyChosenLibraryIdentity() {
+        val store = LifeTracingRepositories(database)
+        val field =
+            ActivityFieldDraft(DraftIdentity.New("note"), 0, "Notes", CustomFieldType.TEXT, defaultText = "draft")
+        val draft =
+            ActivityTemplateDraft("Note", "comment", TimeTrackingMode.NO_LIVE_TRACKING, null, fields = listOf(field))
+        val local = store.library.executeNewActivity(draft, false, instant(1), ZoneOffset.UTC)
+        val localSnapshot = requireNotNull(store.activityCommands.getHistory(local.id)).snapshot
+        assertNull(localSnapshot.sourceTemplateId)
+        assertNull(localSnapshot.fields.single().sourceFieldId)
+        assertEquals(ActivityExecutionStatistics.ONE_OFF_BUCKET_ID, local.statisticsSeriesId)
+        assertEquals(1, local.values.size)
+        assertNull(local.startedAt)
+        assertTrue(store.library.getAll().isEmpty())
+        val saved = store.library.executeNewActivity(draft, true, instant(2), ZoneOffset.UTC)
+        val savedSnapshot = requireNotNull(store.activityCommands.getHistory(saved.id)).snapshot
+        assertEquals(
+            store.library
+                .getRecent(1)
+                .single()
+                .id.value,
+            savedSnapshot.sourceTemplateId?.value,
+        )
+        assertEquals("draft", savedSnapshot.fields.single().defaultText)
+        assertEquals(1, saved.values.size)
+        assertNull(store.live.getActiveSession())
+    }
+
+    @Test
+    fun markActionIsAvailableFromEveryLauncherListWithoutLoadingIndividualItems() {
+        activity("water", "Water", mode = "NO_LIVE_TRACKING", pinned = 1, recent = 100)
+        val catalog = repository()
+        val items =
+            listOf(
+                catalog.getRoot().contents.activities,
+                catalog.getPinned(),
+                catalog.getRecent(1),
+                catalog.search("Water"),
+            )
+        for (result in items) assertEquals(TimeTrackingMode.NO_LIVE_TRACKING, result.single().timeTrackingMode)
+    }
+
+    @Test
+    fun browseAvailabilityIncludesUnusedTemplatesAndEmptyFoldersButExcludesArchivedTemplates() {
+        val library = repository()
+        assertTrue(!library.hasBrowseableContents())
+        sequence("archived", "Past", deleted = 50)
+        assertTrue(!library.hasBrowseableContents())
+        library.createFolder(FolderId("unfiled"), "Folder", null, instant(1))
+        assertTrue(library.hasBrowseableContents())
+        library.deleteEmptyFolder(FolderId("unfiled"), instant(2))
+        assertTrue(!library.hasBrowseableContents())
+        activity("unused", "Unused")
+        assertTrue(library.hasBrowseableContents())
+    }
 
     @Test
     fun catalogQueriesAreLightweightMixedDeterministicAndBounded() {
@@ -410,9 +565,10 @@ class LibraryRepositoryTest {
         val catalogShapes = selects.map { it.replace(Regex("\\?(?:\\s*,\\s*\\?)*"), "?") }
         val allowedSelects =
             listOf("activity", "sequence").flatMap { kind ->
+                val mode = if (kind == "activity") "templates.time_tracking_mode" else "null as time_tracking_mode"
                 val summary =
                     "select templates.id, templates.name, templates.short_comment, templates.folder_id, " +
-                        "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms " +
+                        "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms, $mode " +
                         "from ${kind}_templates as templates left join ${kind}_template_user_state as state " +
                         "on state.${kind}_template_id = templates.id where templates.deleted_at_ms is not null " +
                         "order by templates.name collate nocase, templates.id"

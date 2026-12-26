@@ -48,6 +48,7 @@ internal fun SequenceExecution.toEntityAggregate(): SequenceExecutionAggregateEn
             currentOccurrenceId?.value,
             createdAt.toEpochMilli(),
             updatedAt.toEpochMilli(),
+            endZoneId = endZoneId?.id,
         ),
         occurrences.map { it.toEntity(id) },
         intervals.map { it.toEntity(id) },
@@ -75,6 +76,7 @@ internal fun SequenceExecutionAggregateEntity.toDomain(): SequenceExecution =
         intervals.map(SequenceIntervalEntity::toDomain),
         values.map(SequenceExecutionFieldValueEntity::toDomain),
         execution.planEntryId?.let(::PlanEntryId),
+        endZoneId = execution.endZoneId?.let(ZoneId::of),
     ).also(SequenceExecutionValidator::requireRootState)
 
 private fun RuntimeOccurrence.toEntity(executionId: SequenceExecutionId) =
@@ -94,6 +96,7 @@ private fun RuntimeOccurrence.toEntity(executionId: SequenceExecutionId) =
         isDeletedFromHistory,
         allowOvertime,
         pendingValues?.let(::encodePendingValues),
+        isHistoryReplacement,
     )
 
 private fun SequenceOccurrenceEntity.toDomain() =
@@ -112,6 +115,7 @@ private fun SequenceOccurrenceEntity.toDomain() =
         isDeletedFromHistory,
         allowOvertime,
         pendingValues?.let(::decodePendingValues),
+        isHistoryReplacement,
     )
 
 private fun SequenceInterval.toEntity(executionId: SequenceExecutionId) =

@@ -84,11 +84,11 @@ internal fun SupportSQLiteDatabase.readCurrentIntegrity(): Map<String, CurrentTa
 
 /** Assert each physical database independently, so equality cannot hide a shared omission. */
 internal fun SupportSQLiteDatabase.assertCurrentIntegrity(): Map<String, CurrentTableIntegrity> {
-    assertEquals(PREVIEW_GROUPS_VERSION, version)
+    assertEquals(HISTORY_ENDPOINT_VERSION, version)
     assertEquals(listOf(listOf("1")), integrityRows("PRAGMA foreign_keys", "foreign_keys"))
     query("PRAGMA foreign_key_check").use { assertFalse("Foreign-key violations", it.moveToFirst()) }
     val actual = readCurrentIntegrity()
-    val schemaPath = "com.alexandr5476.lifetracing.data.persistence.LifeTracingDatabase/$PREVIEW_GROUPS_VERSION.json"
+    val schemaPath = "com.alexandr5476.lifetracing.data.persistence.LifeTracingDatabase/$HISTORY_ENDPOINT_VERSION.json"
     val exported =
         InstrumentationRegistry.getInstrumentation().context.assets.open(schemaPath).bufferedReader().use {
             JSONObject(it.readText()).getJSONObject("database").getJSONArray("entities").objects()
@@ -125,7 +125,7 @@ internal fun SupportSQLiteDatabase.assertCurrentIntegrity(): Map<String, Current
         actual.getValue("activity_executions").indexes["activity_executions_history_latest_root"],
     )
     assertEquals(
-        CurrentIndexIntegrity(false, listOf("status", "primary_local_date"), List(2) { "ASC" }, ""),
+        CurrentIndexIntegrity(false, listOf("status", "deleted_at_ms", "primary_local_date"), List(3) { "ASC" }, ""),
         actual.getValue("sequence_executions").indexes["sequence_executions_status_primary_date"],
     )
     // Reuse established manual-schema readers alongside the complete structural inventory.

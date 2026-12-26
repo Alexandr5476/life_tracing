@@ -225,7 +225,9 @@ class ActivityTemplateEditorController internal constructor(
         onExit()
     }
 
-    fun save() {
+    fun save() = submit(null)
+
+    internal fun submit(onLaunch: ((ActivityTemplateDraft) -> Unit)?) {
         val ready = mutableState.value.load as? ActivityTemplateEditorLoad.Ready ?: return
         if (!canStartSave()) return
         if (!saving.compareAndSet(false, true)) return
@@ -248,6 +250,11 @@ class ActivityTemplateEditorController internal constructor(
                         ).toSaveFailure(),
                 )
             }
+            return
+        }
+        if (onLaunch != null) {
+            saving.set(false)
+            onLaunch(submittedDraft)
             return
         }
         mutableState.update { it.copy(save = ActivityTemplateEditorSave.Saving) }

@@ -128,7 +128,10 @@ internal fun ActivityHistoryDetailRoute(
                 interactive,
                 controller::dispatch,
             )
-        BackHandler(enabled = interactive && (state.draft != null || state.deleteConfirmation || state.isMutating)) {
+        LaunchedEffect(state.load, interactive) {
+            if (interactive && ownsRoute() && state.load is HistoryDetailLoad.Content) controller.enterEditor()
+        }
+        BackHandler(enabled = interactive && (state.overlapWarning || state.deleteConfirmation || state.isMutating)) {
             if (ownsRoute()) controller.handleBack()
         }
         LaunchedEffect(state.refreshGeneration, state.deleted, interactive) {
@@ -198,8 +201,9 @@ internal fun SequenceHistoryDetailRoute(
         BackHandler(enabled = interactive && owner() && (state.isMutating || state.hasSequenceTransient())) {
             admission.back { controller.handleBack() }()
         }
-        LaunchedEffect(state.refreshGeneration) {
+        LaunchedEffect(state.refreshGeneration, interactive) {
             session.deliverRefresh(state.refreshGeneration, onRefresh)
+            if (state.deleted && interactive && owner()) onBack()
         }
         val focus =
             rememberHistoryFocus(
@@ -228,6 +232,20 @@ internal fun SequenceHistoryDetailRoute(
                             if (admission.isShowing(detail)) controller.updateTimeline(detail, edit)
                         },
                         save = { detail -> if (admission.isShowing(detail)) controller.saveTimeline(detail) },
+                        stage =
+                            if (controller.supportsDraftPreview) {
+                                { detail, edit -> if (admission.isShowing(detail)) controller.stageDraft(detail, edit) }
+                            } else {
+                                null
+                            },
+                        choices = controller.choices,
+                        prepare = controller.prepare,
+                        deleteRoot =
+                            if (controller.supportsRootDeletion) {
+                                { detail -> if (admission.isShowing(detail)) controller.deleteSequence(detail) }
+                            } else {
+                                null
+                            },
                     ),
                 LocalSequenceHistoryAdmission provides admission,
                 LocalHistoryFocus provides focus,
@@ -453,7 +471,7 @@ private fun HistoryRootRow(
             is CompletedActivityHistoryRoot -> {
                 Text(root.title, style = MaterialTheme.typography.titleMedium)
                 root.shortComment?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                Text(historyRootTimingInZone(root.startedAt, root.completedAt, root.originalZoneId))
+                Text(historyRootTimingInZone(root.startedAt, root.completedAt, root.originalZoneId, root.endZoneId))
                 Text(
                     stringResource(R.string.history_active_duration, durationOrMissing(root.activeDuration)),
                     style = MaterialTheme.typography.bodyMedium,
@@ -466,7 +484,7 @@ private fun HistoryRootRow(
             is CompletedSequenceHistoryRoot -> {
                 Text(root.title, style = MaterialTheme.typography.titleMedium)
                 root.shortComment?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                Text(historyRootTimingInZone(root.startedAt, root.completedAt, root.originalZoneId))
+                Text(historyRootTimingInZone(root.startedAt, root.completedAt, root.originalZoneId, root.endZoneId))
                 Text(
                     stringResource(R.string.history_active_duration, durationText(root.activeDuration)),
                     style = MaterialTheme.typography.bodyMedium,
@@ -499,12 +517,14 @@ internal fun historyRootDescription(
                     root.startedAt,
                     root.completedAt,
                     root.originalZoneId,
+                    root.endZoneId,
                 )
             is CompletedSequenceHistoryRoot ->
                 historyRootTimingInZone(
                     root.startedAt,
                     root.completedAt,
                     root.originalZoneId,
+                    root.endZoneId,
                 )
         }
     val facts =
@@ -640,9 +660,12 @@ private fun ActivityHistoryMutationSurface(
                     when {
                         state.overlapWarning ->
                             CorrectionOverlapWarning(state)
-                        state.draft != null -> ActivityCorrectionEditor(load.value, state)
                         state.deleteConfirmation ->
                             ActivityDeletionConfirmation(load.value, state)
+                        state.draft != null -> {
+                            ActivityCorrectionEditor(load.value, state)
+                            ActivityDeletionButton(load.value, state, deleteFocus)
+                        }
                         else -> {
                             state.issue?.let { MutationIssue(it) }
                             if (state.correctionCommitted) HistoryReadStatus(R.string.history_correction_reloaded)
@@ -930,7 +953,16 @@ internal fun historyRootTimingInZone(
     start: Instant?,
     end: Instant,
     zoneId: ZoneId,
-): String = compactHistoryRange(start, end, zoneId, LocalConfiguration.current.locales[0])
+    endZoneId: ZoneId? = null,
+): String =
+    compactHistoryRange(
+        start,
+        end,
+        zoneId,
+        LocalConfiguration.current.locales[0],
+        endZoneId =
+            endZoneId ?: zoneId,
+    )
 
 internal fun compactHistoryRange(
     start: Instant?,
@@ -939,9 +971,10 @@ internal fun compactHistoryRange(
     locale: java.util.Locale,
     includeDate: Boolean = true,
     includeZone: Boolean = true,
+    endZoneId: ZoneId = zoneId,
 ): String {
     val first = start?.atZone(zoneId)
-    val last = end.atZone(zoneId)
+    val last = end.atZone(endZoneId)
     val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
     val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)
     val offsetChange = first != null && first.offset != last.offset
@@ -953,7 +986,8 @@ internal fun compactHistoryRange(
         withDate: Boolean,
     ): String =
         (if (withDate) date.format(at) + " · " else "") + time.format(at) +
-            (if (offsetChange) " (UTC" + offsetText(at.offset) + ")" else "")
+            (if (offsetChange) " (UTC" + offsetText(at.offset) + ")" else "") +
+            (if (includeZone && first != null && zoneId != endZoneId) " · " + at.zone.id else "")
     val times =
         if (first == null) {
             endpoint(last, includeDate)
@@ -961,7 +995,12 @@ internal fun compactHistoryRange(
             endpoint(first, includeDate) + " – " + endpoint(last, first.toLocalDate() != last.toLocalDate())
         }
     if (!includeZone) return times
-    val ambiguous = listOfNotNull(first, last).any { zoneId.rules.getValidOffsets(it.toLocalDateTime()).size > 1 }
+    val ambiguous =
+        listOfNotNull(first, last).any {
+            it.zone.rules
+                .getValidOffsets(it.toLocalDateTime())
+                .size > 1
+        }
     return if (ambiguous && !offsetChange) "$times · UTC" + offsetText(last.offset) else times
 }
 

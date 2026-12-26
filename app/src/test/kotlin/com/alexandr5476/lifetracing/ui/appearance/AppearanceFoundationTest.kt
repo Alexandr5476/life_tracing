@@ -1,7 +1,9 @@
 package com.alexandr5476.lifetracing.ui.appearance
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import com.alexandr5476.lifetracing.daily.timelineSecondaryColor
 import com.alexandr5476.lifetracing.ui.theme.AccentPaletteId
 import com.alexandr5476.lifetracing.ui.theme.toAccentPalette
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -49,6 +51,11 @@ class AppearanceFoundationTest {
                 for ((a, b) in listOf(
                     colors.primary to colors.onPrimary,
                     colors.primaryContainer to colors.onPrimaryContainer,
+                    colors.primaryContainer to
+                        timelineSecondaryColor(
+                            colors.onPrimaryContainer,
+                            colors.primaryContainer,
+                        ).compositeOver(colors.primaryContainer),
                 )) {
                     val luminance = listOf(a.luminance(), b.luminance()).sorted()
                     assertTrue((luminance.last() + 0.05) / (luminance.first() + 0.05) >= 4.5, id.name)

@@ -28,6 +28,26 @@ class ActivityDeletionAdmissionTest : ActivityHistoryMutationTestFixture() {
         }
 
     @Test
+    fun directEditorDeleteKeepsDraftUntilExplicitConfirmationAndCancelRevokesIt() =
+        runBlocking {
+            val fixture = fixture(detail())
+            fixture.awaitLoaded()
+            fixture.controller.enterEditor()
+            fixture.controller.dispatch(ActivityHistoryMutationAction.EditComment("retain unsaved comment"))
+            val draft = fixture.controller.state.value.draft
+            fixture.controller.dispatch(ActivityHistoryMutationAction.ConfirmDelete)
+            fixture.controller.dispatch(ActivityHistoryMutationAction.RequestDelete)
+            assertTrue(fixture.controller.state.value.deleteConfirmation)
+            assertEquals(0, fixture.deleteAttempts)
+            fixture.controller.dispatch(ActivityHistoryMutationAction.Cancel)
+            fixture.controller.dispatch(ActivityHistoryMutationAction.ConfirmDelete)
+            assertSame(draft, fixture.controller.state.value.draft)
+            assertFalse(fixture.controller.state.value.deleteConfirmation)
+            assertEquals(0, fixture.deleteAttempts)
+            fixture.close()
+        }
+
+    @Test
     fun deleteCannotDiscardCorrectionDraftOrOverlapProposal() =
         runBlocking {
             val fixture = fixture(detail(), overlaps = { _, _, _ -> true })

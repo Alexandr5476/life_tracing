@@ -39,11 +39,19 @@ internal data class SequenceHistoryRootEntity(
     @androidx.room.ColumnInfo(name = "primary_local_date") val primaryLocalDate: String,
     @androidx.room.ColumnInfo(name = "original_zone_id") val originalZoneId: String,
     @androidx.room.ColumnInfo(name = "original_utc_offset_minutes") val originalUtcOffsetMinutes: Int?,
+    @androidx.room.ColumnInfo(name = "end_zone_id") val endZoneId: String? = null,
 )
 
 @Dao
 @Suppress("TooManyFunctions") // One focused DAO owns one bounded aggregate and its validation metadata.
 internal abstract class SequenceExecutionDao {
+    @Query("UPDATE sequence_executions SET end_zone_id = :zone WHERE id = :id AND ended_at_ms = :end")
+    abstract fun recordEndZone(
+        id: String,
+        end: Long,
+        zone: String,
+    )
+
     @Query("SELECT * FROM sequence_history_comments WHERE execution_id = :id")
     abstract fun historyComments(id: String): List<SequenceHistoryComment>
 
@@ -54,7 +62,7 @@ internal abstract class SequenceExecutionDao {
     abstract fun setHistoryComment(comment: SequenceHistoryComment)
 
     @Query(
-        "UPDATE sequence_executions SET updated_at_ms = :at WHERE id = :id AND updated_at_ms = :expected AND status IN ('COMPLETED', 'ENDED_EARLY')",
+        "UPDATE sequence_executions SET updated_at_ms = :at WHERE id = :id AND updated_at_ms = :expected AND deleted_at_ms IS NULL AND status IN ('COMPLETED', 'ENDED_EARLY')",
     )
     abstract fun claimHistoryCommentEdit(
         id: String,
@@ -62,14 +70,70 @@ internal abstract class SequenceExecutionDao {
         at: Long,
     ): Int
 
+    @Query(
+        "UPDATE sequence_executions SET updated_at_ms = :at, deleted_at_ms = :at WHERE id = :id " +
+            "AND deleted_at_ms IS NULL AND updated_at_ms = :expected AND status IN ('COMPLETED', 'ENDED_EARLY') " +
+            "AND NOT EXISTS (SELECT 1 FROM activity_executions AS child WHERE child.sequence_execution_id = :id " +
+            "AND child.deleted_at_ms IS NULL AND (child.status != 'COMPLETED' OR child.updated_at_ms >= :at))",
+    )
+    abstract fun deleteTerminalRoot(
+        id: String,
+        expected: Long,
+        at: Long,
+    ): Int
+
+    @Query(
+        "UPDATE activity_executions SET updated_at_ms = :at, deleted_at_ms = :at " +
+            "WHERE sequence_execution_id = :id AND deleted_at_ms IS NULL",
+    )
+    abstract fun deleteRootChildren(
+        id: String,
+        at: Long,
+    )
+
+    @Query("DELETE FROM sequence_execution_field_values WHERE sequence_execution_id = :id")
+    protected abstract fun deleteSequenceValues(id: String)
+
+    @androidx.room.Update
+    protected abstract fun updateEditedRoot(root: SequenceExecutionEntity): Int
+
+    @androidx.room.Update
+    protected abstract fun updateEditedOccurrences(occurrences: List<SequenceOccurrenceEntity>): Int
+
+    @Transaction
+    open fun persistEditorDraft(
+        before: SequenceExecutionAggregateEntity,
+        after: SequenceExecutionAggregateEntity,
+    ) {
+        requireValidAggregate(after)
+        require(after.execution.updatedAtMs > before.execution.updatedAtMs)
+        if (getById(before.execution.id) !=
+            before.execution
+        ) {
+            throw ConcurrentModificationException("Sequence history changed")
+        }
+        check(updateEditedRoot(after.execution) == 1)
+        val original = before.occurrences.associateBy { it.id }
+        val changed = after.occurrences.filter { original.getValue(it.id) != it }
+        if (changed.isNotEmpty()) check(updateEditedOccurrences(changed) == changed.size)
+        if (before.intervals != after.intervals) {
+            deleteHistoricalIntervalsUnchecked(before.execution.id)
+            insertIntervalsUnchecked(after.intervals)
+        }
+        if (before.values != after.values) {
+            deleteSequenceValues(before.execution.id)
+            insertValuesUnchecked(after.values)
+        }
+    }
+
     @Query("SELECT * FROM sequence_executions WHERE id = :id")
     abstract fun getById(id: String): SequenceExecutionEntity?
 
     @Query(
         "SELECT id, snapshot_id, plan_entry_id, status, started_at_ms, ended_at_ms, active_duration_ms, " +
             "pause_duration_ms, wall_duration_ms, primary_local_date, " +
-            "original_zone_id, original_utc_offset_minutes FROM sequence_executions " +
-            "WHERE status IN ('COMPLETED', 'ENDED_EARLY') " +
+            "original_zone_id, original_utc_offset_minutes, end_zone_id FROM sequence_executions " +
+            "WHERE deleted_at_ms IS NULL AND status IN ('COMPLETED', 'ENDED_EARLY') " +
             "AND primary_local_date BETWEEN :startDate AND :endDate " +
             "AND (:cursorDate IS NULL OR primary_local_date < :cursorDate " +
             "OR (primary_local_date = :cursorDate AND ended_at_ms < :cursorCompletedAtMs) " +
@@ -92,7 +156,7 @@ internal abstract class SequenceExecutionDao {
     @Query(
         "SELECT primary_local_date FROM sequence_executions " +
             "INDEXED BY sequence_executions_status_primary_date " +
-            "WHERE status = :status ORDER BY primary_local_date DESC LIMIT 1",
+            "WHERE status = :status AND deleted_at_ms IS NULL ORDER BY primary_local_date DESC LIMIT 1",
     )
     abstract fun getLatestTerminalHistoryRootDate(status: String): String?
 
@@ -387,7 +451,8 @@ internal abstract class SequenceExecutionDao {
     }
 
     @Transaction
-    open fun getHistoryAggregate(id: String): SequenceExecutionAggregateEntity? = getById(id)?.let(::loadAggregate)
+    open fun getHistoryAggregate(id: String): SequenceExecutionAggregateEntity? =
+        getById(id)?.takeIf { it.deletedAtMs == null }?.let(::loadAggregate)
 
     private fun loadAggregate(execution: SequenceExecutionEntity) =
         SequenceExecutionAggregateEntity(
@@ -524,7 +589,10 @@ internal abstract class SequenceExecutionDao {
         require(before.execution.historicalIdentity() == after.execution.historicalIdentity()) {
             "Historical correction cannot change Sequence identity or frozen linkage"
         }
-        require(before.values == after.values) { "Historical timing correction cannot change Sequence values" }
+        if (before.values != after.values) {
+            deleteSequenceValues(before.execution.id)
+            insertValuesUnchecked(after.values)
+        }
         require(after.execution.updatedAtMs > before.execution.updatedAtMs) {
             "Historical correction time must advance"
         }

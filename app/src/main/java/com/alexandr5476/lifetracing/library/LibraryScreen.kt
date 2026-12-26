@@ -6,7 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -47,7 +45,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -76,6 +73,8 @@ import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
 import com.alexandr5476.lifetracing.domain.LibraryTrackableKind
 import com.alexandr5476.lifetracing.domain.SequenceTemplateId
+import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.ui.components.CatalogSearchField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
@@ -203,37 +202,21 @@ private fun LibraryContent(
         ) {
             val createActivity = libraryPresentationCallback(block = onCreateActivity)
             val createSequence = libraryPresentationCallback(block = onCreateSequence)
-            LibraryHeader(state.folderId == null, createActivity, createSequence)
             val browse = (state.browse as? LibraryLoad.Content)?.value
             if (state.folderId != null) Breadcrumb(browse?.path, true)
-            val hint = stringResource(R.string.library_search_hint)
-            BasicTextField(
-                value = state.query,
-                onValueChange = { onAction(LibraryAction.Search(it)) },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                modifier =
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CatalogSearchField(
+                    state.query,
+                    { onAction(LibraryAction.Search(it)) },
                     libraryFocusTarget()
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.medium)
-                        .semantics {
-                            contentDescription = hint
-                            stateDescription = searchDescription
-                        }.padding(horizontal = 12.dp, vertical = 10.dp),
-                decorationBox = { inner ->
-                    Box {
-                        if (state.query.isEmpty()) {
-                            Text(
-                                hint,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        inner()
-                    }
-                },
-            )
+                        .weight(
+                            1f,
+                        ).testTag("library-search")
+                        .focusRequester(LocalLibraryFocus.current.landing)
+                        .semantics { stateDescription = searchDescription },
+                )
+                if (state.folderId == null) LibraryCreateMenu(createActivity, createSequence)
+            }
             FilterRow(state.filter) { onAction(LibraryAction.SetFilter(it)) }
             if (state.query.isBlank()) {
                 BrowseContent(
@@ -293,59 +276,39 @@ private fun OrganizationReadStatus(
 }
 
 @Composable
-private fun LibraryHeader(
-    atRoot: Boolean,
+private fun LibraryCreateMenu(
     activity: () -> Unit,
     sequence: () -> Unit,
 ) {
     var menu by remember { mutableStateOf<Any?>(null) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            stringResource(
-                R.string.library_root,
-            ),
-            Modifier
-                .weight(
-                    1f,
-                ).testTag("library-heading")
-                .focusRequester(LocalLibraryFocus.current.landing)
-                .focusable()
-                .semantics {
-                    heading()
+    Box {
+        val add = stringResource(R.string.library_create)
+        val showMenu = libraryPresentationCallback(consume = false) { menu = Any() }
+        IconButton(
+            onClick = showMenu,
+            modifier =
+                Modifier.libraryActionSemantics(showMenu, add).semantics {
+                    contentDescription =
+                        add
                 },
-            style = MaterialTheme.typography.headlineSmall,
-        )
-        if (atRoot) {
-            Box {
-                val add = stringResource(R.string.library_create)
-                val showMenu = libraryPresentationCallback(consume = false) { menu = Any() }
-                IconButton(
-                    onClick = showMenu,
-                    modifier =
-                        Modifier.libraryActionSemantics(showMenu, add).semantics {
-                            contentDescription =
-                                add
-                        },
-                ) {
-                    Text("+", style = MaterialTheme.typography.headlineSmall)
-                }
-                val owner = menu
-                DropdownMenu(expanded = owner != null, onDismissRequest = { menu = null }) {
-                    for ((labelId, create) in listOf(
-                        R.string.library_new_activity to activity,
-                        R.string.library_new_sequence to sequence,
-                    )) {
-                        val select = {
-                            if (owner != null && menu === owner) {
-                                menu = null
-                                create()
-                            }
-                        }
-                        DropdownMenuItem(text = {
-                            Text(stringResource(labelId))
-                        }, modifier = Modifier.libraryActionSemantics(select), onClick = select)
+        ) {
+            Text("+", style = MaterialTheme.typography.headlineSmall)
+        }
+        val owner = menu
+        DropdownMenu(expanded = owner != null, onDismissRequest = { menu = null }) {
+            for ((labelId, create) in listOf(
+                R.string.library_new_activity to activity,
+                R.string.library_new_sequence to sequence,
+            )) {
+                val select = {
+                    if (owner != null && menu === owner) {
+                        menu = null
+                        create()
                     }
                 }
+                DropdownMenuItem(text = {
+                    Text(stringResource(labelId))
+                }, modifier = Modifier.libraryActionSemantics(select), onClick = select)
             }
         }
     }
@@ -687,7 +650,9 @@ private fun TrackableRow(
         item.shortComment?.let {
             stringResource(R.string.library_template_details, openLabel, it)
         } ?: openLabel
-    val quickLabel = stringResource(R.string.library_quick_start_template, context)
+    val markComplete = item.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING
+    val quickLabel =
+        stringResource(if (markComplete) R.string.quick_mark_named else R.string.library_quick_start_template, context)
     val organizeLabel = stringResource(R.string.library_organize_template, context)
     var showOrganization by remember(item.id) { mutableStateOf(false) }
     val organize = libraryPresentationCallback(consume = false) { showOrganization = true }
@@ -736,6 +701,7 @@ private fun TrackableRow(
                 quickLabel,
                 quickStart,
                 libraryFocusTarget().libraryActionSemantics(quickStart, quickLabel).testTag("library-quick-start"),
+                markComplete = markComplete,
             )
     }
     val canOrganize = organization is LibraryLoad.Content
@@ -743,30 +709,37 @@ private fun TrackableRow(
         if (!canOrganize) showOrganization = false
     }
     if (showOrganization && canOrganize) {
-        val present = dialogPresentation()
-        AlertDialog(
-            onDismissRequest = { showOrganization = false },
-            title = { Text(item.name) },
-            text = {
-                present {
-                    RestoreLibraryInvoker(LocalLibraryFocus.current, LocalLibraryVisible.current)
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        OrganizationActions(item, context, organization, isMutating) { action ->
-                            showOrganization = false
-                            onAction(action)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                present {
-                    TextButton(
-                        onClick = { showOrganization = false },
-                    ) { Text(stringResource(R.string.library_close_menu)) }
-                }
-            },
-        )
+        LibraryOrganizationDialog(item.name, { showOrganization = false }) {
+            OrganizationActions(item, context, organization, isMutating) { action ->
+                showOrganization = false
+                onAction(action)
+            }
+        }
     }
+}
+
+@Composable
+private fun LibraryOrganizationDialog(
+    name: String,
+    close: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val present = dialogPresentation()
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(name) },
+        text = {
+            present {
+                RestoreLibraryInvoker(LocalLibraryFocus.current, LocalLibraryVisible.current)
+                Column(Modifier.verticalScroll(rememberScrollState())) { content() }
+            }
+        },
+        confirmButton = {
+            present {
+                TextButton(onClick = close) { Text(stringResource(R.string.library_close_menu)) }
+            }
+        },
+    )
 }
 
 @Composable
@@ -861,6 +834,8 @@ private fun FolderRow(
     onAction: (LibraryAction) -> Unit,
 ) {
     var showOrganization by remember(folder.id) { mutableStateOf(false) }
+    val focus = LocalLibraryFocus.current
+    val folderFocus = rememberLibraryFocusHandle(!isMutating)
     val context = libraryFolderContext(folder, position)
     val openLabel = stringResource(R.string.library_open_folder, folder.name, position)
     val organizeLabel = stringResource(R.string.library_organize_folder, folder.name, position)
@@ -869,6 +844,7 @@ private fun FolderRow(
     Text(
         folder.name,
         libraryFocusTarget()
+            .focusRequester(folderFocus.requester)
             .fillMaxWidth()
             .organizationShortcut(organize)
             .libraryActionSemantics(open, openLabel)
@@ -883,6 +859,25 @@ private fun FolderRow(
     )
     if (!showOrganization) return
     val folders = (organization as? LibraryLoad.Content)?.value?.folders ?: return
+    LibraryOrganizationDialog(folder.name, { showOrganization = false }) {
+        FolderOrganizationActions(folder, folders, context, isMutating) { action ->
+            if (action is LibraryAction.RequestFolderDeletion) {
+                focus.deletionOrigin = LibraryDeletionOrigin(folder.id, context, folderFocus)
+            }
+            showOrganization = false
+            onAction(action)
+        }
+    }
+}
+
+@Composable
+private fun FolderOrganizationActions(
+    folder: Folder,
+    folders: List<Folder>,
+    context: String,
+    isMutating: Boolean,
+    onAction: (LibraryAction) -> Unit,
+) {
     val forbidden =
         FolderTreeValidator.forbiddenDestinations(
             folder.id,

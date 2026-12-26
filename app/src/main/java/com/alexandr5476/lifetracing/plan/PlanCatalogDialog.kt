@@ -47,8 +47,8 @@ import androidx.compose.ui.semantics.testTag
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.ReusablePlanCatalogItem
+import com.alexandr5476.lifetracing.ui.components.CatalogSearchField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
-import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.util.concurrent.atomic.AtomicLong
@@ -139,7 +139,7 @@ internal fun PlanCatalogDialog(
                     Modifier.fillMaxWidth().verticalScroll(scroll).focusGroup(),
                     verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
                 ) {
-                    LifeTracingOutlinedTextField(
+                    CatalogSearchField(
                         catalog.query,
                         {
                             onAction(
@@ -151,9 +151,7 @@ internal fun PlanCatalogDialog(
                             )
                         },
                         modifier = catalogSearchFocusTarget(focus),
-                        label = { Text(stringResource(R.string.plan_search)) },
                     )
-                    if (catalog.query.isNotEmpty()) Text(stringResource(R.string.plan_catalog_query, catalog.query))
                     Text(
                         catalogStatus(catalog),
                         Modifier.semantics {

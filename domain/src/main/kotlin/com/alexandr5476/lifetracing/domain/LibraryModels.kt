@@ -83,6 +83,7 @@ data class LibraryTrackable(
     val pinnedRank: Int?,
     val lastUsedAt: Instant?,
     val archivedAt: Instant?,
+    val timeTrackingMode: TimeTrackingMode? = null,
 ) {
     val kind: LibraryTrackableKind =
         when (id) {

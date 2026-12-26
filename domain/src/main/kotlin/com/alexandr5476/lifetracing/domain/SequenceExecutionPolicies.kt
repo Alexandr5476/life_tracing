@@ -196,6 +196,7 @@ object SequenceExecutionValidator {
     }
 
     fun requireRootState(execution: SequenceExecution) {
+        require(execution.endZoneId == null || execution.endedAt != null) { "End zone requires a terminal boundary" }
         when (execution.status) {
             SequenceExecutionStatus.RUNNING,
             SequenceExecutionStatus.PAUSED,
@@ -272,7 +273,7 @@ object SequenceExecutionValidator {
             }
 
             require(occurrence.runtimePosition >= 0) { "Runtime position must not be negative" }
-            requireOccurrenceState(occurrence)
+            requireOccurrenceState(occurrence, execution.status)
             requireOccurrenceSource(occurrence, topLevelStepIds, sourceSteps, repeats, repeatOwners)
         }
         val current = execution.occurrences.filter { it.status == RuntimeOccurrenceStatus.CURRENT }
@@ -317,7 +318,7 @@ object SequenceExecutionValidator {
             requireNotNull(sourceSteps[sourceId]) {
                 "Occurrence source must be a Step in the execution Sequence snapshot"
             }
-        require(occurrence.activitySnapshotId == step.activitySnapshotId) {
+        require(occurrence.isHistoryReplacement || occurrence.activitySnapshotId == step.activitySnapshotId) {
             "Occurrence Activity snapshot must match its source Step"
         }
         if (repeat == null) {
@@ -331,7 +332,23 @@ object SequenceExecutionValidator {
         }
     }
 
-    private fun requireOccurrenceState(occurrence: RuntimeOccurrence) {
+    private fun requireOccurrenceState(
+        occurrence: RuntimeOccurrence,
+        rootStatus: SequenceExecutionStatus,
+    ) {
+        if (occurrence.isHistoryReplacement) {
+            require(
+                rootStatus == SequenceExecutionStatus.COMPLETED || rootStatus == SequenceExecutionStatus.ENDED_EARLY,
+            ) {
+                "Only terminal Sequence history can contain a replacement"
+            }
+            require(
+                occurrence.status == RuntimeOccurrenceStatus.COMPLETED ||
+                    occurrence.status == RuntimeOccurrenceStatus.DELETED_EXECUTION,
+            ) {
+                "Only a performed occurrence can have a historical replacement"
+            }
+        }
         when (occurrence.status) {
             RuntimeOccurrenceStatus.NOT_STARTED,
             RuntimeOccurrenceStatus.SKIPPED,

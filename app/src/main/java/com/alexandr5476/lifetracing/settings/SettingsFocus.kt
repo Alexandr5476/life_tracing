@@ -34,7 +34,6 @@ import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.runtime.RuntimeCapabilityPublication
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
 
-internal const val SETTINGS_HEADING = "settings-heading"
 internal const val SETTINGS_BACK = "settings-back"
 internal const val SETTINGS_ARCHIVE = "settings-archived-templates"
 internal const val SETTINGS_RELOAD = "settings-reload"
@@ -146,7 +145,7 @@ internal class SettingsFocus(
                     active = id
                     // Compose can land on the heading when a pending write disables its options.
                     val restoringFocus = restoring == id || restoringSavedFocus || capabilityTarget.value != null
-                    if (id != SETTINGS_HEADING && !restoringFocus) {
+                    if (id != SETTINGS_ARCHIVE && !restoringFocus) {
                         preferred.value = id
                     }
                 } else if (active == id) {
@@ -160,10 +159,10 @@ internal class SettingsFocus(
         capabilities: RuntimeCapabilityPublication?,
     ) {
         val returning = capabilityTarget.value
-        val previous = returning ?: preferred.value?.takeUnless { it == SETTINGS_BACK } ?: SETTINGS_HEADING
+        val previous = returning ?: preferred.value?.takeUnless { it == SETTINGS_BACK } ?: SETTINGS_ARCHIVE
         val section = CapabilitySection.entries.firstOrNull { previous.startsWith(it.tag) }
         val next = section?.focusAfterPublication(previous, capabilities) ?: state.focusAfterPublication(previous)
-        val target = next.takeIf(attached::containsKey) ?: section?.tag ?: SETTINGS_HEADING
+        val target = next.takeIf(attached::containsKey) ?: section?.tag ?: SETTINGS_ARCHIVE
         restoringSavedFocus = false
         if (returning != null && capabilities !== initiatingPublication && capabilities?.busy == false) {
             // A missing or unfocusable target must not keep suppressing user-owned focus updates.
@@ -221,11 +220,11 @@ internal class SettingsFocus(
 private fun SettingsState.focusAfterPublication(previous: String): String {
     val retry = failure?.retryFocusKey()
     return when {
-        previous == SETTINGS_BACK || previous == SETTINGS_ARCHIVE || previous == SETTINGS_HEADING -> previous
+        previous == SETTINGS_BACK || previous == SETTINGS_ARCHIVE -> previous
         readFailed -> SETTINGS_RELOAD
-        !ready || pending != null -> SETTINGS_HEADING
+        !ready || pending != null -> SETTINGS_ARCHIVE
         previous == SETTINGS_RELOAD || previous.startsWith("$SETTINGS_RETRY:") ->
-            previous.takeIf { it == retry } ?: SETTINGS_HEADING
+            previous.takeIf { it == retry } ?: SETTINGS_ARCHIVE
         retry != null && failure.optionFocusKey() == previous -> retry
         else -> previous
     }

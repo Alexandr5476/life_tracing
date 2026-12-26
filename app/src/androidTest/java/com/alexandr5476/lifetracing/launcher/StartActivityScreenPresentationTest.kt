@@ -7,6 +7,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -19,6 +22,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
@@ -81,20 +85,49 @@ class StartActivityScreenPresentationTest {
     val keyboardInput = KeyboardInputFixture(composeTestRule)
 
     @Test
-    fun emptyLauncherOffersReusableTemplateAndOneOffSeparately() {
-        var opened = 0
-        val actions = mutableListOf<StartActivityAction>()
-        val state = homeState(emptyList(), emptyList())
+    fun searchKeepsFocusWhenTypingAfterATap() {
+        val interaction = StartActivityRouteInteraction()
+        var state by mutableStateOf(homeState(emptyList()))
+        lateinit var inputModes: InputModeManager
+        composeTestRule.setContent {
+            inputModes = LocalInputModeManager.current
+            LifeTracingTheme {
+                StartActivityScreen(state, { action ->
+                    if (action is StartActivityAction.Search) state = state.copy(searchQuery = action.query)
+                }, interaction)
+            }
+        }
+        val field = composeTestRule.onNode(hasSetTextAction())
+        field.performTouchInput { click() }.assertIsFocused()
+        composeTestRule.runOnIdle { inputModes.requestInputMode(InputMode.Keyboard) }
+        field.assertIsFocused().performTextInput("Read")
+        composeTestRule.runOnIdle { assertEquals("Read", state.searchQuery) }
+    }
+
+    @Test
+    fun emptyLauncherOffersBothCreationEditorsInItsFooter() {
+        var activities = 0
+        var sequences = 0
+        val state = StartActivityState(home = LauncherLoad.Content(LauncherHome(emptyList(), emptyList(), false)))
         val interaction = StartActivityRouteInteraction()
         composeTestRule.setContent {
             LifeTracingTheme {
-                StartActivityScreen(state, actions::add, interaction, onCreateTemplate = { opened++ })
+                StartActivityScreen(
+                    state,
+                    {},
+                    interaction,
+                    onCreateTemplate = { activities++ },
+                    onCreateSequence = { sequences++ },
+                )
             }
         }
-        composeTestRule.onNodeWithTag("launcher-create-template").performClick()
-        composeTestRule.runOnIdle { assertEquals(1, opened) }
-        composeTestRule.onNodeWithTag("launcher-new-one-off").performClick()
-        composeTestRule.runOnIdle { assertEquals(listOf(StartActivityAction.OpenOneOff), actions) }
+        composeTestRule.onNodeWithText(text(R.string.launcher_browse_open)).assertDoesNotExist()
+        composeTestRule.onNodeWithTag("launcher-create-template").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("launcher-create-sequence").assertIsDisplayed().performClick()
+        composeTestRule.runOnIdle {
+            assertEquals(1, activities)
+            assertEquals(1, sequences)
+        }
     }
 
     @Test
@@ -105,16 +138,11 @@ class StartActivityScreenPresentationTest {
         composeTestRule.setContent {
             LifeTracingTheme { StartActivityScreen(state, actions::add, interaction) }
         }
-        listOf(
-            R.string.launcher_title,
-            R.string.launcher_recent,
-            R.string.launcher_pinned,
-            R.string.launcher_browse,
-        ).forEach { id ->
-            composeTestRule
-                .onLazyNode(hasText(text(id)))
-                .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        listOf(R.string.launcher_title, R.string.launcher_recent, R.string.launcher_pinned).forEach { id ->
+            composeTestRule.onNodeWithText(text(id)).assertDoesNotExist()
         }
+        composeTestRule.onNodeWithText(text(R.string.launcher_browse)).assertDoesNotExist()
+        composeTestRule.onNodeWithText(text(R.string.manual_history_title)).assertDoesNotExist()
         state = state.copy(oneOff = OneOffDraft(name = "One off", mode = TimeTrackingMode.TIMER))
         composeTestRule
             .onLazyNode(
@@ -129,14 +157,12 @@ class StartActivityScreenPresentationTest {
     }
 
     @Test
-    fun oneOffAffordanceAndTimerValidationUseSeparateLauncherForm() {
+    fun oneOffTimerValidationRequiresPositiveDurationBeforeAnAttempt() {
         val actions = mutableListOf<StartActivityAction>()
         val interaction = StartActivityRouteInteraction()
         var state by mutableStateOf(homeState(recent = listOf(trackable("Sequence", sequence = true))))
         composeTestRule.setContent { LifeTracingTheme { StartActivityScreen(state, actions::add, interaction) } }
 
-        composeTestRule.onLazyNode(hasTestTag("launcher-new-one-off")).performClick()
-        assertEquals(StartActivityAction.OpenOneOff, actions.last())
         state = state.copy(oneOff = OneOffDraft())
         composeTestRule.onLazyNode(hasTestTag("launcher-one-off-execute")).assertIsNotEnabled()
         state = state.copy(oneOff = OneOffDraft(name = "Run", mode = TimeTrackingMode.TIMER))
@@ -218,11 +244,11 @@ class StartActivityScreenPresentationTest {
 
         state = state.copy(home = LauncherLoad.Content(LauncherHome(emptyList(), emptyList())))
         composeTestRule
-            .onLazyNode(hasText(text(R.string.launcher_recent_empty)))
-            .assertIsDisplayed()
+            .onNodeWithText(text(R.string.launcher_recent_empty))
+            .assertDoesNotExist()
         composeTestRule
-            .onLazyNode(hasText(text(R.string.launcher_pinned_empty)))
-            .assertIsDisplayed()
+            .onNodeWithText(text(R.string.launcher_pinned_empty))
+            .assertDoesNotExist()
 
         val activity = trackable("Mixed activity")
         val sequence = trackable("Mixed sequence", sequence = true)
@@ -250,8 +276,8 @@ class StartActivityScreenPresentationTest {
             .onNodeWithText(text(R.string.launcher_recent_empty))
             .assertDoesNotExist()
         composeTestRule
-            .onLazyNode(hasText(text(R.string.launcher_pinned_empty)))
-            .assertIsDisplayed()
+            .onNodeWithText(text(R.string.launcher_pinned_empty))
+            .assertDoesNotExist()
         composeTestRule
             .onLazyNode(hasText(text(R.string.launcher_search_loading)))
             .assertIsDisplayed()
@@ -260,7 +286,10 @@ class StartActivityScreenPresentationTest {
             .revealInViewport()
             .assertIsDisplayed()
 
-        state = state.copy(search = LauncherLoad.Content(listOf(trackable("Search result"))))
+        state = state.copy(searchQuery = "result", search = LauncherLoad.Content(listOf(trackable("Search result"))))
+        composeTestRule.onNodeWithText(text(R.string.launcher_recent)).assertDoesNotExist()
+        composeTestRule.onNodeWithText(text(R.string.launcher_browse)).assertDoesNotExist()
+        composeTestRule.onNodeWithTag("launcher-create-sequence").assertIsDisplayed()
         composeTestRule
             .onLazyNode(hasText("Search result"))
             .assertIsDisplayed()
@@ -268,6 +297,7 @@ class StartActivityScreenPresentationTest {
         composeTestRule
             .onLazyNode(hasText(text(R.string.launcher_search_empty)))
             .assertIsDisplayed()
+        state = state.copy(searchQuery = "", search = LauncherLoad.Idle)
         composeTestRule
             .onLazyNode(hasText(text(R.string.launcher_browse_empty)))
             .assertIsDisplayed()
@@ -433,7 +463,7 @@ class StartActivityScreenPresentationTest {
         hostGeneration++
         composeTestRule.onNodeWithText("Complete").assertDoesNotExist()
         val searchLabel = text(R.string.launcher_search_hint)
-        val searchInput = composeTestRule.onLazyNode(hasText(searchLabel) and hasSetTextAction())
+        val searchInput = composeTestRule.onLazyNode(hasContentDescription(searchLabel) and hasSetTextAction())
         searchInput.assertIsEnabled()
         composeTestRule.runOnIdle {
             assertFalse(actions.any { it is StartActivityAction.Search })
@@ -759,7 +789,7 @@ class StartActivityScreenPresentationTest {
             state.copy(command = LauncherCommandState.Committing(1)),
         )) {
             state = blocked
-            if (blocked.options != LauncherLoad.Idle) {
+            if (blocked.options != LauncherLoad.Idle || blocked.oneOff != null) {
                 composeTestRule.onAllNodes(activityAction or sequenceAction).assertCountEquals(0)
                 composeTestRule.onNodeWithContentDescription(options).assertDoesNotExist()
                 continue

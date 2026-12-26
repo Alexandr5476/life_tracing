@@ -52,6 +52,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -697,12 +698,16 @@ class ExpandedLiveSequenceAccessibilityPersistenceTest {
                 .onNodeWithContentDescription(fixture.string(R.string.expanded_sequence_global_actions))
                 .performSemanticsAction(SemanticsActions.OnClick) { it() }
             fixture.invoke(R.string.expanded_sequence_runtime_add)
-            compose
-                .onNodeWithText(fixture.string(R.string.expanded_sequence_name))
-                .performTextReplacement("Foreground draft")
+            if (!templateSelection) {
+                compose
+                    .onNodeWithText(fixture.string(R.string.creation_save_to_library))
+                    .revealInViewport()
+                    .performSemanticsAction(SemanticsActions.OnClick) { it() }
+            }
+            compose.onNodeWithTag("activity-editor-name").revealInViewport().performTextReplacement("Foreground draft")
             fixture.invoke(R.string.expanded_sequence_timer)
             fixture.invoke(R.string.expanded_sequence_after_current)
-            val seconds = compose.onNodeWithText(fixture.string(R.string.expanded_sequence_timer_seconds))
+            val seconds = compose.onNodeWithText(fixture.string(R.string.activity_editor_timer_seconds))
             seconds.revealInViewport().performTextReplacement("137")
             seconds.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
             seconds.assertIsFocused()
@@ -809,9 +814,18 @@ class ExpandedLiveSequenceAccessibilityPersistenceTest {
             assertEquals(before.snapshot, after.snapshot)
             assertEquals(before.currentChild, after.currentChild)
             assertEquals(fixture.plan.id, after.execution.planEntryId)
-            val command = fixture.commands.single() as ExpandedSequenceCommand.RuntimeAdd
+            val command = fixture.commands.single()
             assertEquals(before.execution.id, command.executionId)
-            assertEquals(RuntimeInsertionPlacement.AFTER_CURRENT, command.placement)
+            val placement =
+                if (templateSelection) {
+                    (command as ExpandedSequenceCommand.RuntimeAdd).placement
+                } else {
+                    val authored = command as ExpandedSequenceCommand.RuntimeAddAuthored
+                    assertFalse(authored.saveToLibrary)
+                    assertEquals("Foreground draft", authored.draft.name)
+                    authored.placement
+                }
+            assertEquals(RuntimeInsertionPlacement.AFTER_CURRENT, placement)
             val facts = fixture.store.durableFacts()
             fixture.reopen()
             assertEquals(after, fixture.active())

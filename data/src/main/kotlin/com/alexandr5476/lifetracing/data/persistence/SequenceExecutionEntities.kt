@@ -37,7 +37,10 @@ import androidx.room.Index
         Index(value = ["statistics_series_id", "ended_at_ms"], name = "sequence_executions_series_ended"),
         Index(value = ["plan_entry_id"], name = "sequence_executions_plan_entry_id"),
         Index(value = ["primary_local_date"], name = "sequence_executions_primary_local_date"),
-        Index(value = ["status", "primary_local_date"], name = "sequence_executions_status_primary_date"),
+        Index(
+            value = ["status", "deleted_at_ms", "primary_local_date"],
+            name = "sequence_executions_status_primary_date",
+        ),
         Index(value = ["snapshot_id"], name = "sequence_executions_snapshot_id"),
         Index(value = ["current_occurrence_id"], name = "sequence_executions_current_occurrence_id"),
     ],
@@ -59,6 +62,8 @@ internal data class SequenceExecutionEntity(
     @ColumnInfo(name = "current_occurrence_id") val currentOccurrenceId: String?,
     @ColumnInfo(name = "created_at_ms") val createdAtMs: Long,
     @ColumnInfo(name = "updated_at_ms") val updatedAtMs: Long,
+    @ColumnInfo(name = "deleted_at_ms") val deletedAtMs: Long? = null,
+    @ColumnInfo(name = "end_zone_id") val endZoneId: String? = null,
 )
 
 @Entity(
@@ -111,6 +116,7 @@ internal data class SequenceOccurrenceEntity(
     @ColumnInfo(name = "is_deleted_from_history", defaultValue = "0") val isDeletedFromHistory: Boolean = false,
     @ColumnInfo(name = "allow_overtime", defaultValue = "0") val allowOvertime: Boolean = false,
     @ColumnInfo(name = "pending_values") val pendingValues: String? = null,
+    @ColumnInfo(name = "is_history_replacement", defaultValue = "0") val isHistoryReplacement: Boolean = false,
 )
 
 @Entity(

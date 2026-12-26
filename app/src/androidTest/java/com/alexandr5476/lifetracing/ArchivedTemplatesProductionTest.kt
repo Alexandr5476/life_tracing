@@ -498,7 +498,7 @@ class ArchivedTemplatesProductionTest {
                     .onNodeWithTag("primary-tab-library")
                     .revealInViewport()
                     .performClick()
-                compose.onNodeWithTag("library-heading").assertIsDisplayed()
+                compose.onNodeWithTag("library-search").assertIsDisplayed()
                 val owner = AtomicReference<LibraryControllerOwner>()
                 val retained = AtomicReference<LibraryController>()
                 scenario.onActivity {

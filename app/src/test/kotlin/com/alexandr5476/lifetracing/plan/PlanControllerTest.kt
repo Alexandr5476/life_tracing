@@ -40,6 +40,31 @@ import java.util.concurrent.Executor
 
 class PlanControllerTest {
     @Test
+    fun schedulingFromAnotherDayOpensItsWeekAndUsesThatDateForTheNewPlan() =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
+            val fixture = PlanScheduleControllerFixture(scope)
+            val owner = PlanControllerOwner()
+            val date = LocalDate.of(2027, 4, 9)
+            try {
+                fixture.controller.onRouteExited()
+                owner.scheduleOnNextEntry(date) { fixture.controller }
+                owner.onRouteVisibilityChanged(true)
+                val ready = withTimeout(2_000) { fixture.controller.state.first { it.catalog?.loading == false } }
+                assertEquals(LocalDate.of(2027, 4, 5), ready.weekStart)
+                val catalog = requireNotNull(ready.catalog)
+                fixture.controller.dispatch(PlanAction.SelectCatalogItem(catalog.items.first(), catalog.context))
+                assertEquals(date.toString(), fixture.form.date)
+                owner.onRouteVisibilityChanged(false)
+                owner.onRouteVisibilityChanged(true)
+                assertNull(fixture.controller.state.value.catalog)
+            } finally {
+                fixture.controller.close()
+                scope.cancel()
+            }
+        }
+
+    @Test
     fun rescheduleRejectsUnpublishedRowsDuringAndAfterDayOrWeekNavigation() =
         runBlocking {
             val navigation =

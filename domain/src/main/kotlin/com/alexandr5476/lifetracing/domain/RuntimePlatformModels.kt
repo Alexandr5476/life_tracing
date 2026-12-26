@@ -479,6 +479,24 @@ class RuntimeDisplayBaseline private constructor(
                 }
             val sequenceTimeline =
                 (runtime as? ActiveSequenceRuntime)?.let { sequenceTimeline(it.execution, observedWall) }
+            val activeAtAnchor =
+                when (runtime) {
+                    is ActiveActivityRuntime -> activityElapsed(runtime.execution, observedWall)
+                    is ActiveSequenceRuntime -> requireNotNull(sequenceTimeline).active
+                }
+            val pauseAtAnchor =
+                when (runtime) {
+                    is ActiveActivityRuntime -> {
+                        val start = requireNotNull(runtime.execution.startedAt)
+                        Duration
+                            .between(
+                                start,
+                                maxOf(observedWall, runtime.execution.updatedAt, start),
+                            ).minus(activeAtAnchor)
+                    }
+                    is ActiveSequenceRuntime -> requireNotNull(sequenceTimeline).pause
+                }
+            val activeProgresses = activeProgresses(runtime)
             return RuntimeDisplayBaseline(
                 RuntimeDisplayIdentity.capture(runtime),
                 elapsedRealtimeNowMs,
@@ -493,17 +511,10 @@ class RuntimeDisplayBaseline private constructor(
                                 it.kind == SequenceIntervalKind.EXPLICIT_PAUSE && it.endedAt == null
                             }?.startedAt
                 }?.let { Duration.between(it, observedWall).coerceAtLeast(Duration.ZERO) },
-                when (runtime) {
-                    is ActiveActivityRuntime -> activityElapsed(runtime.execution, observedWall)
-                    is ActiveSequenceRuntime -> requireNotNull(sequenceTimeline).active
-                },
-                activeProgresses(runtime),
-                sequenceTimeline?.pause,
-                runtime is ActiveSequenceRuntime &&
-                    runtime.execution.intervals
-                        .singleOrNull { it.endedAt == null }
-                        ?.kind
-                        ?.let { it != SequenceIntervalKind.ACTIVE_STEP } == true,
+                activeAtAnchor,
+                activeProgresses,
+                pauseAtAnchor,
+                !activeProgresses,
                 currentStopwatch?.let { activityElapsed(it, observedWall) },
                 currentStopwatch != null && activeProgresses(runtime),
                 timerDeadline?.let(anchor::elapsedAt),

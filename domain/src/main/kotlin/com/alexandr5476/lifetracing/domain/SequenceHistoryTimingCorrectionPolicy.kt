@@ -52,6 +52,7 @@ object SequenceHistoryTimingCorrectionPolicy {
                         startedAt.atZone(execution.originalZoneId).toLocalDate()
                     },
                 updatedAt = correctionTime,
+                values = correction.timeline?.rootValues ?: execution.values,
                 occurrences = occurrences,
                 intervals = intervals,
             )

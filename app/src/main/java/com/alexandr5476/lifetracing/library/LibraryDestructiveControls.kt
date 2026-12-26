@@ -185,20 +185,14 @@ internal fun FolderDeleteAction(
     onAction: (LibraryAction) -> Unit,
 ) {
     val scope = LocalLibraryOrganization.current
-    val focus = LocalLibraryFocus.current
     val enabled = !isMutating && scope.enabled
-    val handle = rememberLibraryFocusHandle(enabled)
-    val request =
-        libraryOrganizationCallback(enabled) {
-            focus.deletionOrigin = LibraryDeletionOrigin(folder.id, context, handle)
-            onAction(LibraryAction.RequestFolderDeletion(folder))
-        }
+    val request = libraryOrganizationCallback(enabled) { onAction(LibraryAction.RequestFolderDeletion(folder)) }
     val description = stringResource(R.string.library_delete_folder_target, context)
     TextButton(
         enabled = enabled,
         onClick = request,
         modifier =
-            libraryFocusTarget().libraryActionSemantics(request).focusRequester(handle.requester).semantics {
+            libraryFocusTarget().libraryActionSemantics(request).semantics {
                 contentDescription = description
             },
     ) { Text(stringResource(R.string.library_delete), color = MaterialTheme.colorScheme.error) }

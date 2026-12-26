@@ -132,7 +132,7 @@ class LibraryDestructivePresentationTest {
         state = catalog(emptyList())
         compose.waitForIdle()
         compose.runOnIdle { removed() }
-        compose.onNodeWithTag("library-heading").awaitKeyboardFocus()
+        compose.onNodeWithTag("library-search").awaitKeyboardFocus()
         assertTrue(actions.isEmpty())
     }
 
@@ -201,7 +201,7 @@ class LibraryDestructivePresentationTest {
         assertEquals(4, actions.size)
         state = catalog().copy(isMutating = true)
         compose.waitForIdle()
-        compose.onNodeWithTag("library-heading").awaitKeyboardFocus()
+        compose.onNodeWithTag("library-search").awaitKeyboardFocus()
     }
 
     @Test
@@ -346,7 +346,14 @@ class LibraryDestructivePresentationTest {
                 ) { LibraryScreen(catalog(folders = listOf(source)).copy(folderDeletion = deletion), actions::add) {} }
             }
         }
-        keyboard.enter(compose.onNodeWithText(text(R.string.library_cancel)))
+
+        fun label(id: Int): String {
+            val config = android.content.res.Configuration(compose.activity.resources.configuration)
+            config.setLocale(locale)
+            return compose.activity.createConfigurationContext(config).getString(id)
+        }
+
+        keyboard.enter(compose.onNodeWithText(label(R.string.library_cancel)))
         var request = 1L
         for (language in listOf(Locale.US, Locale.forLanguageTag("ru"))) {
             for (minimum in listOf(false, true)) {
@@ -356,14 +363,6 @@ class LibraryDestructivePresentationTest {
                     deletion = inspected(source, false, ++request)
                 }
 
-                fun label(id: Int): String {
-                    val config =
-                        android.content.res
-                            .Configuration(
-                                compose.activity.resources.configuration,
-                            ).apply { setLocale(language) }
-                    return compose.activity.createConfigurationContext(config).getString(id)
-                }
                 val move = compose.onNodeWithText(label(R.string.library_move_contents))
                 val cancel = compose.onNodeWithText(label(R.string.library_cancel))
                 move.revealInViewport().assertIsDisplayed()
@@ -458,7 +457,7 @@ class LibraryDestructivePresentationTest {
                 assertTrue(actions.all { it == LibraryAction.DismissFolderDeletion })
                 state = state.copy(folderDeletion = null)
                 compose.waitForIdle()
-                compose.onNodeWithTag("library-heading").awaitKeyboardFocus()
+                compose.onNodeWithTag("library-search").awaitKeyboardFocus()
             }
         }
     }

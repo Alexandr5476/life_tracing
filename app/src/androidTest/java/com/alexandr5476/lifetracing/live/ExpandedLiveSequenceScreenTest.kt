@@ -238,7 +238,7 @@ class ExpandedLiveSequenceScreenTest {
         composeRule.onNodeWithTag("expanded-sequence-global-actions").performClick()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_runtime_add)).performClick()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_reusable_activity)).assertIsDisplayed()
-        composeRule.onNodeWithText(string(R.string.expanded_sequence_one_off)).assertIsDisplayed()
+        composeRule.onNodeWithText(string(R.string.library_new_activity)).revealInViewport().assertIsDisplayed()
         assertTrue(commands.isEmpty())
     }
 
@@ -326,12 +326,12 @@ class ExpandedLiveSequenceScreenTest {
         }
         composeRule.onNodeWithTag("expanded-sequence-global-actions").performClick()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_runtime_add)).performClick()
-        composeRule.onNodeWithText(string(R.string.expanded_sequence_one_off)).assertIsDisplayed()
+        composeRule.onNodeWithText(string(R.string.library_new_activity)).revealInViewport().assertIsDisplayed()
         composeRule.runOnIdle {
             state.value = state.value.copy(sequence = expanded.copy(state = ActiveSequenceState.PAUSED_CURRENT))
         }
         composeRule.onNodeWithText(string(R.string.expanded_sequence_add)).assertDoesNotExist()
-        composeRule.onNodeWithText(string(R.string.expanded_sequence_one_off)).assertDoesNotExist()
+        composeRule.onNodeWithText(string(R.string.library_new_activity)).assertDoesNotExist()
     }
 
     @Test
@@ -577,16 +577,31 @@ class ExpandedLiveSequenceScreenTest {
         composeRule.onNodeWithText(string(R.string.expanded_sequence_runtime_add)).performClick()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_to_end)).assertIsSelected()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_after_current)).performClick().assertIsSelected()
-        composeRule.onNodeWithText(string(R.string.expanded_sequence_name)).performTextReplacement("One-off")
-        composeRule.onNodeWithText(string(R.string.expanded_sequence_timer)).performClick().assertIsSelected()
-        composeRule.onNodeWithText(string(R.string.expanded_sequence_timer_seconds)).performTextReplacement("-1")
+        composeRule.onNodeWithTag("activity-editor-name").revealInViewport().performTextReplacement("One-off")
+        composeRule
+            .onNodeWithText(
+                string(R.string.activity_editor_timer),
+            ).revealInViewport()
+            .performClick()
+            .assertIsSelected()
+        composeRule
+            .onNodeWithText(
+                string(R.string.activity_editor_timer_seconds),
+            ).revealInViewport()
+            .performTextReplacement("-1")
         composeRule.onNodeWithText(string(R.string.expanded_sequence_add)).assertIsNotEnabled()
         assertTrue(commands.isEmpty())
-        composeRule.onNodeWithText(string(R.string.expanded_sequence_no_live)).performClick().assertIsSelected()
+        composeRule
+            .onNodeWithText(
+                string(R.string.activity_editor_none),
+            ).revealInViewport()
+            .performClick()
+            .assertIsSelected()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_add)).performClick()
-        val command = commands.single() as ExpandedSequenceCommand.RuntimeAdd
+        val command = commands.single() as ExpandedSequenceCommand.RuntimeAddAuthored
         assertEquals(com.alexandr5476.lifetracing.domain.RuntimeInsertionPlacement.AFTER_CURRENT, command.placement)
-        assertTrue(command.source is com.alexandr5476.lifetracing.domain.ActivityEntrySource.OneOff)
+        assertEquals(TimeTrackingMode.NO_LIVE_TRACKING, command.draft.timeTrackingMode)
+        assertTrue(command.saveToLibrary)
     }
 
     @Test
@@ -1060,7 +1075,7 @@ class ExpandedLiveSequenceScreenTest {
                 .assertIsEnabled()
                 .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }
             composeRule
-                .onNodeWithText(context.getString(R.string.expanded_sequence_name))
+                .onNodeWithText(context.getString(R.string.activity_editor_name))
                 .revealInViewport()
                 .assertIsDisplayed()
             composeRule
@@ -1068,7 +1083,7 @@ class ExpandedLiveSequenceScreenTest {
                 .assertIsDisplayed()
                 .assertIsEnabled()
                 .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }
-            composeRule.onNodeWithText(context.getString(R.string.expanded_sequence_name)).assertDoesNotExist()
+            composeRule.onNodeWithText(context.getString(R.string.activity_editor_name)).assertDoesNotExist()
             composeRule.onNode(isPopup()).assertDoesNotExist()
             composeRule
                 .onLazyNode(hasTestTag("expanded-sequence-global-actions"))
@@ -1219,12 +1234,12 @@ class ExpandedLiveSequenceScreenTest {
         composeRule.onNodeWithText(string(R.string.expanded_sequence_runtime_add)).performClick()
         composeRule
             .onNodeWithText(
-                string(R.string.expanded_sequence_name),
+                string(R.string.activity_editor_name),
             ).revealInViewport()
             .performTextReplacement("One-off")
         composeRule.runOnIdle { state.value = state.value.copy(commandInFlight = true) }
         composeRule.onNodeWithText(string(R.string.expanded_sequence_add)).assertIsNotEnabled()
-        composeRule.onNodeWithText(string(R.string.expanded_sequence_name)).assertIsNotEnabled()
+        composeRule.onNodeWithText(string(R.string.activity_editor_name)).assertIsNotEnabled()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_to_end)).assertIsNotEnabled()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_stopwatch)).assertIsNotEnabled()
         composeRule.onNodeWithTag("expanded-sequence-add-catalog").revealInViewport()
@@ -1666,7 +1681,7 @@ class ExpandedLiveSequenceScreenTest {
                 "add" -> {
                     composeRule.onNodeWithText(string(R.string.expanded_sequence_runtime_add)).performClick()
                     composeRule
-                        .onNodeWithText(string(R.string.expanded_sequence_name))
+                        .onNodeWithText(string(R.string.activity_editor_name))
                         .performTextReplacement("Old draft")
                 }
             }
@@ -1768,7 +1783,11 @@ class ExpandedLiveSequenceScreenTest {
             fixture.mount()
             for (back in listOf(false, true)) {
                 fixture.openAdd()
-                composeRule.onNodeWithText(string(R.string.expanded_sequence_name)).performTextReplacement("Discard me")
+                composeRule
+                    .onNodeWithTag(
+                        "activity-editor-name",
+                    ).revealInViewport()
+                    .performTextReplacement("Discard me")
                 val oldAdd = fixture.captureAdd()
                 if (back) {
                     val cancel = composeRule.onNodeWithText(string(R.string.expanded_sequence_cancel))
@@ -1820,7 +1839,7 @@ class ExpandedLiveSequenceScreenTest {
                     .config[androidx.compose.ui.semantics.SemanticsActions.OnClick]
                     .action!!
             composeRule.onNodeWithText(string(R.string.expanded_sequence_runtime_add)).performClick()
-            composeRule.onNodeWithText(string(R.string.expanded_sequence_name)).performTextReplacement("Keep me")
+            composeRule.onNodeWithTag("activity-editor-name").revealInViewport().performTextReplacement("Keep me")
             val oldAdd =
                 composeRule
                     .onNodeWithText(string(R.string.expanded_sequence_add))
@@ -1863,7 +1882,7 @@ class ExpandedLiveSequenceScreenTest {
             fixture.openAdd()
             composeRule
                 .onNodeWithText(
-                    string(R.string.expanded_sequence_name),
+                    string(R.string.activity_editor_name),
                 ).performTextReplacement("Old current draft")
             val oldAdd = fixture.captureAdd()
             val pending = fixture.beginRefresh { oldAdd() }
@@ -1923,7 +1942,7 @@ class ExpandedLiveSequenceScreenTest {
             fixture.openAdd()
             composeRule
                 .onNodeWithText(
-                    string(R.string.expanded_sequence_name),
+                    string(R.string.activity_editor_name),
                 ).performTextReplacement("After old current")
             composeRule.onNodeWithText(string(R.string.expanded_sequence_after_current)).performClick()
             val oldAdd = fixture.captureAdd()
@@ -1948,27 +1967,31 @@ class ExpandedLiveSequenceScreenTest {
         RefreshFixture().use { fixture ->
             fixture.mount()
             fixture.openAdd()
-            composeRule.onNodeWithText(string(R.string.expanded_sequence_name)).performTextReplacement("Do not restore")
+            composeRule
+                .onNodeWithTag(
+                    "activity-editor-name",
+                ).revealInViewport()
+                .performTextReplacement("Do not restore")
             val oldAdd = fixture.captureAdd()
             val pending = fixture.beginRefresh { oldAdd() }
             composeRule.runOnIdle { pending.completeExceptionally(IllegalStateException("read failed")) }
             composeRule.onNodeWithText(string(R.string.expanded_sequence_read_failure)).assertExists()
             composeRule.onAllNodes(hasClickAction() and isEnabled()).assertCountEquals(1)
-            composeRule.onNodeWithText(string(R.string.expanded_sequence_name)).assertDoesNotExist()
+            composeRule.onNodeWithText(string(R.string.activity_editor_name)).assertDoesNotExist()
             val retry = fixture.beginRefresh()
             fixture.finishRefresh(retry)
             composeRule.onNodeWithText(string(R.string.expanded_sequence_add)).assertDoesNotExist()
             composeRule.runOnIdle { oldAdd() }
             fixture.openAdd()
             composeRule.onNodeWithText("Do not restore").assertDoesNotExist()
-            composeRule.onNodeWithText(string(R.string.expanded_sequence_name)).performTextReplacement("Stale draft")
+            composeRule.onNodeWithTag("activity-editor-name").revealInViewport().performTextReplacement("Stale draft")
             val staleAdd = fixture.captureAdd()
             val stale = fixture.beginRefresh { staleAdd() }
             fixture.finishRefresh(stale, ExpandedLiveSequenceRead.StaleOrInactive)
             composeRule.runOnIdle { staleAdd() }
             composeRule.onNodeWithText(string(R.string.expanded_sequence_stale)).assertExists()
             composeRule.onAllNodes(hasClickAction() and isEnabled()).assertCountEquals(0)
-            composeRule.onNodeWithText(string(R.string.expanded_sequence_name)).assertDoesNotExist()
+            composeRule.onNodeWithText(string(R.string.activity_editor_name)).assertDoesNotExist()
             composeRule
                 .onNodeWithContentDescription(
                     string(R.string.expanded_sequence_global_actions),

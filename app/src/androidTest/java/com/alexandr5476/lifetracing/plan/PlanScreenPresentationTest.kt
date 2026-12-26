@@ -278,6 +278,25 @@ class PlanScreenPresentationTest {
     }
 
     @Test
+    fun holdingAPlannedEntryExposesItsRescheduleAction() {
+        val entry = row("held", PlanTarget.FloatingDay(selected))
+        val actions = mutableListOf<PlanAction>()
+        val read = WeekPlanRead(monday, selected, listOf(entry), emptyList(), emptyList())
+        compose.setContent {
+            LifeTracingTheme {
+                PlanScreen(PlanPresentationState(monday, selected, PlanLoad.Content(read)), actions::add, {})
+            }
+        }
+        compose
+            .onNodeWithTag(
+                "plan-details-held",
+            ).revealInViewport()
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.onNodeWithTag("plan-reschedule-held").revealInViewport().performClick()
+        compose.runOnIdle { assertEquals(listOf(PlanAction.Reschedule(entry)), actions) }
+    }
+
+    @Test
     fun lifecycleAndSourceStatesOnlyOfferMutableChangedUpdate() {
         val current = row("current", PlanTarget.FloatingDay(selected), source = PlanSourceState.CURRENT)
         val changed = row("changed", PlanTarget.FloatingDay(selected), source = PlanSourceState.CHANGED)

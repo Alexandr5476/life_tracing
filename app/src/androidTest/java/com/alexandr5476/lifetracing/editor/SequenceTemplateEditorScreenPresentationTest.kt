@@ -1434,7 +1434,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
             composeTestRule
                 .onLazyNode(
-                    hasText(text(R.string.sequence_editor_done)),
+                    hasTestTag("sequence-editor-save"),
                 ).revealInViewport()
                 .assertIsNotEnabled()
             sequenceInput(label).performTextReplacement("0")
@@ -1940,7 +1940,7 @@ class SequenceTemplateEditorScreenPresentationTest {
             ).fetchSemanticsNode().config[SemanticsActions.SetText].action!!
         val save =
             composeTestRule
-                .onLazyNode(hasText(text(R.string.sequence_editor_done)))
+                .onLazyNode(hasTestTag("sequence-editor-save"))
                 .revealInViewport()
                 .fetchSemanticsNode()
                 .config[SemanticsActions.OnClick]
@@ -2034,7 +2034,7 @@ class SequenceTemplateEditorScreenPresentationTest {
             sequenceInput(
                 R.string.sequence_editor_name,
             ).fetchSemanticsNode().config[SemanticsActions.SetText].action!!
-        val save = composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_done))).revealInViewport()
+        val save = composeTestRule.onLazyNode(hasTestTag("sequence-editor-save")).revealInViewport()
         val saveNodeId = save.fetchSemanticsNode().id
         val duplicate = save.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         save
@@ -2066,7 +2066,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 keyboard.awaitFocus(this)
             }.performKeyInput { pressKey(Key.Enter) }
         composeTestRule.waitUntil { deliveries == 1 }
-        composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_done))).revealInViewport().assertIsNotEnabled()
+        composeTestRule.onLazyNode(hasTestTag("sequence-editor-save")).revealInViewport().assertIsNotEnabled()
         composeTestRule.runOnIdle {
             duplicate()
             staleText(AnnotatedString("Committed"))
@@ -2111,7 +2111,7 @@ class SequenceTemplateEditorScreenPresentationTest {
         composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         sequenceInput(R.string.sequence_editor_name).performTextReplacement("Retained")
-        composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_done))).revealInViewport().performClick()
+        composeTestRule.onLazyNode(hasTestTag("sequence-editor-save")).revealInViewport().performClick()
         composeTestRule.waitUntil { controller.state.value.save is SequenceTemplateEditorSave.Failure }
         composeTestRule
             .onLazyNode(hasText(text(R.string.sequence_editor_save_failure)))
@@ -2123,7 +2123,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 ?.name,
         )
         sequenceInput(R.string.sequence_editor_short_comment).performTextReplacement("Retry")
-        composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_done))).revealInViewport().performClick()
+        composeTestRule.onLazyNode(hasTestTag("sequence-editor-save")).revealInViewport().performClick()
         composeTestRule.waitUntil { controller.state.value.save is SequenceTemplateEditorSave.Committed }
         assertEquals(2, writes)
         assertEquals(2, reads)
@@ -2178,7 +2178,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 .action!!
         val done =
             composeTestRule
-                .onLazyNode(hasText(text(R.string.sequence_editor_done)))
+                .onLazyNode(hasTestTag("sequence-editor-save"))
                 .fetchSemanticsNode()
                 .config[SemanticsActions.OnClick]
                 .action!!

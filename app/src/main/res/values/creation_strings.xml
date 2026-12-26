@@ -1,0 +1,7 @@
+<resources>
+    <string name="creation_start_named">Start %1$s</string>
+    <string name="creation_save">Save</string>
+    <string name="creation_save_to_library">Save to library</string>
+    <string name="creation_mark">Mark</string>
+    <string name="creation_edit_draft">Edit draft</string>
+</resources>

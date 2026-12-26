@@ -39,6 +39,7 @@ sealed interface CompletedHistoryRoot {
     val completedAt: Instant
     val originalZoneId: ZoneId
     val originalUtcOffsetMinutes: Int?
+    val endZoneId: ZoneId?
 }
 
 fun CompletedHistoryRoot.cursor(): CompletedHistoryCursor =
@@ -73,6 +74,7 @@ data class CompletedActivityHistoryRoot(
     override val originalUtcOffsetMinutes: Int?,
     val group: CompletedActivityGroup? = null,
     val nestedGroups: List<CompletedActivityGroup> = emptyList(),
+    override val endZoneId: ZoneId? = null,
 ) : CompletedHistoryRoot {
     val groupPath: List<CompletedActivityGroup> get() = listOfNotNull(group) + nestedGroups
 }
@@ -92,6 +94,7 @@ data class CompletedSequenceHistoryRoot(
     val shortComment: String?,
     override val originalZoneId: ZoneId,
     override val originalUtcOffsetMinutes: Int?,
+    override val endZoneId: ZoneId? = null,
 ) : CompletedHistoryRoot
 
 data class ActivityHistoryDetail(

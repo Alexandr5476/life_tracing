@@ -74,6 +74,7 @@ internal data class ActivityExecutionEntity(
     @ColumnInfo(name = "deleted_at_ms") val deletedAtMs: Long?,
     @ColumnInfo(name = "created_at_ms") val createdAtMs: Long,
     @ColumnInfo(name = "updated_at_ms") val updatedAtMs: Long,
+    @ColumnInfo(name = "end_zone_id") val endZoneId: String? = null,
 )
 
 @Entity(

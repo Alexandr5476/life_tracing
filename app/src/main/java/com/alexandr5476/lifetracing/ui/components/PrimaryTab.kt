@@ -1,6 +1,7 @@
 package com.alexandr5476.lifetracing.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,12 +17,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
@@ -45,33 +48,55 @@ internal fun PrimaryTabs(
     onSelect: (PrimaryTab) -> Unit,
 ) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-        Row(Modifier.fillMaxWidth().selectableGroup().testTag("daily-shell-actions")) {
-            PrimaryTab.entries.forEach { tab ->
-                val active = tab == selected
-                val colors = MaterialTheme.colorScheme
-                val color = if (active) colors.primary else colors.onSurfaceVariant
-                val name = stringResource(tab.label)
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .testTag("primary-tab-" + tab.name.lowercase(java.util.Locale.ROOT))
-                        .then(if (tab == PrimaryTab.SETTINGS) settingsModifier else Modifier)
-                        .heightIn(min = 48.dp)
-                        .selectable(selected = active, role = Role.Tab, onClick = { if (!active) onSelect(tab) })
-                        .padding(vertical = 3.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Icon(painterResource(tab.icon), null, Modifier.size(20.dp), tint = color)
-                    Text(
-                        name,
-                        if (active) Modifier.clearAndSetSemantics { contentDescription = name } else Modifier,
-                        color = color,
-                        style = MaterialTheme.typography.labelSmall,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val labelStyle = MaterialTheme.typography.labelSmall
+            val measurer = rememberTextMeasurer()
+            val names = PrimaryTab.entries.map { stringResource(it.label) }
+            val available = with(LocalDensity.current) { maxWidth.roundToPx() } / names.size
+            val compact =
+                names.any {
+                    measurer
+                        .measure(
+                            it,
+                            style = labelStyle,
+                            softWrap = false,
+                        ).size.width > available
+                }
+            Row(Modifier.fillMaxWidth().selectableGroup().testTag("daily-shell-actions")) {
+                PrimaryTab.entries.forEach { tab ->
+                    val active = tab == selected
+                    val colors = MaterialTheme.colorScheme
+                    val color = if (active) colors.primary else colors.onSurfaceVariant
+                    val name = names[tab.ordinal]
+                    val showLabel = !compact || active
+                    Column(
+                        Modifier
+                            .weight(if (compact && active) 2f else 1f)
+                            .testTag("primary-tab-" + tab.name.lowercase(java.util.Locale.ROOT))
+                            .then(if (tab == PrimaryTab.SETTINGS) settingsModifier else Modifier)
+                            .heightIn(min = 48.dp)
+                            .selectable(selected = active, role = Role.Tab, onClick = { if (!active) onSelect(tab) })
+                            .padding(vertical = 3.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            painterResource(tab.icon),
+                            name.takeUnless { showLabel },
+                            Modifier.size(20.dp),
+                            tint = color,
+                        )
+                        if (showLabel) {
+                            Text(
+                                name,
+                                if (active) Modifier.clearAndSetSemantics { contentDescription = name } else Modifier,
+                                color = color,
+                                style = labelStyle,
+                                textAlign = TextAlign.Center,
+                                softWrap = true,
+                            )
+                        }
+                    }
                 }
             }
         }

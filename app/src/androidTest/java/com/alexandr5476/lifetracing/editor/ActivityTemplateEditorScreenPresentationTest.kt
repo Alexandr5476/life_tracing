@@ -155,7 +155,7 @@ class ActivityTemplateEditorScreenPresentationTest {
             assertNull(field.defaultCategoryOption)
             assertEquals(listOf("Easy"), field.categoryOptions.map(ActivityCategoryOptionDraft::label))
         }
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).revealInViewport().performClick()
+        composeTestRule.onNodeWithTag("activity-editor-save").revealInViewport().performClick()
         composeTestRule.waitUntil { saved != null }
         assertNull(saved!!.fields.single().defaultCategoryOption)
         controller.close()
@@ -189,7 +189,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         }
         awaitReady(controller)
 
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).revealInViewport().performClick()
+        composeTestRule.onNodeWithTag("activity-editor-save").revealInViewport().performClick()
         composeTestRule.waitUntil { callbacks == 1 }
         composeTestRule.waitForIdle()
 
@@ -330,7 +330,7 @@ class ActivityTemplateEditorScreenPresentationTest {
             input(
                 R.string.activity_editor_timer_seconds,
             ).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
-            composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).revealInViewport().assertIsNotEnabled()
+            composeTestRule.onNodeWithTag("activity-editor-save").revealInViewport().assertIsNotEnabled()
             assertNull(
                 controller.state.value
                     .readyDraft()!!
@@ -344,7 +344,7 @@ class ActivityTemplateEditorScreenPresentationTest {
                 .readyDraft()!!
                 .timerTarget,
         )
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).revealInViewport().assertIsEnabled()
+        composeTestRule.onNodeWithTag("activity-editor-save").revealInViewport().assertIsEnabled()
         composeTestRule
             .onNodeWithText(
                 text(R.string.activity_editor_none),
@@ -392,7 +392,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         }
         default.performTextReplacement("bad")
         default.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).revealInViewport().assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("activity-editor-save").revealInViewport().assertIsNotEnabled()
         control(R.string.activity_editor_precision, context).revealInViewport().performTextReplacement("9")
         assertEquals(
             2,
@@ -720,7 +720,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         assertEquals(1, writes)
         composeTestRule.runOnIdle { release.complete(Unit) }
         composeTestRule.waitUntil { exits == 1 }
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).revealInViewport().assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("activity-editor-save").revealInViewport().assertIsNotEnabled()
         composeTestRule.onNodeWithText(text(R.string.activity_editor_committed)).revealInViewport().assertIsDisplayed()
         composeTestRule.runOnIdle { retained() }
         assertEquals(1, writes)
@@ -743,7 +743,7 @@ class ActivityTemplateEditorScreenPresentationTest {
             })
         present(controller)
         input(R.string.activity_editor_name).performTextReplacement("Unsaved")
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).revealInViewport().performClick()
+        composeTestRule.onNodeWithTag("activity-editor-save").revealInViewport().performClick()
         composeTestRule
             .onNodeWithText(
                 text(R.string.activity_editor_save_failure),
@@ -755,7 +755,7 @@ class ActivityTemplateEditorScreenPresentationTest {
                 .readyDraft()!!
                 .name,
         )
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).revealInViewport().performClick()
+        composeTestRule.onNodeWithTag("activity-editor-save").revealInViewport().performClick()
         composeTestRule.onNodeWithText(text(R.string.activity_editor_conflict)).revealInViewport().assertIsDisplayed()
         assertEquals(
             "Unsaved",
@@ -770,7 +770,7 @@ class ActivityTemplateEditorScreenPresentationTest {
             ).fetchSemanticsNode().config[SemanticsActions.SetText].action!!
         val staleSave =
             composeTestRule
-                .onNodeWithText(text(R.string.activity_editor_done))
+                .onNodeWithTag("activity-editor-save")
                 .fetchSemanticsNode()
                 .config[SemanticsActions.OnClick]
                 .action!!
@@ -890,7 +890,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         var writes = 0
         val controller = controller(fieldsDraft(first, second), save = { writes++ })
         present(controller)
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).revealInViewport().performClick()
+        composeTestRule.onNodeWithTag("activity-editor-save").revealInViewport().performClick()
         composeTestRule
             .onNodeWithText(text(R.string.activity_editor_save_failure))
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion))
@@ -903,7 +903,7 @@ class ActivityTemplateEditorScreenPresentationTest {
                 .fields
                 .map { it.isMainValue },
         )
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_done)).revealInViewport().performClick()
+        composeTestRule.onNodeWithTag("activity-editor-save").revealInViewport().performClick()
         composeTestRule.waitUntil { writes == 1 }
         controller.close()
     }
@@ -933,7 +933,7 @@ class ActivityTemplateEditorScreenPresentationTest {
                 .action!!
         val staleSave =
             composeTestRule
-                .onNodeWithText(text(R.string.activity_editor_done))
+                .onNodeWithTag("activity-editor-save")
                 .fetchSemanticsNode()
                 .config[SemanticsActions.OnClick]
                 .action!!
@@ -957,7 +957,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         input(R.string.activity_editor_name).awaitKeyboardFocus()
         val disposedSave =
             composeTestRule
-                .onNodeWithText(text(R.string.activity_editor_done))
+                .onNodeWithTag("activity-editor-save")
                 .fetchSemanticsNode()
                 .config[SemanticsActions.OnClick]
                 .action!!

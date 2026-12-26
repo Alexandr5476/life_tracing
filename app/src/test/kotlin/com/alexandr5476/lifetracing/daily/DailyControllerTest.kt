@@ -332,11 +332,13 @@ class DailyControllerTest {
             harness.awaitReadCount(2)
             controller.dispatch(DailyAction.NextDay)
             harness.awaitReadCount(3)
-            controller.dispatch(DailyAction.Today)
+            controller.dispatch(DailyAction.SelectDate(LocalDate.parse("2023-12-11")))
             harness.awaitReadCount(4)
+            controller.dispatch(DailyAction.Today)
+            harness.awaitReadCount(5)
 
             assertEquals(
-                listOf("2026-08-20", "2026-08-19", "2026-08-20", "2026-08-20"),
+                listOf("2026-08-20", "2026-08-19", "2026-08-20", "2023-12-11", "2026-08-20"),
                 harness.queries.map { it.selectedDate.toString() },
             )
             assertTrue(harness.commands.isEmpty())

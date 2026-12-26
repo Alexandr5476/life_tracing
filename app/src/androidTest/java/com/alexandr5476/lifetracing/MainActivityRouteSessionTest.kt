@@ -153,14 +153,10 @@ class MainActivityRouteSessionTest {
         }
 
     private fun openManualEntry() {
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_start_activity)).performClick()
         composeTestRule
-            .onLazyNode(
-                androidx.compose.ui.test
-                    .hasText(composeTestRule.activity.getString(R.string.manual_history_title)) and
-                    androidx.compose.ui.test
-                        .hasClickAction(),
-            ).performClick()
+            .onNodeWithText(composeTestRule.activity.getString(R.string.day_add_record))
+            .revealInViewport()
+            .performClick()
     }
 
     private fun findManualTemplate(name: String) {
@@ -348,7 +344,7 @@ class MainActivityRouteSessionTest {
                 composeTestRule.onNodeWithTag("history-occurrence-${occurrence.occurrenceId.value}").performClick()
                 composeTestRule.onNodeWithTag("timeline-comment").performTextReplacement("Recorded on the route")
                 composeTestRule.onNodeWithTag("timeline-apply").performClick()
-                composeTestRule.onNodeWithTag("timeline-save").performClick()
+                composeTestRule.onNodeWithTag("timeline-save").revealInViewport().performClick()
             }
             composeTestRule.waitUntil(5_000) { entered.isCompleted }
             val session = requireNotNull(composeTestRule.activity.sequenceHistoryMutationRouteSessions.activeSession)
@@ -787,7 +783,7 @@ class MainActivityRouteSessionTest {
         assertSame(session, composeTestRule.activity.manualActivityEntryRouteSessions.activeSession)
         composeTestRule.onNodeWithTag("manual-history-save").revealInViewport().performClick()
         composeTestRule.waitUntil(5_000) {
-            composeTestRule.onAllNodesWithTag("launcher-heading").fetchSemanticsNodes().isNotEmpty() &&
+            composeTestRule.onAllNodesWithTag("primary-tab-day").fetchSemanticsNodes().isNotEmpty() &&
                 composeTestRule.activity.manualActivityEntryRouteSessions.activeSession == null
         }
 
@@ -900,7 +896,7 @@ class MainActivityRouteSessionTest {
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.manualActivityEntryRouteSessions.activeSession == null &&
                 composeTestRule
-                    .onAllNodesWithTag("launcher-heading")
+                    .onAllNodesWithTag("primary-tab-day")
                     .fetchSemanticsNodes()
                     .isNotEmpty()
         }
@@ -1028,7 +1024,7 @@ class MainActivityRouteSessionTest {
             .onNodeWithTag(correctionTag, useUnmergedTree = true)
             .revealInViewport()
             .performClick()
-        composeTestRule.onNodeWithTag("history-correct").performClick()
+        composeTestRule.onNodeWithTag("history-correction-save").assertExists()
         composeTestRule.onNodeWithTag("history-correction-comment").performTextReplacement("after")
         val correctionSession =
             requireNotNull(composeTestRule.activity.activityHistoryMutationRouteSessions.activeSession)
@@ -1088,13 +1084,13 @@ class MainActivityRouteSessionTest {
             .onNodeWithTag(deleteTag, useUnmergedTree = true)
             .revealInViewport()
             .performClick()
-        composeTestRule.onNodeWithTag("history-delete").performClick()
+        composeTestRule.onNodeWithTag("history-delete").revealInViewport().performClick()
         composeTestRule
             .onNodeWithText(
                 composeTestRule.activity.getString(R.string.manual_history_cancel),
             ).performClick()
         assertEquals(0, deleteWrites.get())
-        composeTestRule.onNodeWithTag("history-delete").performClick()
+        composeTestRule.onNodeWithTag("history-delete").revealInViewport().performClick()
         composeTestRule.onNodeWithTag("history-delete-confirm").performClick()
         composeTestRule.waitUntil(5_000) { deleteEntered.isCompleted }
         deleteController.dispatch(ActivityHistoryMutationAction.ConfirmDelete)
@@ -1114,17 +1110,16 @@ class MainActivityRouteSessionTest {
     @Test
     @Suppress("LongMethod") // One production route is exercised across recreation, exit, refresh, and all transients.
     fun productionPlanAffordanceUsesOneDestinationBackAndFreshTransientRouteState() {
-        val planLabel = composeTestRule.activity.getString(R.string.daily_plan)
-        val planTitle = composeTestRule.activity.getString(R.string.plan_title)
+        val weekControl = "plan-displayed-week-action"
 
         val chooseLabel = composeTestRule.activity.getString(R.string.plan_choose_template)
         val closeLabel = composeTestRule.activity.getString(R.string.plan_close)
         val rescheduleLabel = composeTestRule.activity.getString(R.string.plan_reschedule)
         val cancelledLabel = composeTestRule.activity.getString(R.string.plan_cancelled)
 
-        composeTestRule.onNodeWithText(planLabel).assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("primary-tab-plan").assertIsDisplayed().performClick()
         composeTestRule.waitUntil(5_000) {
-            composeTestRule.onAllNodesWithText(planTitle).fetchSemanticsNodes().size == 1
+            composeTestRule.onAllNodesWithTag(weekControl).fetchSemanticsNodes().size == 1
         }
         val controller =
             composeTestRule.activity.planControllerOwner.get {
@@ -1171,7 +1166,7 @@ class MainActivityRouteSessionTest {
                 .create(composeTestRule.activity)
                 .createActivityPlanFromTemplate(template.id, PlanSchedule.FloatingDay(selected), Instant.now())
 
-        composeTestRule.onNodeWithText(planLabel).assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("primary-tab-plan").assertIsDisplayed().performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.onAllNodesWithText(template.name).fetchSemanticsNodes().isNotEmpty()
         }
@@ -1184,7 +1179,7 @@ class MainActivityRouteSessionTest {
             controller.onRouteExited()
             composeTestRule.activity.onBackPressedDispatcher.onBackPressed()
         }
-        composeTestRule.onNodeWithText(planLabel).performClick()
+        composeTestRule.onNodeWithTag("primary-tab-plan").performClick()
         composeTestRule.runOnUiThread {
             controller.dispatch(
                 com.alexandr5476.lifetracing.plan.PlanAction
@@ -1225,7 +1220,7 @@ class MainActivityRouteSessionTest {
             controller.onRouteExited()
             composeTestRule.activity.onBackPressedDispatcher.onBackPressed()
         }
-        composeTestRule.onNodeWithText(planLabel).performClick()
+        composeTestRule.onNodeWithTag("primary-tab-plan").performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.onAllNodesWithTag("plan-details-" + plan.id.value).fetchSemanticsNodes().size == 1
         }
@@ -1246,7 +1241,7 @@ class MainActivityRouteSessionTest {
             controller.onRouteExited()
             composeTestRule.activity.onBackPressedDispatcher.onBackPressed()
         }
-        composeTestRule.onNodeWithText(planLabel).performClick()
+        composeTestRule.onNodeWithTag("primary-tab-plan").performClick()
 
         composeTestRule.onNodeWithText(chooseLabel).assertDoesNotExist()
         composeTestRule.waitUntil(5_000) {
@@ -1255,7 +1250,7 @@ class MainActivityRouteSessionTest {
         composeTestRule.planControl("plan-reschedule-" + plan.id.value).assertExists()
         composeTestRule.onAllNodesWithText(cancelledLabel).assertCountEquals(1)
         assertFalse(controller.state.value.cancelledOpen)
-        composeTestRule.onAllNodesWithText(planTitle).assertCountEquals(1)
+        composeTestRule.onAllNodesWithTag(weekControl).assertCountEquals(1)
         assertEquals(selected, controller.state.value.selectedDate)
     }
 
@@ -1730,10 +1725,10 @@ class MainActivityRouteSessionTest {
         }
 
         // The returned Plan retains the scroll used to reach the no-live action. Model completion
-        // and removal of that row do not put the heading back in the viewport.
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.plan_title)).revealInViewport()
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.plan_title)).assertIsDisplayed()
-        composeTestRule.onAllNodesWithText(composeTestRule.activity.getString(R.string.plan_title)).assertCountEquals(1)
+        // and removal of that row do not put the week selector back in the viewport.
+        composeTestRule.onNodeWithTag("plan-displayed-week-action").revealInViewport()
+        composeTestRule.onNodeWithTag("plan-displayed-week-action").assertIsDisplayed()
+        composeTestRule.onAllNodesWithTag("plan-displayed-week-action").assertCountEquals(1)
         composeTestRule.onNodeWithTag("plan-plan-action-${noLivePlan.id.value}").assertDoesNotExist()
         assertNull(live.getActiveSession())
         assertEquals(1, planExecutionCount(noLivePlan.id.value))
@@ -2114,7 +2109,7 @@ class MainActivityRouteSessionTest {
         composeTestRule.onNodeWithTag("primary-tab-library").performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule
-                .onAllNodesWithTag("library-heading")
+                .onAllNodesWithTag("library-search")
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }
@@ -2140,7 +2135,7 @@ class MainActivityRouteSessionTest {
             ).controller
         val done =
             composeTestRule.onLazyNode(
-                hasText(composeTestRule.activity.getString(R.string.sequence_editor_done)),
+                hasTestTag("sequence-editor-save"),
             )
         val retained = done.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         composeTestRule.runOnUiThread {
@@ -2179,7 +2174,7 @@ class MainActivityRouteSessionTest {
         }
         assertEquals(beforeRefresh + 1, retainedLibrary.state.value.browseRequestId)
         composeTestRule
-            .onNodeWithTag("library-heading")
+            .onNodeWithTag("library-search")
             .revealInViewport()
             .assertIsDisplayed()
     }
@@ -2376,7 +2371,7 @@ class MainActivityRouteSessionTest {
         val beforeDone = library.state.value.browseRequestId
         val done =
             composeTestRule.onLazyNode(
-                hasText(composeTestRule.activity.getString(R.string.sequence_editor_done)),
+                hasTestTag("sequence-editor-save"),
             )
         val retainedDone = done.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         done.performClick()
@@ -2570,14 +2565,18 @@ class MainActivityRouteSessionTest {
     fun productionLibraryEntersAndPopsOnTheExistingDailyStack() {
         composeTestRule.onNodeWithTag("primary-tab-library").performClick()
         composeTestRule
-            .onAllNodesWithText(composeTestRule.activity.getString(R.string.library_title))[0]
+            .onNodeWithTag("library-search")
             .assertIsDisplayed()
 
         composeTestRule.runOnUiThread {
             composeTestRule.activity.onBackPressedDispatcher.onBackPressed()
         }
 
-        composeTestRule.onNodeWithTag("primary-tab-library").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("library-search").assertDoesNotExist()
+        composeTestRule
+            .onNodeWithContentDescription(
+                composeTestRule.activity.getString(R.string.daily_previous_day),
+            ).assertIsDisplayed()
     }
 
     @Test
@@ -2810,7 +2809,7 @@ class MainActivityRouteSessionTest {
             .onNode(hasText(composeTestRule.activity.getString(R.string.activity_editor_name)) and hasSetTextAction())
             .performTextInput(newMatchingName)
         composeTestRule
-            .onNodeWithText(composeTestRule.activity.getString(R.string.activity_editor_done))
+            .onNodeWithText(composeTestRule.activity.getString(R.string.creation_save))
             .revealInViewport()
             .performClick()
 

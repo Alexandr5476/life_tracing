@@ -948,6 +948,21 @@ class ManualActivityEntryControllerTest {
     private fun invalidIssue(fixture: Fixture) =
         (fixture.controller.state.value.command as ManualEntryCommand.Invalid).issue
 
+    @Test
+    fun dayEntryPrefillsBothEndpointsOnTheSelectedLocalDate() =
+        runBlocking {
+            val date = java.time.LocalDate.of(2025, 3, 4)
+            val fixture = fixture(timedTemplate(), entryDate = date)
+            try {
+                fixture.select()
+                val state = fixture.controller.state.value
+                assertEquals(date.toString(), state.startedText.take(10))
+                assertEquals(state.startedText, state.completedText)
+            } finally {
+                fixture.close()
+            }
+        }
+
     private fun fixture(
         template: ActivityTemplate,
         zone: ZoneId = ZoneOffset.UTC,
@@ -956,6 +971,7 @@ class ManualActivityEntryControllerTest {
         catalogPages: Boolean = false,
         catalogItemCount: Int? = null,
         catalogFailureAtRead: Int? = null,
+        entryDate: java.time.LocalDate? = null,
     ): Fixture {
         val fixture = Fixture(template, timedWriteGate, zone, catalogPages, catalogItemCount, catalogFailureAtRead)
         fixture.overlap = overlap
@@ -985,6 +1001,7 @@ class ManualActivityEntryControllerTest {
                     fixture.now
                 },
                 { fixture.zone },
+                entryDate = entryDate,
             )
         return fixture
     }

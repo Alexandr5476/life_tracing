@@ -73,6 +73,7 @@ data class ActivityHistoryCorrectionDraft(
     val shortComment: String,
     val originalShortComment: String?,
     val shortCommentWasEdited: Boolean = false,
+    val endZoneId: ZoneId = eventZoneId,
 )
 
 enum class ActivityCorrectionEndpoint { STARTED, COMPLETED }
@@ -92,6 +93,7 @@ data class ActivityHistoryMutationState(
     val refreshGeneration: Long = 0,
     val deleted: Boolean = false,
     val supportsPlanDetails: Boolean = false,
+    val directEditor: Boolean = false,
 )
 
 sealed interface ActivityHistoryMutationAction {
@@ -233,10 +235,15 @@ class ActivityHistoryMutationController internal constructor(
         }
     }
 
+    internal fun enterEditor() {
+        mutableState.update { it.copy(directEditor = true) }
+        beginCorrection()
+    }
+
     fun handleBack(): Boolean {
         val state = mutableState.value
         if (state.isMutating) return true
-        if (state.draft != null || state.deleteConfirmation || state.overlapWarning) {
+        if ((!state.directEditor && state.draft != null) || state.deleteConfirmation || state.overlapWarning) {
             cancelTransient()
             return true
         }
@@ -267,14 +274,7 @@ class ActivityHistoryMutationController internal constructor(
                 try {
                     val detail = readCanonicalDetail()
                     if (!closed) {
-                        mutableState.update {
-                            it.copy(
-                                load =
-                                    detail?.let(HistoryDetailLoad<ActivityHistoryDetail>::Content)
-                                        ?: HistoryDetailLoad.Unavailable,
-                                issue = issue,
-                            )
-                        }
+                        publishCanonical(detail, issue)
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -291,6 +291,20 @@ class ActivityHistoryMutationController internal constructor(
             }
     }
 
+    private fun publishCanonical(
+        detail: ActivityHistoryDetail?,
+        issue: ActivityHistoryMutationIssue? = null,
+    ) {
+        mutableState.update {
+            it.copy(
+                load =
+                    detail?.let(HistoryDetailLoad<ActivityHistoryDetail>::Content) ?: HistoryDetailLoad.Unavailable,
+                issue = issue,
+            )
+        }
+        if (mutableState.value.directEditor) beginCorrection()
+    }
+
     private fun beginCorrection() {
         val state = mutableState.value
         if (state.isMutating || state.draft != null || state.overlapWarning || state.deleteConfirmation) return
@@ -302,7 +316,8 @@ class ActivityHistoryMutationController internal constructor(
         }
         val zone = detail.originalZoneId
         val startedOccurrence = detail.root.startedAt?.toHistoricalLocalDateTime(zone)
-        val completedOccurrence = detail.root.completedAt.toHistoricalLocalDateTime(zone)
+        val endZone = detail.root.endZoneId ?: zone
+        val completedOccurrence = detail.root.completedAt.toHistoricalLocalDateTime(endZone)
         mutableState.update {
             it.copy(
                 draft =
@@ -313,7 +328,8 @@ class ActivityHistoryMutationController internal constructor(
                         detail.root.startedAt?.let { instant ->
                             DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(instant.atZone(zone))
                         },
-                        DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(detail.root.completedAt.atZone(zone)),
+                        DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(detail.root.completedAt.atZone(endZone)),
+                        endZoneId = endZone,
                         startedOffset = startedOccurrence?.selectedOffset,
                         completedOffset = completedOccurrence.selectedOffset,
                         startedOffsets = startedOccurrence?.validOffsets.orEmpty(),
@@ -325,7 +341,7 @@ class ActivityHistoryMutationController internal constructor(
                 deleteConfirmation = false,
                 draftGeneration = it.draftGeneration + 1,
                 correctionCommitted = false,
-                issue = null,
+                issue = it.issue.takeIf { issue -> issue == ActivityHistoryMutationIssue.STALE },
                 issueFieldId = null,
                 issueEndpoint = null,
             )
@@ -345,8 +361,21 @@ class ActivityHistoryMutationController internal constructor(
         pendingCorrection = null
         pendingDelete = null
         mutableState.update {
-            it.copy(draft = null, deleteConfirmation = false, overlapWarning = false, issue = null)
+            it.copy(
+                draft =
+                    if (it.directEditor &&
+                        (it.deleteConfirmation || it.overlapWarning)
+                    ) {
+                        it.draft
+                    } else {
+                        null
+                    },
+                deleteConfirmation = false,
+                overlapWarning = false,
+                issue = null,
+            )
         }
+        if (mutableState.value.directEditor && mutableState.value.draft == null) beginCorrection()
     }
 
     private fun editDraft(transform: ActivityHistoryCorrectionDraft.() -> ActivityHistoryCorrectionDraft) {
@@ -475,13 +504,7 @@ class ActivityHistoryMutationController internal constructor(
                     return
                 }
             if (!closed) {
-                mutableState.update {
-                    it.copy(
-                        load =
-                            canonical?.let(HistoryDetailLoad<ActivityHistoryDetail>::Content)
-                                ?: HistoryDetailLoad.Unavailable,
-                    )
-                }
+                publishCanonical(canonical)
             }
         }
     }
@@ -535,7 +558,7 @@ class ActivityHistoryMutationController internal constructor(
         draft: ActivityHistoryCorrectionDraft,
         commandAt: Instant,
     ): ActivityHistoryCorrection? {
-        val completed = resolve(draft.completedText, draft.eventZoneId, draft.completedOffset, false) ?: return null
+        val completed = resolve(draft.completedText, draft.endZoneId, draft.completedOffset, false) ?: return null
         val started =
             draft.startedText?.let {
                 resolve(

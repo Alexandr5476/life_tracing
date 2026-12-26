@@ -400,7 +400,7 @@ class HistoricalPlanProductionMigrationTest {
             listOf(fixture.at(120)),
             live.reconcileActiveSession(fixture.at(120)).appliedEvents.map { it.deadline.at },
         )
-        assertActivityTerminal(fixture, 120)
+        assertActivityTerminal(fixture, 120, observedAtEnd = true)
     }
 
     @Test
@@ -540,7 +540,7 @@ class HistoricalPlanProductionMigrationTest {
                 it.deadline.at
             },
         )
-        assertActivityTerminal(fixture, 40)
+        assertActivityTerminal(fixture, 40, observedAtEnd = delivery == 40L)
     }
 
     private fun assertBeforeDeadline(
@@ -659,10 +659,12 @@ class HistoricalPlanProductionMigrationTest {
     private fun assertActivityTerminal(
         fixture: HistoricalActiveV8Fixture,
         end: Long,
+        observedAtEnd: Boolean = false,
     ) {
         val expected =
             (liveCompletedActivity(fixture)).copy(
                 completedAt = fixture.at(end),
+                endZoneId = tokyo.takeIf { observedAtEnd },
                 updatedAt = fixture.at(end),
             )
         assertEquals(expected, child("standalone"))
@@ -1054,7 +1056,7 @@ class HistoricalPlanProductionMigrationTest {
                 .query(
                     "PRAGMA foreign_key_check",
                 ).use { assertFalse("Invalid historical v9 fixture", it.moveToFirst()) }
-            original = source.historicalPlanFacts().withLiveDetailDefaults() +
+            original = source.historicalPlanFacts().withCurrentHistoryDefaults() +
                 mapOf(
                     "sequence_history_comments" to emptyList(),
                     "history_groups" to emptyList(),
@@ -1092,6 +1094,6 @@ class HistoricalPlanProductionMigrationTest {
         close()
         reference = LifeTracingDatabase.builder(context, name).allowMainThreadQueries().build()
         database.openHelper.writableDatabase.assertCurrentIntegrity()
-        liveReference = LiveSessionRepository.create(database)
+        liveReference = LiveSessionRepository.create(database, endpointZones = CurrentZoneIdProvider { tokyo })
     }
 }

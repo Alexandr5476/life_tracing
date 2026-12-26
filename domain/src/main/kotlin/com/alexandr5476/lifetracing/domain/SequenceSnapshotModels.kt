@@ -242,36 +242,92 @@ class SequenceSnapshotFactory(
         createdAt: Instant,
     ): SequenceConfigSnapshot {
         SequenceTemplateValidator.requireValid(template)
-        val fields =
-            template.fields.filter { it.deletedAt == null }.map { field ->
-                val options =
-                    field.categoryOptions.filterNot { it.isArchived }.map { option ->
-                        SequenceSnapshotCategoryOption(nextOptionId(), option.id, option.position, option.label)
-                    }
-                SequenceSnapshotField(
-                    id = nextFieldId(),
-                    sourceFieldId = field.id,
-                    position = field.position,
-                    nameAtCreation = field.name,
-                    type = field.type,
-                    unit = field.unit,
-                    displayPrecision = field.displayPrecision,
-                    defaultNumberScaled = field.defaultNumberScaled,
-                    defaultCategoryOptionId =
-                        field.defaultCategoryOptionId?.let { source ->
-                            options
-                                .single {
-                                    it.sourceOptionId ==
-                                        source
-                                }.id
-                        },
-                    defaultText = field.defaultText,
-                    isMainValue = field.isMainValue,
-                    categoryOptions = options,
-                )
-            }
+        return freeze(
+            template.name,
+            template.shortComment,
+            template.id,
+            template.revision,
+            template.statisticsSeriesId,
+            template.settings,
+            template.noLiveTimeAccounting,
+            template.fields,
+            template.nodes,
+            activitySnapshotModes,
+            createdAt,
+        )
+    }
+
+    fun fromDraft(
+        draft: SequenceTemplateDraft,
+        fields: List<SequenceTemplateField>,
+        nodes: List<SequenceNode>,
+        activitySnapshotModes: Map<ActivitySnapshotId, TimeTrackingMode>,
+        createdAt: Instant,
+    ): SequenceConfigSnapshot =
+        freeze(
+            draft.name,
+            draft.shortComment,
+            null,
+            null,
+            null,
+            draft.settings,
+            draft.noLiveTimeAccounting,
+            fields,
+            nodes,
+            activitySnapshotModes,
+            createdAt,
+        )
+
+    private fun freezeFields(
+        fields: List<SequenceTemplateField>,
+        linked: Boolean,
+    ): List<SequenceSnapshotField> =
+        fields.filter { it.deletedAt == null }.map { field ->
+            val activeOptions = field.categoryOptions.filterNot { it.isArchived }
+            val options =
+                activeOptions.map { option ->
+                    SequenceSnapshotCategoryOption(
+                        nextOptionId(),
+                        option.id.takeIf { linked },
+                        option.position,
+                        option.label,
+                    )
+                }
+            SequenceSnapshotField(
+                id = nextFieldId(),
+                sourceFieldId = field.id.takeIf { linked },
+                position = field.position,
+                nameAtCreation = field.name,
+                type = field.type,
+                unit = field.unit,
+                displayPrecision = field.displayPrecision,
+                defaultNumberScaled = field.defaultNumberScaled,
+                defaultCategoryOptionId =
+                    field.defaultCategoryOptionId?.let { source ->
+                        options[activeOptions.indexOfFirst { it.id == source }].id
+                    },
+                defaultText = field.defaultText,
+                isMainValue = field.isMainValue,
+                categoryOptions = options,
+            )
+        }
+
+    @Suppress("LongParameterList")
+    private fun freeze(
+        name: String,
+        shortComment: String?,
+        templateId: SequenceTemplateId?,
+        revision: Long?,
+        seriesId: StatisticsSeriesId?,
+        settings: SequenceTemplateSettings,
+        accounting: NoLiveTimeAccounting,
+        fields: List<SequenceTemplateField>,
+        sequenceNodes: List<SequenceNode>,
+        activitySnapshotModes: Map<ActivitySnapshotId, TimeTrackingMode>,
+        createdAt: Instant,
+    ): SequenceConfigSnapshot {
         val nodes =
-            template.nodes.map { node ->
+            sequenceNodes.map { node ->
                 when (node) {
                     is ActivityStep ->
                         SequenceSnapshotActivityStep(
@@ -300,24 +356,24 @@ class SequenceSnapshotFactory(
             }
         return SequenceConfigSnapshot(
             nextSnapshotId(),
-            template.name,
-            template.shortComment,
-            template.id,
-            template.revision,
-            template.statisticsSeriesId,
+            name,
+            shortComment,
+            templateId,
+            revision,
+            seriesId,
             createdAt,
             SequenceSnapshotSettings(
-                template.settings.autoAdvance,
-                template.settings.sequenceStartCountdown,
-                template.settings.beforeEachStepCountdown,
-                template.settings.transitionSound,
-                template.settings.transitionVibration,
-                template.settings.keepScreenAwake,
-                template.settings.confirmJump,
-                template.settings.confirmEarlyEnd,
-                template.noLiveTimeAccounting,
+                settings.autoAdvance,
+                settings.sequenceStartCountdown,
+                settings.beforeEachStepCountdown,
+                settings.transitionSound,
+                settings.transitionVibration,
+                settings.keepScreenAwake,
+                settings.confirmJump,
+                settings.confirmEarlyEnd,
+                accounting,
             ),
-            fields,
+            freezeFields(fields, templateId != null),
             nodes,
         ).also { snapshot ->
             SequenceConfigSnapshotValidator.requireValid(snapshot, activitySnapshotModes)

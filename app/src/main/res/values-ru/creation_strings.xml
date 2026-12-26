@@ -1,0 +1,7 @@
+<resources>
+    <string name="creation_start_named">Начать %1$s</string>
+    <string name="creation_save">Сохранить</string>
+    <string name="creation_save_to_library">Сохранить в библиотеку</string>
+    <string name="creation_mark">Отметить</string>
+    <string name="creation_edit_draft">Изменить черновик</string>
+</resources>

@@ -87,15 +87,15 @@ class LibraryOrganizationPresentationTest {
         }
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val power = instrumentation.targetContext.getSystemService(PowerManager::class.java)
-        val back = compose.onNodeWithTag("library-heading")
+        val search = compose.onNodeWithTag("library-search")
         try {
-            keyboard.enter(back)
-            keyboard.awaitWindowFocus(back)
+            keyboard.enter(search)
+            keyboard.awaitWindowFocus(search)
             compose.runOnIdle { mode = InputMode.Keyboard }
-            keyboard.awaitFocus(back)
+            keyboard.awaitFocus(search)
             val diagnostics =
                 nativeFailureReport(
-                    keyboard.windowDiagnostics((back.fetchSemanticsNode().root as ViewRootForTest).view),
+                    keyboard.windowDiagnostics((search.fetchSemanticsNode().root as ViewRootForTest).view),
                 )
             assertTrue(
                 diagnostics,
@@ -105,10 +105,10 @@ class LibraryOrganizationPresentationTest {
             )
             screenKey("KEYCODE_SLEEP")
             compose.waitUntil(5_000) { !power.isInteractive }
-            keyboard.enter(back)
-            keyboard.awaitFocus(back)
+            keyboard.enter(search)
+            keyboard.awaitFocus(search)
             assertTrue("Keyboard entry must establish an awake display", power.isInteractive)
-            val root = (back.fetchSemanticsNode().root as ViewRootForTest).view.rootView
+            val root = (search.fetchSemanticsNode().root as ViewRootForTest).view.rootView
             assertTrue("The fixture must keep its keyboard window awake", compose.runOnIdle { root.keepScreenOn })
             assertTrue(actions.isEmpty())
         } finally {
@@ -248,11 +248,8 @@ class LibraryOrganizationPresentationTest {
                 ) {}
             }
         }
-        compose
-            .onNode(
-                hasLongPressLabel(text(R.string.library_organize_folder, source.name, 1)),
-            ).revealInViewport()
-            .performSemanticsAction(SemanticsActions.OnLongClick)
+        val folderRow = compose.onNode(hasLongPressLabel(text(R.string.library_organize_folder, source.name, 1)))
+        folderRow.revealInViewport().performSemanticsAction(SemanticsActions.OnLongClick)
         val target = text(R.string.library_folder_context, source.name, 1)
         for ((index, forbidden) in listOf(source, child).withIndex()) {
             compose
@@ -274,6 +271,7 @@ class LibraryOrganizationPresentationTest {
             ).revealInViewport()
             .performClick()
         assertEquals(listOf(LibraryAction.MoveFolder(source.id, second.id)), actions)
+        folderRow.revealInViewport().performSemanticsAction(SemanticsActions.OnLongClick)
         compose
             .onNodeWithContentDescription(
                 text(R.string.library_move_target_root, target),
@@ -434,7 +432,7 @@ class LibraryOrganizationPresentationTest {
         state = state.copy(organization = LibraryLoad.Loading)
         compose.waitForIdle()
         pin.assertDoesNotExist()
-        compose.onNodeWithTag("library-heading").awaitKeyboardFocus()
+        compose.onNodeWithTag("library-search").awaitKeyboardFocus()
         compose.runOnIdle { retained() }
         assertTrue(actions.isEmpty())
         state = content(listOf(item))

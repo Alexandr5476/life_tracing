@@ -14,6 +14,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
@@ -90,7 +91,8 @@ internal fun rememberLibraryFocusRecovery(isVisible: Boolean): LibraryFocusRecov
         }
     }
     LaunchedEffect(isVisible, window.isWindowFocused, inputMode, landingPending) {
-        if (isVisible && window.isWindowFocused && landingPending) {
+        val needsKeyboardFocus = landingPending && inputMode == InputMode.Keyboard
+        if (isVisible && window.isWindowFocused && needsKeyboardFocus) {
             withFrameNanos { }
             landingPending = !recovery.landing.requestFocus()
         }

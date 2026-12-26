@@ -367,7 +367,7 @@ internal interface StatisticsDao {
             "FROM sequence_executions AS executions " +
             "INNER JOIN sequence_execution_field_values AS recorded_values ON recorded_values.sequence_execution_id = executions.id " +
             "INNER JOIN sequence_snapshot_fields AS fields ON fields.id = recorded_values.snapshot_field_id " +
-            "WHERE executions.statistics_series_id = :seriesId AND executions.status IN ('COMPLETED', 'ENDED_EARLY') " +
+            "WHERE executions.statistics_series_id = :seriesId AND executions.deleted_at_ms IS NULL AND executions.status IN ('COMPLETED', 'ENDED_EARLY') " +
             "AND fields.source_field_id IS NOT NULL AND recorded_values.number_scaled IS NOT NULL " +
             "AND (:startDate IS NULL OR executions.primary_local_date BETWEEN :startDate AND :endDate) " +
             "GROUP BY fields.source_field_id ORDER BY fields.source_field_id",
@@ -382,7 +382,7 @@ internal interface StatisticsDao {
     @Query(
         "SELECT COUNT(*) FROM sequence_executions AS executions " +
             "LEFT JOIN sequence_execution_field_values AS recorded_values ON recorded_values.sequence_execution_id = executions.id " +
-            "WHERE executions.statistics_series_id = :seriesId AND executions.status IN ('COMPLETED', 'ENDED_EARLY') " +
+            "WHERE executions.statistics_series_id = :seriesId AND executions.deleted_at_ms IS NULL AND executions.status IN ('COMPLETED', 'ENDED_EARLY') " +
             "AND (:startDate IS NULL OR executions.primary_local_date BETWEEN :startDate AND :endDate)",
     )
     fun sequenceNumberExecutionCandidateCount(
@@ -421,7 +421,7 @@ internal interface StatisticsDao {
             "CROSS JOIN sequence_executions AS executions WHERE fields.source_field_id = :fieldId " +
             "AND recorded_values.snapshot_field_id = fields.id " +
             "AND executions.id = recorded_values.sequence_execution_id AND executions.statistics_series_id = :seriesId " +
-            "AND executions.status IN ('COMPLETED', 'ENDED_EARLY') AND recorded_values.number_scaled IS NOT NULL " +
+            "AND executions.deleted_at_ms IS NULL AND executions.status IN ('COMPLETED', 'ENDED_EARLY') AND recorded_values.number_scaled IS NOT NULL " +
             "AND (:startDate IS NULL OR executions.primary_local_date BETWEEN :startDate AND :endDate)), " +
             "median_values AS (SELECT number_scaled FROM eligible ORDER BY number_scaled " +
             "LIMIT CASE WHEN :expectedCount <= 0 THEN 0 WHEN :expectedCount % 2 = 0 THEN 2 ELSE 1 END " +
@@ -442,7 +442,7 @@ internal interface StatisticsDao {
             "CROSS JOIN sequence_execution_field_values AS recorded_values ON recorded_values.sequence_execution_id = executions.id " +
             "CROSS JOIN sequence_snapshot_fields AS fields ON fields.id = recorded_values.snapshot_field_id " +
             "WHERE executions.statistics_series_id = :seriesId AND fields.source_field_id = :fieldId " +
-            "AND executions.status IN ('COMPLETED', 'ENDED_EARLY') " +
+            "AND executions.deleted_at_ms IS NULL AND executions.status IN ('COMPLETED', 'ENDED_EARLY') " +
             "AND recorded_values.number_scaled IS NOT NULL " +
             "AND (:startDate IS NULL OR executions.primary_local_date BETWEEN :startDate AND :endDate)), " +
             "median_values AS (SELECT number_scaled FROM eligible ORDER BY number_scaled " +
@@ -492,7 +492,7 @@ internal interface StatisticsDao {
             "ON snapshot_fields.sequence_snapshot_id = executions.snapshot_id INNER JOIN sequence_snapshot_category_options AS snapshot_options " +
             "ON snapshot_options.sequence_snapshot_field_id = snapshot_fields.id LEFT JOIN sequence_template_category_options AS source_options " +
             "ON source_options.id = snapshot_options.source_option_id WHERE executions.statistics_series_id = :seriesId " +
-            "AND executions.status IN ('COMPLETED', 'ENDED_EARLY') AND snapshot_fields.source_field_id IS NOT NULL " +
+            "AND executions.deleted_at_ms IS NULL AND executions.status IN ('COMPLETED', 'ENDED_EARLY') AND snapshot_fields.source_field_id IS NOT NULL " +
             "GROUP BY snapshot_fields.source_field_id, snapshot_options.source_option_id, " +
             "CASE WHEN snapshot_options.source_option_id IS NULL THEN snapshot_options.id ELSE NULL END, source_options.label",
     )
@@ -523,7 +523,7 @@ internal interface StatisticsDao {
             "ON recorded_values.sequence_execution_id = executions.id INNER JOIN sequence_snapshot_fields AS fields " +
             "ON fields.id = recorded_values.snapshot_field_id INNER JOIN sequence_snapshot_category_options AS options " +
             "ON options.id = recorded_values.category_option_id WHERE executions.statistics_series_id = :seriesId " +
-            "AND fields.source_field_id IS NOT NULL AND executions.status IN ('COMPLETED', 'ENDED_EARLY') " +
+            "AND fields.source_field_id IS NOT NULL AND executions.deleted_at_ms IS NULL AND executions.status IN ('COMPLETED', 'ENDED_EARLY') " +
             "AND (:startDate IS NULL OR executions.primary_local_date BETWEEN :startDate AND :endDate) " +
             "GROUP BY fields.source_field_id, options.source_option_id, " +
             "CASE WHEN options.source_option_id IS NULL THEN options.id ELSE NULL END",
@@ -548,7 +548,7 @@ internal interface StatisticsDao {
             "AND deleted_at_ms IS NULL AND (:startDate IS NULL OR primary_local_date BETWEEN :startDate AND :endDate) " +
             "UNION ALL " +
             "SELECT active_duration_ms, primary_local_date, COALESCE(pause_duration_ms, 0), 0 " +
-            "FROM sequence_executions WHERE status IN ('COMPLETED', 'ENDED_EARLY') " +
+            "FROM sequence_executions WHERE deleted_at_ms IS NULL AND status IN ('COMPLETED', 'ENDED_EARLY') " +
             "AND (:startDate IS NULL OR primary_local_date BETWEEN :startDate AND :endDate))",
     )
     fun global(
@@ -605,7 +605,7 @@ internal interface StatisticsDao {
             "MIN(executions.ended_at_ms) AS first_performed_at_ms, MAX(executions.ended_at_ms) AS last_performed_at_ms " +
             "FROM sequence_executions AS executions INNER JOIN statistics_series AS series " +
             "ON series.id = executions.statistics_series_id AND series.kind = 'SEQUENCE' " +
-            "WHERE executions.status IN ('COMPLETED', 'ENDED_EARLY') " +
+            "WHERE executions.deleted_at_ms IS NULL AND executions.status IN ('COMPLETED', 'ENDED_EARLY') " +
             "AND (:seriesId IS NULL OR executions.statistics_series_id = :seriesId) " +
             "AND (:startDate IS NULL OR executions.primary_local_date BETWEEN :startDate AND :endDate) " +
             "GROUP BY executions.statistics_series_id",
@@ -659,7 +659,7 @@ internal interface StatisticsDao {
 
     @Query(
         "WITH eligible AS (SELECT active_duration_ms FROM sequence_executions " +
-            "WHERE statistics_series_id = :seriesId AND status IN ('COMPLETED', 'ENDED_EARLY') " +
+            "WHERE statistics_series_id = :seriesId AND deleted_at_ms IS NULL AND status IN ('COMPLETED', 'ENDED_EARLY') " +
             "AND active_duration_ms IS NOT NULL " +
             "AND (:startDate IS NULL OR primary_local_date BETWEEN :startDate AND :endDate)), " +
             "median_values AS (SELECT active_duration_ms FROM eligible ORDER BY active_duration_ms " +
@@ -706,7 +706,7 @@ internal interface StatisticsDao {
             "FROM sequence_executions AS executions INNER JOIN sequence_snapshot_fields AS snapshot_fields " +
             "ON snapshot_fields.sequence_snapshot_id = executions.snapshot_id LEFT JOIN sequence_template_fields AS source_fields " +
             "ON source_fields.id = snapshot_fields.source_field_id WHERE executions.statistics_series_id = :seriesId " +
-            "AND executions.status IN ('COMPLETED', 'ENDED_EARLY') AND snapshot_fields.source_field_id IS NOT NULL " +
+            "AND executions.deleted_at_ms IS NULL AND executions.status IN ('COMPLETED', 'ENDED_EARLY') AND snapshot_fields.source_field_id IS NOT NULL " +
             "GROUP BY snapshot_fields.source_field_id, snapshot_fields.field_type, snapshot_fields.unit, " +
             "snapshot_fields.display_precision, source_fields.name",
     )
@@ -898,7 +898,7 @@ internal interface StatisticsDao {
             "CROSS JOIN sequence_execution_field_values AS recorded_values ON recorded_values.sequence_execution_id = executions.id " +
             "CROSS JOIN sequence_snapshot_fields AS fields ON fields.id = recorded_values.snapshot_field_id " +
             "WHERE executions.statistics_series_id = :seriesId AND fields.source_field_id = :fieldId " +
-            "AND executions.status IN ('COMPLETED', 'ENDED_EARLY') " +
+            "AND executions.deleted_at_ms IS NULL AND executions.status IN ('COMPLETED', 'ENDED_EARLY') " +
             "AND recorded_values.number_scaled IS NOT NULL " +
             "AND (:startDate IS NULL OR executions.primary_local_date BETWEEN :startDate AND :endDate)",
     )
@@ -913,7 +913,7 @@ internal interface StatisticsDao {
         "WITH eligible AS (SELECT recorded_values.number_scaled FROM sequence_executions AS executions CROSS JOIN " +
             "sequence_execution_field_values AS recorded_values ON recorded_values.sequence_execution_id = executions.id " +
             "CROSS JOIN sequence_snapshot_fields AS fields ON fields.id = recorded_values.snapshot_field_id WHERE " +
-            "executions.statistics_series_id = :seriesId AND fields.source_field_id = :fieldId AND executions.status IN " +
+            "executions.statistics_series_id = :seriesId AND fields.source_field_id = :fieldId AND executions.deleted_at_ms IS NULL AND executions.status IN " +
             "('COMPLETED', 'ENDED_EARLY') AND recorded_values.number_scaled IS NOT NULL AND (:startDate IS NULL OR " +
             "executions.primary_local_date BETWEEN :startDate AND :endDate)), median_values AS (SELECT number_scaled FROM " +
             "eligible ORDER BY number_scaled LIMIT CASE WHEN :expectedCount <= 0 THEN 0 WHEN :expectedCount % 2 = 0 THEN 2 " +
@@ -931,7 +931,7 @@ internal interface StatisticsDao {
 
     @Query(
         "SELECT COUNT(*) FROM sequence_executions AS executions WHERE executions.statistics_series_id = :seriesId AND " +
-            "executions.status IN ('COMPLETED', 'ENDED_EARLY') AND (:startDate IS NULL OR executions.primary_local_date " +
+            "executions.deleted_at_ms IS NULL AND executions.status IN ('COMPLETED', 'ENDED_EARLY') AND (:startDate IS NULL OR executions.primary_local_date " +
             "BETWEEN :startDate AND :endDate)",
     )
     fun sequenceNumberExecutionCount(
@@ -980,7 +980,7 @@ internal interface StatisticsDao {
             "ON snapshot_fields.sequence_snapshot_id = executions.snapshot_id INNER JOIN sequence_snapshot_category_options AS snapshot_options " +
             "ON snapshot_options.sequence_snapshot_field_id = snapshot_fields.id LEFT JOIN sequence_template_category_options AS source_options " +
             "ON source_options.id = snapshot_options.source_option_id WHERE executions.statistics_series_id = :seriesId " +
-            "AND executions.status IN ('COMPLETED', 'ENDED_EARLY') AND snapshot_fields.source_field_id = :fieldId " +
+            "AND executions.deleted_at_ms IS NULL AND executions.status IN ('COMPLETED', 'ENDED_EARLY') AND snapshot_fields.source_field_id = :fieldId " +
             "GROUP BY snapshot_options.source_option_id, " +
             "CASE WHEN snapshot_options.source_option_id IS NULL THEN snapshot_options.id ELSE NULL END, source_options.label",
     )
@@ -1014,7 +1014,7 @@ internal interface StatisticsDao {
             "INNER JOIN sequence_snapshot_fields AS fields ON fields.id = recorded_values.snapshot_field_id " +
             "INNER JOIN sequence_snapshot_category_options AS options ON options.id = recorded_values.category_option_id " +
             "WHERE executions.statistics_series_id = :seriesId AND fields.source_field_id = :fieldId " +
-            "AND executions.status IN ('COMPLETED', 'ENDED_EARLY') " +
+            "AND executions.deleted_at_ms IS NULL AND executions.status IN ('COMPLETED', 'ENDED_EARLY') " +
             "AND (:startDate IS NULL OR executions.primary_local_date BETWEEN :startDate AND :endDate) " +
             "GROUP BY options.source_option_id, CASE WHEN options.source_option_id IS NULL THEN options.id ELSE NULL END",
     )

@@ -277,6 +277,61 @@ class LiveSessionRepositoryTest {
     }
 
     @Test
+    fun observedCompletionStoresDestinationZoneAndLateTimerKeepsOriginalContext() {
+        val destination = java.time.ZoneId.of("Europe/Helsinki")
+        val live = repository(database, endpointZones = { destination })
+        val activity =
+            live.startStandaloneTimedActivityFromSnapshot(
+                ActivitySnapshotId("stopwatch"),
+                instant(0),
+                instant(0),
+                ZoneOffset.UTC,
+            )
+        live.completeActiveActivity(instant(30))
+        assertEquals(ZoneOffset.UTC, repositoryExecution(activity.id.value).originalZoneId)
+        assertEquals(destination, repositoryExecution(activity.id.value).endZoneId)
+
+        val timer =
+            live.startStandaloneTimedActivityFromSnapshot(
+                ActivitySnapshotId("timer"),
+                instant(40),
+                instant(40),
+                ZoneOffset.UTC,
+            )
+        live.reconcileActiveSession(instant(200))
+        assertEquals(instant(100), repositoryExecution(timer.id.value).completedAt)
+        assertNull(repositoryExecution(timer.id.value).endZoneId)
+    }
+
+    @Test
+    fun sequenceAndCompletedStepRetainEachEndpointZoneAcrossMidnight() {
+        val destination = java.time.ZoneId.of("Asia/Tokyo")
+        var deviceZone: java.time.ZoneId = ZoneOffset.UTC
+        val live = repository(database, endpointZones = { deviceZone })
+        val startTime = Instant.parse("2026-12-04T23:59:55Z")
+        val endTime = startTime.plusSeconds(10)
+        val start =
+            live.startSequenceFromSnapshot(
+                SequenceSnapshotId("sequence-one-timer"),
+                startTime,
+                startTime,
+                deviceZone,
+            )
+
+        deviceZone = destination
+        live.completeCurrentSequenceStep(requireNotNull(start.execution.currentOccurrenceId), endTime)
+
+        val detail = requireNotNull(HistoryReadRepository(database).getSequenceDetail(start.execution.id))
+        val child = requireNotNull(detail.occurrences.single().child)
+        assertEquals(ZoneOffset.UTC, detail.originalZoneId)
+        assertEquals(destination, detail.root.endZoneId)
+        assertEquals(ZoneOffset.UTC, child.originalZoneId)
+        assertEquals(destination, child.endZoneId)
+        assertEquals(endTime, child.completedAt)
+        assertEquals(startTime.atZone(ZoneOffset.UTC).toLocalDate(), detail.root.primaryLocalDate)
+    }
+
+    @Test
     fun standaloneStartPauseResumeCompleteIsOneCoordinatedState() {
         val execution =
             repository.startStandaloneTimedActivityFromSnapshot(
@@ -3170,6 +3225,7 @@ class LiveSessionRepositoryTest {
         childIds: (() -> ActivityExecutionId)? = null,
         pauseIds: (() -> ActivityExecutionPauseId)? = null,
         intervalIds: (() -> SequenceIntervalId)? = null,
+        endpointZones: com.alexandr5476.lifetracing.domain.CurrentZoneIdProvider? = null,
         onTimerStarted: ((CommittedLiveTimerStart) -> Unit)? = null,
     ): LiveSessionRepository {
         var activity = offset
@@ -3192,7 +3248,8 @@ class LiveSessionRepositoryTest {
                 { ActivitySnapshotFieldId("runtime-field-${++field}") },
                 { ActivitySnapshotCategoryOptionId("runtime-option-${++option}") },
             ),
-            onTimerStarted,
+            onTimerStarted = onTimerStarted,
+            endpointZones = endpointZones,
         )
     }
 

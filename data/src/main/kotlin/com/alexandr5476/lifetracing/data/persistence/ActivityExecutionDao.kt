@@ -65,6 +65,7 @@ internal data class ActivityHistoryRootEntity(
     @androidx.room.ColumnInfo(name = "primary_local_date") val primaryLocalDate: String,
     @androidx.room.ColumnInfo(name = "original_zone_id") val originalZoneId: String,
     @androidx.room.ColumnInfo(name = "original_utc_offset_minutes") val originalUtcOffsetMinutes: Int?,
+    @androidx.room.ColumnInfo(name = "end_zone_id") val endZoneId: String? = null,
 )
 
 internal data class ExecutionPlanLinkRow(
@@ -78,12 +79,19 @@ internal data class ExecutionPlanLinkRow(
 @Dao
 @Suppress("LargeClass", "TooManyFunctions") // Atomic aggregate state transitions belong together.
 internal abstract class ActivityExecutionDao {
+    @Query("UPDATE activity_executions SET end_zone_id = :zone WHERE id = :id AND completed_at_ms = :end")
+    abstract fun recordEndZone(
+        id: String,
+        end: Long,
+        zone: String,
+    )
+
     @Query("SELECT * FROM activity_executions WHERE id = :id")
     abstract fun getById(id: String): ActivityExecutionEntity?
 
     @Query(
         "SELECT id, snapshot_id, plan_entry_id, started_at_ms, completed_at_ms, active_duration_ms, " +
-            "primary_local_date, original_zone_id, original_utc_offset_minutes FROM activity_executions " +
+            "primary_local_date, original_zone_id, original_utc_offset_minutes, end_zone_id FROM activity_executions " +
             "WHERE context_type = 'STANDALONE' AND status = 'COMPLETED' AND deleted_at_ms IS NULL " +
             "AND id NOT IN (SELECT id FROM history_groups) " +
             "AND primary_local_date BETWEEN :startDate AND :endDate " +
@@ -264,6 +272,7 @@ internal abstract class ActivityExecutionDao {
 
     @Query(
         "UPDATE activity_executions SET status = :status, completed_at_ms = :completedAtMs, " +
+            "end_zone_id = CASE WHEN :completedAtMs IS NULL THEN NULL ELSE end_zone_id END, " +
             "active_duration_ms = :activeDurationMs, completion_reason = :completionReason, " +
             "deleted_at_ms = :deletedAtMs, updated_at_ms = :updatedAtMs " +
             "WHERE id = :id AND context_type = 'SEQUENCE_CHILD' AND sequence_execution_id = :sequenceExecutionId " +

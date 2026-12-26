@@ -1,0 +1,14 @@
+<resources>
+    <string name="history_delete_sequence_count">Delete “%1$s” and its performed activities (%2$d) from history and statistics?</string>
+    <string name="history_step_replace">Replace with another activity</string>
+    <string name="history_step_pause">Turn into a pause</string>
+    <string name="history_step_close">Delete and shift later steps</string>
+    <string name="history_step_replace_preview">Use %1$s at the same time. Its field values can be edited before saving.</string>
+    <string name="history_step_pause_preview">Keep %1$s as pause time. Later steps keep their times.</string>
+    <string name="history_step_close_preview">Later steps and the sequence end move earlier by %1$s.</string>
+    <string name="history_step_no_results">No matching activities</string>
+    <string name="history_step_previous">Previous page</string>
+    <string name="history_step_overlap">Some intervals overlap. Their shared time counts once.</string>
+    <string name="history_action_save">Save</string>
+    <string name="history_step_instant_delete_preview">Remove this step. The sequence times stay the same.</string>
+</resources>

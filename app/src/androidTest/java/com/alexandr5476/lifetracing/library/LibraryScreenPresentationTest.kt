@@ -74,7 +74,7 @@ class LibraryScreenPresentationTest {
     val keyboardInput = KeyboardInputFixture(composeTestRule)
 
     @Test
-    fun folderActionsBreadcrumbAndToolbarBackKeepSeparateAdmission() {
+    fun folderActionsBreadcrumbAndSystemBackKeepSeparateAdmission() {
         val parent = folder("parent", "Projects")
         val nested = folder("child", "Nested", parent.id)
         var state by mutableStateOf(
@@ -401,7 +401,7 @@ class LibraryScreenPresentationTest {
             }
         }
         keyboardInput.enter()
-        val back = composeTestRule.onNodeWithTag("library-heading")
+        val search = composeTestRule.onNodeWithTag("library-search")
         val replacements =
             listOf(
                 baseline.copy(filter = LibraryKindFilter.SEQUENCES),
@@ -415,13 +415,13 @@ class LibraryScreenPresentationTest {
             row.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
             row.awaitKeyboardFocus()
             state = replacement
-            back.awaitKeyboardFocus()
+            search.awaitKeyboardFocus()
         }
         val retry = composeTestRule.onNodeWithText(text(R.string.library_retry))
         retry.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
         retry.awaitKeyboardFocus()
         state = baseline
-        back.awaitKeyboardFocus()
+        search.awaitKeyboardFocus()
         state =
             baseline.copy(
                 browse =
@@ -440,7 +440,7 @@ class LibraryScreenPresentationTest {
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .awaitKeyboardFocus()
         state = baseline.copy(folderId = folder.id, browse = LibraryLoad.Loading)
-        back.awaitKeyboardFocus()
+        search.awaitKeyboardFocus()
         state = baseline
         val row = composeTestRule.onNodeWithText(item.name)
         row.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
@@ -451,11 +451,11 @@ class LibraryScreenPresentationTest {
         foreground.awaitKeyboardFocus()
         state = baseline.copy(browse = LibraryLoad.Loading)
         foreground.awaitKeyboardFocus()
-        back.assert(SemanticsMatcher.expectValue(SemanticsProperties.Focused, false))
+        search.assert(SemanticsMatcher.expectValue(SemanticsProperties.Focused, false))
         state = baseline
         foreground.awaitKeyboardFocus()
         visible = true
-        back.awaitKeyboardFocus()
+        search.awaitKeyboardFocus()
         assertTrue(actions.isEmpty())
         assertEquals(0, opens)
         assertEquals(0, foregroundActivations)
@@ -594,7 +594,8 @@ class LibraryScreenPresentationTest {
             ),
         )
         composeTestRule.setContent { LifeTracingTheme { LibraryScreen(state, actions::add) {} } }
-        for (id in listOf(R.string.library_title, R.string.library_pinned, R.string.library_folders)) {
+        composeTestRule.onNodeWithTag("library-search").assert(SemanticsMatcher.keyIsDefined(SemanticsActions.SetText))
+        for (id in listOf(R.string.library_pinned, R.string.library_folders)) {
             composeTestRule
                 .onNode(hasText(text(id)) and SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentDescription))
                 .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
@@ -1080,6 +1081,7 @@ class LibraryScreenPresentationTest {
         )
         clickInside(composeTestRule.onNodeWithText(context.getString(R.string.library_move_to_root)), widthPixels)
         assertEquals(LibraryAction.MoveFolder(source.id, null), actions.last())
+        longPressRow(source.name, widthPixels)
         clickInside(
             composeTestRule.onNodeWithText(
                 context.getString(R.string.library_move_to_folder, destination.name),

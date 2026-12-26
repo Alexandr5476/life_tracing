@@ -91,7 +91,8 @@ internal fun SequenceHistoryDetailSurface(
                     showTitle = false,
                     issue = state.issue,
                     edit = state.timelineEdit,
-                    enabled = backEnabled,
+                    projected = state.draftDetail,
+                    enabled = backEnabled && !state.isMutating,
                 )
             } else {
                 Column(

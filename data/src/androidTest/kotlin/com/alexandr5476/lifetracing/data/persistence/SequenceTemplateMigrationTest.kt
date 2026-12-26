@@ -127,7 +127,11 @@ class SequenceTemplateMigrationTest {
             LifeTracingMigrationTestDatabaseFactory.createVersion5(helper, names[2]).use { it.schemaBundle() }
 
         for (old in listOf(migrated, historical)) {
-            val execution = old.activityExecution.copy(pauseColumns = old.activityExecution.pauseColumns + "comment")
+            val execution =
+                old.activityExecution.copy(
+                    executionColumns = old.activityExecution.executionColumns + "end_zone_id",
+                    pauseColumns = old.activityExecution.pauseColumns + "comment",
+                )
             assertEquals(fresh, old.copy(activityExecution = execution))
         }
         assertTrue(fresh.sequence.hasNoLiveAccountingCheck)

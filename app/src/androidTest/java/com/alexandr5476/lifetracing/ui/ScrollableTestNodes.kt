@@ -45,8 +45,18 @@ internal fun ComposeTestRule.onLazyNode(
 ): SemanticsNodeInteraction {
     val present = onAllNodes(matcher, useUnmergedTree).fetchSemanticsNodes()
     if (present.isNotEmpty()) {
-        onNode(matcher, useUnmergedTree).revealInViewport()
-        return onNode(matcher, useUnmergedTree)
+        try {
+            onNode(matcher, useUnmergedTree).revealInViewport()
+            return onNode(matcher, useUnmergedTree)
+        } catch (failure: AssertionError) {
+            // A lazy row can be disposed while performScrollTo moves the viewport.
+            // Rediscover just that row, before any click or other action is dispatched.
+            val sameRow =
+                onAllNodes(matcher, useUnmergedTree).fetchSemanticsNodes().any { node ->
+                    present.any { it.id == node.id }
+                }
+            if (sameRow) throw failure
+        }
     }
     val list = onNode(hasScrollToIndexAction())
     try {

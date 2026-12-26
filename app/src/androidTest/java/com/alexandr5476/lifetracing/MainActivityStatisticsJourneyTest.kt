@@ -8,6 +8,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -15,7 +16,6 @@ import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.AnnotatedString
@@ -339,7 +339,7 @@ class MainActivityStatisticsJourneyTest {
                 activity.onBackPressedDispatcher.onBackPressed()
                 assertFalse(outgoing())
             }
-            compose.onNodeWithText(label(R.string.daily_statistics)).assertIsDisplayed().assertIsDisplayed()
+            compose.onNodeWithTag("primary-tab-statistics").assertIsDisplayed().assertIsSelected()
             assertSame(retainedOverview, overview.state.value)
         }
 

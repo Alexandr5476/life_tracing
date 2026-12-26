@@ -1,0 +1,12 @@
+<resources>
+    <string name="day_empty">Сегодня записей нет</string>
+    <string name="day_add_record">Добавить запись</string>
+    <string name="day_choose_date">Выбрать дату</string>
+    <string name="day_active_time">Активное время</string>
+    <string name="day_wall_time">Всего прошло</string>
+    <string name="day_started_at">Начало в %1$s</string>
+    <string name="day_current_step">Текущий шаг</string>
+    <string name="day_pause">Пауза</string>
+    <string name="day_upcoming_step">Предстоящий шаг: %1$s</string>
+    <string name="day_timeline_bounds">%1$s–%2$s · %3$s</string>
+</resources>

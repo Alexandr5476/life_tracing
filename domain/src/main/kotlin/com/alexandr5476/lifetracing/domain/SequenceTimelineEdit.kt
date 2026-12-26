@@ -17,6 +17,8 @@ data class SequenceTimelineEdit(
     val stepComments: Map<SequenceOccurrenceId, String> = emptyMap(),
     val stepValues: Map<SequenceOccurrenceId, List<ActivityExecutionFieldValue>> = emptyMap(),
     val rootComment: String? = null,
+    val rootValues: List<SequenceExecutionFieldValue>? = null,
+    val operations: List<SequenceHistoryDraftOperation> = emptyList(),
 ) {
     internal fun resolve(
         execution: SequenceExecution,

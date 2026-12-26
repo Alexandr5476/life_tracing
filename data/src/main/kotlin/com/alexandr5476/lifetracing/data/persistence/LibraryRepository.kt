@@ -3,6 +3,7 @@
 package com.alexandr5476.lifetracing.data.persistence
 
 import android.content.Context
+import com.alexandr5476.lifetracing.domain.ActivityEntrySource
 import com.alexandr5476.lifetracing.domain.ActivityEntryValueOverride
 import com.alexandr5476.lifetracing.domain.ActivityExecution
 import com.alexandr5476.lifetracing.domain.ActivityLaunchMainValue
@@ -12,6 +13,7 @@ import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
 import com.alexandr5476.lifetracing.domain.ActivityStep
 import com.alexandr5476.lifetracing.domain.ActivityTemplate
+import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateField
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
@@ -47,6 +49,7 @@ import com.alexandr5476.lifetracing.domain.SequenceSnapshotNodeId
 import com.alexandr5476.lifetracing.domain.SequenceTemplate
 import com.alexandr5476.lifetracing.domain.SequenceTemplateCategoryOption
 import com.alexandr5476.lifetracing.domain.SequenceTemplateCategoryOptionId
+import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
 import com.alexandr5476.lifetracing.domain.SequenceTemplateField
 import com.alexandr5476.lifetracing.domain.SequenceTemplateFieldId
 import com.alexandr5476.lifetracing.domain.SequenceTemplateId
@@ -58,8 +61,10 @@ import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesKind
 import com.alexandr5476.lifetracing.domain.Tag
 import com.alexandr5476.lifetracing.domain.TagId
+import com.alexandr5476.lifetracing.domain.TemplateAuthoringDraftValidator
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.firstEffectiveStep
+import com.alexandr5476.lifetracing.domain.toOneOffDraft
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
@@ -80,6 +85,8 @@ class LibraryRepository internal constructor(
     private val nextSequenceNodeId: () -> SequenceNodeId,
     private val nextStatisticsSeriesId: () -> StatisticsSeriesId,
 ) {
+    fun hasBrowseableContents(): Boolean = database.libraryDao().hasBrowseableContents()
+
     fun getRoot(): LibraryRoot =
         transaction {
             LibraryRoot(contentsLocked(null), pinnedLocked())
@@ -547,6 +554,57 @@ class LibraryRepository internal constructor(
         }
     }
 
+    fun executeNewActivity(
+        draft: ActivityTemplateDraft,
+        saveToLibrary: Boolean,
+        at: Instant,
+        zoneId: ZoneId,
+        replacing: ActivityExecution? = null,
+    ): ActivityExecution =
+        liveSessions.transactionWithTimerStarts {
+            require(draft.name.isNotBlank()) { "Activity name is required" }
+            TemplateAuthoringDraftValidator.requireValid(draft)
+            val source =
+                if (saveToLibrary) {
+                    ActivityEntrySource.Template(authoring.createActivityTemplate(draft, createdAt = at).id)
+                } else {
+                    ActivityEntrySource.OneOff(draft.toOneOffDraft())
+                }
+            when {
+                replacing != null -> activityCommands.replaceLive(replacing, source, at)
+                draft.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING ->
+                    activityCommands.startLive(source, at, at, zoneId)
+                source is ActivityEntrySource.Template -> completeNoLiveActivityFromTemplate(source.id, at, at, zoneId)
+                source is ActivityEntrySource.OneOff ->
+                    activityCommands.completeOneOffNoLiveNow(
+                        source.draft,
+                        at,
+                        zoneId,
+                    )
+                else -> error("A new Activity has no Plan")
+            }
+        }
+
+    fun startNewSequence(
+        draft: SequenceTemplateDraft,
+        saveToLibrary: Boolean,
+        at: Instant,
+        zoneId: ZoneId,
+    ): SequenceRuntimeState =
+        liveSessions.transactionWithTimerStarts {
+            require(draft.name.isNotBlank()) { "Sequence name is required" }
+            if (saveToLibrary) {
+                val template = authoring.createSequenceTemplate(draft, createdAt = at)
+                startSequenceFromTemplate(template.id, at, at, zoneId, template.revision)
+            } else {
+                val snapshot = authoring.freezeNewSequence(draft, sequenceSnapshotFactory, at)
+                liveSessions.startSequenceFromSnapshot(snapshot.id, at, at, zoneId)
+            }
+        }
+
+    private val activityCommands = ActivityCommandRepository.create(database, live = liveSessions)
+    private val authoring = TemplateAuthoringRepository(database, TemplateAuthoringIds.random())
+
     fun startActivityFromTemplate(
         templateId: ActivityTemplateId,
         startedAt: Instant,
@@ -948,6 +1006,7 @@ private fun LibrarySummaryRow.toDomain(
         pinnedRank,
         lastUsedAtMs?.let(Instant::ofEpochMilli),
         deletedAtMs?.let(Instant::ofEpochMilli),
+        timeTrackingMode?.let(TimeTrackingMode::valueOf),
     )
 
 private fun List<LibraryTagLinkRow>.tagMap(): Map<String, Set<TagId>> =

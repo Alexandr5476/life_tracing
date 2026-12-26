@@ -829,7 +829,22 @@ class SequenceTemplateEditorController internal constructor(
 
     fun applyManipulation() = commit(exitAfter = false)
 
-    private fun commit(exitAfter: Boolean) {
+    internal fun submitCreation(onLaunch: (SequenceTemplateDraft) -> Unit) = commit(exitAfter = true, onLaunch)
+
+    internal fun stageManipulation() {
+        synchronized(commandLock) {
+            if (commandsBlocked() || manipulationSession == null) return
+            val draft = mutableState.value.readyDraft() ?: return
+            if (mutableState.value.hasInvalidInput(draft)) return
+            clearManipulationSession()
+            mutableState.update { it.copy(manipulation = null) }
+        }
+    }
+
+    private fun commit(
+        exitAfter: Boolean,
+        onLaunch: ((SequenceTemplateDraft) -> Unit)? = null,
+    ) {
         val (ready, submittedDraft) =
             synchronized(commandLock) {
                 val ready = mutableState.value.load as? SequenceTemplateEditorLoad.Ready ?: return
@@ -847,6 +862,11 @@ class SequenceTemplateEditorController internal constructor(
                 if (invalid != null) {
                     saving = false
                     mutableState.update { it.copy(save = invalid.toSaveFailure()) }
+                    return
+                }
+                if (onLaunch != null) {
+                    saving = false
+                    onLaunch(submittedDraft)
                     return
                 }
                 if (durableTarget is SequenceTemplateEditorTarget.Existing && submittedDraft == ready.original) {

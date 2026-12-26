@@ -64,12 +64,14 @@ class LocalizedResourceContractTest {
     @Test
     fun russianEditorAndHistoryUseLocalizedDomainTerms() {
         val russian = productionResources("values-ru")
-        assertEquals("Шаблон действия сохранён.", russian.getValue("activity_editor_committed").forms.getValue("text"))
-        val history = russian.getValue("sequence_history_execution_id").forms.getValue("text")
-        assertEquals(
-            "ID выполнения последовательности: example",
-            String.format(Locale.forLanguageTag("ru"), history, "example"),
-        )
+        assertEquals("Дело сохранено", russian.getValue("activity_editor_committed").forms.getValue("text"))
+        for ((directory, internalTerm) in listOf("values" to "template", "values-ru" to "шаблон")) {
+            val exposed =
+                productionResources(directory).values.filter { entry ->
+                    entry.forms.values.any { it.contains(internalTerm, ignoreCase = true) }
+                }
+            assertTrue(exposed.isEmpty(), exposed.map { it.name }.toString())
+        }
     }
 }
 
@@ -93,11 +95,25 @@ private fun productionResources(directory: String): Map<String, LocalizedResourc
         DocumentBuilderFactory.newInstance().apply {
             setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
         }
-    val document = factory.newDocumentBuilder().parse(root.resolve("$directory/strings.xml").toFile())
-    val resources = document.documentElement
-    check(resources.tagName == "resources") { "$directory/strings.xml must have a <resources> root" }
+    val files =
+        root
+            .resolve(directory)
+            .toFile()
+            .listFiles()
+            .orEmpty()
+            .filter { it.extension == "xml" }
+    require(files.isNotEmpty())
     return buildMap {
-        for (element in resources.childElements()) {
+        val elements =
+            files.flatMap { file ->
+                val resources = factory.newDocumentBuilder().parse(file).documentElement
+                check(resources.tagName == "resources") { "$file must have a <resources> root" }
+                resources.childElements().filter {
+                    it.tagName in setOf("string", "plurals") ||
+                        it.getAttribute("type") == "string"
+                }
+            }
+        for (element in elements) {
             val name = element.getAttribute("name")
             check(name.isNotBlank()) { "$directory/strings.xml: unnamed <${element.tagName}>" }
             val type = if (element.tagName == "item") element.getAttribute("type") else element.tagName

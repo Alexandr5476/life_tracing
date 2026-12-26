@@ -22,6 +22,7 @@ import com.alexandr5476.lifetracing.domain.StaleLauncherTargetException
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.WallClock
+import com.alexandr5476.lifetracing.domain.toAuthoringDraft
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +49,51 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @Suppress("LargeClass", "MaxLineLength") // Launcher boundary scenarios share one focused harness.
 class StartActivityControllerTest {
+    @Test
+    fun authoredCountdownIsCancellableBeforeAnyLibraryOrExecutionWrite() =
+        runBlocking {
+            val harness = Harness()
+            val controller = harness.controller(this)
+            val creation =
+                AuthoredLaunch.Activity(
+                    template("Edited", countdown = Duration.ofSeconds(3)).toAuthoringDraft(),
+                    true,
+                )
+            controller.launchCreation(creation)
+            controller.awaitPreflight()
+            assertTrue(harness.commands.isEmpty())
+            controller.dispatch(StartActivityAction.CancelPreflight)
+            harness.scheduler.fireLatestTwice()
+            assertTrue(harness.commands.isEmpty())
+            controller.launchCreation(creation)
+            controller.awaitPreflight()
+            harness.scheduler.fireLatestTwice()
+            controller.awaitCommitted()
+            assertEquals(creation, (harness.commands.single() as LauncherDurableCommand.Authored).creation)
+            assertEquals(1, harness.coordinationCalls)
+        }
+
+    @Test
+    fun authoredLiveConflictCanBeAbandonedWithoutSavingAndMarkCanRunBesideIt() =
+        runBlocking {
+            val harness = Harness().apply { live = true }
+            val controller = harness.controller(this)
+            val timed = AuthoredLaunch.Activity(template("Timed").toAuthoringDraft(), true)
+            controller.launchCreation(timed)
+            controller.awaitConflict()
+            assertTrue(harness.commands.isEmpty())
+            controller.resetCreation()
+            val mark =
+                AuthoredLaunch.Activity(
+                    template("Note", TimeTrackingMode.NO_LIVE_TRACKING).toAuthoringDraft(),
+                    false,
+                )
+            controller.launchCreation(mark)
+            controller.awaitCommitted()
+            assertEquals(mark, (harness.commands.single() as LauncherDurableCommand.Authored).creation)
+            assertEquals(0, harness.coordinationCalls)
+        }
+
     @Test
     fun homeUsesBoundedRecentOrderedPinnedAndRetryWithoutHydratingTargets() =
         runBlocking {
@@ -751,6 +797,28 @@ class StartActivityControllerTest {
         }
 
     @Test
+    fun pinningFromCatalogRefreshesResultsAndCannotChangeAHiddenRoute() =
+        runBlocking {
+            val harness = Harness()
+            val controller = harness.controller(this)
+            controller.awaitHome()
+            controller.dispatch(StartActivityAction.Search("walk"))
+            withTimeout(2_000) { controller.state.first { it.search is LauncherLoad.Content } }
+
+            val id = activityId("walk")
+            controller.changeItemPin(id, true)
+            withTimeout(
+                2_000,
+            ) { controller.state.first { harness.pinnedReads == 2 && it.home is LauncherLoad.Content } }
+            assertEquals(listOf(id to true), harness.pinChanges)
+            assertEquals(listOf("walk", "walk"), harness.searchQueries)
+            controller.onHidden()
+            controller.changeItemPin(id, false)
+            assertEquals(listOf(id to true), harness.pinChanges)
+            controller.close()
+        }
+
+    @Test
     fun reorderPassesTheCompleteIdentityOrderAndRefreshesPinned() =
         runBlocking {
             val harness = Harness()
@@ -1352,6 +1420,7 @@ class StartActivityControllerTest {
         val searchQueries = mutableListOf<String>()
         val browseRequests = mutableListOf<FolderId?>()
         val targetReads = mutableListOf<LibraryTemplateId>()
+        val pinChanges = mutableListOf<Pair<LibraryTemplateId, Boolean>>()
         val reorders = mutableListOf<List<LibraryTemplateId>>()
         val commands = mutableListOf<LauncherDurableCommand>()
         var pinnedReads = 0
@@ -1421,6 +1490,15 @@ class StartActivityControllerTest {
                             LauncherCommit.Activity(ActivityExecutionId("activity-execution"), true)
                         is LauncherDurableCommand.CompleteNoLive ->
                             LauncherCommit.Activity(ActivityExecutionId("no-live-execution"), false)
+                        is LauncherDurableCommand.Authored ->
+                            when (val creation = command.creation) {
+                                is AuthoredLaunch.Activity ->
+                                    LauncherCommit.Activity(
+                                        ActivityExecutionId("created"),
+                                        creation.isLive,
+                                    )
+                                is AuthoredLaunch.Sequence -> LauncherCommit.Sequence(SequenceExecutionId("created"))
+                            }
                         is LauncherDurableCommand.OneOff ->
                             LauncherCommit.Activity(
                                 ActivityExecutionId("one-off-execution"),
@@ -1448,6 +1526,7 @@ class StartActivityControllerTest {
                 onReadPublicationChecked = onReadPublicationChecked,
                 onReadPublicationArbitrated = onReadPublicationArbitrated,
                 onPinnedOrderCommitted = { pinnedOrderCommits++ },
+                setPinned = { id, pinned -> pinChanges += id to pinned },
                 readActivityTemplate = templateReader,
                 overlapsCompletedHistory = overlaps,
             )

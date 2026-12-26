@@ -398,9 +398,9 @@ class HistoryReadRepositoryTest {
             explain(
                 "SELECT primary_local_date FROM sequence_executions " +
                     "INDEXED BY sequence_executions_status_primary_date " +
-                    "WHERE status = 'COMPLETED' ORDER BY primary_local_date DESC LIMIT 1",
+                    "WHERE status = 'COMPLETED' AND deleted_at_ms IS NULL ORDER BY primary_local_date DESC LIMIT 1",
             ).any {
-                it.contains("sequence_executions_status_primary_date") && it.contains("status=?")
+                it.contains("sequence_executions_status_primary_date") && it.contains("status=? AND deleted_at_ms=?")
             },
         )
     }

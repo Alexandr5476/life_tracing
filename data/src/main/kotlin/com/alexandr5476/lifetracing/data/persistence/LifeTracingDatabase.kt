@@ -49,7 +49,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ActiveSessionEntity::class,
         PlanEntryEntity::class,
     ],
-    version = PREVIEW_GROUPS_VERSION,
+    version = HISTORY_ENDPOINT_VERSION,
     exportSchema = true,
 )
 @Suppress("TooManyFunctions")
@@ -101,6 +101,7 @@ internal abstract class LifeTracingDatabase : RoomDatabase() {
                     MIGRATION_11_12,
                     MIGRATION_12_13,
                     MIGRATION_13_14,
+                    MIGRATION_14_15,
                 )
 
         fun builder(
@@ -124,6 +125,7 @@ internal abstract class LifeTracingDatabase : RoomDatabase() {
                     MIGRATION_11_12,
                     MIGRATION_12_13,
                     MIGRATION_13_14,
+                    MIGRATION_14_15,
                 )
 
         private val FRESH_SCHEMA_CALLBACK =
@@ -150,6 +152,7 @@ internal abstract class LifeTracingDatabase : RoomDatabase() {
                     PlanEntrySchemaV9.migrate(db)
                     HistoryDiscoveryIndexSchemaV10.create(db)
                     MIGRATION_11_12.migrate(db)
+                    MIGRATION_14_15.migrate(db)
                     installContinuousTriggers(db)
                 }
             }

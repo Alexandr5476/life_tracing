@@ -97,7 +97,7 @@ class HistoricalTerminalProductionMigrationTest {
                     .readCurrentIntegrity()
                     .keys
                     .associateWith { source.factRows(it) }
-                    .withLiveDetailDefaults()
+                    .withCurrentHistoryDefaults()
             }
         // The source connection is closed before production registered migrations run.
         repeat(2) {

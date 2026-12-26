@@ -33,6 +33,14 @@ class ActivityExecutionTest {
     }
 
     @Test
+    fun `a live execution cannot claim an end zone`() {
+        val live = factory.startTimed(snapshot(), now, now, zone)
+        assertThrows(IllegalArgumentException::class.java) {
+            ActivityExecutionValidator.requireValidState(live.copy(endZoneId = zone))
+        }
+    }
+
+    @Test
     fun `source-less standalone execution routes to reserved one-off series`() {
         val execution = factory.startTimed(snapshot(seriesId = null), now, now, zone)
 

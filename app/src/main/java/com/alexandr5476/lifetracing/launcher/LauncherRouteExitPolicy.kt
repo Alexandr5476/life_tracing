@@ -10,6 +10,9 @@ import com.alexandr5476.lifetracing.domain.FolderId
 import com.alexandr5476.lifetracing.domain.LibraryLaunchTarget
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorController
+import com.alexandr5476.lifetracing.editor.LauncherCreationEditor
+import com.alexandr5476.lifetracing.editor.SequenceTemplateEditorController
 
 /** Keeps route disposal outside the durable transaction's unresolved boundary. */
 internal class LauncherRouteExitPolicy {
@@ -52,12 +55,12 @@ internal class StartActivityRouteSessionOwner : ViewModel() {
 
     fun release(expected: StartActivityRouteSession) {
         if (session !== expected) return
-        expected.controller.close()
+        expected.close()
         session = null
     }
 
     override fun onCleared() {
-        session?.controller?.close()
+        session?.close()
         session = null
     }
 }
@@ -67,6 +70,39 @@ internal class StartActivityRouteSession(
     val exitPolicy: LauncherRouteExitPolicy,
     val interaction: StartActivityRouteInteraction = StartActivityRouteInteraction(),
 ) {
+    var activityEditor by mutableStateOf<ActivityTemplateEditorController?>(null)
+        private set
+    var sequenceEditor by mutableStateOf<SequenceTemplateEditorController?>(null)
+        private set
+    var creationOptions = LauncherCreationEditor { controller.launchCreation(it) }
+        private set
+
+    fun openActivity(factory: () -> ActivityTemplateEditorController) {
+        if (activityEditor == null && sequenceEditor == null) activityEditor = factory()
+    }
+
+    fun openSequence(factory: () -> SequenceTemplateEditorController) {
+        if (activityEditor == null && sequenceEditor == null) sequenceEditor = factory()
+    }
+
+    fun discardCreation() {
+        controller.resetCreation()
+        closeEditors()
+    }
+
+    fun close() {
+        closeEditors()
+        controller.close()
+    }
+
+    private fun closeEditors() {
+        activityEditor?.close()
+        sequenceEditor?.close()
+        activityEditor = null
+        sequenceEditor = null
+        creationOptions = LauncherCreationEditor { controller.launchCreation(it) }
+    }
+
     var optionsFromLibrary = false
         private set
 

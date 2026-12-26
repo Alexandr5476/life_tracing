@@ -126,7 +126,7 @@ class SettingsProductionRouteTest {
                         awaitSelected("settings-theme-SYSTEM")
                         awaitSelected("settings-interface-100")
                         awaitSelected("settings-text-100")
-                        assertRootDensity(scenario, "settings-heading", AppearancePreferences())
+                        assertRootDensity(scenario, "settings-page", AppearancePreferences())
                         var expected = AppearancePreferences(themeMode = ThemeMode.DARK)
                         selectAppearance(repository, "settings-theme-DARK", expected)
                         val defaultAccent = renderedArchiveLabelColor(scenario)
@@ -137,7 +137,7 @@ class SettingsProductionRouteTest {
                         selectAppearance(repository, "settings-interface-90", expected)
                         expected = expected.copy(textScalePercent = 90)
                         selectAppearance(repository, "settings-text-90", expected)
-                        assertRootDensity(scenario, "settings-heading", expected)
+                        assertRootDensity(scenario, "settings-page", expected)
                         assertCapabilityTextFits(scenario)
                         expected = expected.copy(interfaceScalePercent = 120)
                         selectAppearance(repository, "settings-interface-120", expected)
@@ -167,7 +167,7 @@ class SettingsProductionRouteTest {
                             verifyLanguageTraversal(languageTag, language)
                             assertSelections()
                             val title = AtomicReference<String>()
-                            scenario.onActivity { title.set(it.getString(R.string.settings_title)) }
+                            scenario.onActivity { title.set(it.getString(R.string.settings_theme)) }
                             compose
                                 .onNodeWithText(title.get())
                                 .revealInViewport()
@@ -277,32 +277,32 @@ class SettingsProductionRouteTest {
             }
         }
         awaitSelected("settings-language-SYSTEM")
-        compose.onNodeWithText("Settings").revealInViewport().assertIsDisplayed()
-        compose.onNodeWithText("Archived templates", useUnmergedTree = true).revealInViewport().assertIsDisplayed()
+        compose.onNodeWithText("Theme").revealInViewport().assertIsDisplayed()
+        compose.onNodeWithText("Library archive", useUnmergedTree = true).revealInViewport().assertIsDisplayed()
         assertPlatformLocales(scenario, AppLanguage.SYSTEM)
         compose.runOnIdle { locale.value = Locale.forLanguageTag("ru") }
         awaitSelected("settings-language-SYSTEM")
-        compose.onNodeWithText("Настройки").revealInViewport().assertIsDisplayed()
-        compose.onNodeWithText("Архив шаблонов", useUnmergedTree = true).revealInViewport().assertIsDisplayed()
+        compose.onNodeWithText("Тема оформления").revealInViewport().assertIsDisplayed()
+        compose.onNodeWithText("Архив библиотеки", useUnmergedTree = true).revealInViewport().assertIsDisplayed()
         assertPlatformLocales(scenario, AppLanguage.SYSTEM)
-    }
-
-    private fun scenarioLabel(
-        scenario: ActivityScenario<MainActivity>,
-        id: Int,
-    ): String {
-        val value = AtomicReference<String>()
-        scenario.onActivity { value.set(it.getString(id)) }
-        return value.get()
     }
 
     private fun verifyArchiveKeyboardJourney(scenario: ActivityScenario<MainActivity>) {
         pressEnter("primary-tab-settings")
-        awaitDestination("settings-heading")
-        focusedKey("settings-heading", Key.Tab)
-        val measurement = compose.onNodeWithText(scenarioLabel(scenario, R.string.measurement_enabled))
+        awaitDestination("settings-archived-templates")
+        val archive = compose.onNodeWithTag("settings-archived-templates")
+        keyboard.awaitFocus(archive)
+        archive.performKeyInput {
+            keyDown(Key.ShiftLeft)
+            pressKey(Key.Tab)
+            keyUp(Key.ShiftLeft)
+        }
+        val measurementLabel = AtomicReference<String>()
+        scenario.onActivity { measurementLabel.set(it.getString(R.string.measurement_enabled)) }
+        val measurement = compose.onNodeWithText(measurementLabel.get())
         keyboard.awaitFocus(measurement)
         measurement.performKeyInput { pressKey(Key.Tab) }
+        keyboard.awaitFocus(archive)
         val openArchive = nativeClick("settings-archived-templates")
         focusedKey("settings-archived-templates", Key.Enter)
         awaitDestination("archived-heading")

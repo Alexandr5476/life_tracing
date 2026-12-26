@@ -12,6 +12,16 @@ import java.time.ZoneId
 
 class SequenceExecutionTest {
     @Test
+    fun runningSequenceCannotCarryAnEndTimeZone() {
+        val config = snapshot(nodes = listOf(step("step", 0)))
+        val execution = running(config)
+        SequenceExecutionValidator.requireValid(execution, config)
+        assertThrows(IllegalArgumentException::class.java) {
+            SequenceExecutionValidator.requireValid(execution.copy(endZoneId = ZoneId.of("Europe/Moscow")), config)
+        }
+    }
+
+    @Test
     fun materializerExpandsTopLevelAndRepeatInRuntimeOrderWithFreshOneBasedMetadata() {
         val original =
             snapshot(

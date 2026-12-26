@@ -132,7 +132,6 @@ internal fun SettingsScreen(
                         .padding(MaterialTheme.spacing.xLarge),
                 verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.large),
             ) {
-                SettingsHeading(focus)
                 com.alexandr5476.lifetracing.daily
                     .ContinuousSwitch()
 
@@ -154,15 +153,6 @@ internal fun SettingsScreen(
             }
         }
     }
-}
-
-@Composable
-private fun SettingsHeading(focus: SettingsFocus) {
-    Text(
-        stringResource(R.string.settings_title),
-        modifier = focus.headingTarget(SETTINGS_HEADING),
-        style = MaterialTheme.typography.headlineSmall,
-    )
 }
 
 @Composable

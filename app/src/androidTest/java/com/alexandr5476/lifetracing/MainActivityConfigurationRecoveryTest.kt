@@ -170,7 +170,7 @@ class MainActivityConfigurationRecoveryTest {
             val englishTime = inspectHistory(scenario)
             openSettings()
             awaitSelected("settings-language-ENGLISH")
-            assertSettingsLabels("Settings")
+            assertSettingsLabels("Theme")
             click("settings-archived-templates")
             awaitArchive()
             val previousRestore = callback(restoreTag)
@@ -182,7 +182,7 @@ class MainActivityConfigurationRecoveryTest {
             val previousSettings = callback("settings-archived-templates")
             awaitAppLocaleRecreation(compose, scenario, "ru") { click("settings-language-RUSSIAN") }
             awaitSelected("settings-language-RUSSIAN")
-            assertSettingsLabels("Настройки")
+            assertSettingsLabels("Тема оформления")
             reject(previousSettings)
             click("settings-archived-templates")
             awaitArchive()
@@ -246,7 +246,7 @@ class MainActivityConfigurationRecoveryTest {
                 assertEquals(AppLanguage.RUSSIAN, AppLanguageController.current())
             }
             awaitSelected("settings-language-RUSSIAN")
-            assertSettingsLabels("Настройки")
+            assertSettingsLabels("Тема оформления")
             listOf("settings-theme-DARK", "settings-accent-SLATE", "settings-interface-120", "settings-text-130")
                 .forEach(::awaitSelected)
             reject(previous.openArchive)
@@ -257,7 +257,7 @@ class MainActivityConfigurationRecoveryTest {
 
         private fun inspectStatistics(scenario: ActivityScenario<MainActivity>): String {
             val seriesId = seed.activity.statisticsSeriesId
-            compose.onNodeWithText(label(scenario, R.string.daily_statistics)).revealInViewport().performClick()
+            compose.onNodeWithTag("primary-tab-statistics").assertIsDisplayed().performClick()
             overviewNode("statistics-period-custom").performClick()
             listOf("statistics-custom-start", "statistics-custom-end").forEach { tag ->
                 overviewNode(tag).performSemanticsAction(SemanticsActions.SetText) {
@@ -370,7 +370,7 @@ class MainActivityConfigurationRecoveryTest {
 
     private fun openSettings() {
         click("primary-tab-settings")
-        node("settings-heading").assertIsDisplayed()
+        node("settings-archived-templates").assertIsDisplayed()
     }
 
     private fun assertSettingsLabels(heading: String) {

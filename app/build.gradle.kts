@@ -54,8 +54,8 @@ android {
         manifestPlaceholders["lifeTracingLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = reviewedTargetSdk.get().trim().toInt()
-        versionCode = if (previewInstall) 7 else 1
-        versionName = if (previewInstall) "0.4.1-preview" else "0.1.0"
+        versionCode = if (previewInstall) 8 else 1
+        versionName = if (previewInstall) "0.5.0-preview" else "0.1.0"
         testInstrumentationRunner =
             if (productionStartup) {
                 "androidx.test.runner.AndroidJUnitRunner"
@@ -173,7 +173,7 @@ tasks.register<PrintVersionValueTask>("printReleaseVersion") {
 val productionResources = layout.projectDirectory.dir("src/main/res")
 tasks.withType<Test>().configureEach {
     inputs
-        .files(productionResources.file("values/strings.xml"), productionResources.file("values-ru/strings.xml"))
+        .files(productionResources.asFileTree.matching { include("values/*.xml", "values-ru/*.xml") })
         .withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("lifetracing.productionResources", productionResources.asFile.absolutePath)
 }

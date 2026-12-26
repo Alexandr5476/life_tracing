@@ -84,6 +84,10 @@ sealed interface DailyAction {
 
     data object NextDay : DailyAction
 
+    data class SelectDate(
+        val date: LocalDate,
+    ) : DailyAction
+
     data object Today : DailyAction
 
     data object Retry : DailyAction
@@ -285,6 +289,7 @@ class DailyController internal constructor(
                 }
                 DailyAction.PreviousDay -> selectDate(mutableState.value.selectedDate.minusDays(1))
                 DailyAction.NextDay -> selectDate(mutableState.value.selectedDate.plusDays(1))
+                is DailyAction.SelectDate -> selectDate(action.date)
                 DailyAction.Today -> selectDate(today())
                 DailyAction.Retry -> refresh()
                 DailyAction.Visible -> onVisible()

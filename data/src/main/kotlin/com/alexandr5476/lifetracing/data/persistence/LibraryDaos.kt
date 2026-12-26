@@ -15,6 +15,7 @@ internal data class LibrarySummaryRow(
     @ColumnInfo(name = "pinned_rank") val pinnedRank: Int?,
     @ColumnInfo(name = "last_used_at_ms") val lastUsedAtMs: Long?,
     @ColumnInfo(name = "deleted_at_ms") val deletedAtMs: Long?,
+    @ColumnInfo(name = "time_tracking_mode") val timeTrackingMode: String?,
 )
 
 internal data class LibraryTagLinkRow(
@@ -158,6 +159,13 @@ internal interface StatisticsSeriesDao {
 @Suppress("TooManyFunctions") // One bounded DAO owns lightweight catalog SQL and metadata-only writes.
 internal interface LibraryDao {
     @Query(
+        "SELECT EXISTS(SELECT 1 FROM activity_templates WHERE deleted_at_ms IS NULL) " +
+            "OR EXISTS(SELECT 1 FROM sequence_templates WHERE deleted_at_ms IS NULL) " +
+            "OR EXISTS(SELECT 1 FROM folders)",
+    )
+    fun hasBrowseableContents(): Boolean
+
+    @Query(
         "SELECT * FROM (" +
             "SELECT id, name, short_comment, 'ACTIVITY' AS kind, time_tracking_mode, timer_target_ms " +
             "FROM activity_templates WHERE deleted_at_ms IS NULL UNION ALL " +
@@ -198,7 +206,7 @@ internal interface LibraryDao {
 
     @Query(
         "SELECT templates.id, templates.name, templates.short_comment, templates.folder_id, " +
-            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms " +
+            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms, templates.time_tracking_mode " +
             "FROM activity_templates AS templates LEFT JOIN activity_template_user_state AS state " +
             "ON state.activity_template_id = templates.id WHERE templates.deleted_at_ms IS NULL " +
             "ORDER BY templates.name COLLATE NOCASE, templates.id",
@@ -207,7 +215,7 @@ internal interface LibraryDao {
 
     @Query(
         "SELECT templates.id, templates.name, templates.short_comment, templates.folder_id, " +
-            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms " +
+            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms, NULL AS time_tracking_mode " +
             "FROM sequence_templates AS templates LEFT JOIN sequence_template_user_state AS state " +
             "ON state.sequence_template_id = templates.id WHERE templates.deleted_at_ms IS NULL " +
             "ORDER BY templates.name COLLATE NOCASE, templates.id",
@@ -216,7 +224,7 @@ internal interface LibraryDao {
 
     @Query(
         "SELECT templates.id, templates.name, templates.short_comment, templates.folder_id, " +
-            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms " +
+            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms, templates.time_tracking_mode " +
             "FROM activity_templates AS templates LEFT JOIN activity_template_user_state AS state " +
             "ON state.activity_template_id = templates.id WHERE templates.deleted_at_ms IS NULL " +
             "AND ((:folderId IS NULL AND templates.folder_id IS NULL) OR templates.folder_id = :folderId) " +
@@ -226,7 +234,7 @@ internal interface LibraryDao {
 
     @Query(
         "SELECT templates.id, templates.name, templates.short_comment, templates.folder_id, " +
-            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms " +
+            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms, NULL AS time_tracking_mode " +
             "FROM sequence_templates AS templates LEFT JOIN sequence_template_user_state AS state " +
             "ON state.sequence_template_id = templates.id WHERE templates.deleted_at_ms IS NULL " +
             "AND ((:folderId IS NULL AND templates.folder_id IS NULL) OR templates.folder_id = :folderId) " +
@@ -236,7 +244,7 @@ internal interface LibraryDao {
 
     @Query(
         "SELECT templates.id, templates.name, templates.short_comment, templates.folder_id, " +
-            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms " +
+            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms, templates.time_tracking_mode " +
             "FROM activity_templates AS templates LEFT JOIN activity_template_user_state AS state " +
             "ON state.activity_template_id = templates.id WHERE templates.deleted_at_ms IS NULL " +
             "AND templates.name LIKE :pattern ESCAPE '\\' COLLATE NOCASE " +
@@ -246,7 +254,7 @@ internal interface LibraryDao {
 
     @Query(
         "SELECT templates.id, templates.name, templates.short_comment, templates.folder_id, " +
-            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms " +
+            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms, NULL AS time_tracking_mode " +
             "FROM sequence_templates AS templates LEFT JOIN sequence_template_user_state AS state " +
             "ON state.sequence_template_id = templates.id WHERE templates.deleted_at_ms IS NULL " +
             "AND templates.name LIKE :pattern ESCAPE '\\' COLLATE NOCASE " +
@@ -256,7 +264,7 @@ internal interface LibraryDao {
 
     @Query(
         "SELECT templates.id, templates.name, templates.short_comment, templates.folder_id, " +
-            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms " +
+            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms, templates.time_tracking_mode " +
             "FROM activity_templates AS templates INNER JOIN activity_template_tags AS tags " +
             "ON tags.activity_template_id = templates.id LEFT JOIN activity_template_user_state AS state " +
             "ON state.activity_template_id = templates.id WHERE templates.deleted_at_ms IS NULL " +
@@ -267,7 +275,7 @@ internal interface LibraryDao {
 
     @Query(
         "SELECT templates.id, templates.name, templates.short_comment, templates.folder_id, " +
-            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms " +
+            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms, NULL AS time_tracking_mode " +
             "FROM sequence_templates AS templates INNER JOIN sequence_template_tags AS tags " +
             "ON tags.sequence_template_id = templates.id LEFT JOIN sequence_template_user_state AS state " +
             "ON state.sequence_template_id = templates.id WHERE templates.deleted_at_ms IS NULL " +
@@ -278,7 +286,7 @@ internal interface LibraryDao {
 
     @Query(
         "SELECT templates.id, templates.name, templates.short_comment, templates.folder_id, " +
-            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms " +
+            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms, templates.time_tracking_mode " +
             "FROM activity_templates AS templates LEFT JOIN activity_template_user_state AS state " +
             "ON state.activity_template_id = templates.id WHERE templates.deleted_at_ms IS NOT NULL " +
             "ORDER BY templates.name COLLATE NOCASE, templates.id",
@@ -287,7 +295,7 @@ internal interface LibraryDao {
 
     @Query(
         "SELECT templates.id, templates.name, templates.short_comment, templates.folder_id, " +
-            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms " +
+            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms, NULL AS time_tracking_mode " +
             "FROM sequence_templates AS templates LEFT JOIN sequence_template_user_state AS state " +
             "ON state.sequence_template_id = templates.id WHERE templates.deleted_at_ms IS NOT NULL " +
             "ORDER BY templates.name COLLATE NOCASE, templates.id",
@@ -296,7 +304,7 @@ internal interface LibraryDao {
 
     @Query(
         "SELECT templates.id, templates.name, templates.short_comment, templates.folder_id, " +
-            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms " +
+            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms, templates.time_tracking_mode " +
             "FROM activity_templates AS templates INNER JOIN activity_template_user_state AS state " +
             "ON state.activity_template_id = templates.id WHERE templates.deleted_at_ms IS NULL " +
             "AND state.pinned_rank IS NOT NULL ORDER BY state.pinned_rank, templates.name COLLATE NOCASE, templates.id",
@@ -305,7 +313,7 @@ internal interface LibraryDao {
 
     @Query(
         "SELECT templates.id, templates.name, templates.short_comment, templates.folder_id, " +
-            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms " +
+            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms, NULL AS time_tracking_mode " +
             "FROM sequence_templates AS templates INNER JOIN sequence_template_user_state AS state " +
             "ON state.sequence_template_id = templates.id WHERE templates.deleted_at_ms IS NULL " +
             "AND state.pinned_rank IS NOT NULL ORDER BY state.pinned_rank, templates.name COLLATE NOCASE, templates.id",
@@ -314,7 +322,7 @@ internal interface LibraryDao {
 
     @Query(
         "SELECT templates.id, templates.name, templates.short_comment, templates.folder_id, " +
-            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms " +
+            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms, templates.time_tracking_mode " +
             "FROM activity_templates AS templates INNER JOIN activity_template_user_state AS state " +
             "ON state.activity_template_id = templates.id WHERE templates.deleted_at_ms IS NULL " +
             "AND state.last_used_at_ms IS NOT NULL ORDER BY state.last_used_at_ms DESC, " +
@@ -324,7 +332,7 @@ internal interface LibraryDao {
 
     @Query(
         "SELECT templates.id, templates.name, templates.short_comment, templates.folder_id, " +
-            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms " +
+            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms, NULL AS time_tracking_mode " +
             "FROM sequence_templates AS templates INNER JOIN sequence_template_user_state AS state " +
             "ON state.sequence_template_id = templates.id WHERE templates.deleted_at_ms IS NULL " +
             "AND state.last_used_at_ms IS NOT NULL ORDER BY state.last_used_at_ms DESC, " +

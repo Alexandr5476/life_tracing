@@ -62,11 +62,22 @@ class HistoryDiscoveryIndexMigrationTest {
         helper
             .runMigrationsAndValidate(
                 names[0],
-                PREVIEW_GROUPS_VERSION,
+                HISTORY_ENDPOINT_VERSION,
                 true,
                 MIGRATION_12_13,
                 MIGRATION_13_14,
+                MIGRATION_14_15,
             ).use { db ->
+                assertEquals(
+                    "1",
+                    db.text("SELECT COUNT(*) FROM activity_executions WHERE id='activity' AND end_zone_id IS NULL"),
+                )
+                assertEquals(
+                    "1",
+                    db.text(
+                        "SELECT COUNT(*) FROM sequence_executions WHERE id='sequence' AND end_zone_id IS NULL AND deleted_at_ms IS NULL",
+                    ),
+                )
                 assertEquals("break", db.text("SELECT comment FROM activity_execution_pauses WHERE id='p'"))
                 assertEquals("0", db.text("SELECT COUNT(*) FROM continuous_measurement"))
                 assertEquals("0", db.text("SELECT COUNT(*) FROM history_group_members"))
@@ -101,7 +112,7 @@ class HistoryDiscoveryIndexMigrationTest {
     }
 
     @Test
-    fun freshAndMigratedV10ShareLatestDiscoveryIndexes() {
+    fun freshAndMigratedDatabasesShareVisibleHistoryDiscoveryIndexes() {
         val fresh = LifeTracingDatabase.builder(context, names[1]).allowMainThreadQueries().build()
         val freshShape = fresh.openHelper.readableDatabase.latestDiscoveryIndexShape()
         fresh.close()
@@ -109,8 +120,17 @@ class HistoryDiscoveryIndexMigrationTest {
         LifeTracingMigrationTestDatabaseFactory.createVersion9(helper, names[0]).close()
         val migrated =
             helper
-                .runMigrationsAndValidate(names[0], 10, true, MIGRATION_9_10)
-                .use { it.latestDiscoveryIndexShape() }
+                .runMigrationsAndValidate(
+                    names[0],
+                    HISTORY_ENDPOINT_VERSION,
+                    true,
+                    MIGRATION_9_10,
+                    MIGRATION_10_11,
+                    MIGRATION_11_12,
+                    MIGRATION_12_13,
+                    MIGRATION_13_14,
+                    MIGRATION_14_15,
+                ).use { it.latestDiscoveryIndexShape() }
         assertEquals(freshShape, migrated)
     }
 

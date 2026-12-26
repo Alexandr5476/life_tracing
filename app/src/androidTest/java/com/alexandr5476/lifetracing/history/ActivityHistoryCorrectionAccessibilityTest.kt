@@ -115,7 +115,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
                 }
             }
         }
-        click("history-correct")
+        compose.onNodeWithTag("history-correction-save").assertExists()
         val tags =
             listOf(
                 "history-correction-started",
@@ -196,8 +196,11 @@ class ActivityHistoryCorrectionAccessibilityTest {
         val controller = controller()
         show(controller)
         keyboard.enter()
-        click("history-correct")
-        keyboard.awaitFocus(compose.onNodeWithTag("history-correction-started"))
+        compose.onNodeWithTag("history-correction-save").assertExists()
+        val heading = compose.onNodeWithTag("history-heading")
+        keyboard.awaitFocus(heading)
+        heading.performKeyInput { pressKey(Key.Tab) }
+        compose.onNodeWithTag("history-correction-started").assertIsFocused()
         compose.onNodeWithTag("history-correction-started").performKeyInput { pressKey(Key.Tab) }
         compose.onNodeWithTag("history-correction-completed").assertIsFocused()
         compose.onNodeWithTag("history-correction-completed").performKeyInput {
@@ -206,16 +209,11 @@ class ActivityHistoryCorrectionAccessibilityTest {
             keyUp(Key.ShiftLeft)
         }
         compose.onNodeWithTag("history-correction-started").assertIsFocused()
+        compose.onNodeWithTag("history-correction-field-number").revealInViewport().assertIsDisplayed()
         compose
             .onNodeWithText(
                 compose.activity.getString(R.string.history_configured_value, "12.6 kg"),
-            ).revealInViewport()
-            .assertIsDisplayed()
-        compose
-            .onNodeWithText(
-                compose.activity.getString(R.string.manual_history_number_format, "kg", 1),
-            ).revealInViewport()
-            .assertIsDisplayed()
+            ).assertDoesNotExist()
         input("history-correction-field-number", "bad")
         click("history-correction-save")
         assertEquals(ActivitySnapshotFieldId("number"), controller.state.value.issueFieldId)
@@ -255,8 +253,12 @@ class ActivityHistoryCorrectionAccessibilityTest {
         compose.runOnIdle { controller.dispatch(ActivityHistoryMutationAction.ProceedOverlap) }
         input.assertIsFocused()
         click("history-correction-cancel")
-        assertNull(controller.state.value.draft)
-        compose.onNodeWithTag("history-correct").revealInViewport().assertIsDisplayed()
+        assertEquals(
+            detail().root.shortComment.orEmpty(),
+            controller.state.value.draft
+                ?.shortComment,
+        )
+        compose.onNodeWithTag("history-correction-save").revealInViewport().assertIsDisplayed()
     }
 
     @Test
@@ -276,7 +278,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
             }
         val controller = controller(original)
         show(controller)
-        click("history-correct")
+        compose.onNodeWithTag("history-correction-save").assertExists()
         compose.onNodeWithTag("history-correction-started-offset-0").revealInViewport().assertIsSelected()
         compose.onNodeWithTag("history-correction-completed-offset-1").revealInViewport().assertIsSelected()
         input("history-correction-started", "2026-10-25 02:20:00.123")
@@ -335,7 +337,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
         val session = ActivityHistoryMutationRouteSession(original.root.executionId, controller)
         val appearance = mutableStateOf(PrimaryWorkflowAppearance.EnglishMinimum)
         compose.setContent { appearance.value.Content { ActivityHistoryDetailRoute(session, {}, {}, {}) } }
-        click("history-correct")
+        compose.onNodeWithTag("history-correction-save").assertExists()
         compose.onNodeWithTag("history-correction-started-offset-0").revealInViewport().assertIsSelected()
         compose.onNodeWithTag("history-correction-completed-offset-1").revealInViewport().assertIsSelected()
         input("history-correction-started", "2024-03-10 02:30")
@@ -357,7 +359,15 @@ class ActivityHistoryCorrectionAccessibilityTest {
         }
         compose.runOnIdle { assertSame(invalid, controller.state.value) }
         click("history-correction-cancel")
-        assertNull(controller.state.value.draft)
+        assertEquals(
+            original.root.startedAt
+                ?.atZone(zone)
+                ?.toLocalDateTime(),
+            java.time.LocalDateTime.parse(
+                controller.state.value.draft!!
+                    .startedText,
+            ),
+        )
     }
 
     @Test
@@ -374,7 +384,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
                 }, {}, {}, visible.value, { visible.value })
             }
         }
-        click("history-correct")
+        compose.onNodeWithTag("history-correction-save").assertExists()
         val edit =
             compose
                 .onNodeWithTag(
@@ -397,7 +407,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
             selected.value = second
             visible.value = true
         }
-        click("history-correct")
+        compose.onNodeWithTag("history-correction-save").assertExists()
         val draft = second.state.value.draft
         compose.runOnIdle {
             edit(AnnotatedString("wrong target"))
@@ -412,7 +422,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
         val writes = AtomicInteger()
         val controller = controller(overlap = true, correct = { writes.incrementAndGet() })
         show(controller)
-        click("history-correct")
+        compose.onNodeWithTag("history-correction-save").assertExists()
         click("history-correction-save")
         compose.waitUntil(5_000) { controller.state.value.overlapWarning }
         val oldProceed =
@@ -473,7 +483,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
                 )
             }
         }
-        click("history-correct")
+        compose.onNodeWithTag("history-correction-save").assertExists()
         click("history-correction-save")
         compose.waitUntil(5_000) { controller.state.value.isMutating }
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
@@ -499,7 +509,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
                 throw ConcurrentModificationException()
             })
         show(controller)
-        click("history-correct")
+        compose.onNodeWithTag("history-correction-save").assertExists()
         click("history-correction-save")
         compose.waitUntil(5_000) { controller.state.value.load is HistoryDetailLoad.Unavailable }
         assertNull(controller.state.value.draft)
@@ -559,7 +569,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
                 }
             }
         }
-        click("history-correct")
+        compose.onNodeWithTag("history-correction-save").assertExists()
         keyboard.enter()
         for (locale in listOf("en", "ru")) {
             for (size in 0..1) {
@@ -608,7 +618,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
                 LifeTracingTheme { ActivityHistoryDetailRoute(session, {}, {}, {}) }
             }
         }
-        click("history-correct")
+        compose.onNodeWithTag("history-correction-save").assertExists()
         val save =
             compose
                 .onNodeWithTag(
@@ -649,7 +659,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
         val writes = mutableListOf<ActivityHistoryCorrection>()
         val controller = controller(initial, correct = { writes += it })
         show(controller)
-        click("history-correct")
+        compose.onNodeWithTag("history-correction-save").assertExists()
         click("history-correction-field-category-missing")
         click("history-correction-save")
         assertEquals(ActivityHistoryMutationIssue.INVALID_CATEGORY, controller.state.value.issue)
@@ -702,14 +712,14 @@ class ActivityHistoryCorrectionAccessibilityTest {
             showRoute.value = true
         }
         assertTrue(controller.state.value.isMutating)
-        val back = compose.onNodeWithTag("history-heading")
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         assertTrue(controller.state.value.isMutating)
         release.complete(Unit)
         compose.waitUntil(5_000) {
             controller.state.value.refreshGeneration == 1L && controller.state.value.load is HistoryDetailLoad.Content
         }
-        keyboard.awaitFocus(back)
+        keyboard.awaitFocus(compose.onNodeWithTag("history-heading"))
+        compose.onNodeWithTag("history-correction-started").assertExists()
         assertEquals(1, writes.get())
     }
 

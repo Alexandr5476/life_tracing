@@ -66,6 +66,8 @@ data class SequenceHistoryMutationState(
     val refreshGeneration: Long = 0,
     val publication: Long = 0,
     val timelineEdit: SequenceTimelineEdit = SequenceTimelineEdit(),
+    val deleted: Boolean = false,
+    val draftDetail: SequenceHistoryDetail? = null,
 )
 
 sealed interface SequenceHistoryMutationAction {
@@ -127,6 +129,19 @@ class SequenceHistoryMutationController internal constructor(
         Instant,
     ) -> Unit,
     private val now: () -> Instant = Instant::now,
+    private val deleteRoot: (suspend (SequenceExecutionId, Instant, Instant) -> Unit)? = null,
+    private val previewDraft: (
+        suspend (
+            SequenceExecutionId,
+            Instant,
+            SequenceTimelineEdit,
+        ) -> SequenceHistoryDetail?
+    )? = null,
+    internal val choices: suspend (
+        String,
+        Int,
+    ) -> List<com.alexandr5476.lifetracing.domain.HistoryLibraryChoice> = { _, _ -> emptyList() },
+    internal val prepare: (suspend (String) -> com.alexandr5476.lifetracing.domain.HistoryReplacementActivity)? = null,
 ) {
     private val mutableState = MutableStateFlow(SequenceHistoryMutationState())
     val state: StateFlow<SequenceHistoryMutationState> = mutableState
@@ -190,7 +205,64 @@ class SequenceHistoryMutationController internal constructor(
             !state.value.isMutating &&
             detail() === expected
         ) {
-            mutableState.update { it.copy(timelineEdit = edit, issue = null) }
+            mutableState.update {
+                it.copy(
+                    timelineEdit = edit,
+                    draftDetail = it.draftDetail.takeIf { edit.operations.isNotEmpty() },
+                    issue = null,
+                )
+            }
+        }
+    }
+
+    internal fun stageDraft(
+        expected: SequenceHistoryDetail,
+        edit: SequenceTimelineEdit,
+    ) {
+        val preview = previewDraft ?: return
+        if (closed || state.value.isMutating || detail() !== expected) return
+        mutableState.update { it.copy(isMutating = true, issue = null) }
+        operation =
+            scope.launch {
+                try {
+                    val projected = requireNotNull(preview(executionId, expected.updatedAt, edit))
+                    if (!closed) {
+                        mutableState.update {
+                            it.copy(
+                                timelineEdit = edit,
+                                draftDetail = projected,
+                                isMutating = false,
+                            )
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: ConcurrentModificationException) {
+                    if (!closed) {
+                        clearTransient(HistoryDetailLoad.Loading, SequenceHistoryMutationIssue.STALE, true)
+                        loadCanonical(SequenceHistoryMutationIssue.STALE)
+                    }
+                } catch (_: Exception) {
+                    if (!closed) {
+                        mutableState.update {
+                            it.copy(
+                                isMutating = false,
+                                issue = SequenceHistoryMutationIssue.INVALID_PROPOSAL,
+                            )
+                        }
+                    }
+                }
+            }
+    }
+
+    internal val supportsRootDeletion get() = deleteRoot != null
+    internal val supportsDraftPreview get() = previewDraft != null
+
+    internal fun deleteSequence(expected: SequenceHistoryDetail) {
+        val delete = deleteRoot ?: return
+        if (closed || state.value.isMutating || detail() !== expected) return
+        mutate(SequenceHistoryMutationIssue.STRUCTURAL_FAILURE, deletingRoot = true) { at ->
+            delete(executionId, expected.updatedAt, at)
         }
     }
 
@@ -477,6 +549,7 @@ class SequenceHistoryMutationController internal constructor(
 
     private fun mutate(
         failure: SequenceHistoryMutationIssue,
+        deletingRoot: Boolean = false,
         command: suspend (Instant) -> Unit,
     ) {
         mutableState.update { it.copy(isMutating = true, issue = null) }
@@ -487,8 +560,11 @@ class SequenceHistoryMutationController internal constructor(
                     if (!closed) {
                         mutableState.update {
                             it.copy(
-                                load = HistoryDetailLoad.Loading,
+                                deleted = deletingRoot,
+                                isMutating = !deletingRoot,
+                                load = if (deletingRoot) HistoryDetailLoad.Unavailable else HistoryDetailLoad.Loading,
                                 timelineEdit = SequenceTimelineEdit(),
+                                draftDetail = null,
                                 timingDraft = null,
                                 timingProposal = null,
                                 noTimingChanges = false,
@@ -510,7 +586,7 @@ class SequenceHistoryMutationController internal constructor(
                                 refreshGeneration = it.refreshGeneration + 1,
                             )
                         }
-                        loadCanonical(null)
+                        if (!deletingRoot) loadCanonical(null)
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -581,6 +657,7 @@ class SequenceHistoryMutationController internal constructor(
             it.copy(
                 load = load,
                 timelineEdit = SequenceTimelineEdit(),
+                draftDetail = null,
                 timingDraft = null,
                 timingProposal = null,
                 noTimingChanges = false,

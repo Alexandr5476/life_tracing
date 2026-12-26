@@ -67,10 +67,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.alexandr5476.lifetracing.LifeTracingRuntimeGraph
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActiveSequenceState
 import com.alexandr5476.lifetracing.domain.ActivityExecutionFieldValue
-import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotField
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldId
 import com.alexandr5476.lifetracing.domain.CategoryExecutionValue
@@ -84,6 +84,11 @@ import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceStatus
 import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.previousCompletedStep
+import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorController
+import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorLoad
+import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorTarget
+import com.alexandr5476.lifetracing.editor.EmbeddedActivityEditor
+import com.alexandr5476.lifetracing.editor.SaveToLibrarySwitch
 import com.alexandr5476.lifetracing.ui.components.CategoryCheckbox
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
@@ -165,6 +170,11 @@ private fun ExpandedSequenceContent(
     // Retain ephemeral input, never command authority. Changed current/state, failed reads
     // and stale routes permanently invalidate the context; loading alone does not.
     val ui = rememberSequenceUiContext(state)
+    val context = LocalContext.current
+    DisposableEffect(ui.runtimeAdd?.editor) {
+        val editor = ui.runtimeAdd?.editor
+        onDispose { editor?.close() }
+    }
     val callbacks = rememberComposedActions()
     val runtime = state.sequence?.runtime
     val suspended by rememberUpdatedState(sequence == null || !isRouteVisible)
@@ -206,7 +216,14 @@ private fun ExpandedSequenceContent(
                     state.commandInFlight,
                     onRuntimeAdd = {
                         controller.loadRuntimeAddCatalog()
-                        ui.runtimeAdd = RuntimeAddDraft(validRuntimePlacements(sequence.state).first())
+                        ui.runtimeAdd =
+                            RuntimeAddDraft(
+                                validRuntimePlacements(sequence.state).first(),
+                                LifeTracingRuntimeGraph
+                                    .from(
+                                        context,
+                                    ).createActivityTemplateEditorController(ActivityTemplateEditorTarget.New),
+                            )
                     },
                     onEndEarly = controller::requestEndEarly,
                 )
@@ -296,16 +313,12 @@ private class ExpandedSequenceUiContext {
 
 private class RuntimeAddDraft(
     initialPlacement: RuntimeInsertionPlacement,
+    val editor: ActivityTemplateEditorController,
 ) {
     var placement by mutableStateOf(initialPlacement)
-    var oneOffName by mutableStateOf("")
-    var mode by mutableStateOf(TimeTrackingMode.NO_LIVE_TRACKING)
-    var timerSeconds by mutableStateOf("60")
+    var saveToLibrary by mutableStateOf(true)
     val scroll = ScrollState(0)
     val focus = EphemeralEditorFocus()
-
-    fun isValid(): Boolean =
-        oneOffName.isNotBlank() && (mode != TimeTrackingMode.TIMER || validTimerSeconds(timerSeconds) != null)
 }
 
 private val LocalExpandedInputAdmission = staticCompositionLocalOf<() -> Boolean> { { true } }
@@ -1014,9 +1027,8 @@ private fun RuntimeAddDialog(
     val window = sequenceWindowPresentation()
     var placement by draft::placement
     val canAdd = !state.commandInFlight && placement in placements
-    var oneOffName by draft::oneOffName
-    var mode by draft::mode
-    var timerSeconds by draft::timerSeconds
+    val editorState by draft.editor.state.collectAsState()
+    val activity = (editorState.load as? ActivityTemplateEditorLoad.Ready)?.draft
     val callbacks = rememberComposedActions()
     val dismiss = {
         callbacks.runIfActive {
@@ -1050,74 +1062,36 @@ private fun RuntimeAddDialog(
                         }
                     }
                     RuntimeAddCatalog(state, canAdd, placement, controller, callbacks, dismiss)
-                    Text(stringResource(R.string.expanded_sequence_one_off))
-                    LifeTracingOutlinedTextField(
-                        value = oneOffName,
-                        onValueChange = { if (callbacks.active) oneOffName = it },
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .restoreEditorFocus(draft.focus, "name", !state.commandInFlight, isSuspended),
-                        label = { Text(stringResource(R.string.expanded_sequence_name)) },
-                        enabled = !state.commandInFlight,
-                    )
-                    FlowRow {
-                        TimeTrackingMode.entries.forEach { candidate ->
-                            LifeTracingChoiceButton(
-                                selected = mode == candidate,
-                                onClick = { if (callbacks.active) mode = candidate },
-                                enabled = !state.commandInFlight,
-                                modifier =
-                                    Modifier.semantics {
-                                        selected = mode == candidate
-                                        role = Role.RadioButton
-                                    },
-                            ) { Text(modeLabel(candidate)) }
-                        }
+                    SequenceDialogHeading(stringResource(R.string.library_new_activity))
+                    SaveToLibrarySwitch(draft.saveToLibrary, canAdd) { checked ->
+                        callbacks.runIfActive { draft.saveToLibrary = checked }
                     }
-                    if (mode == TimeTrackingMode.TIMER) {
-                        LifeTracingOutlinedTextField(
-                            value = timerSeconds,
-                            onValueChange = { if (callbacks.active) timerSeconds = it },
-                            modifier =
-                                Modifier.restoreEditorFocus(
-                                    draft.focus,
-                                    "timer",
-                                    !state.commandInFlight,
-                                    isSuspended,
-                                ),
-                            label = { Text(stringResource(R.string.expanded_sequence_timer_seconds)) },
-                            enabled = !state.commandInFlight,
-                            isError = validTimerSeconds(timerSeconds) == null,
-                            supportingText = { Text(stringResource(R.string.expanded_sequence_timer_validation)) },
-                        )
+                    EmbeddedActivityEditor(editorState, draft.editor, canAdd) { field ->
+                        Modifier.restoreEditorFocus(draft.focus, field, canAdd, isSuspended)
                     }
                 }
             }
         },
         confirmButton = {
             window.Content {
-                val seconds = validTimerSeconds(timerSeconds)
                 TextButton(
-                    enabled = canAdd && draft.isValid(),
-                    onClick = {
-                        if (!callbacks.active) return@TextButton
-                        controller.runtimeAddOneOff(
-                            ActivitySnapshotDraft(
-                                oneOffName.trim(),
-                                null,
-                                mode,
-                                if (mode == TimeTrackingMode.TIMER) {
-                                    Duration.ofSeconds(requireNotNull(seconds))
-                                } else {
-                                    null
-                                },
-                            ),
-                            placement,
-                            expectedSequence = state.confirmedSequence,
-                            onAdmitted = dismiss,
-                        )
-                    },
+                    enabled =
+                        canAdd &&
+                            !activity?.name.isNullOrBlank() &&
+                            !editorState.timerTargetError &&
+                            editorState.invalidNumberFields.isEmpty(),
+                    onClick =
+                        callbacks.wrap {
+                            draft.editor.submit { authored ->
+                                controller.runtimeAddAuthored(
+                                    authored,
+                                    draft.saveToLibrary,
+                                    placement,
+                                    state.confirmedSequence,
+                                    dismiss,
+                                )
+                            }
+                        },
                 ) { Text(stringResource(R.string.expanded_sequence_add)) }
             }
         },
@@ -1328,8 +1302,6 @@ private fun RuntimeAddCatalog(
         }
     }
 }
-
-private fun validTimerSeconds(text: String): Long? = text.toLongOrNull()?.takeIf { it in 1..(Long.MAX_VALUE / 1_000) }
 
 @Composable
 private fun TimingText(

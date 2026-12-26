@@ -128,7 +128,7 @@ internal fun ActivityHistoryMutationState.canConfirmActivityDeletion(id: Activit
 private fun ActivityHistoryMutationState.deletionDetailIsCurrent(id: ActivityExecutionId): Boolean =
     !deleted &&
         !isMutating &&
-        draft == null &&
+        (draft == null || directEditor) &&
         !overlapWarning &&
         (load as? HistoryDetailLoad.Content)?.value?.root?.executionId == id
 

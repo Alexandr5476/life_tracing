@@ -62,7 +62,6 @@ import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorTarget
 import com.alexandr5476.lifetracing.editor.SequenceTemplateEditorRoute
 import com.alexandr5476.lifetracing.editor.SequenceTemplateEditorRouteSessionOwner
 import com.alexandr5476.lifetracing.editor.SequenceTemplateEditorTarget
-import com.alexandr5476.lifetracing.editor.readyDraft
 import com.alexandr5476.lifetracing.history.ActivityHistoryDetailRoute
 import com.alexandr5476.lifetracing.history.ActivityHistoryMutationRouteSessionOwner
 import com.alexandr5476.lifetracing.history.HistoryAction
@@ -75,7 +74,6 @@ import com.alexandr5476.lifetracing.history.SequenceHistoryDetailRoute
 import com.alexandr5476.lifetracing.history.SequenceHistoryMutationRouteSessionOwner
 import com.alexandr5476.lifetracing.launcher.LauncherCommandState
 import com.alexandr5476.lifetracing.launcher.LauncherCommit
-import com.alexandr5476.lifetracing.launcher.StartActivityAction
 import com.alexandr5476.lifetracing.launcher.StartActivityRoute
 import com.alexandr5476.lifetracing.launcher.StartActivityRouteSessionOwner
 import com.alexandr5476.lifetracing.library.LibraryControllerOwner
@@ -676,6 +674,23 @@ internal fun LifeTracingApp(
                                     },
                                     onLibrary = { if (ownsDay()) backStack.openLibrary() },
                                     onPlan = { if (ownsDay()) backStack.openPlan() },
+                                    onAddRecord = { date ->
+                                        if (ownsDay() && controller.dateContext.selectedDate == date) {
+                                            manualEntrySessions.acquire {
+                                                runtimeGraph
+                                                    .createManualActivityEntryController(
+                                                        date,
+                                                    )
+                                            }
+                                            backStack.openManualActivityEntry()
+                                        }
+                                    },
+                                    onSchedule = { date ->
+                                        if (ownsDay() && controller.dateContext.selectedDate == date) {
+                                            planOwner.scheduleOnNextEntry(date, runtimeGraph::createPlanController)
+                                            backStack.openPlan()
+                                        }
+                                    },
                                     onOpenCompleted = onOpenCompleted@{ root ->
                                         if (!ownsDay()) return@onOpenCompleted
                                         when (root) {
@@ -778,20 +793,22 @@ internal fun LifeTracingApp(
                                     StartActivityRoute(
                                         session = session,
                                         isRouteVisible = backStack.lastOrNull() == StartActivityRoot,
-                                        onManualEntry = {
-                                            manualEntrySessions.acquire(
-                                                runtimeGraph::createManualActivityEntryController,
-                                            )
-                                            backStack.openManualActivityEntry()
-                                        },
                                         onCreateTemplate = {
                                             if (backStack.lastOrNull() === StartActivityRoot) {
-                                                editorSessions.acquire(ActivityTemplateEditorTarget.New) {
+                                                session.openActivity {
                                                     runtimeGraph.createActivityTemplateEditorController(
                                                         ActivityTemplateEditorTarget.New,
                                                     )
                                                 }
-                                                backStack.openNewActivityTemplateEditor()
+                                            }
+                                        },
+                                        onCreateSequence = {
+                                            if (backStack.lastOrNull() === StartActivityRoot) {
+                                                session.openSequence {
+                                                    runtimeGraph.createSequenceTemplateEditorController(
+                                                        SequenceTemplateEditorTarget.New,
+                                                    )
+                                                }
                                             }
                                         },
                                         onBack = {
@@ -1155,19 +1172,10 @@ internal fun LifeTracingApp(
                                         },
                                         onCommitted = {
                                             session.exitPolicy.deliverCommitted {
-                                                val name =
-                                                    session.controller.state.value
-                                                        .readyDraft()
-                                                        ?.name
                                                 editorSessions.release(session)
                                                 backStack.completeActivityTemplateEditor(
                                                     libraryOwner::refreshIfInitialized,
                                                 )
-                                                if (backStack.lastOrNull() === StartActivityRoot && name != null) {
-                                                    launcherSessions.activeSession?.controller?.dispatch(
-                                                        StartActivityAction.Search(name),
-                                                    )
-                                                }
                                             }
                                         },
                                     )

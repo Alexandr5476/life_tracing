@@ -34,6 +34,7 @@ fun SequenceRuntimeState.returnToPreviousStep(
                         ActivityExecutionStatus.RUNNING
                     },
                 completedAt = null,
+                endZoneId = null,
                 activeDuration = null,
                 updatedAt = at,
                 pauses =

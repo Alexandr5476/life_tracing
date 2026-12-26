@@ -226,7 +226,7 @@ class SettingsScreenTest {
             }
             compose.onNodeWithTag("settings-theme-SYSTEM").assertIsSelected()
             assertMutationStatus(R.string.settings_awaiting_observation, themeDescription(R.string.settings_light))
-            keyboard.awaitFocus(compose.onNodeWithTag(SETTINGS_HEADING))
+            keyboard.awaitFocus(compose.onNodeWithTag(SETTINGS_ARCHIVE))
             compose.runOnIdle { values.value = initial.copy(themeMode = ThemeMode.LIGHT) }
             lightChip.assertIsSelected()
             keyboard.awaitFocus(lightChip)
@@ -307,7 +307,7 @@ class SettingsScreenTest {
             choice.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
             choice.performKeyInput { pressKey(Key.Enter) }
             assertMutationStatus(R.string.settings_saving, description)
-            keyboard.awaitFocus(compose.onNodeWithTag(SETTINGS_HEADING))
+            keyboard.awaitFocus(compose.onNodeWithTag(SETTINGS_ARCHIVE))
             previouslySelected.assertIsSelected().assertIsNotEnabled()
             choice.assertIsNotSelected().assertIsNotEnabled()
             val disabledAction = nativeClick("$prefix-$requested")
@@ -370,7 +370,7 @@ class SettingsScreenTest {
         val dark = compose.onNodeWithTag("settings-theme-DARK").revealInViewport()
         dark.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
         dark.performKeyInput { pressKey(Key.Enter) }
-        keyboard.awaitFocus(compose.onNodeWithTag(SETTINGS_HEADING))
+        keyboard.awaitFocus(compose.onNodeWithTag(SETTINGS_ARCHIVE))
         keyTab()
         compose.onNodeWithTag(SETTINGS_ARCHIVE).assertIsFocused()
         compose.runOnIdle {
@@ -451,7 +451,7 @@ class SettingsScreenTest {
         retry.assertIsFocused().performKeyInput { pressKey(Key.Enter) }
         assertMutationStatus(R.string.settings_retrying, themeDescription(R.string.settings_light))
         compose.onNodeWithTag("settings-theme-DARK").assertIsSelected().assertIsNotEnabled()
-        keyboard.awaitFocus(compose.onNodeWithTag(SETTINGS_HEADING))
+        keyboard.awaitFocus(compose.onNodeWithTag(SETTINGS_ARCHIVE))
         compose.runOnIdle {
             assertFalse(replacementRetry())
             finishRetry.complete(Unit)
@@ -572,7 +572,7 @@ class SettingsScreenTest {
             val configuration = Configuration(compose.activity.resources.configuration).apply { setLocale(language) }
             val context = compose.activity.createConfigurationContext(configuration)
             compose
-                .onNodeWithText(context.getString(R.string.settings_title))
+                .onNodeWithText(context.getString(R.string.archived_templates_title))
                 .revealInViewport()
                 .assertIsDisplayed()
             val theme = context.getString(R.string.settings_theme)
@@ -672,7 +672,7 @@ class SettingsScreenTest {
         }
         compose.onNodeWithTag(SETTINGS_RELOAD).assertIsFocused().performKeyInput { pressKey(Key.Enter) }
         assertReadStatus(R.string.settings_loading)
-        keyboard.awaitFocus(compose.onNodeWithTag(SETTINGS_HEADING))
+        keyboard.awaitFocus(compose.onNodeWithTag(SETTINGS_ARCHIVE))
         compose.runOnIdle {
             assertFalse(languageReload())
             finishRetry.complete(Unit)
@@ -680,7 +680,7 @@ class SettingsScreenTest {
         compose.onNodeWithTag("settings-language-RUSSIAN").assertIsSelected()
         compose.onNodeWithTag("settings-read-status").assertDoesNotExist()
         compose.onNodeWithTag(SETTINGS_RELOAD).assertDoesNotExist()
-        keyboard.awaitFocus(compose.onNodeWithTag(SETTINGS_HEADING))
+        keyboard.awaitFocus(compose.onNodeWithTag(SETTINGS_ARCHIVE))
         compose.runOnIdle {
             assertTrue(writes.isEmpty())
             assertEquals(3, appearanceReads)

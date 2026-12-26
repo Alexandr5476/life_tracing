@@ -220,6 +220,7 @@ class ManualActivityEntryController internal constructor(
     private val now: () -> Instant = Instant::now,
     private val zoneId: () -> ZoneId = ZoneId::systemDefault,
     private val pageSize: Int = MANUAL_ACTIVITY_CATALOG_PAGE_SIZE,
+    private val entryDate: java.time.LocalDate? = null,
 ) {
     private val mutableState = MutableStateFlow(ManualActivityEntryState())
     val state: StateFlow<ManualActivityEntryState> = mutableState
@@ -366,9 +367,11 @@ class ManualActivityEntryController internal constructor(
     }
 
     private fun ActivityTemplate.initialState(): ManualActivityEntryState {
+        val zone = zoneId()
+        val localNow = LocalDateTime.ofInstant(now(), zone)
         val timestamp =
             DATE_TIME.format(
-                LocalDateTime.ofInstant(now(), zoneId()).withSecond(0).withNano(0),
+                (entryDate ?: localNow.toLocalDate()).atTime(localNow.toLocalTime()).withSecond(0).withNano(0),
             )
         return ManualActivityEntryState(
             catalog = mutableState.value.catalog,
@@ -377,7 +380,7 @@ class ManualActivityEntryController internal constructor(
             catalogReplacing = mutableState.value.catalogReplacing,
             selected = ManualEntryLoad.Content(this),
             selectedTemplateId = id,
-            entryZoneId = zoneId(),
+            entryZoneId = zone,
             startedText = timestamp,
             completedText = timestamp,
             values = initialEntryValues(),

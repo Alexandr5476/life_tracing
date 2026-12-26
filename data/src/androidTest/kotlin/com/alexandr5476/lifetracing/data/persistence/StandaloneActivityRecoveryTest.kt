@@ -116,6 +116,21 @@ class StandaloneActivityRecoveryTest(
     }
 
     @Test
+    fun resumedStopwatchRestoresBothClosedPausesInChronologicalOrder() {
+        runningWithClosedPause(TimeTrackingMode.STOPWATCH)
+        repository.pauseActiveActivity(ActivityExecutionPauseId("second-pause"), at(60))
+        repository.resumeActiveActivity(at(75))
+        reopen()
+
+        val restored = active()
+        assertEquals(
+            listOf(at(10) to at(30), at(60) to at(75)),
+            restored.execution.pauses.map { it.startedAt to it.endedAt },
+        )
+        assertEquals(Duration.ofSeconds(65), display(restored, 100).activeElapsed(0))
+    }
+
+    @Test
     fun pausedStopwatchReopensPausedAndExcludesDowntime() {
         assertPausedRecovery(TimeTrackingMode.STOPWATCH)
     }
@@ -383,6 +398,7 @@ class StandaloneActivityRecoveryTest(
                 completedAt = at(80),
                 activeDuration = Duration.ofSeconds(60),
                 updatedAt = at(80),
+                endZoneId = if (at(reconcileAt) == deadline.at) ZoneId.of("Pacific/Auckland") else null,
             ),
             completed,
         )

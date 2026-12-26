@@ -634,7 +634,7 @@ class StatisticsScreenPresentationTest {
         } else {
             val key =
                 when (tag) {
-                    "statistics-refresh", "statistics-back" -> StatisticsOverviewItem.HEADER
+                    "statistics-refresh" -> StatisticsOverviewItem.HEADER
                     "statistics-retry", "statistics-loading", "statistics-failure" -> StatisticsOverviewItem.STATUS
                     "statistics-content", "statistics-empty" -> StatisticsOverviewItem.STATUS
                     else -> StatisticsOverviewItem.PERIOD

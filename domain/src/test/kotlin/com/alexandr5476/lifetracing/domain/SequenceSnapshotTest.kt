@@ -13,6 +13,37 @@ class SequenceSnapshotTest {
     private val now = Instant.parse("2026-08-20T12:00:00Z")
 
     @Test
+    fun `unsaved sequence category defaults point to local frozen options without reusable identities`() {
+        val option = SequenceTemplateCategoryOption(SequenceTemplateCategoryOptionId("draft-option"), 0, "High")
+        val field =
+            SequenceTemplateField(
+                SequenceTemplateFieldId("draft-field"),
+                0,
+                "Effort",
+                CustomFieldType.CATEGORY,
+                defaultCategoryOptionId = option.id,
+                categoryOptions = listOf(option),
+                createdAt = now,
+                updatedAt = now,
+            )
+        val snapshot =
+            factory().fromDraft(
+                SequenceTemplateDraft("Training", null),
+                listOf(field),
+                emptyList(),
+                emptyMap(),
+                now,
+            )
+        assertNull(snapshot.sourceTemplateId)
+        assertNull(snapshot.sourceRevision)
+        assertNull(snapshot.statisticsSeriesId)
+        val frozen = snapshot.fields.single()
+        assertNull(frozen.sourceFieldId)
+        assertNull(frozen.categoryOptions.single().sourceOptionId)
+        assertEquals(frozen.categoryOptions.single().id, frozen.defaultCategoryOptionId)
+    }
+
+    @Test
     @Suppress("LongMethod") // One fixture demonstrates the complete frozen mapping.
     fun `factory freezes active fields structure and explicit step overrides`() {
         val active = SequenceTemplateCategoryOption(SequenceTemplateCategoryOptionId("source-option"), 0, "Active")

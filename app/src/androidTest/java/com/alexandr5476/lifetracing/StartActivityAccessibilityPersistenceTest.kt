@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -121,7 +122,8 @@ class StartActivityAccessibilityPersistenceTest {
             } else {
                 compose
                     .onLazyNode(
-                        hasText(compose.activity.getString(R.string.launcher_search_hint)) and hasSetTextAction(),
+                        hasContentDescription(compose.activity.getString(R.string.library_search_hint)) and
+                            hasSetTextAction(),
                     ).performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString(title)) }
                 compose.waitUntil(10_000) { fixture.controller.state.value.search is LauncherLoad.Content }
             }
@@ -276,25 +278,31 @@ class StartActivityAccessibilityPersistenceTest {
     fun semanticOneOffNoLiveCompletionCreatesOnlyOneHistoricalSystemBucketRoot() {
         Fixture().use { fixture ->
             fixture.start()
-            invoke(R.string.launcher_new_one_off)
-            val name =
-                compose.onNode(
-                    hasText(compose.activity.getString(R.string.launcher_one_off_name)) and hasSetTextAction(),
-                )
+            compose.onNodeWithTag("launcher-create-template").performSemanticsAction(SemanticsActions.OnClick)
+            val name = compose.onNodeWithTag("activity-editor-name")
             name.performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString("One off accessible")) }
-            invoke(R.string.launcher_one_off_timer)
+
+            fun clickEditorControl(id: Int) {
+                compose
+                    .onNode(hasText(compose.activity.getString(id)) and hasClickAction())
+                    .revealInViewport()
+                    .performSemanticsAction(SemanticsActions.OnClick)
+            }
+            clickEditorControl(R.string.creation_save_to_library)
+            clickEditorControl(R.string.activity_editor_timer)
             compose
                 .onNode(
-                    hasText(compose.activity.getString(R.string.launcher_one_off_timer_minutes)) and hasSetTextAction(),
+                    hasText(compose.activity.getString(R.string.activity_editor_timer_seconds)) and hasSetTextAction(),
                 ).performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString("0")) }
             assertTrue(fixture.writes.isEmpty())
+            compose.onNodeWithTag("activity-editor-save").assertIsNotEnabled()
+            clickEditorControl(R.string.activity_editor_none)
             compose
-                .onNode(hasText(compose.activity.getString(R.string.launcher_one_off_start)) and hasClickAction())
-                .assertIsNotEnabled()
-            invoke(R.string.launcher_one_off_no_live)
-            invoke(R.string.launcher_complete)
+                .onNodeWithTag("activity-editor-save")
+                .revealInViewport()
+                .performSemanticsAction(SemanticsActions.OnClick)
             fixture.awaitCommit()
-            assertTrue(fixture.writes.single() is LauncherDurableCommand.OneOff)
+            assertTrue(fixture.writes.single() is LauncherDurableCommand.Authored)
             val root = fixture.history().single() as CompletedActivityHistoryRoot
             val saved = fixture.store.activity(root.executionId)
             assertEquals(
@@ -341,11 +349,10 @@ class StartActivityAccessibilityPersistenceTest {
             fixture.store.live.completeActiveActivity(fixture.now)
             val before = fixture.store.durableFacts()
             fixture.start()
+            val moveUp = compose.activity.getString(R.string.launcher_move_up, templates[1].name)
             compose
-                .onLazyNode(
-                    androidx.compose.ui.test
-                        .hasContentDescription("Move Middle up"),
-                ).performSemanticsAction(SemanticsActions.OnClick)
+                .onLazyNode(hasContentDescription(moveUp))
+                .performSemanticsAction(SemanticsActions.OnClick)
             val expected = listOf(ids[1], ids[0], ids[2])
             compose.waitUntil(10_000) {
                 !fixture.controller.state.value.organizationInFlight &&
@@ -791,6 +798,9 @@ class StartActivityAccessibilityPersistenceTest {
             fixture.start()
             invoke("Candidate")
             compose.waitUntil(10_000) { fixture.controller.state.value.command is LauncherCommandState.Conflict }
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasText(active.name)).fetchSemanticsNodes().isNotEmpty()
+            }
             compose.onLazyNode(hasText(active.name)).assertIsDisplayed()
             val clockPrefix = compose.activity.getString(R.string.daily_stopwatch_elapsed, "")
             val clock = compose.onNodeWithContentDescription(clockPrefix, substring = true)
@@ -823,9 +833,6 @@ class StartActivityAccessibilityPersistenceTest {
 
     private fun invoke(id: Int) {
         when (id) {
-            R.string.launcher_browse_back ->
-                androidx.test.espresso.Espresso
-                    .pressBack()
             R.string.manual_history_save ->
                 compose
                     .onNodeWithTag(
@@ -966,6 +973,18 @@ class StartActivityAccessibilityPersistenceTest {
                         } else {
                             StartActivityRoute(
                                 session,
+                                onCreateTemplate = {
+                                    session.openActivity {
+                                        com.alexandr5476.lifetracing.editor.ActivityTemplateEditorController(
+                                            scope,
+                                            com.alexandr5476.lifetracing.editor.ActivityTemplateEditorTarget.New,
+                                            { error("New draft") },
+                                            { _, _, _ -> error("Launcher owns the transaction") },
+                                            { _, _, _, _ -> error("New draft") },
+                                            { now },
+                                        )
+                                    }
+                                },
                                 onBack = {
                                     backs.incrementAndGet()
                                     hidden.value = true

@@ -872,7 +872,7 @@ class ActivityExecutionDatabaseTest {
 
     private fun insertRawExecution(execution: ActivityExecutionEntity) {
         database.openHelper.writableDatabase.execSQL(
-            "INSERT INTO activity_executions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO activity_executions (id, snapshot_id, context_type, sequence_execution_id, sequence_occurrence_id, plan_entry_id, statistics_series_id, status, started_at_ms, completed_at_ms, active_duration_ms, original_zone_id, original_utc_offset_minutes, primary_local_date, completion_reason, deleted_at_ms, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             arrayOf<Any?>(
                 execution.id,
                 execution.snapshotId,

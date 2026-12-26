@@ -6,9 +6,11 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.alexandr5476.lifetracing.LifeTracingRuntimeGraph
 import com.alexandr5476.lifetracing.MainActivity
@@ -235,7 +237,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         }
 
     @Test
-    fun productionRoutePersistsTimingDeletionTombstoneLeaveGapAndCloseGap() {
+    fun productionRouteStagesPauseAndCloseGapAndCommitsAtParentSave() {
         val context = composeTestRule.activity
         clearActiveSession(context)
         val suffix = System.nanoTime().toString()
@@ -249,7 +251,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         val timingBefore = requireNotNull(history.getSequenceDetail(timing))
         val timingStep = timingBefore.occurrences.single()
         stageStep(timingStep, end = timingBefore.root.completedAt.plusSeconds(1))
-        composeTestRule.onNodeWithTag("timeline-save").performClick()
+        composeTestRule.onNodeWithTag("timeline-save").revealInViewport().performClick()
         composeTestRule.waitUntil(5_000) {
             history.getSequenceDetail(timing)?.root?.completedAt == timingBefore.root.completedAt.plusSeconds(1)
         }
@@ -263,23 +265,25 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
             .onNodeWithTag("sequence-history-delete-child-${deletionTarget.value}")
             .revealInViewport()
             .performClick()
-        composeTestRule.onNodeWithTag("sequence-history-confirm-delete-child").revealInViewport().performClick()
-        composeTestRule.waitUntil(5_000) {
-            history
-                .getSequenceDetail(deletion)
+        composeTestRule.onNodeWithTag("history-step-pause").performClick()
+        composeTestRule.onNodeWithTag("sequence-history-confirm-structural").performClick()
+        composeTestRule.waitUntil {
+            activeController()
+                .state.value.draftDetail
                 ?.occurrences
-                ?.singleOrNull()
-                ?.status ==
-                RuntimeOccurrenceStatus.DELETED_EXECUTION
+                ?.isEmpty() == true
         }
-        scrollToHistoryOccurrence(deletionTarget.value)
-        composeTestRule
-            .onNodeWithTag("sequence-history-remove-occurrence-${deletionTarget.value}", useUnmergedTree = true)
-            .revealInViewport()
-            .performClick()
-        composeTestRule.onNodeWithTag("sequence-history-leave-gap").assertIsDisplayed().performClick()
-        composeTestRule.onNodeWithTag("sequence-history-confirm-structural").assertIsDisplayed().performClick()
+        assertEquals(deletionBefore, history.getSequenceDetail(deletion))
+        composeTestRule.onNodeWithTag("timeline-save").revealInViewport().performClick()
         composeTestRule.waitUntil(5_000) { history.getSequenceDetail(deletion)?.occurrences?.isEmpty() == true }
+        val converted = requireNotNull(history.getSequenceDetail(deletion))
+        assertEquals(deletionBefore.root.wallDuration, converted.root.pauseDuration)
+        assertTrue(
+            converted.intervals.any {
+                it.kind ==
+                    com.alexandr5476.lifetracing.domain.SequenceIntervalKind.EXPLICIT_PAUSE
+            },
+        )
         backToHistory()
 
         openSequence(close)
@@ -290,12 +294,13 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
             requireNotNull(removed.completedAt).toEpochMilli() - requireNotNull(removed.enteredAt).toEpochMilli()
         scrollToHistoryOccurrence(removed.occurrenceId.value)
         composeTestRule
-            .onNodeWithTag("sequence-history-remove-occurrence-${removed.occurrenceId.value}", useUnmergedTree = true)
+            .onNodeWithTag("sequence-history-delete-child-${removed.occurrenceId.value}", useUnmergedTree = true)
             .revealInViewport()
             .performClick()
         composeTestRule.onNodeWithTag("sequence-history-close-gap").assertIsDisplayed().performClick()
-        resolveOwnerlessIntervals()
         composeTestRule.onNodeWithTag("sequence-history-confirm-structural").assertIsDisplayed().performClick()
+        composeTestRule.waitUntil { activeController().state.value.draftDetail != null }
+        composeTestRule.onNodeWithTag("timeline-save").revealInViewport().performClick()
         composeTestRule.waitUntil(5_000) {
             history.getSequenceDetail(close)?.root?.completedAt == closeBefore.root.completedAt.minusMillis(removedSpan)
         }
@@ -305,6 +310,111 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
             requireNotNull(retained.enteredAt).minusMillis(removedSpan),
             closeAfter.occurrences.single().enteredAt,
         )
+    }
+
+    @Test
+    fun wholeSequenceDeletionShowsTitleAndChildCountBeforeReturningToHistory() {
+        val context = composeTestRule.activity
+        clearActiveSession(context)
+        val execution =
+            completedSequence(context, System.nanoTime().toString(), Instant.now().minusSeconds(100), listOf(4, 6))
+        val history = HistoryReadRepository.create(context)
+        val original = requireNotNull(history.getSequenceDetail(execution))
+        openSequence(execution)
+        composeTestRule.onNodeWithTag("history-delete-sequence").revealInViewport().performClick()
+        composeTestRule
+            .onNodeWithText(
+                context.getString(R.string.history_delete_sequence_count, original.root.title, 2),
+            ).assertIsDisplayed()
+        val confirm = composeTestRule.onNodeWithTag("history-delete-sequence-confirm")
+        val retired =
+            requireNotNull(
+                confirm.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action,
+            )
+        composeTestRule.onNodeWithTag("history-delete-sequence-cancel").performClick()
+        composeTestRule.runOnIdle { retired() }
+        assertEquals(original, history.getSequenceDetail(execution))
+        composeTestRule.onNodeWithTag("history-delete-sequence").revealInViewport().performClick()
+        composeTestRule.runOnIdle { retired() }
+        assertEquals(original, history.getSequenceDetail(execution))
+        confirm.performClick()
+        composeTestRule.waitUntil(5_000) {
+            composeTestRule.activity.sequenceHistoryMutationRouteSessions.activeSession ==
+                null
+        }
+        assertNull(history.getSequenceDetail(execution))
+    }
+
+    @Test
+    fun replacingFromLibraryCanBeDiscardedThenSavedWithoutLosingStepTimes() {
+        val context = composeTestRule.activity
+        clearActiveSession(context)
+        val suffix = System.nanoTime().toString()
+        val execution = completedSequence(context, suffix, Instant.now().minusSeconds(100), listOf(10))
+        val title = "Replacement $suffix"
+        val template =
+            TemplateAuthoringRepository.create(context).createActivityTemplate(
+                ActivityTemplateDraft(title, "replacement note", TimeTrackingMode.STOPWATCH, null),
+                createdAt = Instant.now(),
+            )
+        val history = HistoryReadRepository.create(context)
+        val original = requireNotNull(history.getSequenceDetail(execution))
+        val step = original.occurrences.single()
+        openSequence(execution)
+
+        fun stageReplacement() {
+            scrollToHistoryOccurrence(step.occurrenceId.value)
+            composeTestRule
+                .onNodeWithTag(
+                    "sequence-history-delete-child-${step.occurrenceId.value}",
+                ).revealInViewport()
+                .performClick()
+            composeTestRule.onNodeWithTag("history-step-replace").performClick()
+            composeTestRule.onNodeWithTag("history-replacement-search").performTextReplacement(title)
+            val choice = "history-replacement-choice-${template.id.value}"
+            composeTestRule.waitUntil(
+                5_000,
+            ) { composeTestRule.onAllNodesWithTag(choice).fetchSemanticsNodes().isNotEmpty() }
+            composeTestRule.onNodeWithTag(choice).performClick()
+            val preview = context.getString(R.string.history_step_replace_preview, title)
+            composeTestRule.waitUntil(5_000) {
+                composeTestRule
+                    .onAllNodes(
+                        androidx.compose.ui.test
+                            .hasText(preview),
+                    ).fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+            composeTestRule.onNodeWithTag("sequence-history-confirm-structural").performClick()
+            composeTestRule.waitUntil(5_000) {
+                activeController()
+                    .state.value.draftDetail
+                    ?.occurrences
+                    ?.singleOrNull()
+                    ?.activity
+                    ?.title == title
+            }
+            assertEquals(original, history.getSequenceDetail(execution))
+        }
+        stageReplacement()
+        composeTestRule.onNodeWithText(context.getString(R.string.timeline_discard)).performClick()
+        assertNull(activeController().state.value.draftDetail)
+        stageReplacement()
+        composeTestRule.onNodeWithTag("timeline-save").revealInViewport().performClick()
+        composeTestRule.waitUntil(5_000) {
+            history
+                .getSequenceDetail(execution)
+                ?.occurrences
+                ?.single()
+                ?.activity
+                ?.title ==
+                title
+        }
+        val after = requireNotNull(history.getSequenceDetail(execution)).occurrences.single()
+        assertEquals(step.occurrenceId, after.occurrenceId)
+        assertEquals(step.enteredAt, after.enteredAt)
+        assertEquals(step.completedAt, after.completedAt)
+        assertEquals("replacement note", after.activity.shortComment)
     }
 
     @Test
@@ -388,7 +498,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         val later = overlapBefore.occurrences.last()
         val earlierStart = requireNotNull(later.enteredAt).minusSeconds(5)
         stageStep(later, start = earlierStart)
-        composeTestRule.onNodeWithTag("timeline-save").performClick()
+        composeTestRule.onNodeWithTag("timeline-save").revealInViewport().performClick()
         composeTestRule.waitUntil {
             activeController().state.value.issue ==
                 SequenceHistoryMutationIssue.TIMELINE_OVERLAP
@@ -399,7 +509,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
             start = requireNotNull(later.enteredAt),
             end = requireNotNull(later.completedAt).plusSeconds(1),
         )
-        composeTestRule.onNodeWithTag("timeline-save").performClick()
+        composeTestRule.onNodeWithTag("timeline-save").revealInViewport().performClick()
         composeTestRule.waitUntil { history.getSequenceDetail(overlap)?.updatedAt != overlapBefore.updatedAt }
         backToHistory()
 
@@ -407,7 +517,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         val movedBefore = requireNotNull(history.getSequenceDetail(moved))
         assertEquals(utcDate, movedBefore.root.primaryLocalDate)
         stageStep(movedBefore.occurrences.first(), start = midnight.minusSeconds(30))
-        composeTestRule.onNodeWithTag("timeline-save").performClick()
+        composeTestRule.onNodeWithTag("timeline-save").revealInViewport().performClick()
         composeTestRule.waitUntil(5_000) {
             history.getSequenceDetail(moved)?.root?.primaryLocalDate == utcDate.minusDays(1)
         }
@@ -499,25 +609,25 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         val target = beforeStructural.occurrences.first()
         scrollToHistoryOccurrence(target.occurrenceId.value)
         composeTestRule
-            .onNodeWithTag("sequence-history-remove-occurrence-${target.occurrenceId.value}", useUnmergedTree = true)
+            .onNodeWithTag("sequence-history-delete-child-${target.occurrenceId.value}", useUnmergedTree = true)
             .revealInViewport()
             .performClick()
         composeTestRule.onNodeWithTag("sequence-history-close-gap").assertIsDisplayed().performClick()
-        resolveOwnerlessIntervals()
         assertStructuralOverlapWarning()
         composeTestRule.onNodeWithTag("sequence-history-overlap-cancel").assertIsDisplayed().performClick()
         assertEquals(beforeStructural.updatedAt, history.getSequenceDetail(execution)?.updatedAt)
 
         scrollToHistoryOccurrence(target.occurrenceId.value)
         composeTestRule
-            .onNodeWithTag("sequence-history-remove-occurrence-${target.occurrenceId.value}", useUnmergedTree = true)
+            .onNodeWithTag("sequence-history-delete-child-${target.occurrenceId.value}", useUnmergedTree = true)
             .revealInViewport()
             .performClick()
         composeTestRule.onNodeWithTag("sequence-history-close-gap").assertIsDisplayed().performClick()
-        resolveOwnerlessIntervals()
         assertStructuralOverlapWarning()
         composeTestRule.onNodeWithTag("sequence-history-overlap-proceed").assertIsDisplayed().performClick()
         composeTestRule.onNodeWithTag("sequence-history-confirm-structural").assertIsDisplayed().performClick()
+        composeTestRule.waitUntil { activeController().state.value.draftDetail != null }
+        composeTestRule.onNodeWithTag("timeline-save").revealInViewport().performClick()
         composeTestRule.waitUntil(5_000) { history.getSequenceDetail(execution)?.occurrences?.size == 2 }
         val after = requireNotNull(history.getSequenceDetail(execution))
         assertEquals(java.time.Duration.ofSeconds(20), after.root.activeDuration)
@@ -580,7 +690,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
 
         openSequence(executionId)
         stageStep(before.occurrences.last(), end = before.root.completedAt.plusSeconds(1))
-        composeTestRule.onNodeWithTag("timeline-save").performClick()
+        composeTestRule.onNodeWithTag("timeline-save").revealInViewport().performClick()
         composeTestRule.waitUntil(
             5_000,
         ) { plans.getPlan(plan.id)?.fulfilledAt == before.root.completedAt.plusSeconds(1) }
@@ -652,11 +762,13 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         end: Instant = requireNotNull(step.completedAt),
     ) {
         scrollToHistoryOccurrence(step.occurrenceId.value)
-        val zone = (activeController().state.value.load as HistoryDetailLoad.Content).value.originalZoneId
+        val rootZone = (activeController().state.value.load as HistoryDetailLoad.Content).value.originalZoneId
+        val startZone = step.child?.originalZoneId ?: rootZone
 
         fun pick(
             tag: String,
             instant: Instant,
+            zone: ZoneId,
         ) {
             val text = DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(instant.atZone(zone))
             composeTestRule
@@ -671,39 +783,17 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
                     )
                 }
         }
-        pick("timeline-start", start)
-        pick("timeline-end", end)
+        pick("timeline-start", start, startZone)
+        pick("timeline-end", end, step.child?.endZoneId ?: startZone)
         composeTestRule.onNodeWithTag("timeline-apply").performClick()
     }
 
     private fun assertStructuralOverlapWarning() {
-        composeTestRule.onNodeWithTag("sequence-structural-review-list").performScrollToKey("summary:result")
         composeTestRule
             .onNodeWithTag("sequence-structural-overlap-warning", useUnmergedTree = true)
             .revealInViewport()
             .assertIsDisplayed()
-            .assertTextEquals(composeTestRule.activity.getString(R.string.sequence_history_overlap_warning))
-    }
-
-    private fun resolveOwnerlessIntervals() {
-        val proposal =
-            requireNotNull(
-                composeTestRule.activity.sequenceHistoryMutationRouteSessions.activeSession
-                    ?.controller
-                    ?.state
-                    ?.value
-                    ?.structuralProposal,
-            )
-        proposal.ownerlessPlacements.filterValues { it == null }.keys.forEach { id ->
-            composeTestRule
-                .onNodeWithTag(
-                    "sequence-structural-placements-list",
-                ).performScrollToKey("choice:${id.value}")
-            composeTestRule
-                .onNodeWithTag("sequence-history-ownerless-${id.value}-translated")
-                .revealInViewport()
-                .performClick()
-        }
+            .assertTextEquals(composeTestRule.activity.getString(R.string.history_step_overlap))
     }
 
     private fun historyRoots(

@@ -183,6 +183,7 @@ private fun EditorForm(
 ) = EditorPage {
     val editable =
         state.save !is ActivityTemplateEditorSave.Saving && state.save !is ActivityTemplateEditorSave.Committed
+    val creation = LocalLauncherCreation.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     Row(
         Modifier.fillMaxWidth(),
@@ -195,7 +196,18 @@ private fun EditorForm(
             onClick = {
                 actions.invoke {
                     keyboard?.hide()
-                    controller.save()
+                    if (creation == null) {
+                        controller.save()
+                    } else {
+                        controller.submit {
+                            creation.submit(
+                                com.alexandr5476.lifetracing.launcher.AuthoredLaunch.Activity(
+                                    it,
+                                    creation.saveToLibrary,
+                                ),
+                            )
+                        }
+                    }
                 }
             },
             modifier = editorFocusTarget().testTag("activity-editor-save"),
@@ -203,19 +215,31 @@ private fun EditorForm(
                 editable &&
                     !state.discardConfirmationVisible &&
                     !state.timerTargetError &&
-                    state.invalidNumberFields.isEmpty(),
+                    state.invalidNumberFields.isEmpty() &&
+                    (creation == null || draft.name.isNotBlank()),
         ) {
             Text(
                 stringResource(
                     if (state.save is ActivityTemplateEditorSave.Saving) {
                         R.string.activity_editor_saving
+                    } else if (creation == null) {
+                        if (controller.target ==
+                            ActivityTemplateEditorTarget.New
+                        ) {
+                            R.string.creation_save
+                        } else {
+                            R.string.activity_editor_done
+                        }
+                    } else if (draft.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) {
+                        R.string.creation_mark
                     } else {
-                        R.string.activity_editor_done
+                        R.string.launcher_one_off_start
                     },
                 ),
             )
         }
     }
+    if (creation != null) SaveToLibrarySwitch(creation.saveToLibrary, editable) { creation.saveToLibrary = it }
     when (val save = state.save) {
         is ActivityTemplateEditorSave.Failure ->
             EditorCard {
@@ -235,11 +259,39 @@ private fun EditorForm(
         ActivityTemplateEditorSave.Saving -> EditorStatus(R.string.activity_editor_saving)
         ActivityTemplateEditorSave.Idle -> Unit
     }
+    ActivityEditorFields(draft, state, controller, actions, editable)
+}
+
+@Composable
+internal fun EmbeddedActivityEditor(
+    state: ActivityTemplateEditorState,
+    controller: ActivityTemplateEditorController,
+    enabled: Boolean,
+    inputFocus: @Composable (String) -> Modifier,
+) {
+    val ready = state.load as? ActivityTemplateEditorLoad.Ready ?: return
+    val focus = rememberEditorFocus(state, visible = false)
+    CompositionLocalProvider(LocalEditorFocus provides focus, LocalEditorVisible provides enabled) {
+        val actions = rememberEditorActions(controller, state)
+        ActivityEditorFields(ready.draft, state, controller, actions, enabled, inputFocus)
+    }
+}
+
+@Composable
+private fun ActivityEditorFields(
+    draft: ActivityTemplateDraft,
+    state: ActivityTemplateEditorState,
+    controller: ActivityTemplateEditorController,
+    actions: ActivityTemplateEditorActions,
+    editable: Boolean,
+    inputFocus: @Composable (String) -> Modifier = { Modifier },
+) {
     LifeTracingOutlinedTextField(
         value = draft.name,
         onValueChange = { value -> actions.update { it.copy(name = value) } },
         modifier =
             editorInputFocusTarget()
+                .then(inputFocus("name"))
                 .testTag(
                     "activity-editor-name",
                 ).focusRequester(LocalEditorFocus.current.landing)
@@ -277,7 +329,7 @@ private fun EditorForm(
             LifeTracingOutlinedTextField(
                 value = state.timerTargetText,
                 onValueChange = { value -> actions.invoke { controller.setTimerTargetSeconds(value) } },
-                modifier = editorInputFocusTarget().fillMaxWidth(),
+                modifier = editorInputFocusTarget().then(inputFocus("timer")).fillMaxWidth(),
                 label = { Text(stringResource(R.string.activity_editor_timer_seconds)) },
                 enabled = editable,
                 isError = state.timerTargetError,

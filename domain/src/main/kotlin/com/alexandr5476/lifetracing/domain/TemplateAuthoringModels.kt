@@ -50,6 +50,41 @@ data class ActivityTemplateDraft(
     val fields: List<ActivityFieldDraft> = emptyList(),
 )
 
+/** Author-created fields have local draft identities until a template or snapshot is committed. */
+fun ActivityTemplateDraft.toOneOffDraft(): ActivitySnapshotDraft {
+    val converted =
+        fields.map { field ->
+            ActivitySnapshotFieldDraft(
+                identity = field.identity.newLocalIdentity(),
+                sourceFieldId = null,
+                position = field.position,
+                nameAtCreation = field.name,
+                type = field.type,
+                unit = field.unit,
+                displayPrecision = field.displayPrecision,
+                defaultNumberScaled = field.defaultNumberScaled,
+                defaultCategoryOption = field.defaultCategoryOption?.newLocalIdentity(),
+                defaultText = field.defaultText,
+                isMainValue = field.isMainValue,
+                categoryOptions =
+                    field.categoryOptions.map {
+                        ActivitySnapshotCategoryOptionDraft(
+                            it.identity.newLocalIdentity(),
+                            null,
+                            it.position,
+                            it.label,
+                        )
+                    },
+            )
+        }
+    return ActivitySnapshotDraft(name, shortComment, timeTrackingMode, timerTarget, settings, converted)
+}
+
+private fun DraftIdentity<*>.newLocalIdentity(): DraftIdentity.New {
+    require(this is DraftIdentity.New) { "A newly authored Activity cannot reuse a persisted field or option identity" }
+    return this
+}
+
 data class SequenceCategoryOptionDraft(
     val identity: DraftIdentity<SequenceTemplateCategoryOptionId>,
     val position: Int,
@@ -127,6 +162,7 @@ sealed interface StepActivityDraft {
 
     data class Local(
         val configuration: ActivitySnapshotDraft,
+        val saveToLibrary: Boolean = true,
     ) : StepActivityDraft
 
     /** A new physical Step copied from this Sequence's already-frozen Step snapshot. */
@@ -181,6 +217,14 @@ data class SequenceTemplateDraft(
     val fields: List<SequenceFieldDraft> = emptyList(),
     val nodes: List<SequenceNodeDraft> = emptyList(),
 )
+
+fun SequenceTemplateDraft.firstEffectiveStep(): ActivityStepDraft? =
+    nodes.firstNotNullOfOrNull { node ->
+        when (node) {
+            is SequenceNodeDraft.Step -> node.value
+            is SequenceNodeDraft.Repeat -> node.value.children.firstOrNull()
+        }
+    }
 
 enum class AuthoringSaveKind {
     NO_OP,

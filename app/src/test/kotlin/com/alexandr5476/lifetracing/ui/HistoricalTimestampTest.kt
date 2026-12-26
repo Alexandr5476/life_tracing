@@ -10,6 +10,17 @@ import java.util.TimeZone
 
 class HistoricalTimestampTest {
     @Test
+    fun crossingTimeZonesUsesEachLocalDateAndOffset() {
+        val start = Instant.parse("2026-12-04T22:15:00Z")
+        val end = Instant.parse("2026-12-05T00:00:00Z")
+        val london = ZoneId.of("Europe/London")
+        val helsinki = ZoneId.of("Europe/Helsinki")
+        val range = historicalTimestampRangeParts(start, end, london, Locale.UK, helsinki)
+        assertEquals(historicalTimestampParts(start, london, Locale.UK, true), range.first)
+        assertEquals(historicalTimestampParts(end, helsinki, Locale.UK, true), range.second)
+    }
+
+    @Test
     fun exactEndpointsKeepSecondsMillisecondsOffsetsAndOriginalDates() {
         val zone = ZoneId.of("Europe/Berlin")
         val first = Instant.parse("2026-10-25T00:30:12.123Z")

@@ -88,6 +88,7 @@ data class ActivityExecution(
     val planEntryId: PlanEntryId? = null,
     val pauses: List<ActivityExecutionPause> = emptyList(),
     val values: List<ActivityExecutionFieldValue> = emptyList(),
+    val endZoneId: ZoneId? = null,
 )
 
 object ActivityExecutionStatistics {

@@ -109,15 +109,15 @@ class ActivityExecutionMigrationTest {
         assertEquals(
             freshSchema,
             migratedSchemas.first.copy(
-                pauseColumns =
-                    migratedSchemas.first.pauseColumns + "comment",
+                executionColumns = migratedSchemas.first.executionColumns + "end_zone_id",
+                pauseColumns = migratedSchemas.first.pauseColumns + "comment",
             ),
         )
         assertEquals(
             freshSchema,
             historicalSchemas.first.copy(
-                pauseColumns =
-                    historicalSchemas.first.pauseColumns + "comment",
+                executionColumns = historicalSchemas.first.executionColumns + "end_zone_id",
+                pauseColumns = historicalSchemas.first.pauseColumns + "comment",
             ),
         )
         assertEquals(freshSnapshotSchema, migratedSchemas.second)

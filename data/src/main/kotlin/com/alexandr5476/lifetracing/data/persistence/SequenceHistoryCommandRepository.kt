@@ -1,6 +1,11 @@
 package com.alexandr5476.lifetracing.data.persistence
 
 import android.content.Context
+import com.alexandr5476.lifetracing.domain.ActivitySnapshotCategoryOptionId
+import com.alexandr5476.lifetracing.domain.ActivitySnapshotFactory
+import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldId
+import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
+import com.alexandr5476.lifetracing.domain.HistoryReplacementActivity
 import com.alexandr5476.lifetracing.domain.PlanEntry
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanTrackableKind
@@ -16,6 +21,7 @@ import com.alexandr5476.lifetracing.domain.SequenceHistoryTimingCorrection
 import com.alexandr5476.lifetracing.domain.SequenceHistoryTimingCorrectionPolicy
 import com.alexandr5476.lifetracing.domain.SequenceHistoryTimingCorrectionResult
 import com.alexandr5476.lifetracing.domain.SequenceTimelineEdit
+import com.alexandr5476.lifetracing.domain.materializedDefaults
 import java.time.Instant
 import java.util.ConcurrentModificationException
 import java.util.concurrent.Callable
@@ -50,6 +56,23 @@ class SequenceHistoryCommandRepository internal constructor(
                 stepCommentKey(occurrence.value)
             }
         dao.setHistoryComment(SequenceHistoryComment(id.value, key, comment.trim()))
+    }
+
+    fun deleteSequence(
+        id: SequenceExecutionId,
+        expectedUpdatedAt: Instant,
+        deletedAt: Instant,
+    ) = transaction {
+        val dao = database.sequenceExecutionDao()
+        val root = requireNotNull(dao.getById(id.value))
+        val at = deletedAt.toEpochMilli()
+        require(at > expectedUpdatedAt.toEpochMilli())
+        require(database.activeSessionDao().get()?.sequenceExecutionId != id)
+        root.planEntryId?.let { requireCoherentPlan(root, it) }
+        if (dao.deleteTerminalRoot(id.value, expectedUpdatedAt.toEpochMilli(), at) != 1) {
+            throw ConcurrentModificationException("Sequence history changed concurrently")
+        }
+        dao.deleteRootChildren(id.value, at)
     }
 
     fun deleteChildHistory(
@@ -101,12 +124,114 @@ class SequenceHistoryCommandRepository internal constructor(
             result
         }
 
+    fun replacementChoices(
+        query: String,
+        offset: Int,
+    ) = database.activityTemplateDao().historyReplacementChoices(query, HISTORY_LIBRARY_PAGE_SIZE, offset)
+
+    fun prepareReplacement(
+        id: String,
+        at: Instant,
+    ): HistoryReplacementActivity =
+        transaction {
+            val template = requireNotNull(database.activityTemplateDao().getAggregate(id)).toDomain()
+            require(template.deletedAt == null)
+
+            fun uuid() =
+                java.util.UUID
+                    .randomUUID()
+                    .toString()
+            val snapshot =
+                ActivitySnapshotFactory(
+                    { ActivitySnapshotId(uuid()) },
+                    { ActivitySnapshotFieldId(uuid()) },
+                    { ActivitySnapshotCategoryOptionId(uuid()) },
+                ).fromTemplate(template, at)
+            HistoryReplacementActivity(
+                snapshot,
+                with(HistoryReadRepository(database)) {
+                    snapshot.toHistoryFields(snapshot.materializedDefaults())
+                },
+            )
+        }
+
+    private fun saveDraft(
+        id: SequenceExecutionId,
+        expected: Instant,
+        edit: SequenceTimelineEdit,
+        at: Instant,
+    ): SequenceHistoryTimingCorrectionResult {
+        val dao = database.sequenceExecutionDao()
+        val before = requireNotNull(dao.getHistoryAggregate(id.value))
+        if (before.execution.updatedAtMs !=
+            expected.toEpochMilli()
+        ) {
+            throw ConcurrentModificationException("Sequence history changed")
+        }
+        require(at.toEpochMilli() > expected.toEpochMilli())
+        require(database.activeSessionDao().get()?.sequenceExecutionId != id)
+        val plan = before.execution.planEntryId?.let { requireCoherentPlan(before.execution, it) }
+        val graph = HistoryDraftGraph.load(database, before)
+        val originalChildren = graph.children.associateBy { it.execution.id }
+        val result = graph.apply(edit, at)
+        val normalized = result.root.copy(updatedAt = at)
+        val oldSnapshots = graph.activities.keys
+        for (activity in result.children
+            .map { it.snapshot }
+            .distinctBy { it.id }
+            .filter { it.id !in oldSnapshots }) {
+            val template =
+                requireNotNull(
+                    database.activityTemplateDao().getAggregate(requireNotNull(activity.sourceTemplateId).value),
+                ).toDomain()
+            if (template.revision != activity.sourceRevision || template.deletedAt != null) {
+                throw ConcurrentModificationException("Selected Activity changed")
+            }
+            val fields = activity.fields.iterator()
+            val options = activity.fields.flatMap { it.categoryOptions }.iterator()
+            val verified =
+                ActivitySnapshotFactory({
+                    activity.id
+                }, { fields.next().id }, { options.next().id }).fromTemplate(template, activity.createdAt)
+            require(activity == verified)
+            database.activitySnapshotDao().insertAggregate(verified.toEntityAggregate())
+            database.planEntryDao().touchActivitySource(template.id.value, at.toEpochMilli())
+        }
+        dao.persistEditorDraft(before, normalized.toEntityAggregate())
+        val children =
+            result.children.map { child ->
+                val previous = originalChildren.getValue(child.execution.id).execution
+                if (child.execution == previous) return@map previous
+                child.execution
+                    .copy(
+                        updatedAt = at,
+                        deletedAt = child.execution.deletedAt?.let { previous.deletedAt ?: at },
+                    ).also {
+                        database.activityExecutionDao().replaceLiveActivity(it.toEntityAggregate())
+                    }
+            }
+        result.comments.filter { (key, text) -> graph.comments[key] != text }.forEach { (key, text) ->
+            dao.setHistoryComment(SequenceHistoryComment(id.value, key, text))
+        }
+        synchronizePlan(plan, before.execution, normalized.endedAt, at)
+        return SequenceHistoryTimingCorrectionResult(normalized, children)
+    }
+
     fun correctTiming(
         id: SequenceExecutionId,
         correction: SequenceHistoryTimingCorrection,
         correctedAt: Instant,
     ): SequenceHistoryTimingCorrectionResult =
         transaction {
+            correction.timeline?.takeIf { it.operations.isNotEmpty() }?.let {
+                require(correction == SequenceHistoryTimingCorrection(correction.expectedUpdatedAt, timeline = it))
+                return@transaction saveDraft(
+                    id,
+                    correction.expectedUpdatedAt,
+                    it,
+                    Instant.ofEpochMilli(correctedAt.toEpochMilli()),
+                )
+            }
             val beforeEntity =
                 requireNotNull(database.sequenceExecutionDao().getHistoryAggregate(id.value)) {
                     "Unknown Sequence history: ${id.value}"
@@ -139,25 +264,34 @@ class SequenceHistoryCommandRepository internal constructor(
                 beforeEntity,
                 result.execution.toEntityAggregate(),
             )
-            val childBeforeById = childEntities.associateBy { it.execution.id }
-            val changedChildren =
-                result.children
-                    .map { it.toEntityAggregate() }
-                    .filter { childBeforeById.getValue(it.execution.id) != it }
-            val validationScope =
-                database.activityExecutionDao().sequenceChildValidationScope(changedChildren)
-            changedChildren.forEach { after ->
-                val previous = childBeforeById.getValue(after.execution.id)
-                if (correction.timeline != null) {
-                    database.activityExecutionDao().correctTimelineChild(previous, after, validationScope)
-                } else {
-                    database.activityExecutionDao().correctSequenceChildTiming(previous, after, validationScope)
-                }
-            }
+            persistCorrectedChildren(childEntities, result, correction.timeline != null)
             correction.timeline?.let { persistTimelineComments(id, it) }
             synchronizePlan(plan, beforeEntity.execution, result.execution.endedAt, result.execution.updatedAt)
             result
         }
+
+    private fun persistCorrectedChildren(
+        children: List<ActivityExecutionAggregateEntity>,
+        result: SequenceHistoryTimingCorrectionResult,
+        editingTimeline: Boolean,
+    ) {
+        val dao = database.activityExecutionDao()
+        val previousById = children.associateBy { it.execution.id }
+        val changed =
+            result.children.map { it.toEntityAggregate() }.filter {
+                it !=
+                    previousById.getValue(it.execution.id)
+            }
+        val scope = dao.sequenceChildValidationScope(changed)
+        changed.forEach { after ->
+            val previous = previousById.getValue(after.execution.id)
+            if (editingTimeline) {
+                dao.correctTimelineChild(previous, after, scope)
+            } else {
+                dao.correctSequenceChildTiming(previous, after, scope)
+            }
+        }
+    }
 
     private fun persistTimelineComments(
         id: SequenceExecutionId,
@@ -306,6 +440,7 @@ class SequenceHistoryCommandRepository internal constructor(
                 LifeTracingDatabase.builder(context.applicationContext, DATABASE_NAME).build(),
             )
 
+        private const val HISTORY_LIBRARY_PAGE_SIZE = 40
         private const val DATABASE_NAME = "lifetracing.db"
         private const val SQLITE_SAFE_BIND_COUNT = 900
     }

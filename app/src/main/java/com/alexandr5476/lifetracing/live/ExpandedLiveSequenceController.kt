@@ -17,6 +17,7 @@ import com.alexandr5476.lifetracing.domain.ActivitySnapshotCategoryOptionId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotField
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldId
+import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.CategoryExecutionValue
 import com.alexandr5476.lifetracing.domain.CustomFieldType
@@ -158,6 +159,14 @@ internal sealed interface ExpandedSequenceCommand {
     data class DoAgain(
         override val executionId: SequenceExecutionId,
         val occurrenceId: SequenceOccurrenceId,
+        val placement: RuntimeInsertionPlacement,
+        override val at: Instant,
+    ) : ExpandedSequenceCommand
+
+    data class RuntimeAddAuthored(
+        override val executionId: SequenceExecutionId,
+        val draft: ActivityTemplateDraft,
+        val saveToLibrary: Boolean,
         val placement: RuntimeInsertionPlacement,
         override val at: Instant,
     ) : ExpandedSequenceCommand
@@ -444,6 +453,16 @@ internal class ExpandedLiveSequenceController(
         onAdmitted: () -> Unit = {},
     ) = runtimeAdd(ActivityEntrySource.OneOff(draft), placement, expectedSequence, onAdmitted)
 
+    fun runtimeAddAuthored(
+        draft: ActivityTemplateDraft,
+        saveToLibrary: Boolean,
+        placement: RuntimeInsertionPlacement,
+        expectedSequence: ExpandedLiveSequence?,
+        onAdmitted: () -> Unit,
+    ) = submitRuntimeAdd(placement, expectedSequence, onAdmitted) { executionId ->
+        ExpandedSequenceCommand.RuntimeAddAuthored(executionId, draft, saveToLibrary, placement, wallClock.now())
+    }
+
     fun requestEndEarly() =
         synchronized(commandCaptureLock) {
             val sequence = active() ?: return@synchronized reject()
@@ -555,6 +574,15 @@ internal class ExpandedLiveSequenceController(
         placement: RuntimeInsertionPlacement,
         expectedSequence: ExpandedLiveSequence?,
         onAdmitted: () -> Unit,
+    ) = submitRuntimeAdd(placement, expectedSequence, onAdmitted) { executionId ->
+        ExpandedSequenceCommand.RuntimeAdd(executionId, source, placement, wallClock.now())
+    }
+
+    private fun submitRuntimeAdd(
+        placement: RuntimeInsertionPlacement,
+        expectedSequence: ExpandedLiveSequence?,
+        onAdmitted: () -> Unit,
+        command: (SequenceExecutionId) -> ExpandedSequenceCommand,
     ) = synchronized(commandCaptureLock) {
         // Authority can disappear before Compose disposes an enabled callback.
         // A suspended/repeated attempt neither consumes the draft nor creates feedback.
@@ -568,13 +596,11 @@ internal class ExpandedLiveSequenceController(
                             sequence.runtime.execution.currentOccurrenceId &&
                             expectedSequence.state == sequence.state
                     )
-            ExpandedSequenceCommand
-                .RuntimeAdd(sequence.runtime.execution.id, source, placement, wallClock.now())
-                .takeIf {
-                    matchesContext &&
-                        expandedActions(sequence.state).runtimeAdd &&
-                        placement in validRuntimePlacements(sequence.state)
-                }
+            command(sequence.runtime.execution.id).takeIf {
+                matchesContext &&
+                    expandedActions(sequence.state).runtimeAdd &&
+                    placement in validRuntimePlacements(sequence.state)
+            }
         }
     }
 

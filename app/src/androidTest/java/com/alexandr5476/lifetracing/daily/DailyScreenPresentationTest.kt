@@ -325,8 +325,10 @@ class DailyScreenPresentationTest {
                 DailyDateRelation.TODAY,
                 DailyLoadState.Empty(emptyDaily),
             )
-        composeTestRule.onNodeWithText(string(R.string.daily_no_plans)).assertIsDisplayed()
-        composeTestRule.onNodeWithText(string(R.string.daily_no_completed)).assertIsDisplayed()
+        composeTestRule.onNodeWithText(string(R.string.day_empty)).assertIsDisplayed()
+        composeTestRule.onNodeWithText(string(R.string.day_add_record)).assertIsDisplayed()
+        composeTestRule.onNodeWithText(string(R.string.daily_no_plans)).assertDoesNotExist()
+        composeTestRule.onNodeWithText(string(R.string.daily_no_completed)).assertDoesNotExist()
         composeTestRule.onNodeWithText(string(R.string.daily_active)).assertDoesNotExist()
 
         val planned = plan("Today idle plan", target = PlanTarget.FloatingDay(LocalDate.parse("2026-08-20")))
@@ -376,6 +378,34 @@ class DailyScreenPresentationTest {
         composeTestRule.onNodeWithContentDescription(string(R.string.daily_next_day)).performClick()
         composeTestRule.onNodeWithText(string(R.string.daily_return_today)).performClick()
         assertEquals(listOf(DailyAction.PreviousDay, DailyAction.NextDay, DailyAction.Today), actions)
+    }
+
+    @Test
+    fun dayActionsCarryTheSelectedDateAndCalendarConfirmationDispatchesIt() {
+        val dates = mutableListOf<LocalDate>()
+        val planned = mutableListOf<LocalDate>()
+        val actions = mutableListOf<DailyAction>()
+        val past = LocalDate.of(2025, 3, 4)
+        val future = past.plusYears(3)
+        val state = mutableStateOf(presentation(past, DailyDateRelation.PAST, DailyLoadState.Empty(emptyDaily)))
+        composeTestRule.setContent {
+            LifeTracingTheme {
+                DailyScreen(state.value, actions::add, onAddRecord = dates::add, onSchedule = planned::add)
+            }
+        }
+        composeTestRule.onNodeWithText(string(R.string.day_add_record)).performClick()
+        assertEquals(listOf(past), dates)
+        val header = composeTestRule.onNodeWithContentDescription(string(R.string.daily_date_past, localizedDate(past)))
+        header.performClick()
+        composeTestRule.onNode(hasText(localizedDate(past.withDayOfMonth(21))) and hasClickAction()).performClick()
+        composeTestRule.onNodeWithText(string(R.string.activity_editor_done)).performClick()
+        assertEquals(listOf(DailyAction.SelectDate(past.withDayOfMonth(21))), actions)
+        composeTestRule.runOnIdle {
+            state.value = presentation(future, DailyDateRelation.FUTURE, DailyLoadState.Empty(emptyDaily))
+        }
+        composeTestRule.onNodeWithText(string(R.string.day_add_record)).assertDoesNotExist()
+        composeTestRule.onNodeWithText(string(R.string.plan_add)).performClick()
+        assertEquals(listOf(future), planned)
     }
 
     @Test
@@ -451,7 +481,7 @@ class DailyScreenPresentationTest {
                 DailyRead(listOf(plan("Engaged plan", engaged = true)), emptyList(), emptyList(), null),
             )
         composeTestRule.onNodeWithText("Engaged plan").assertDoesNotExist()
-        composeTestRule.onNodeWithText(string(R.string.daily_no_plans)).assertExists()
+        composeTestRule.onNodeWithText(string(R.string.day_empty)).assertExists()
         composeTestRule.onNodeWithText(string(R.string.daily_plan_fulfilled)).assertDoesNotExist()
 
         harness.state.value =
@@ -628,7 +658,7 @@ class DailyScreenPresentationTest {
                 localizedTime(completedSequence.startedAt) + " – " + localizedTime(completedSequence.completedAt),
             )[0]
             .fetchSemanticsNode()
-        composeTestRule.onNodeWithText(string(R.string.daily_completed)).assertDoesNotExist()
+        composeTestRule.onNodeWithText(string(R.string.daily_completed)).assertExists()
         composeTestRule.onNodeWithText("Sequence child row").assertDoesNotExist()
         composeTestRule.onNodeWithText("Early sequence root").fetchSemanticsNode()
         composeTestRule.onNodeWithText(durationText(180)).fetchSemanticsNode()
@@ -804,6 +834,70 @@ class DailyScreenPresentationTest {
     }
 
     @Test
+    fun resumedActivityRetainsItsCompletedPauseAndStepClockIsNotDuplicated() {
+        fun range(
+            start: Long,
+            end: Long,
+        ): String {
+            val clock =
+                DateTimeFormatter
+                    .ofLocalizedTime(
+                        FormatStyle.MEDIUM,
+                    ).withLocale(effectiveLocale())
+                    .withZone(ZoneOffset.UTC)
+            return string(
+                R.string.day_timeline_bounds,
+                clock.format(instant(start)),
+                clock.format(instant(end)),
+                durationText(
+                    end - start,
+                ),
+            )
+        }
+        val paused = activity("Walk", TimeTrackingMode.STOPWATCH, pausedAtSeconds = 4)
+        val resumed =
+            paused.copy(
+                session = paused.session.copy(state = ActiveSessionState.RUNNING),
+                execution = ActivityExecutionTransitions.resume(paused.execution, instant(9)),
+            )
+        val harness = screen(daily(DailyActive.Activity(resumed), baseline(resumed, 11)), tick = 11_000)
+        composeTestRule.onNode(hasText(string(R.string.day_pause)) and hasText(range(4, 9))).assertExists()
+        composeTestRule.onNodeWithText(range(4, 9), useUnmergedTree = true).assertExists()
+        composeTestRule.onNodeWithText(string(R.string.day_wall_time), useUnmergedTree = true).assertExists()
+        composeTestRule.onNodeWithText(durationText(11), useUnmergedTree = true).assertExists()
+        composeTestRule.onNodeWithText(durationText(6), useUnmergedTree = true).assertExists()
+
+        val zeroLengthPause =
+            resumed.copy(execution = ActivityExecutionTransitions.resume(paused.execution, instant(4)))
+        harness.state.value = daily(DailyActive.Activity(zeroLengthPause), baseline(zeroLengthPause, 11))
+        composeTestRule.onNodeWithText(string(R.string.day_wall_time), useUnmergedTree = true).assertDoesNotExist()
+
+        val single = singleStepSequence(snapshot("One step")).active()
+        harness.state.value = daily(single, baseline(single.runtime, 11))
+        composeTestRule.onNodeWithText(string(R.string.day_current_step), useUnmergedTree = true).assertExists()
+        composeTestRule.onNodeWithText(string(R.string.day_wall_time), useUnmergedTree = true).assertDoesNotExist()
+        composeTestRule.onAllNodesWithText(durationText(11), useUnmergedTree = true).assertCountEquals(1)
+
+        val prior = stopwatchAfterPriorStep(paused = true).active()
+        harness.state.value = daily(prior, baseline(prior.runtime, 15))
+        composeTestRule.onNodeWithText("Prior timer", useUnmergedTree = true).assertExists()
+        composeTestRule.onNodeWithText(string(R.string.day_wall_time), useUnmergedTree = true).assertExists()
+        val priorBounds =
+            composeTestRule
+                .onNodeWithText(
+                    range(0, 10),
+                    useUnmergedTree = true,
+                ).getUnclippedBoundsInRoot()
+        val currentBounds =
+            composeTestRule
+                .onNodeWithText(
+                    "Current stopwatch",
+                    useUnmergedTree = true,
+                ).getUnclippedBoundsInRoot()
+        assertTrue(priorBounds.bottom <= currentBounds.top)
+    }
+
+    @Test
     fun sequence_timer_and_no_live_current_use_their_frozen_values() {
         val timerFixture =
             singleStepSequence(snapshot("Timer child", TimeTrackingMode.TIMER, TimerZeroBehavior.OVERTIME))
@@ -857,7 +951,7 @@ class DailyScreenPresentationTest {
                 "daily-expand-sequence",
             ).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, string(R.string.daily_waiting)))
         composeTestRule.onNodeWithText(string(R.string.daily_start_next)).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Waiting first").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Waiting first").assertExists()
         composeTestRule.onNodeWithText(string(R.string.daily_transition_countdown)).assertDoesNotExist()
 
         val runningCountdown = countdownSequence(paused = false).active()
@@ -866,7 +960,7 @@ class DailyScreenPresentationTest {
         composeTestRule.runOnIdle { harness.tick.longValue = 7_000 }
         composeTestRule.onNodeWithText(string(R.string.daily_transition_countdown)).assertIsDisplayed()
         composeTestRule.onNodeWithText(durationText(3)).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Countdown first").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Countdown first").assertExists()
         composeTestRule.runOnIdle { harness.tick.longValue = 8_000 }
         composeTestRule.onNodeWithText(durationText(2)).assertIsDisplayed()
         composeTestRule.onNodeWithText(string(R.string.daily_pause)).assertIsDisplayed()
@@ -878,7 +972,7 @@ class DailyScreenPresentationTest {
         composeTestRule.onNodeWithText(durationText(3)).assertIsDisplayed()
         composeTestRule.runOnIdle { harness.tick.longValue = 100_000 }
         composeTestRule.onNodeWithText(durationText(3)).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Countdown first").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Countdown first").assertExists()
         composeTestRule.onNodeWithText(string(R.string.daily_resume)).assertIsDisplayed()
 
         listOf("Go now", "Make next", "Runtime Add", "Do again", "Early End").forEach {
@@ -892,17 +986,18 @@ class DailyScreenPresentationTest {
         val actions = mutableListOf<DailyAction>()
         val running = activity("Accessible frozen Activity", TimeTrackingMode.STOPWATCH)
         val harness = screen(daily(DailyActive.Activity(running), baseline(running, 2)), actions, 2_000)
-        listOf(R.string.daily_planned, R.string.daily_completed).forEach {
-            composeTestRule
-                .onNode(hasText(string(it)) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-                .assertExists()
-        }
+        composeTestRule
+            .onNode(
+                hasText(
+                    string(R.string.daily_completed),
+                ) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading),
+            ).assertExists()
         composeTestRule
             .onNodeWithContentDescription(
                 string(R.string.daily_date_today, localizedDate(harness.state.value.selectedDate)),
             ).assertExists()
-        assertSectionAbove(running.snapshot.name, string(R.string.daily_planned))
-        assertSectionAbove(string(R.string.daily_planned), string(R.string.daily_completed))
+        assertSectionAbove(running.snapshot.name, string(R.string.daily_completed))
+        composeTestRule.onNodeWithText(string(R.string.daily_planned)).assertDoesNotExist()
         composeTestRule.onNodeWithContentDescription(string(R.string.daily_previous_day)).assert(
             SemanticsMatcher.expectValue(SemanticsProperties.TraversalIndex, 1f),
         )
@@ -930,8 +1025,8 @@ class DailyScreenPresentationTest {
         harness.state.value = harness.state.value.copy(load = DailyLoadState.Empty(emptyDaily))
         composeTestRule.onNodeWithText(string(R.string.daily_loading)).assertDoesNotExist()
         runtimeAction(R.string.daily_retry).assertDoesNotExist()
-        composeTestRule.onNodeWithText(string(R.string.daily_no_plans)).assertExists()
-        composeTestRule.onNodeWithText(string(R.string.daily_no_completed)).assertExists()
+        composeTestRule.onNodeWithText(string(R.string.day_empty)).assertExists()
+        composeTestRule.onNodeWithText(string(R.string.day_add_record)).assertExists()
         harness.state.value = daily(DailyActive.Activity(running), baseline(running, 2))
         runtimeAction(R.string.daily_pause).performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(listOf(DailyAction.Retry, DailyAction.PauseActivity), actions)
@@ -1053,6 +1148,18 @@ class DailyScreenPresentationTest {
     }
 
     @Test
+    fun dayShowsOnlyTheNearestUpcomingStep() {
+        val current = snapshot("First step")
+        val next = snapshot("Second step")
+        val later = snapshot("Third step")
+        val active = sequenceFixture(listOf(current, next, later), countdownSeconds = 0).active()
+        val state = daily(active, baseline(active.runtime, 1))
+        composeTestRule.setContent { LifeTracingTheme { DailyScreen(state, {}) } }
+        composeTestRule.onNodeWithText(next.name, useUnmergedTree = true).assertExists()
+        composeTestRule.onNodeWithText(later.name, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
     fun collapsedCountdownKeepsTimingAndTheFullNextStepReadableAcrossAppearanceChanges() {
         val appearance = mutableStateOf(PrimaryWorkflowAppearance.EnglishMinimum)
         val name = "Вечерняя тренировка с дополнительным шагом для восстановления дыхания"
@@ -1084,9 +1191,12 @@ class DailyScreenPresentationTest {
             val colors = if (configuration == PrimaryWorkflowAppearance.RussianMaximum) accent.dark else accent.light
             val preview =
                 composeTestRule
-                    .onNodeWithText(label(R.string.daily_next_step, name), useUnmergedTree = true)
+                    .onNodeWithText(name, useUnmergedTree = true)
                     .assertTextFullyVisible()
-            assertEquals(colors.onPrimaryContainer, preview.layoutInput.style.color)
+            assertEquals(
+                timelineSecondaryColor(colors.onPrimaryContainer, colors.primaryContainer),
+                preview.layoutInput.style.color,
+            )
             composeTestRule
                 .onNodeWithContentDescription(
                     label(R.string.daily_countdown_remaining, label(R.string.daily_duration_seconds, 0, 0, 3)),

@@ -1097,13 +1097,13 @@ class HistoryScreenPresentationTest {
             requireNotNull(performed.child).copy(
                 startedAt = first,
                 completedAt = second,
-                originalZoneId = ZoneId.of("Asia/Tokyo"),
-                originalUtcOffsetMinutes = 540,
+                originalZoneId = ZoneId.of("America/New_York"),
+                originalUtcOffsetMinutes = -240,
                 activeDuration = Duration.ofHours(1),
             )
         val sequenceDetail =
             sequence.copy(
-                root = sequence.root.copy(startedAt = first, completedAt = second),
+                root = sequence.root.copy(primaryLocalDate = date, startedAt = first, completedAt = second),
                 occurrences =
                     listOf(
                         performed.copy(enteredAt = first, completedAt = second, child = child),
@@ -1167,13 +1167,17 @@ class HistoryScreenPresentationTest {
             }
             composeTestRule.runOnIdle { detailMode.value = true }
             composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("occurrence:performed")
-            composeTestRule.onNodeWithTag("history-occurrence-performed").performClick()
-            val childSummary = composeTestRule.onNodeWithTag("sequence-child-${child.executionId.value}")
-            childSummary.assert(hasText(child.originalZoneId.id, substring = true))
+            val childSummary = composeTestRule.onNodeWithTag("history-occurrence-performed")
+            val childDate = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(russian)
+            childSummary.assert(hasText(childDate.format(first.atZone(child.originalZoneId)), substring = true))
             val clock = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(russian)
             for (endpoint in listOf(first, second)) {
                 childSummary.assert(hasText(clock.format(endpoint.atZone(child.originalZoneId)), substring = true))
             }
+            childSummary.performClick()
+            composeTestRule.onNodeWithText(child.originalZoneId.id).revealInViewport().assertIsDisplayed()
+            composeTestRule.onNodeWithTag("timeline-start").assertExists()
+            composeTestRule.onNodeWithTag("timeline-end").assertExists()
             composeTestRule.onNodeWithTag("timeline-apply").performClick()
             composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:root")
             val rootSummary = composeTestRule.onNodeWithTag("sequence-history-root")
@@ -1253,12 +1257,12 @@ class HistoryScreenPresentationTest {
     }
 
     @Test
-    fun productionActivityDetailShowsCorrectionOnlyForNonPlanAndDeleteForBoth() {
+    fun productionActivityOpensInEditorWithDeletionAndSaveAvailable() {
         setMutationDetail(activityDetail())
-        composeTestRule.onNodeWithTag("history-correct").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("history-delete").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("history-correct").performClick()
-        composeTestRule.onNodeWithTag("history-correction-started").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("history-correct").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("history-correction-started").revealInViewport().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("history-correction-save").revealInViewport().assertIsEnabled()
+        composeTestRule.onNodeWithTag("history-delete").revealInViewport().assertIsEnabled()
     }
 
     @Test
@@ -1279,7 +1283,7 @@ class HistoryScreenPresentationTest {
                 attempts.incrementAndGet()
                 error("delete failed")
             }
-        composeTestRule.onNodeWithTag("history-delete").performClick()
+        composeTestRule.onNodeWithTag("history-delete").revealInViewport().performClick()
         composeTestRule.onNodeWithTag("history-delete-confirm").performClick()
         composeTestRule.waitUntil(2_000) {
             controller.state.value.issue == ActivityHistoryMutationIssue.DELETE_FAILURE
@@ -1298,12 +1302,11 @@ class HistoryScreenPresentationTest {
         val detail = sequenceDetail(SequenceExecutionStatus.ENDED_EARLY, zone)
         composeTestRule.setContent { LifeTracingTheme { SequenceDetail(detail) } }
 
-        composeTestRule.onNodeWithText(text(R.string.timeline_root_details)).performClick()
+        composeTestRule.onNodeWithText(text(R.string.timeline_root_details)).assertDoesNotExist()
         composeTestRule.onNodeWithText(text(R.string.history_ended_early)).assertExists()
         composeTestRule.onNodeWithText(text(R.string.history_active_duration, "10:00")).assertExists()
         composeTestRule.onNodeWithText(text(R.string.history_pause_duration, "02:00")).assertExists()
         composeTestRule.onNodeWithText(text(R.string.history_wall_duration, "15:00")).assertExists()
-        composeTestRule.onNodeWithTag("timeline-apply").performClick()
         sequenceItem("occurrence:tombstone", "history-occurrence-tombstone").performClick()
         composeTestRule.onNodeWithTag("sequence-deleted-tombstone").assertExists()
         composeTestRule.onNodeWithTag("timeline-apply").performClick()
@@ -1329,11 +1332,12 @@ class HistoryScreenPresentationTest {
                 emptyList(),
             )
         setSequenceMutationDetail(base.copy(fields = listOf(field)))
-        composeTestRule.onNodeWithText(text(R.string.timeline_root_details)).performClick()
-        composeTestRule
-            .onNodeWithText(
-                text(R.string.history_actual_field, "Notes", text(R.string.manual_history_present_empty)),
-            ).assertExists()
+        composeTestRule.onNodeWithTag("timeline-root-field-empty").assert(
+            androidx.compose.ui.test.SemanticsMatcher.expectValue(
+                androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
+                text(R.string.manual_history_present_empty),
+            ),
+        )
     }
 
     @Test
@@ -1583,7 +1587,7 @@ class HistoryScreenPresentationTest {
         sequenceItem("occurrence:performed", "history-occurrence-performed").performClick()
         composeTestRule.onNodeWithTag("timeline-comment").performTextReplacement("Changed")
         composeTestRule.onNodeWithTag("timeline-apply").performClick()
-        composeTestRule.onNodeWithTag("timeline-save").performClick()
+        composeTestRule.onNodeWithTag("timeline-save").revealInViewport().performClick()
         composeTestRule.waitUntil(2_000) { controller.state.value.isMutating }
         composeTestRule.onNodeWithTag("timeline-save").assertIsNotEnabled()
         gate.complete(Unit)

@@ -502,12 +502,10 @@ class ManualActivityEntryScreenTest {
         compose.setContent {
             LifeTracingTheme { ManualActivityEntryScreen(state, { actions += it }, {}, readCurrent = { state }) }
         }
-        compose
-            .onNodeWithText(
-                ApplicationProvider.getApplicationContext<Context>().getString(R.string.manual_history_loading),
-            ).assertExists()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        compose.onNodeWithText(context.getString(R.string.manual_history_loading)).assertExists()
         compose.runOnIdle { state = state.copy(catalog = ManualEntryLoad.Content(emptyList())) }
-        compose.onNodeWithText("No reusable activities are available.").assertExists()
+        compose.onNodeWithText(context.getString(R.string.manual_history_catalog_empty)).assertExists()
         compose.onNodeWithTag("manual-history-load-more").assertDoesNotExist()
         compose.runOnIdle {
             state =
@@ -529,7 +527,7 @@ class ManualActivityEntryScreenTest {
                 null,
             )
         compose.runOnIdle { state = state.copy(catalog = ManualEntryLoad.Content(listOf(item))) }
-        compose.onNodeWithText("End of activity catalog.").assertExists()
+        compose.onNodeWithText(context.getString(R.string.manual_history_catalog_end)).assertExists()
         compose.onNodeWithTag("manual-history-load-more").assertDoesNotExist()
     }
 

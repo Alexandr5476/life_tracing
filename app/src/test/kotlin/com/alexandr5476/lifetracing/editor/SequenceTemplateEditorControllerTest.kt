@@ -42,6 +42,44 @@ import kotlin.coroutines.CoroutineContext
 @Suppress("LargeClass") // Editor boundary scenarios share one focused controller harness.
 class SequenceTemplateEditorControllerTest {
     @Test
+    fun launcherManipulationApplyKeepsTheSequenceAndStepLibraryChoiceInTheDraft() =
+        runBlocking {
+            var writes = 0
+            val controller =
+                SequenceTemplateEditorController(
+                    this,
+                    SequenceTemplateEditorTarget.New,
+                    { null },
+                    { emptyList() },
+                    { _, _, _ ->
+                        writes++
+                        error("Premature create")
+                    },
+                    { _, _, _, _ ->
+                        writes++
+                        error("Premature save")
+                    },
+                    { Instant.EPOCH },
+                )
+            controller.awaitReady()
+            val key = controller.newKey("step")
+            val local = StepActivityDraft.Local(controller.newLocalActivityDraft().copy(name = "Warmup"), false)
+            controller.updateDraft {
+                it.copy(name = "Workout", nodes = listOf(SequenceNodeDraft.Step(ActivityStepDraft(key, 0, local))))
+            }
+            controller.enterManipulation(key)
+            controller.updateDraft { it.copy(shortComment = "before breakfast") }
+            controller.stageManipulation()
+            assertEquals(null, controller.state.value.manipulation)
+            var submitted: SequenceTemplateDraft? = null
+            controller.submitCreation { submitted = it }
+            assertEquals("before breakfast", submitted?.shortComment)
+            assertEquals(local, (requireNotNull(submitted).nodes.single() as SequenceNodeDraft.Step).value.activity)
+            assertEquals(0, writes)
+            controller.close()
+        }
+
+    @Test
     fun pristineNewDoneCreatesExactlyOnce() =
         runBlocking {
             var creates = 0

@@ -141,6 +141,21 @@ class TemplateAuthoringRepository internal constructor(
         createdAt: Instant,
     ): SequenceTemplate = transaction { createSequenceTemplateLocked(draft, placement, createdAt) }
 
+    internal fun freezeNewSequence(
+        draft: SequenceTemplateDraft,
+        factory: com.alexandr5476.lifetracing.domain.SequenceSnapshotFactory,
+        createdAt: Instant,
+    ): com.alexandr5476.lifetracing.domain.SequenceConfigSnapshot {
+        TemplateAuthoringDraftValidator.requireValid(draft)
+        val fields = resolveSequenceFields(draft.fields, emptyList(), createdAt)
+        val resolved = resolveSequenceNodes(draft.nodes, null, emptyMap(), createdAt)
+        resolved.newSnapshots.forEach { database.activitySnapshotDao().insertAggregate(it.toEntityAggregate()) }
+        val modes = resolved.newSnapshots.associate { it.id to it.timeTrackingMode }
+        return factory.fromDraft(draft, fields, resolved.nodes, modes, createdAt).also {
+            database.sequenceSnapshotDao().insertAggregate(it.toEntityAggregate())
+        }
+    }
+
     fun saveSequenceTemplate(
         id: SequenceTemplateId,
         expectedRevision: Long,
@@ -264,7 +279,7 @@ class TemplateAuthoringRepository internal constructor(
             )
         }
 
-    private fun createActivityTemplateLocked(
+    internal fun createActivityTemplateLocked(
         draft: ActivityTemplateDraft,
         placement: TemplateLibraryPlacement,
         createdAt: Instant,
@@ -511,13 +526,20 @@ class TemplateAuthoringRepository internal constructor(
                     is StepActivityDraft.Local -> {
                         require(previous == null) { "Existing Step must preserve its committed snapshot identity" }
                         val configuration = snapshotFromDraft(activity.configuration, null, true, savedAt)
-                        val template =
-                            createActivityTemplateLocked(
-                                configuration.toNewTemplateDraft(null),
-                                TemplateLibraryPlacement(),
-                                savedAt,
-                            )
-                        activitySnapshotFactory().fromTemplate(template, savedAt).also { newSnapshots += it }.id
+                        val snapshot =
+                            if (activity.saveToLibrary) {
+                                val template =
+                                    createActivityTemplateLocked(
+                                        configuration.toNewTemplateDraft(null),
+                                        TemplateLibraryPlacement(),
+                                        savedAt,
+                                    )
+                                activitySnapshotFactory().fromTemplate(template, savedAt)
+                            } else {
+                                configuration
+                            }
+                        newSnapshots += snapshot
+                        snapshot.id
                     }
                     is StepActivityDraft.Duplicate -> {
                         require(draft.identity is DraftIdentity.New) { "Duplicate Step must receive a new identity" }

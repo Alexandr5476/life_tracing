@@ -354,7 +354,8 @@ class PlanCatalogPresentationTest {
                     ?.failure != null
         }
         keyboard.awaitFocus(search)
-        compose.onNodeWithText(context.getString(R.string.plan_catalog_search_failed)).assertIsDisplayed()
+        val catalogText = localized(fixture.language.value)
+        compose.onNodeWithText(catalogText.getString(R.string.plan_catalog_search_failed)).assertIsDisplayed()
         keyboard.sendKey(search, KeyEvent.KEYCODE_TAB)
         val retry = compose.onNodeWithTag("plan-catalog-retry")
         keyboard.awaitFocus(retry)
@@ -376,7 +377,7 @@ class PlanCatalogPresentationTest {
         keyboard.awaitFocus(compose.onNodeWithTag("plan-catalog-more"))
         compose
             .onNodeWithText(
-                context.getString(R.string.plan_catalog_append_failed),
+                catalogText.getString(R.string.plan_catalog_append_failed),
             ).revealInViewport()
             .assertIsDisplayed()
         focus("plan-catalog-retry")

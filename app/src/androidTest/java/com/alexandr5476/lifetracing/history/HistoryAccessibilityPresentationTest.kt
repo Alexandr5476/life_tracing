@@ -681,7 +681,7 @@ class HistoryAccessibilityPresentationTest {
     }
 
     @Test
-    fun readOnlyDetailPublishesLoadingRetryUnavailableAndFrozenConfiguredActualValuesWithoutWrites() {
+    fun directEditorPublishesLoadingRetryUnavailableAndActualValuesWithoutWrites() {
         val root = activity("detail")
         val detail =
             com.alexandr5476.lifetracing.domain.ActivityHistoryDetail(
@@ -764,26 +764,36 @@ class HistoryAccessibilityPresentationTest {
             third.complete(detail)
             compose.waitUntil(5_000) { controller.state.value.load is HistoryDetailLoad.Content }
             compose.onNodeWithText(root.title).assert(SemanticsMatcher.expectValue(SemanticsProperties.Heading, Unit))
-            val actual = text(R.string.history_actual_field, "Amount", "0 kg")
-            val configured = text(R.string.history_configured_value, "12.5 kg")
-            compose.onNode(hasContentDescription("$actual. $configured")).revealInViewport().assertIsDisplayed()
-            val missing = text(R.string.history_actual_field, "Notes", text(R.string.history_missing_value))
-            val default = text(R.string.history_configured_value, "Frozen default")
-            compose.onNode(hasContentDescription("$missing. $default")).revealInViewport().assertIsDisplayed()
+            val amount = compose.onNodeWithTag("history-correction-field-amount")
+            val notes = compose.onNodeWithTag("history-correction-field-missing")
+            amount.revealInViewport().assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.EditableText,
+                    androidx.compose.ui.text
+                        .AnnotatedString("0"),
+                ),
+            )
+            notes.revealInViewport().assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.StateDescription,
+                    text(R.string.manual_history_missing_value),
+                ),
+            )
+            compose.onNodeWithText("Frozen default", substring = true).assertDoesNotExist()
             compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
             compose.runOnIdle { assertEquals(1, backs) }
             for (mode in PrimaryWorkflowAppearance.entries) {
                 compose.runOnIdle { appearance.value = mode }
                 val resources = mode.resourcesContext(compose.activity)
-                val missingValue = resources.getString(R.string.history_missing_value)
-                val labels =
-                    listOf(
-                        resources.getString(R.string.history_field_value, "Amount", "0 kg"),
-                        resources.getString(R.string.history_configured_value, "12.5 kg"),
-                        resources.getString(R.string.history_field_value, "Notes", missingValue),
-                        resources.getString(R.string.history_configured_value, "Frozen default"),
-                    )
-                labels.forEach { compose.onNodeWithText(it, useUnmergedTree = true).assertTextFullyVisible() }
+                notes.revealInViewport().assert(
+                    SemanticsMatcher.expectValue(
+                        SemanticsProperties.StateDescription,
+                        resources.getString(R.string.manual_history_missing_value),
+                    ),
+                )
+                listOf("Amount (kg)", "Notes").forEach { label ->
+                    compose.onNodeWithText(label, useUnmergedTree = true).revealInViewport().assertTextFullyVisible()
+                }
             }
             compose.runOnIdle { assertEquals(1, backs) }
         } finally {

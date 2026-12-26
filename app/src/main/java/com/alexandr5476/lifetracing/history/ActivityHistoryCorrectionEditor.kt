@@ -3,7 +3,6 @@
 package com.alexandr5476.lifetracing.history
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
@@ -26,7 +25,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -37,13 +35,11 @@ import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityHistoryDetail
 import com.alexandr5476.lifetracing.domain.ActivityHistoryField
 import com.alexandr5476.lifetracing.domain.CustomFieldType
-import com.alexandr5476.lifetracing.ui.components.CategoryCheckbox
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
-import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.ZoneOffset
 
@@ -58,15 +54,23 @@ internal fun ActivityCorrectionEditor(
     val recovery = remember { FocusRequester() }
     CorrectionRecoveryTarget(initial)
     CorrectionEditorFocus(state, initial, recovery)
-    Text(stringResource(R.string.history_activity_record, detail.root.primaryLocalDate.toString()))
-    Text(stringResource(R.string.history_event_zone, draft.eventZoneId.id))
+    val splitZones = draft.eventZoneId != draft.endZoneId
+    if (!splitZones) Text(stringResource(R.string.history_event_zone, draft.eventZoneId.id))
+    detail.root.activeDuration?.let { Text(stringResource(R.string.history_active_duration, durationText(it))) }
     if (detail.root.planEntryId == null) {
         draft.startedText?.let { started ->
             CorrectionTimeInput(
                 started,
                 ActivityHistoryMutationAction::EditStarted,
-                stringResource(R.string.history_correction_started),
+                endpointLabel(
+                    R.string.history_correction_started,
+                    draft.eventZoneId,
+                    detail.root.startedAt,
+                    detail,
+                    splitZones,
+                ),
                 "history-correction-started",
+                draft.eventZoneId,
                 enabled,
                 state.issue.takeIf { state.issueEndpoint == ActivityCorrectionEndpoint.STARTED },
                 initial,
@@ -76,13 +80,29 @@ internal fun ActivityCorrectionEditor(
         CorrectionTimeInput(
             draft.completedText,
             ActivityHistoryMutationAction::EditCompleted,
-            stringResource(R.string.history_correction_completed),
+            endpointLabel(
+                R.string.history_correction_completed,
+                draft.endZoneId,
+                detail.root.completedAt,
+                detail,
+                splitZones,
+            ),
             "history-correction-completed",
+            draft.endZoneId,
             enabled,
             state.issue.takeIf { state.issueEndpoint == ActivityCorrectionEndpoint.COMPLETED },
             initial.takeIf { draft.startedText == null },
         )
         CorrectionOffsets(draft.completedOffsets, draft.completedOffset, false, enabled)
+    } else {
+        Text(
+            historyRootTimingInZone(
+                detail.root.startedAt,
+                detail.root.completedAt,
+                detail.originalZoneId,
+                detail.root.endZoneId,
+            ),
+        )
     }
     CorrectionInput(
         draft.shortComment,
@@ -92,9 +112,9 @@ internal fun ActivityCorrectionEditor(
         enabled,
         requester = initial.takeIf { detail.root.planEntryId != null },
     )
-    detail.fields.forEachIndexed { index, field ->
+    detail.fields.forEach { field ->
         key(field.id) {
-            CorrectionField(field, index, draft.values.getValue(field.id), state, enabled)
+            CorrectionField(field, draft.values.getValue(field.id), state, enabled)
         }
     }
     state.issue?.let { MutationIssue(it) }
@@ -102,7 +122,7 @@ internal fun ActivityCorrectionEditor(
     FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
         CorrectionButton(
             ActivityHistoryMutationAction.Cancel,
-            stringResource(R.string.manual_history_cancel),
+            stringResource(R.string.timeline_discard),
             "history-correction-cancel",
             enabled,
         )
@@ -116,7 +136,7 @@ internal fun ActivityCorrectionEditor(
                 ) {
                     R.string.history_correction_retry_save
                 } else {
-                    R.string.history_save_correction
+                    R.string.history_action_save
                 },
             ),
             "history-correction-save",
@@ -137,7 +157,10 @@ private fun CorrectionEditorFocus(
     val window = LocalWindowInfo.current
     LaunchedEffect(state.draftGeneration) {
         withFrameNanos { }
-        if (admission.canFocus() && window.isWindowFocused && !state.isMutating) initial.requestFocus()
+        val enteredFromDetail = !state.directEditor && !state.isMutating
+        if (enteredFromDetail && admission.canFocus() && window.isWindowFocused) {
+            initial.requestFocus()
+        }
     }
     LaunchedEffect(state.issue) {
         if (state.issue != null) {
@@ -148,11 +171,48 @@ private fun CorrectionEditorFocus(
 }
 
 @Composable
+private fun endpointLabel(
+    label: Int,
+    zone: java.time.ZoneId,
+    at: java.time.Instant?,
+    detail: ActivityHistoryDetail,
+    splitZones: Boolean,
+): String {
+    val start = detail.root.startedAt
+    val endZone = detail.root.endZoneId ?: detail.originalZoneId
+    val offsetChanges =
+        start != null &&
+            detail.originalZoneId.rules.getOffset(start) != endZone.rules.getOffset(detail.root.completedAt)
+    return historicalEndpointLabel(label, zone, at, splitZones, offsetChanges)
+}
+
+@Composable
+internal fun historicalEndpointLabel(
+    label: Int,
+    zone: java.time.ZoneId,
+    at: java.time.Instant?,
+    splitZones: Boolean,
+    offsetChanges: Boolean,
+): String {
+    val context = if (splitZones) zone.id else ""
+    val offset =
+        at?.takeIf { offsetChanges }?.let {
+            "UTC" +
+                zone.rules
+                    .getOffset(it)
+                    .id
+                    .replace("Z", "+00:00")
+        }
+    return listOfNotNull(stringResource(label), context.takeIf(String::isNotEmpty), offset).joinToString(" · ")
+}
+
+@Composable
 private fun CorrectionTimeInput(
     value: String,
     action: (String) -> ActivityHistoryMutationAction,
     label: String,
     tag: String,
+    zone: java.time.ZoneId,
     enabled: Boolean,
     issue: ActivityHistoryMutationIssue?,
     requester: FocusRequester?,
@@ -168,6 +228,7 @@ private fun CorrectionTimeInput(
         enabled,
         supportingText = issue?.let { { MutationIssue(it) } },
         acceptText = input,
+        zone = zone,
     )
 }
 
@@ -202,12 +263,10 @@ private fun CorrectionInput(
 @Composable
 private fun CorrectionField(
     field: ActivityHistoryField,
-    index: Int,
     draft: ActivityHistoryFieldDraft,
     state: ActivityHistoryMutationState,
     enabled: Boolean,
 ) {
-    val context = stringResource(R.string.manual_history_field_context, index + 1, field.name)
     val presence =
         stringResource(
             when {
@@ -217,121 +276,44 @@ private fun CorrectionField(
             },
         )
     val issue = state.issue.takeIf { state.issueFieldId == field.id }
-    val categoryError =
-        if (issue ==
-            ActivityHistoryMutationIssue.INVALID_CATEGORY
-        ) {
-            stringResource(R.string.manual_history_invalid_category)
-        } else {
-            null
-        }
-    Column(
-        modifier =
-            Modifier.testTag("history-correction-field-${field.id.value}-group").semantics {
-                if (categoryError !=
-                    null
-                ) {
-                    error(categoryError)
-                }
-            },
-        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-    ) {
-        Text(context, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-        Text(
-            stringResource(
-                when (field.type) {
-                    CustomFieldType.NUMBER -> R.string.activity_editor_number
-                    CustomFieldType.CATEGORY -> R.string.activity_editor_category
-                    CustomFieldType.TEXT -> R.string.activity_editor_text
-                },
-            ),
-        )
-        if (field.type == CustomFieldType.NUMBER) {
-            Text(
-                stringResource(
-                    R.string.manual_history_number_format,
-                    field.unit ?: stringResource(R.string.manual_history_no_unit),
-                    field.displayPrecision ?: DEFAULT_NUMBER_PRECISION,
-                ),
-            )
-        }
-        Text(
-            stringResource(
-                R.string.history_configured_value,
-                historyConfigured(
-                    field.configuredValue,
-                    field.categoryOptions.associate { it.id to it.label },
-                    field.displayPrecision,
-                    field.unit,
-                ),
-            ),
-        )
-        Text(presence, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        when (field.type) {
-            CustomFieldType.NUMBER, CustomFieldType.TEXT ->
-                CorrectionInput(
-                    if (field.type == CustomFieldType.NUMBER) draft.numberText else draft.text,
-                    {
-                        if (field.type ==
-                            CustomFieldType.NUMBER
-                        ) {
-                            ActivityHistoryMutationAction.EditNumber(field.id, it)
-                        } else {
-                            ActivityHistoryMutationAction.EditText(field.id, it)
-                        }
-                    },
-                    stringResource(R.string.manual_history_actual_context, context),
-                    "history-correction-field-${field.id.value}",
-                    enabled,
-                    issue,
-                    presence = presence,
-                )
-            CustomFieldType.CATEGORY -> {
-                Text(stringResource(R.string.manual_history_actual_context, context))
-                val options = field.categoryOptions
-                val checkbox = options.asCheckboxOptions { it.label }
-                if (checkbox != null) {
-                    val owner = LocalActivityCorrectionAdmission.current
-                    val yes = owner.action(ActivityHistoryMutationAction.SelectCategory(field.id, checkbox.yes.id))
-                    val no = owner.action(ActivityHistoryMutationAction.SelectCategory(field.id, checkbox.no.id))
-                    val checked = draft.selectedOptionId?.takeUnless { draft.missing }?.let { it == checkbox.yes.id }
-                    CategoryCheckbox(field.name, checked, enabled && owner.canFocus()) { if (it) yes() else no() }
-                } else {
-                    options.forEachIndexed { optionIndex, option ->
-                        key(option.id) {
-                            CorrectionButton(
-                                ActivityHistoryMutationAction.SelectCategory(field.id, option.id),
-                                option.label,
-                                "history-correction-option-${option.id.value}",
-                                enabled,
-                                selected = !draft.missing && draft.selectedOptionId == option.id,
-                                description =
-                                    stringResource(
-                                        R.string.manual_history_option_context,
-                                        context,
-                                        optionIndex + 1,
-                                        option.label,
-                                    ),
-                            )
-                        }
-                    }
-                }
-                issue?.let { MutationIssue(it) }
+    val owner = LocalActivityCorrectionAdmission.current
+    val input =
+        owner.input { text ->
+            if (field.type == CustomFieldType.NUMBER) {
+                ActivityHistoryMutationAction.EditNumber(field.id, text)
+            } else {
+                ActivityHistoryMutationAction.EditText(field.id, text)
             }
         }
-        val label =
-            stringResource(
-                if (draft.missing) R.string.manual_history_restore_value else R.string.manual_history_set_missing,
-            )
-        CorrectionButton(
-            ActivityHistoryMutationAction.SetMissing(field.id, !draft.missing),
-            label,
-            "history-correction-field-${field.id.value}-missing",
-            enabled,
-            description = stringResource(R.string.manual_history_choice_context, context, label),
-            presence = presence,
-        )
-    }
+    val options =
+        field.categoryOptions.associate {
+            it.id.value to
+                owner.action(ActivityHistoryMutationAction.SelectCategory(field.id, it.id))
+        }
+    val setMissing = owner.action(ActivityHistoryMutationAction.SetMissing(field.id, !draft.missing))
+    val value =
+        when (field.type) {
+            CustomFieldType.CATEGORY -> draft.selectedOptionId?.value
+            CustomFieldType.NUMBER -> draft.numberText
+            CustomFieldType.TEXT -> draft.text
+        }.takeUnless { draft.missing }
+    HistoryFieldInput(
+        field.name + field.unit?.let { " ($it)" }.orEmpty(),
+        field.type,
+        field.categoryOptions.map {
+            it.id.value to
+                it.label
+        },
+        value,
+        enabled,
+        "history-correction-field-${field.id.value}",
+        presence,
+        issue?.let { stringResource(it.correctionMessage()) },
+        input,
+        { options[it]?.invoke() },
+        { setMissing() },
+        { "history-correction-option-$it" },
+    )
 }
 
 @Composable
@@ -385,28 +367,23 @@ internal fun CorrectionOverlapWarning(state: ActivityHistoryMutationState) {
         withFrameNanos { }
         if (admission.canFocus() && window.isWindowFocused) cancel.requestFocus()
     }
-    (state.load as? HistoryDetailLoad.Content)?.value?.let { detail ->
-        Text(detail.root.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-        Text(stringResource(R.string.history_activity_record, detail.root.primaryLocalDate.toString()))
-    }
     state.draft?.let { draft ->
-        Text(stringResource(R.string.history_event_zone, draft.eventZoneId.id))
-        draft.startedText?.let {
-            Text(
-                stringResource(
-                    R.string.manual_history_choice_context,
-                    stringResource(R.string.history_correction_started),
-                    it,
-                ),
-            )
-        }
-        Text(
-            stringResource(
-                R.string.manual_history_choice_context,
-                stringResource(R.string.history_correction_completed),
-                draft.completedText,
-            ),
-        )
+        val start =
+            draft.startedText?.let {
+                (
+                    resolveHistoricalLocalDateTime(
+                        it,
+                        draft.eventZoneId,
+                        draft.startedOffset,
+                    ) as? HistoricalLocalDateTimeResolution.Resolved
+                )?.instant
+            }
+        val end =
+            (
+                resolveHistoricalLocalDateTime(draft.completedText, draft.endZoneId, draft.completedOffset)
+                    as? HistoricalLocalDateTimeResolution.Resolved
+            )?.instant
+        if (end != null) Text(historyRootTimingInZone(start, end, draft.eventZoneId, draft.endZoneId))
     }
     CorrectionStatus(R.string.history_overlap_warning)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
@@ -469,8 +446,6 @@ internal fun CorrectionButton(
 private fun CorrectionStatus(resource: Int) {
     Text(stringResource(resource), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
-
-private const val DEFAULT_NUMBER_PRECISION = 3
 
 @Composable
 private fun CorrectionRecoveryTarget(requester: FocusRequester) {

@@ -66,6 +66,7 @@ sealed interface LauncherLoad<out T> {
 data class LauncherHome(
     val recent: List<LibraryTrackable>,
     val pinned: List<LibraryTrackable>,
+    val hasBrowseableContents: Boolean = true,
 )
 
 sealed interface QuickMainValue {
@@ -105,7 +106,7 @@ sealed interface LauncherCommandState {
 
     data class Preflight(
         val attemptId: Long,
-        val targetId: LibraryTemplateId,
+        val targetId: LibraryTemplateId?,
         val duration: Duration,
         val startedAt: Instant,
         val endsAt: Instant,
@@ -340,6 +341,12 @@ internal sealed interface LauncherDurableCommand {
         override val zoneId: ZoneId = proposal.zoneId
     }
 
+    data class Authored(
+        val creation: AuthoredLaunch,
+        override val at: Instant,
+        override val zoneId: ZoneId,
+    ) : LauncherDurableCommand
+
     data class OneOff(
         val draft: ActivitySnapshotDraft,
         override val at: Instant,
@@ -408,6 +415,8 @@ class StartActivityController internal constructor(
     internal val liveSwitchPreviews: kotlinx.coroutines.flow.Flow<LiveSwitchPreview?> = emptyLiveSwitchPreviews,
     private val switchLive: suspend (ActiveSession, LauncherDurableCommand) -> LauncherCommit =
         { _, _ -> error("Switch unavailable") },
+    private val hasBrowseableContents: suspend () -> Boolean = { true },
+    private val setPinned: suspend (LibraryTemplateId, Boolean) -> Unit = { _, _ -> error("Pinning unavailable") },
 ) {
     internal var replaceCommand: (suspend (LauncherDurableCommand) -> LauncherCommit)? = null
         private set
@@ -452,6 +461,9 @@ class StartActivityController internal constructor(
     ): LauncherCommit =
         expectedSession(attempt)?.let { switchLive(it, command) } ?: (replaceCommand ?: execute)(command)
 
+    private var pendingCreation: AuthoredLaunch? = null
+    internal val creationName: String? get() = pendingCreation?.name
+
     private fun confirmSwitch(expected: ActiveSession?) {
         synchronized(lifecycleLock) {
             if (closed || !visible) return
@@ -459,6 +471,7 @@ class StartActivityController internal constructor(
             val conflict = state.command as? LauncherCommandState.Conflict ?: return
             mutableState.update { it.copy(command = LauncherCommandState.Idle) }
             when {
+                pendingCreation != null -> launchCreation(requireNotNull(pendingCreation), expected)
                 state.oneOff != null -> executeOneOff(expected)
                 state.options is LauncherLoad.Content -> submitOptions(conflict.overlapApproved, expected)
                 else -> launch(lastOverride, expected)
@@ -477,7 +490,7 @@ class StartActivityController internal constructor(
             is StartActivityAction.Search -> search(action.query)
             is StartActivityAction.Browse -> browse(action.folderId)
             is StartActivityAction.Select -> select(action.id)
-            is StartActivityAction.ReorderPinned -> reorder(action.completeOrderedIds)
+            is StartActivityAction.ReorderPinned -> changePins { reorderPinned(action.completeOrderedIds) }
             is StartActivityAction.Launch -> launch(action.mainValueOverride)
             StartActivityAction.RetryLaunch -> retryLaunch()
             is StartActivityAction.ConfirmSwitch -> confirmSwitch(action.expected)
@@ -597,7 +610,14 @@ class StartActivityController internal constructor(
             }
         scope.launch {
             try {
-                val home = LauncherHome(readRecent(recentLimit), readPinned())
+                val recent = readRecent(recentLimit)
+                val pinned = readPinned()
+                val home =
+                    LauncherHome(
+                        recent,
+                        pinned,
+                        recent.isNotEmpty() || pinned.isNotEmpty() || hasBrowseableContents(),
+                    )
                 publishRead(generation, homeGeneration, LauncherReadChannel.HOME) { state ->
                     state.copy(home = LauncherLoad.Content(home))
                 }
@@ -731,12 +751,25 @@ class StartActivityController internal constructor(
         onReadPublicationArbitrated(channel)
     }
 
-    private fun reorder(ids: List<LibraryTemplateId>) {
+    internal fun changeItemPin(
+        id: LibraryTemplateId,
+        pinned: Boolean,
+    ) {
+        if (!visible || mutableState.value.command != LauncherCommandState.Idle) return
+        changePins {
+            setPinned(id, pinned)
+            val current = mutableState.value
+            if (current.searchQuery.isNotBlank()) search(current.searchQuery)
+            if (current.browse is LauncherLoad.Content) browse(current.browseFolderId)
+        }
+    }
+
+    private fun changePins(change: suspend () -> Unit) {
         if (closed || mutableState.value.organizationInFlight) return
         mutableState.update { it.copy(organizationInFlight = true, organizationFailure = null) }
         scope.launch {
             try {
-                reorderPinned(ids)
+                change()
                 onPinnedOrderCommitted()
                 mutableState.update { it.copy(organizationInFlight = false) }
                 refreshHome()
@@ -1180,6 +1213,52 @@ class StartActivityController internal constructor(
         val validation: StartOptionsValidation.Invalid,
     ) : IllegalArgumentException()
 
+    internal fun resetCreation() {
+        synchronized(lifecycleLock) {
+            cancelPendingLaunchLocked()
+            val command = mutableState.value.command
+            if (command is LauncherCommandState.Committing || command.isCommittedResult()) return
+            pendingCreation = null
+            mutableState.update { it.copy(command = LauncherCommandState.Idle) }
+        }
+    }
+
+    internal fun launchCreation(
+        creation: AuthoredLaunch,
+        expected: ActiveSession? = null,
+    ) {
+        synchronized(lifecycleLock) {
+            if (closed || !visible || mutableState.value.command != LauncherCommandState.Idle) return
+            pendingCreation = creation
+            val attempt = nextAttempt(expected)
+            mutableState.update { it.copy(command = LauncherCommandState.Checking(attempt)) }
+            pendingLaunchJob =
+                scope.launch {
+                    try {
+                        if (replaceCommand == null && creation.isLive && expected == null && hasLiveSession()) {
+                            publishAttempt(attempt, checkingAttempt(attempt), LauncherCommandState.Conflict("Occupied"))
+                        } else {
+                            val duration = if (replaceCommand == null) creation.countdown else Duration.ZERO
+                            scheduleCommit(attempt, null, duration) {
+                                commit(
+                                    attempt,
+                                    null,
+                                ) { at, zone -> LauncherDurableCommand.Authored(creation, at, zone) }
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        publishAttempt(
+                            attempt,
+                            checkingAttempt(attempt),
+                            LauncherCommandState.Rejected(failure.message()),
+                        )
+                    }
+                }
+        }
+    }
+
     private fun launch(
         override: QuickMainValueOverride?,
         expected: ActiveSession? = null,
@@ -1213,7 +1292,7 @@ class StartActivityController internal constructor(
         try {
             if (replaceCommand != null) {
                 require(target is LibraryLaunchTarget.Activity)
-                beginDurable(attemptId, target, override, fromPreflight = false)
+                beginDurable(attemptId, fromPreflight = false) { commit(attemptId, target, override) }
                 return
             }
             val hasConflict = initialLiveConflict?.invoke(target) ?: (target.isLive && hasLiveSession())
@@ -1225,11 +1304,7 @@ class StartActivityController internal constructor(
                 )
                 return
             }
-            if (target.startCountdown.isZero) {
-                beginDurable(attemptId, target, override, fromPreflight = false)
-            } else {
-                startPreflight(attemptId, target, override)
-            }
+            scheduleCommit(attemptId, target.id, target.startCountdown) { commit(attemptId, target, override) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (ignored: StaleLauncherTargetException) {
@@ -1243,24 +1318,29 @@ class StartActivityController internal constructor(
         }
     }
 
-    private fun startPreflight(
+    private fun scheduleCommit(
         attemptId: Long,
-        target: LibraryLaunchTarget,
-        override: QuickMainValueOverride?,
+        targetId: LibraryTemplateId?,
+        countdown: Duration,
+        commit: suspend () -> Unit,
     ) {
+        if (countdown.isZero) {
+            beginDurable(attemptId, fromPreflight = false, commit)
+            return
+        }
         val startedAt = wallClock.now()
         val preflight =
             LauncherCommandState.Preflight(
                 attemptId,
-                target.id,
-                target.startCountdown,
+                targetId,
+                countdown,
                 startedAt,
-                startedAt.plus(target.startCountdown),
+                startedAt.plus(countdown),
             )
         if (!publishAttempt(attemptId, checkingAttempt(attemptId), preflight)) return
         val handle =
-            preflightScheduler.schedule(target.startCountdown) {
-                beginDurable(attemptId, target, override, fromPreflight = true)
+            preflightScheduler.schedule(countdown) {
+                beginDurable(attemptId, fromPreflight = true, commit)
             }
         synchronized(lifecycleLock) {
             val current = mutableState.value.command
@@ -1277,9 +1357,8 @@ class StartActivityController internal constructor(
 
     private fun beginDurable(
         attemptId: Long,
-        target: LibraryLaunchTarget,
-        override: QuickMainValueOverride?,
         fromPreflight: Boolean,
+        commit: suspend () -> Unit,
     ) {
         synchronized(lifecycleLock) {
             val current = mutableState.value.command
@@ -1293,7 +1372,7 @@ class StartActivityController internal constructor(
             preflightHandle?.cancel()
             preflightHandle = null
             mutableState.update { it.copy(command = LauncherCommandState.Committing(attemptId)) }
-            pendingLaunchJob = scope.launch { commit(attemptId, target, override) }
+            pendingLaunchJob = scope.launch { commit() }
         }
     }
 
@@ -1301,27 +1380,31 @@ class StartActivityController internal constructor(
         attemptId: Long,
         target: LibraryLaunchTarget,
         override: QuickMainValueOverride?,
-    ) {
-        val admission =
-            mutationGate.admit {
-                val now = wallClock.now()
-                when (target) {
-                    is LibraryLaunchTarget.Activity ->
-                        if (target.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) {
-                            LauncherDurableCommand.CompleteNoLive(
-                                target.id.id,
-                                override,
-                                target.revision,
-                                now,
-                                zoneId(),
-                            )
-                        } else {
-                            LauncherDurableCommand.StartActivity(target.id.id, target.revision, now, zoneId())
-                        }
-                    is LibraryLaunchTarget.Sequence ->
-                        LauncherDurableCommand.StartSequence(target.id.id, target.revision, now, zoneId())
+    ) = commit(attemptId, target.id) { now, zone ->
+        when (target) {
+            is LibraryLaunchTarget.Activity ->
+                if (target.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) {
+                    LauncherDurableCommand.CompleteNoLive(
+                        target.id.id,
+                        override,
+                        target.revision,
+                        now,
+                        zone,
+                    )
+                } else {
+                    LauncherDurableCommand.StartActivity(target.id.id, target.revision, now, zone)
                 }
-            }
+            is LibraryLaunchTarget.Sequence ->
+                LauncherDurableCommand.StartSequence(target.id.id, target.revision, now, zone)
+        }
+    }
+
+    private suspend fun commit(
+        attemptId: Long,
+        targetId: LibraryTemplateId?,
+        build: (Instant, ZoneId) -> LauncherDurableCommand,
+    ) {
+        val admission = mutationGate.admit { build(wallClock.now(), zoneId()) }
         val committed =
             try {
                 requireNotNull(admission).turn.run { executeAttempt(attemptId, admission.command) }
@@ -1331,7 +1414,11 @@ class StartActivityController internal constructor(
                 publishCommitResult(attemptId, LauncherCommandState.Conflict(conflict.message()))
                 return
             } catch (ignored: StaleLauncherTargetException) {
-                rehydrateTarget(attemptId, target.id, committingAttempt(attemptId))
+                if (targetId != null) {
+                    rehydrateTarget(attemptId, targetId, committingAttempt(attemptId))
+                } else {
+                    publishCommitResult(attemptId, LauncherCommandState.Rejected(ignored.message()))
+                }
                 return
             } catch (failure: Exception) {
                 publishCommitResult(attemptId, LauncherCommandState.Rejected(failure.message()))

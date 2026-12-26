@@ -191,7 +191,7 @@ internal fun StatisticsScreen(
             ) {
                 item(StatisticsOverviewItem.HEADER) {
                     StatisticsHeader(
-                        R.string.statistics_title,
+                        null,
                         "statistics",
                         admission,
                         onRefresh,
@@ -235,18 +235,20 @@ internal fun StatisticsScreen(
 
 @Composable
 internal fun StatisticsHeader(
-    title: Int,
+    title: Int?,
     tag: String,
     admission: StatisticsActionAdmission,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-        Text(
-            stringResource(title),
-            Modifier.semantics { heading() },
-            style = MaterialTheme.typography.headlineSmall,
-        )
+        if (title != null) {
+            Text(
+                stringResource(title),
+                Modifier.semantics { heading() },
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
             StatisticsTextButton(admission, onRefresh, Modifier.testTag("$tag-refresh")) {
                 Text(stringResource(R.string.statistics_refresh))

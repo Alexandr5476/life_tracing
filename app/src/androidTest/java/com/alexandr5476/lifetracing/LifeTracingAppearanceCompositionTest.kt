@@ -2,6 +2,7 @@ package com.alexandr5476.lifetracing
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
@@ -10,6 +11,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -17,6 +19,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
+import com.alexandr5476.lifetracing.ui.components.PrimaryTab
+import com.alexandr5476.lifetracing.ui.components.PrimaryTabs
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -24,6 +28,24 @@ import org.junit.Test
 class LifeTracingAppearanceCompositionTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun narrowNavigationKeepsReadableSelectedLabelAndAccessibleDestinations() {
+        val current = mutableStateOf(PrimaryTab.DAY)
+        compose.setContent {
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density, fontScale = 2f)) {
+                Box(Modifier.width(280.dp)) {
+                    PrimaryTabs(current.value, onSelect = { current.value = it })
+                }
+            }
+        }
+        val settings = compose.activity.getString(PrimaryTab.SETTINGS.label)
+        compose.onNodeWithText(settings, useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription(settings).performClick()
+        compose.onNodeWithContentDescription(settings).assertExists()
+        compose.runOnIdle { assertEquals(PrimaryTab.SETTINGS, current.value) }
+    }
 
     @Test
     fun darkBackgroundStaysBlackForEveryAccentAndTabsShareOneCompactRow() {

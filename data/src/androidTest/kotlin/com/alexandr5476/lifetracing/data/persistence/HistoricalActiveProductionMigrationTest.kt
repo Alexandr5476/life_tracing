@@ -61,6 +61,7 @@ class HistoricalActiveProductionMigrationTest {
     private val database get() = requireNotNull(reference)
     private var liveReference: LiveSessionRepository? = null
     private val live get() = requireNotNull(liveReference)
+    private lateinit var observedZone: java.time.ZoneId
     private var original = emptyMap<String, List<List<String?>>>()
 
     @get:Rule
@@ -134,6 +135,7 @@ class HistoricalActiveProductionMigrationTest {
             resumed.execution.copy(
                 status = ActivityExecutionStatus.COMPLETED,
                 completedAt = fixture.at(120),
+                endZoneId = observedZone,
                 activeDuration = Duration.ofSeconds(30),
                 updatedAt = fixture.at(120),
             )
@@ -350,6 +352,7 @@ class HistoricalActiveProductionMigrationTest {
             fixture.standalone.copy(
                 status = ActivityExecutionStatus.COMPLETED,
                 completedAt = fixture.at(40),
+                endZoneId = observedZone.takeIf { delivery == deadline.at },
                 activeDuration = Duration.ofSeconds(30),
                 updatedAt = fixture.at(40),
             )
@@ -515,6 +518,7 @@ class HistoricalActiveProductionMigrationTest {
     }
 
     private fun recover(fixture: HistoricalActiveV8Fixture): HistoricalActiveV8Fixture {
+        observedZone = fixture.zone
         LifeTracingMigrationTestDatabaseFactory.createVersion8(helper, name).use { source ->
             assertEquals(8, source.version)
             source.execSQL("PRAGMA foreign_keys = ON")
@@ -536,7 +540,7 @@ class HistoricalActiveProductionMigrationTest {
                     .readCurrentIntegrity()
                     .keys
                     .associateWith { source.factRows(it) }
-                    .withLiveDetailDefaults()
+                    .withCurrentHistoryDefaults()
         }
         // Historical connection is closed before the registered production migration chain executes.
         reopen()
@@ -689,7 +693,7 @@ class HistoricalActiveProductionMigrationTest {
         reference = LifeTracingDatabase.builder(context, name).allowMainThreadQueries().build()
         assertTrue(context.getDatabasePath(name).isFile)
         database.openHelper.writableDatabase.assertCurrentIntegrity()
-        liveReference = LiveSessionRepository.create(database)
+        liveReference = LiveSessionRepository.create(database, endpointZones = CurrentZoneIdProvider { observedZone })
     }
 
     private companion object {
