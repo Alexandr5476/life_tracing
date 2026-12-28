@@ -131,7 +131,7 @@ class ExpandedLiveSequenceRepositoryTest {
 
         assertEquals("Frozen expanded", expanded.runtime.snapshot.name)
         assertEquals(
-            "Frozen a",
+            "Changed source Activity",
             expanded.occurrences
                 .first()
                 .activity.name,
@@ -145,7 +145,7 @@ class ExpandedLiveSequenceRepositoryTest {
                 .toSet(),
         )
         assertEquals(
-            "runtime-source",
+            "Changed mutable template",
             expanded.occurrences
                 .last()
                 .activity.name,
@@ -219,6 +219,9 @@ class ExpandedLiveSequenceRepositoryTest {
         assertEquals(1, sql.count { "from activity_execution_pauses where activity_execution_id in" in it })
         assertEquals(1, sql.count { "from activity_execution_field_values where activity_execution_id in" in it })
         assertFalse(sql.any { "from activity_templates" in it || "from sequence_templates" in it })
+        assertEquals(1, sql.count { "from activity_snapshots as s left join activity_templates" in it })
+        assertEquals("Frozen a", database.activitySnapshotDao().getById("a")?.name)
+        assertEquals("runtime-source", database.activitySnapshotDao().getById(added.activitySnapshotId.value)?.name)
     }
 
     @Test
@@ -312,7 +315,14 @@ class ExpandedLiveSequenceRepositoryTest {
         assertEquals(901, expanded.runtime.activitySnapshots.size)
         assertEquals(901, expanded.occurrences.count { it.childExecution != null })
         val sql = observedSql.map(String::lowercase)
-        assertEquals(2, sql.count { it.startsWith("select * from activity_snapshots where id in") })
+        assertEquals(
+            2,
+            sql.count {
+                "from activity_snapshots as s left join activity_templates" in it &&
+                    "where s.id in" in it
+            },
+        )
+        assertFalse(sql.any { "from activity_templates" in it })
         assertEquals(
             1,
             sql.count { "from activity_executions" in it && "context_type = 'sequence_child'" in it },

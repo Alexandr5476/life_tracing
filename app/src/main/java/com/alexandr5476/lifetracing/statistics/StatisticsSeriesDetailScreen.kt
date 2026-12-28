@@ -40,8 +40,6 @@ import com.alexandr5476.lifetracing.domain.StatisticsFieldId
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesDetail
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
-import com.alexandr5476.lifetracing.domain.StatisticsSeriesKind
-import com.alexandr5476.lifetracing.domain.StatisticsSeriesSourceState
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesSummary
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
@@ -93,18 +91,6 @@ internal fun StatisticsSeriesDetailScreen(
                 contentPadding = PaddingValues(MaterialTheme.spacing.large),
                 verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
             ) {
-                item(DetailAnchor.HEADER) {
-                    StatisticsHeader(
-                        R.string.statistics_detail_title,
-                        "statistics-detail",
-                        admission,
-                        onRefresh,
-                        focus.target(DetailAnchor.HEADER).focusGroup(),
-                    )
-                }
-                item(DetailAnchor.STATUS) {
-                    DetailStatus(state, admission, focus, onRefresh)
-                }
                 item(DetailAnchor.PERIOD) {
                     StatisticsPeriodControls(
                         editor,
@@ -114,6 +100,9 @@ internal fun StatisticsSeriesDetailScreen(
                         onSelectPeriod,
                         focus.target(DetailAnchor.PERIOD).focusGroup(),
                     )
+                }
+                item(DetailAnchor.STATUS) {
+                    DetailStatus(state, admission, focus, onRefresh)
                 }
                 if (detail != null) detailResults(detail, rows, focus, admission)
             }
@@ -159,23 +148,23 @@ private fun DetailStatus(
         when (state.load) {
             StatisticsSeriesDetailLoadState.Loading -> R.string.statistics_loading to "statistics-detail-loading"
             StatisticsSeriesDetailLoadState.Failure -> R.string.statistics_failure to "statistics-detail-failure"
-            is StatisticsSeriesDetailLoadState.Content -> R.string.statistics_loaded to "statistics-detail-content"
+            is StatisticsSeriesDetailLoadState.Content ->
+                R.string.statistics_detail_title to
+                    "statistics-detail-content"
         }
-    Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-        StatisticsResultStatus(
-            message,
-            statisticsPeriodDescription(state.selectedPeriod),
-            detailReadTarget(focus, DetailAnchor.STATUS, admission).testTag(tag),
+    val failure = state.load == StatisticsSeriesDetailLoadState.Failure
+    StatisticsResultStatus(
+        message,
+        statisticsPeriodDescription(state.selectedPeriod),
+        detailReadTarget(focus, DetailAnchor.STATUS, admission).testTag(tag),
+    ) {
+        StatisticsRefresh(
+            admission,
+            failure,
+            "statistics-detail",
+            focus.target(if (failure) DetailAnchor.RETRY else DetailAnchor.HEADER),
+            onRefresh,
         )
-        if (state.load == StatisticsSeriesDetailLoadState.Failure) {
-            StatisticsSecondaryButton(
-                admission,
-                onRefresh,
-                focus.target(DetailAnchor.RETRY).testTag("statistics-detail-retry"),
-            ) {
-                Text(stringResource(R.string.statistics_retry))
-            }
-        }
     }
 }
 
@@ -185,19 +174,6 @@ private fun SeriesHeading(
     focus: StatisticsOverviewFocus,
     admission: StatisticsActionAdmission,
 ) {
-    val kind =
-        when (series.kind) {
-            StatisticsSeriesKind.ACTIVITY -> R.string.statistics_kind_activity
-            StatisticsSeriesKind.SEQUENCE -> R.string.statistics_kind_sequence
-            StatisticsSeriesKind.ONE_OFF_BUCKET -> R.string.statistics_kind_one_off
-        }
-    val source =
-        when (series.sourceState) {
-            StatisticsSeriesSourceState.ACTIVE_SOURCE -> R.string.statistics_source_active
-            StatisticsSeriesSourceState.ARCHIVED_SOURCE -> R.string.statistics_source_archived
-            StatisticsSeriesSourceState.NO_CURRENT_SOURCE -> R.string.statistics_source_missing
-            StatisticsSeriesSourceState.SYSTEM_ONE_OFF -> R.string.statistics_source_system
-        }
     Column(
         detailReadTarget(focus, DetailAnchor.SERIES, admission)
             .testTag("statistics-detail-series-${series.id.value}")
@@ -207,8 +183,7 @@ private fun SeriesHeading(
             },
     ) {
         Text(series.displayName, style = MaterialTheme.typography.titleLarge)
-        Text(stringResource(R.string.statistics_detail_kind, stringResource(kind)))
-        Text(stringResource(source))
+        SeriesSource(series, detailed = true)
     }
 }
 

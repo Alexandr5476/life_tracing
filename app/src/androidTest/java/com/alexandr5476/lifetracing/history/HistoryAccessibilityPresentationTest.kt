@@ -233,7 +233,8 @@ class HistoryAccessibilityPresentationTest {
                 .single()
         val absent = description(noLive)
         assertTrue(absent.contains(text(R.string.history_no_live)))
-        assertTrue(absent.contains(text(R.string.history_active_duration, text(R.string.history_missing_value))))
+        assertTrue(!absent.contains(text(R.string.history_active_duration, text(R.string.history_missing_value))))
+        assertTrue(!absent.contains(text(R.string.history_active_duration, "00:00")))
         val startLabel = text(R.string.history_timed_range, "START", "END").substringBefore("START")
         assertTrue(!absent.contains(startLabel))
         val timed = description(zero)
@@ -318,16 +319,12 @@ class HistoryAccessibilityPresentationTest {
             val resources = mode.resourcesContext(compose.activity)
             val language = resources.resources.configuration.locales[0]
             val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(language).withZone(zone)
-            val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(language).withZone(zone)
+            val time = DateTimeFormatter.ofPattern("HH:mm", language).withZone(zone)
 
             fun crossingRange(
                 start: Instant,
                 end: Instant,
-            ): String {
-                val hasSecondDate = start.atZone(zone).toLocalDate() != end.atZone(zone).toLocalDate()
-                return date.format(start) + " · " + time.format(start) + " (UTC-04:00) – " +
-                    (if (hasSecondDate) date.format(end) + " · " else "") + time.format(end) + " (UTC-05:00)"
-            }
+            ) = time.format(start) + "–" + time.format(end)
 
             fun visible(text: String) {
                 compose.onNodeWithText(text, useUnmergedTree = true).assertTextFullyVisible()
@@ -339,13 +336,12 @@ class HistoryAccessibilityPresentationTest {
             visible(crossingRange(first, second))
             visible(crossing.title)
             visible(crossingRange(beforeMidnight, second))
-            visible(date.format(second) + " · " + time.format(second) + " · UTC-05:00")
-            visible(
-                resources.getString(
-                    R.string.history_active_duration,
-                    resources.getString(R.string.history_missing_value),
-                ),
-            )
+            visible(time.format(second))
+            val sequence = compose.onNodeWithTag(historyTag(crossing))
+            sequence.assert(hasContentDescription(date.format(beforeMidnight), substring = true))
+            sequence.assert(hasContentDescription(date.format(second), substring = true))
+            sequence.assert(hasContentDescription("UTC-04:00", substring = true))
+            sequence.assert(hasContentDescription("UTC-05:00", substring = true))
             compose.onNodeWithTag("history-heading").revealInViewport().assertIsDisplayed()
             compose.onNodeWithTag("history-add-completed-activity").revealInViewport().assertIsEnabled()
         }

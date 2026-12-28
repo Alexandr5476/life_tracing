@@ -276,6 +276,36 @@ class SequenceStepSourceAccessibilityTest {
     }
 
     @Test
+    fun updatingALinkedActivityDisclosesBothNamesBeforeItCanRenameHistory() {
+        sourceStatus = ActivityTemplateSourceStatus(SOURCE, 4, false, "Ходьба")
+        present()
+        open("Ходьба")
+        val warning = text(R.string.sequence_source_rename, "Ходьба", "Same name")
+        val update = compose.onLazyNode(hasText(warning) and hasClickAction())
+        update.assertIsDisplayed().assertIsEnabled()
+        assertTrue(
+            update
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.ContentDescription]
+                .single()
+                .contains(warning),
+        )
+        assertEquals(0, writes)
+    }
+
+    @Test
+    fun renamedArchivedSourceLabelsLocallyModifiedStepAndItsControlsWithoutChangingDraft() {
+        sourceStatus = ActivityTemplateSourceStatus(SOURCE, 4, true, "Ходьба")
+        val controller = present()
+        compose.onLazyNode(hasText("Ходьба")).assertIsDisplayed()
+        compose.onLazyNode(hasText("Same name")).assertIsDisplayed()
+        open("Ходьба")
+        native(R.string.sequence_editor_save_as_new_template).assertIsEnabled()
+        assertEquals(canonical.toAuthoringDraft(), controller.state.value.readyDraft())
+        assertEquals(0, writes)
+    }
+
+    @Test
     fun nativeSourceAvailabilityDistinguishesActiveArchivedMissingAndUnlinkedWithoutPickerReads() {
         val controller = present()
         open()
@@ -493,7 +523,7 @@ class SequenceStepSourceAccessibilityTest {
                         (OTHER_SOURCE to ActivityTemplateSourceStatus(OTHER_SOURCE, 9, false))
                 },
                 updateFromSource = { _, target, _, _ -> write(target) },
-                updateSource = { _, target, _, _, _ -> write(target) },
+                updateSource = { _, target, _, _, _, _ -> write(target) },
                 saveAsNewSource = { _, target, _, _ -> write(target) },
             )
         editor = controller
@@ -543,14 +573,14 @@ class SequenceStepSourceAccessibilityTest {
             controller.state.value.load is SequenceTemplateEditorLoad.Ready
         }
 
-    private fun open() =
+    private fun open(name: String = "Same name") =
         activate(
             compose.onLazyNode(
                 hasContentDescription(
                     text(
                         R.string.activity_editor_control_context,
                         text(R.string.sequence_editor_edit_step),
-                        text(R.string.sequence_manipulation_top_step, "Same name", 1),
+                        text(R.string.sequence_manipulation_top_step, name, 1),
                     ),
                 ),
             ),

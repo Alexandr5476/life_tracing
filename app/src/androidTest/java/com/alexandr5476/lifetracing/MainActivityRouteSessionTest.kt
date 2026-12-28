@@ -7,12 +7,14 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -64,6 +66,7 @@ import com.alexandr5476.lifetracing.domain.ReusableActivityCatalogItem
 import com.alexandr5476.lifetracing.domain.SequenceExecutionId
 import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
 import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
+import com.alexandr5476.lifetracing.domain.SequenceTemplateSettings
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
 import com.alexandr5476.lifetracing.domain.TagId
@@ -2398,7 +2401,7 @@ class MainActivityRouteSessionTest {
 
         assertSame(first, composeTestRule.activity.startActivityRouteSessions.activeSession)
         assertEquals(pending, first.interaction.pendingSelectionId)
-        composeTestRule.onNodeWithTag("launcher-heading").assertExists()
+        composeTestRule.onNodeWithTag("launcher-search").assertExists()
         val launcherHost = composeTestRule.activity
         composeTestRule.runOnUiThread {
             launcherHost.onBackPressedDispatcher.onBackPressed()
@@ -2419,7 +2422,7 @@ class MainActivityRouteSessionTest {
         assertNull(next.interaction.quickEditor)
         assertEquals(0, next.interaction.browsePath.size)
 
-        composeTestRule.onNodeWithTag("launcher-heading").assertExists()
+        composeTestRule.onNodeWithTag("launcher-search").assertExists()
         deviceBack()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.startActivityRouteSessions.activeSession == null
@@ -2580,6 +2583,131 @@ class MainActivityRouteSessionTest {
     }
 
     @Test
+    fun libraryPlayRevealsTheSingleActiveExecutionOnTodayAndSurvivesRecreation() {
+        val fixture = returnFixture(countdown = Duration.ZERO, withMainValue = false)
+        val live = LiveSessionRepository.create(composeTestRule.activity)
+        clearLiveSession(live)
+        try {
+            composeTestRule
+                .onNodeWithContentDescription(
+                    composeTestRule.activity.getString(R.string.daily_previous_day),
+                ).performClick()
+            enterFilteredFolderSearch(fixture)
+            val play = composeTestRule.onNodeWithTag("library-quick-start").revealInViewport()
+            val retained = requireNotNull(play.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+            composeTestRule.runOnUiThread {
+                retained()
+                retained()
+            }
+            composeTestRule.waitUntil(5_000) {
+                live.getActiveSession() != null &&
+                    composeTestRule.activity.startActivityRouteSessions.activeSession == null
+            }
+            val id = requireNotNull(live.getActiveSession()?.activityExecutionId)
+
+            fun verify() {
+                composeTestRule.onNodeWithTag("library-search").assertDoesNotExist()
+                composeTestRule
+                    .onNodeWithContentDescription(
+                        composeTestRule.activity.getString(R.string.daily_return_today),
+                    ).assertDoesNotExist()
+                composeTestRule.waitUntil(5_000) {
+                    composeTestRule.onAllNodesWithText(fixture.activity.name).fetchSemanticsNodes().isNotEmpty()
+                }
+                composeTestRule.onNodeWithText(fixture.activity.name).assertIsDisplayed()
+                assertEquals(id, live.getActiveSession()?.activityExecutionId)
+                assertEquals(1, durableCount("activity_executions", fixture.activity.id.value))
+            }
+            verify()
+            composeTestRule.activityRule.scenario.recreate()
+            composeTestRule.runOnUiThread { retained() }
+            verify()
+        } finally {
+            clearLiveSession(live)
+        }
+    }
+
+    @Test
+    fun librarySequenceOptionsKeepOneInstantAndShowTheReconciledStepOnToday() {
+        val live = LiveSessionRepository.create(composeTestRule.activity)
+        clearLiveSession(live)
+        val suffix = System.nanoTime().toString()
+        val sequence =
+            TemplateAuthoringRepository.create(composeTestRule.activity).createSequenceTemplate(
+                SequenceTemplateDraft(
+                    "Workout $suffix",
+                    null,
+                    settings = SequenceTemplateSettings(autoAdvance = true),
+                    nodes =
+                        listOf("Timer $suffix", "Stopwatch $suffix").mapIndexed { index, name ->
+                            val timer = index == 0
+                            SequenceNodeDraft.Step(
+                                ActivityStepDraft(
+                                    DraftIdentity.New("step$index"),
+                                    index,
+                                    StepActivityDraft.Local(
+                                        ActivitySnapshotDraft(
+                                            name,
+                                            null,
+                                            if (timer) TimeTrackingMode.TIMER else TimeTrackingMode.STOPWATCH,
+                                            if (timer) Duration.ofMinutes(5) else null,
+                                        ),
+                                        false,
+                                    ),
+                                ),
+                            )
+                        },
+                ),
+                createdAt = Instant.now().minusSeconds(600),
+            )
+        try {
+            composeTestRule.onNodeWithTag("primary-tab-library").performClick()
+            composeTestRule.onNodeWithTag("library-search").performTextInput(sequence.name)
+            val label = composeTestRule.activity.getString(R.string.launcher_sequence_options_for, sequence.name)
+            composeTestRule.waitUntil(5_000) {
+                composeTestRule.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeTestRule.onNodeWithContentDescription(label).revealInViewport().performClick()
+            composeTestRule.waitUntil(5_000) {
+                composeTestRule.onAllNodesWithTag("launcher-elapsed").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeTestRule.onNodeWithTag("launcher-options-end").assertDoesNotExist()
+            val elapsed = composeTestRule.onNodeWithTag("launcher-elapsed")
+            elapsed.performTextReplacement("7")
+            val session = requireNotNull(composeTestRule.activity.startActivityRouteSessions.activeSession)
+            val draft = requireNotNull(session.controller.state.value.sequenceOptions)
+            val startedAt = requireNotNull(draft.resolve(Instant.now(), ZoneId.systemDefault()).instant)
+            assertEquals(0, durableCount("sequence_executions", sequence.id.value))
+            recreateActivity()
+            assertEquals(draft, session.controller.state.value.sequenceOptions)
+            elapsed.assertTextContains("7")
+            val save = composeTestRule.onNodeWithTag("launcher-options-save").revealInViewport()
+            val submit = requireNotNull(save.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+            composeTestRule.runOnUiThread {
+                submit()
+                submit()
+            }
+            composeTestRule.waitUntil(5_000) {
+                live.getActiveSession()?.sequenceExecutionId != null &&
+                    composeTestRule.activity.startActivityRouteSessions.activeSession == null
+            }
+            composeTestRule.waitUntil(5_000) {
+                composeTestRule.onAllNodesWithText("Stopwatch $suffix").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeTestRule.onNodeWithText("Stopwatch $suffix").assertIsDisplayed()
+            composeTestRule.onNodeWithTag("library-search").assertDoesNotExist()
+            val active = (daily().active as DailyActive.Sequence).runtime
+            assertEquals(startedAt.toEpochMilli(), active.execution.startedAt.toEpochMilli())
+            assertEquals(startedAt.plusSeconds(300).toEpochMilli(), active.currentChild?.startedAt?.toEpochMilli())
+            composeTestRule.runOnUiThread { submit() }
+            assertEquals(1, durableCount("sequence_executions", sequence.id.value))
+            assertEquals(active.execution.id, live.getActiveSession()?.sequenceExecutionId)
+        } finally {
+            clearLiveSession(live)
+        }
+    }
+
+    @Test
     fun libraryConflictCanReturnToDayWithoutChangingEitherExecution() {
         val fixture = returnFixture(countdown = Duration.ZERO, withMainValue = false)
         val live = LiveSessionRepository.create(composeTestRule.activity)
@@ -2660,8 +2788,88 @@ class MainActivityRouteSessionTest {
     }
 
     @Test
+    fun cancellingLibraryOptionsPreservesTheCatalogAndCreatesNoHistory() {
+        val fixture = returnFixture(countdown = Duration.ZERO, withMainValue = false)
+        val live = LiveSessionRepository.create(composeTestRule.activity)
+        clearLiveSession(live)
+        enterFilteredFolderSearch(fixture)
+        val choose = composeTestRule.activity.getString(R.string.launcher_options_for, fixture.activity.name)
+        composeTestRule.onNodeWithContentDescription(choose).revealInViewport().performClick()
+        composeTestRule.waitUntil(5_000) {
+            composeTestRule.onAllNodesWithTag("launcher-options-save").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule
+            .onNodeWithText(composeTestRule.activity.getString(R.string.launcher_cancel))
+            .revealInViewport()
+            .performClick()
+        composeTestRule.waitForIdle()
+        assertNull(composeTestRule.activity.startActivityRouteSessions.activeSession)
+        assertRetainedFilteredFolderState(fixture)
+        assertNull(live.getActiveSession())
+        assertEquals(0, durableCount("activity_executions", fixture.activity.id.value))
+        assertEquals(0, durableCount("activity_snapshots", fixture.activity.id.value))
+    }
+
+    @Test
+    fun cancelFromAnOldEntryCannotDismissANewLibraryLaunch() {
+        val fixture = returnFixture(countdown = Duration.ZERO, withMainValue = true)
+        val live = LiveSessionRepository.create(composeTestRule.activity)
+        clearLiveSession(live)
+        enterFilteredFolderSearch(fixture)
+
+        fun openQuick() {
+            composeTestRule.onNodeWithTag("library-quick-start").revealInViewport().performClick()
+            composeTestRule.waitUntil(5_000) {
+                composeTestRule.activity.startActivityRouteSessions.activeSession
+                    ?.interaction
+                    ?.quickEditor != null
+            }
+        }
+        openQuick()
+        val label = composeTestRule.activity.getString(R.string.launcher_cancel)
+        val cancel = composeTestRule.onNodeWithText(label).revealInViewport()
+        val stale = requireNotNull(cancel.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        cancel.performClick()
+        assertRetainedFilteredFolderState(fixture)
+        openQuick()
+        val current = requireNotNull(composeTestRule.activity.startActivityRouteSessions.activeSession)
+        composeTestRule.runOnUiThread { stale() }
+        composeTestRule.waitForIdle()
+        assertSame(current, composeTestRule.activity.startActivityRouteSessions.activeSession)
+        composeTestRule.onNodeWithText(label).revealInViewport().assertIsDisplayed()
+        composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
+        assertRetainedFilteredFolderState(fixture)
+        assertNull(live.getActiveSession())
+        assertEquals(0, durableCount("activity_executions", fixture.activity.id.value))
+    }
+
+    @Test
+    fun cancellingTheMainValueFromLibraryReturnsDirectlyToTheFilteredFolder() {
+        val fixture = returnFixture(countdown = Duration.ZERO, withMainValue = true)
+        val live = LiveSessionRepository.create(composeTestRule.activity)
+        clearLiveSession(live)
+        enterFilteredFolderSearch(fixture)
+        composeTestRule.onNodeWithTag("library-quick-start").revealInViewport().performClick()
+        composeTestRule.waitUntil(5_000) {
+            composeTestRule.activity.startActivityRouteSessions.activeSession
+                ?.interaction
+                ?.quickEditor != null
+        }
+        composeTestRule
+            .onNodeWithText(composeTestRule.activity.getString(R.string.launcher_cancel))
+            .revealInViewport()
+            .performClick()
+        composeTestRule.waitForIdle()
+        assertNull(composeTestRule.activity.startActivityRouteSessions.activeSession)
+        assertRetainedFilteredFolderState(fixture)
+        assertNull(live.getActiveSession())
+        assertEquals(0, durableCount("activity_executions", fixture.activity.id.value))
+        assertEquals(0, durableCount("activity_snapshots", fixture.activity.id.value))
+    }
+
+    @Test
     @Suppress("LongMethod") // Assertions cover the complete production commit/return boundary.
-    fun libraryOriginCommitRefreshesDailyAndCanonicalLibraryWithoutLosingBrowseState() {
+    fun libraryNoLiveMarkConfirmsHistoryAndRefreshesTheRetainedFilteredFolder() {
         val fixture = returnFixture(countdown = Duration.ZERO, withMainValue = true)
         val live = LiveSessionRepository.create(composeTestRule.activity)
         clearLiveSession(live)
@@ -2669,7 +2877,7 @@ class MainActivityRouteSessionTest {
             .onNodeWithContentDescription(composeTestRule.activity.getString(R.string.daily_previous_day))
             .performClick()
         composeTestRule
-            .onNodeWithText(composeTestRule.activity.getString(R.string.daily_return_today))
+            .onNodeWithContentDescription(composeTestRule.activity.getString(R.string.daily_return_today))
             .assertIsDisplayed()
         enterFilteredFolderSearch(fixture)
         val beforeTemplate = requireNotNull(fixture.authoring.getActivityTemplate(fixture.activity.id))
@@ -2743,7 +2951,7 @@ class MainActivityRouteSessionTest {
             composeTestRule.onAllNodesWithText(fixture.activity.name).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule
-            .onNodeWithText(composeTestRule.activity.getString(R.string.daily_return_today))
+            .onNodeWithContentDescription(composeTestRule.activity.getString(R.string.daily_return_today))
             .assertDoesNotExist()
         composeTestRule.onNodeWithText(fixture.activity.name).revealInViewport().assertIsDisplayed()
     }
@@ -3019,6 +3227,9 @@ class MainActivityRouteSessionTest {
             val query =
                 if (table == "activity_snapshots") {
                     "SELECT COUNT(*) FROM activity_snapshots WHERE source_template_id = ?"
+                } else if (table == "sequence_executions") {
+                    "SELECT COUNT(*) FROM sequence_executions e JOIN sequence_snapshots s ON s.id = e.snapshot_id " +
+                        "WHERE s.source_template_id = ?"
                 } else {
                     "SELECT COUNT(*) FROM activity_executions e JOIN activity_snapshots s ON s.id = e.snapshot_id " +
                         "WHERE s.source_template_id = ?"

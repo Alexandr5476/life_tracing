@@ -53,7 +53,6 @@ import com.alexandr5476.lifetracing.library.LibraryOrganization
 import com.alexandr5476.lifetracing.live.ExpandedLiveSequenceController
 import com.alexandr5476.lifetracing.live.ExpandedSequenceCommand
 import com.alexandr5476.lifetracing.plan.PlanController
-import com.alexandr5476.lifetracing.plan.PlanExecutionCommit
 import com.alexandr5476.lifetracing.plan.PlanExecutionController
 import com.alexandr5476.lifetracing.plan.PlanExecutionDurableCommand
 import com.alexandr5476.lifetracing.plan.PlanMutation
@@ -489,14 +488,15 @@ class LifeTracingRuntimeGraph internal constructor(
                                 )
                             }
                         },
-                        { sequenceId, stepId, sequenceRevision, sourceRevision, at ->
+                        { sequenceId, stepId, sequenceRevision, source, at, decision ->
                             withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 templateAuthoringRepository.updateSourceTemplateFromStep(
                                     sequenceId,
                                     stepId,
                                     sequenceRevision,
-                                    sourceRevision,
+                                    source,
                                     at,
+                                    decision,
                                 )
                             }
                         },
@@ -846,7 +846,7 @@ private fun LifeTracingRepositories.liveSwitchPreviews(
 private suspend fun LifeTracingRepositories.switchPlan(
     expected: ActiveSession,
     command: PlanExecutionDurableCommand,
-): PlanExecutionCommit =
+): LauncherCommit =
     withContext(kotlinx.coroutines.Dispatchers.IO) {
         live.finishAndStart(expected, command.at) { executePlanCommand(command, live, activityCommands) }
     }
@@ -903,16 +903,18 @@ internal fun executePlanCommand(
     command: PlanExecutionDurableCommand,
     repository: LiveSessionRepository,
     activityCommands: ActivityCommandRepository? = null,
-): PlanExecutionCommit =
+): LauncherCommit =
     when (command.identity.kind) {
         com.alexandr5476.lifetracing.domain.PlanTrackableKind.ACTIVITY ->
             executeActivityPlanCommand(command, repository, activityCommands)
         com.alexandr5476.lifetracing.domain.PlanTrackableKind.SEQUENCE -> {
-            require(command.timeEntry == null && !command.noLive && command.values.isEmpty()) {
-                "Sequence start does not accept Activity time entry or values"
-            }
-            val state = repository.startSequenceFromPlan(command.identity, command.at, command.at, command.zoneId)
-            PlanExecutionCommit.Sequence(state.execution.id)
+            val entry = command.timeEntry
+            require(!command.noLive && command.values.isEmpty()) { "Sequence start cannot attach Activity fields" }
+            require(entry == null || (entry.isSequenceStart && entry.zoneId == command.zoneId))
+            val start = entry?.startedAt ?: command.at
+            require(start <= command.at)
+            val state = repository.startSequenceFromPlan(command.identity, start, command.at, command.zoneId)
+            LauncherCommit.Sequence(state.execution.id, state.execution.endedAt == null)
         }
     }
 
@@ -920,7 +922,7 @@ private fun executeActivityPlanCommand(
     command: PlanExecutionDurableCommand,
     repository: LiveSessionRepository,
     activityCommands: ActivityCommandRepository?,
-): PlanExecutionCommit.Activity {
+): LauncherCommit.Activity {
     val execution =
         when {
             command.timeEntry != null -> executePlanTimeEntry(command, requireNotNull(activityCommands))
@@ -940,7 +942,7 @@ private fun executeActivityPlanCommand(
                     command.values,
                 )
         }
-    return PlanExecutionCommit.Activity(execution.id, command.timeEntry?.completedAt == null && !command.noLive)
+    return LauncherCommit.Activity(execution.id, command.timeEntry?.completedAt == null && !command.noLive)
 }
 
 private fun executePlanTimeEntry(
@@ -1148,12 +1150,12 @@ internal fun executeLauncherCommand(
             val state =
                 libraryRepository.startSequenceFromTemplate(
                     command.templateId,
-                    command.at,
+                    command.startedAt,
                     command.at,
                     command.zoneId,
                     command.expectedRevision,
                 )
-            LauncherCommit.Sequence(state.execution.id)
+            LauncherCommit.Sequence(state.execution.id, isLive = state.execution.endedAt == null)
         }
     }
 

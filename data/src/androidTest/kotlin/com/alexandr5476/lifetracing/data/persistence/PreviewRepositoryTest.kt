@@ -28,6 +28,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 
@@ -152,7 +153,140 @@ class PreviewRepositoryTest {
         assertThrows(IllegalArgumentException::class.java) { repo.group("Fourth level", ids, day) }
         assertThrows(IllegalArgumentException::class.java) { repo.group("Duplicate", ids.subList(1, 3), day) }
         assertEquals(8, daily().size)
-        assertEquals(3, repo.groupTemplates().size)
+        assertEquals(3, repo.groupActivities.choices("", 0).size)
+    }
+
+    @Test fun groupUsesTheActualLastEndpointZoneAndReturnsItsOwnCommentEvenOnPartialPages() {
+        val first =
+            activities.addManualTimed(
+                source("First"),
+                at(10),
+                at(20),
+                at(20),
+                java.time.ZoneId.of("Europe/Moscow"),
+            )
+        val last =
+            activities.addManualTimed(
+                source("Last"),
+                at(30),
+                at(40),
+                at(40),
+                java.time.ZoneId.of("Asia/Yekaterinburg"),
+            )
+        val groupId = repo.group("Journey", listOf(last.id, first.id), day)
+        val item = requireNotNull(repo.groupDetails(groupId))
+        repo.saveGroupDetails(item, "Take a break", emptyList())
+        val header = requireNotNull((daily(1).single() as CompletedActivityHistoryRoot).group)
+        assertEquals("Take a break", header.shortComment)
+        assertEquals(first.originalZoneId, header.zoneId)
+        assertEquals(last.originalZoneId, header.endZoneId)
+        assertEquals(header.endZoneId, requireNotNull(repo.groupDetails(groupId)).execution.endZoneId)
+    }
+
+    @Test fun removingLatestMemberChangesGroupEndZoneAsWellAsItsInstant() {
+        val first = manual("First", 10, 20)
+        val middleZone = java.time.ZoneId.of("Asia/Yekaterinburg")
+        val middle = activities.addManualTimed(source("Middle"), at(30), at(40), at(40), middleZone)
+        val last =
+            activities.addManualTimed(
+                source("Last"),
+                at(50),
+                at(60),
+                at(60),
+                java.time.ZoneId.of("Europe/Moscow"),
+            )
+        val group = repo.group("Journey", listOf(last.id, middle.id, first), day)
+        activities.softDeleteHistory(last.id, last.updatedAt, at(70))
+        val updated = requireNotNull(repo.groupDetails(group))
+        assertEquals(middle.completedAt, updated.execution.completedAt)
+        assertEquals(middleZone, updated.execution.endZoneId)
+        val header = requireNotNull((daily(1).single() as CompletedActivityHistoryRoot).group)
+        assertEquals(middleZone, header.endZoneId)
+        assertEquals(2, header.memberCount)
+    }
+
+    @Test fun correctingOnlyTheCommentPreservesUnknownOffsetAndGroupBounds() {
+        val first = activities.addManualTimed(source("First"), at(10), at(20), at(20), zone)
+        db.openHelper.writableDatabase.execSQL(
+            "UPDATE activity_executions SET original_utc_offset_minutes = NULL WHERE id = ?",
+            arrayOf(first.id.value),
+        )
+        val second = manual("Second", 30, 40)
+        val group = repo.group("Journey", listOf(second, first.id), day)
+        val before = requireNotNull(repo.groupDetails(group)).execution
+        activities.correctHistory(
+            first.id,
+            ActivityHistoryCorrection(
+                first.updatedAt,
+                ActivityHistoryTimeCorrection.Timed(at(10), at(20)),
+                zone,
+                emptyList(),
+                "Comment",
+            ),
+            at(50),
+        )
+        assertNull(requireNotNull(activities.getHistory(first.id)).execution.originalUtcOffsetMinutes)
+        assertEquals(before, requireNotNull(repo.groupDetails(group)).execution)
+    }
+
+    @Test fun groupDraftCommitsActualsWithoutStartingOrLeakingCancelledTemplates() {
+        val ids = listOf(manual("Second", 30, 40), manual("First", 10, 20))
+        val draft =
+            repo.groupActivities.prepare(
+                ActivityTemplateDraft(
+                    "Check",
+                    "Default",
+                    TimeTrackingMode.NO_LIVE_TRACKING,
+                    null,
+                    fields =
+                        listOf(
+                            ActivityFieldDraft(
+                                DraftIdentity.New("pages"),
+                                0,
+                                "Pages",
+                                CustomFieldType.NUMBER,
+                                displayPrecision = 0,
+                                defaultNumberScaled = 1000,
+                            ),
+                        ),
+                ),
+            )
+        assertTrue(repo.groupActivities.choices("", 0).isEmpty())
+        val value =
+            com.alexandr5476.lifetracing.domain
+                .NumberExecutionValue(
+                    draft.snapshot.fields
+                        .single()
+                        .id,
+                    0,
+                )
+        val submitted = draft.copy(values = listOf(value), comment = "Actual")
+        val id = repo.group(submitted, ids, day)
+        val saved = requireNotNull(repo.groupDetails(id))
+        assertEquals("Actual", saved.snapshot.shortComment)
+        assertEquals(Duration.ofSeconds(30), saved.execution.activeDuration)
+        assertEquals(
+            listOf(
+                value.copy(
+                    snapshotFieldId =
+                        saved.snapshot.fields
+                            .single()
+                            .id,
+                ),
+            ),
+            saved.execution.values,
+        )
+        assertEquals(null, db.activeSessionDao().get())
+        assertThrows(IllegalArgumentException::class.java) { repo.group(submitted, ids, day) }
+        assertEquals(1, repo.groupActivities.choices("", 0).size)
+        val original = repo.groupActivities.prepare(requireNotNull(saved.snapshot.sourceTemplateId))
+        assertEquals("Default", original.comment)
+        assertEquals(
+            1000L,
+            original.snapshot.fields
+                .single()
+                .defaultNumberScaled,
+        )
     }
 
     @Test fun groupAndMemberShareSeriesWithEditableFrozenValuesAndSingleGlobalTime() {

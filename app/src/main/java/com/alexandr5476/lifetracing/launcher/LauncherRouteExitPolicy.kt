@@ -5,11 +5,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
+import com.alexandr5476.lifetracing.domain.CatalogPrimary
 import com.alexandr5476.lifetracing.domain.Folder
 import com.alexandr5476.lifetracing.domain.FolderId
 import com.alexandr5476.lifetracing.domain.LibraryLaunchTarget
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
-import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.domain.catalogActions
 import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorController
 import com.alexandr5476.lifetracing.editor.LauncherCreationEditor
 import com.alexandr5476.lifetracing.editor.SequenceTemplateEditorController
@@ -103,11 +104,11 @@ internal class StartActivityRouteSession(
         creationOptions = LauncherCreationEditor { controller.launchCreation(it) }
     }
 
-    var optionsFromLibrary = false
+    var fromLibrary = false
         private set
 
-    fun openOptions(id: com.alexandr5476.lifetracing.domain.ActivityTemplateId) {
-        optionsFromLibrary = true
+    fun openOptions(id: LibraryTemplateId) {
+        fromLibrary = true
         controller.dispatch(StartActivityAction.OpenOptions(id))
     }
 
@@ -117,6 +118,7 @@ internal class StartActivityRouteSession(
     fun primeInitialSelection(id: LibraryTemplateId) {
         if (initialSelectionPrimed) return
         initialSelectionPrimed = true
+        fromLibrary = true
         interaction.select(id)
         controller.dispatch(StartActivityAction.Select(id))
     }
@@ -155,7 +157,7 @@ internal class StartActivityRouteInteraction {
         pendingSelectionId = null
         val activity = target as? LibraryLaunchTarget.Activity
         val mainValue = activity?.mainValue
-        if (activity?.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING && mainValue != null) {
+        if (activity != null && activity.catalogActions().primary == CatalogPrimary.MARK && mainValue != null) {
             quickEditor =
                 QuickMainValueEditorState(
                     activity.id,

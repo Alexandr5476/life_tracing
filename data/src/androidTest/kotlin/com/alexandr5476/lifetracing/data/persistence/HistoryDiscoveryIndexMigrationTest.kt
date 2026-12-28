@@ -62,11 +62,12 @@ class HistoryDiscoveryIndexMigrationTest {
         helper
             .runMigrationsAndValidate(
                 names[0],
-                HISTORY_ENDPOINT_VERSION,
+                HISTORY_FIELDS_VERSION,
                 true,
                 MIGRATION_12_13,
                 MIGRATION_13_14,
                 MIGRATION_14_15,
+                MIGRATION_15_16,
             ).use { db ->
                 assertEquals(
                     "1",
@@ -122,7 +123,7 @@ class HistoryDiscoveryIndexMigrationTest {
             helper
                 .runMigrationsAndValidate(
                     names[0],
-                    HISTORY_ENDPOINT_VERSION,
+                    HISTORY_FIELDS_VERSION,
                     true,
                     MIGRATION_9_10,
                     MIGRATION_10_11,
@@ -130,6 +131,7 @@ class HistoryDiscoveryIndexMigrationTest {
                     MIGRATION_12_13,
                     MIGRATION_13_14,
                     MIGRATION_14_15,
+                    MIGRATION_15_16,
                 ).use { it.latestDiscoveryIndexShape() }
         assertEquals(freshShape, migrated)
     }

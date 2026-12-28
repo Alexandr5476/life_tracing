@@ -594,7 +594,8 @@ class HistoryReadRepositoryTest {
 
         val detail = requireNotNull(repository.getActivityDetail(ActivityExecutionId("detail")))
 
-        assertEquals("Frozen Activity", detail.root.title)
+        assertEquals("Source", detail.root.title)
+        assertEquals("Frozen Activity", database.activitySnapshotDao().getById("detail-snapshot")?.name)
         assertNull(detail.root.activeDuration)
         assertEquals(detailExecution.updatedAt, detail.updatedAt)
         assertEquals(ZoneOffset.UTC, detail.originalZoneId)
@@ -617,6 +618,7 @@ class HistoryReadRepositoryTest {
         database.activityTemplateDao().archive("template", 4)
 
         val archived = requireNotNull(repository.getActivityDetail(ActivityExecutionId("detail")))
+        assertEquals("Source", archived.root.title)
         assertEquals("Creation number", archived.fields[0].name)
         assertEquals("Creation option", (archived.fields[1].actualValue as ActivityHistoryActualValue.Category).label)
         assertEquals("Local text", archived.fields[2].name)

@@ -2,19 +2,14 @@
 
 package com.alexandr5476.lifetracing.editor
 
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityTemplateSettings
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.ui.components.LabeledCheckbox
 
 @Composable
 internal fun TimerAlertOptions(
@@ -37,16 +32,11 @@ private fun AlertToggle(
     enabled: Boolean,
     change: (Boolean) -> Unit,
 ) {
-    Row(
-        Modifier.fillMaxWidth().toggleable(
-            value = checked,
-            enabled = enabled,
-            role = Role.Checkbox,
-            onValueChange = change,
-        ),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
-        Text(stringResource(label))
-    }
+    LabeledCheckbox(
+        label = stringResource(label),
+        checked = checked,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth(),
+        onCheckedChange = change,
+    )
 }

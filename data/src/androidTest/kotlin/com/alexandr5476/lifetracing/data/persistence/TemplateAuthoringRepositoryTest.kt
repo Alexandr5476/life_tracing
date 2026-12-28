@@ -19,6 +19,7 @@ import com.alexandr5476.lifetracing.domain.ActivityStepDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
+import com.alexandr5476.lifetracing.domain.ActivityTemplateSourceStatus
 import com.alexandr5476.lifetracing.domain.CategoryOptionId
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DraftIdentity
@@ -133,7 +134,7 @@ class TemplateAuthoringRepositoryTest {
             repository.saveActivityTemplate(
                 created.id,
                 1,
-                presentation.toAuthoringDraft().copy(name = "Hiking"),
+                presentation.toAuthoringDraft().copy(name = "Hiking", shortComment = "New configuration"),
                 at(4),
             )
         assertEquals(2L, semantic.revision)
@@ -205,12 +206,14 @@ class TemplateAuthoringRepositoryTest {
         val statuses = repository.getActivityTemplateSourceStatuses(ids)
         val queries = observedQueriesSnapshot()
 
+        assertEquals(active.name, statuses.getValue(active.id).name)
+        assertEquals(archived.name, statuses.getValue(archived.id).name)
         assertEquals(false, statuses.getValue(active.id).isArchived)
         assertEquals(active.revision, statuses.getValue(active.id).revision)
         assertEquals(true, statuses.getValue(archived.id).isArchived)
         val statusBindCounts =
             queries
-                .filter { it.first.startsWith("SELECT id, revision, deleted_at_ms FROM activity_templates") }
+                .filter { it.first.startsWith("SELECT id, revision, deleted_at_ms, name FROM activity_templates") }
                 .map(Pair<String, Int>::second)
         assertEquals(listOf(900, 1), statusBindCounts)
         assertFalse(queries.any { it.first.contains("activity_template_settings") })
@@ -464,6 +467,53 @@ class TemplateAuthoringRepositoryTest {
     }
 
     @Test
+    fun renamingSourceWhileSequenceIsOpenNeverTurnsStructureOnlySaveIntoALocalEdit() {
+        val source = repository.createActivityTemplate(activityDraft(), createdAt = at(1))
+        val sequence = repository.createSequenceTemplate(sequenceDraft(source.id), createdAt = at(2))
+        val original = sequence.nodes.flatMap { it.stepIds() }.first()
+        val state = requireNotNull(repository.getSequenceTemplateAuthoringState(sequence.id))
+        val draft = state.toAuthoringDraft()
+        repository.saveActivityTemplate(
+            source.id,
+            source.revision,
+            source.toAuthoringDraft().copy(name = "Hiking"),
+            at(3),
+        )
+        val moved =
+            draft.nodes.reversed().mapIndexed { position, node ->
+                when (node) {
+                    is SequenceNodeDraft.Step -> SequenceNodeDraft.Step(node.value.copy(position = position))
+                    is SequenceNodeDraft.Repeat -> SequenceNodeDraft.Repeat(node.value.copy(position = position))
+                }
+            }
+        val saved = repository.saveSequenceTemplate(sequence.id, sequence.revision, draft.copy(nodes = moved), at(4))
+        assertEquals(state.activitySnapshots.keys, snapshots(saved.id).keys)
+        val step = requireNotNull(repository.getStepSnapshot(saved.id, original))
+        assertFalse(step.locallyModified)
+        assertEquals("Hiking", step.name)
+        assertEquals(2L, saved.revision)
+    }
+
+    @Test
+    fun duplicatedStepSurvivesConcurrentRenameWithSourceStillAttached() {
+        val source = repository.createActivityTemplate(activityDraft(), createdAt = at(1))
+        val sequence = repository.createSequenceTemplate(singleStepSequence(source.id, "walking"), createdAt = at(2))
+        val original = sequence.nodes.flatMap { it.stepIds() }.single()
+        val draft = requireNotNull(repository.getSequenceTemplateAuthoringState(sequence.id)).toAuthoringDraft()
+        val copied = draft.withDuplicate(draft.duplicateActivity(original), "copy")
+        repository.saveActivityTemplate(
+            source.id,
+            source.revision,
+            source.toAuthoringDraft().copy(name = "Hiking"),
+            at(3),
+        )
+        val saved = repository.saveSequenceTemplate(sequence.id, sequence.revision, copied, at(4))
+        val snapshots = snapshots(saved.id).values
+        assertEquals(2, snapshots.size)
+        assertTrue(snapshots.all { it.name == "Hiking" && !it.locallyModified && it.sourceTemplateId == source.id })
+    }
+
+    @Test
     fun sequenceCreateReorderLocalSourceRoundTripsAndSaveAsNewPreserveHistory() {
         val source = repository.createActivityTemplate(activityDraft(), createdAt = at(1))
         val sequence = repository.createSequenceTemplate(sequenceDraft(source.id), createdAt = at(2))
@@ -545,17 +595,23 @@ class TemplateAuthoringRepositoryTest {
         val frozenChild = database.activityExecutionDao().getById("source-action-child")
 
         val updatedSource =
-            repository.updateSourceTemplateFromStep(sequence.id, sourceStep, 3, 1, at(5))
+            repository.updateSourceTemplateFromStep(
+                sequence.id,
+                sourceStep,
+                3,
+                ActivityTemplateSourceStatus(source.id, 1, false, source.name),
+                at(5),
+            )
         assertEquals("Route walk", updatedSource.name)
         assertEquals("Route distance", updatedSource.fields.single().name)
-        assertEquals(2L, updatedSource.revision)
+        assertEquals(1L, updatedSource.revision)
         assertEquals(localSnapshot.id, repository.getStepSnapshot(sequence.id, sourceStep)?.id)
         assertEquals(3L, repository.getSequenceTemplate(sequence.id)?.revision)
 
         val refreshed = repository.updateStepFromSourceTemplate(sequence.id, sourceStep, 3, at(6))
         val refreshedSnapshot = repository.getStepSnapshot(sequence.id, sourceStep)!!
         assertEquals(4L, refreshed.revision)
-        assertEquals(2L, refreshedSnapshot.sourceRevision)
+        assertEquals(1L, refreshedSnapshot.sourceRevision)
         assertFalse(refreshedSnapshot.locallyModified)
         assertEquals("Route walk", refreshedSnapshot.name)
         assertNull(refreshedSnapshot.fields.single().localNameOverride)
@@ -601,6 +657,33 @@ class TemplateAuthoringRepositoryTest {
     }
 
     @Test
+    fun updatingASourceFromALocalStepRejectsAnInterveningRenameAtTheSameRevision() {
+        val source = repository.createActivityTemplate(activityDraft(), createdAt = at(1))
+        val sequence = repository.createSequenceTemplate(singleStepSequence(source.id, "rename"), createdAt = at(2))
+        val step = sequence.nodes.flatMap { it.stepIds() }.single()
+        val local =
+            requireNotNull(
+                repository.getStepSnapshot(sequence.id, step),
+            ).toAuthoringDraft().copy(name = "Local")
+        val edited = repository.saveStepConfiguration(sequence.id, step, 1, local, at(3))
+        val opened = repository.getActivityTemplateSourceStatuses(listOf(source.id)).getValue(source.id)
+        val renamed =
+            repository.saveActivityTemplate(
+                source.id,
+                source.revision,
+                source.toAuthoringDraft().copy(name = "Renamed"),
+                at(4),
+            )
+        assertEquals(opened.revision, renamed.revision)
+        val before = repository.getSequenceTemplateAuthoringState(sequence.id)
+        assertThrows(IllegalArgumentException::class.java) {
+            repository.updateSourceTemplateFromStep(sequence.id, step, edited.revision, opened, at(5))
+        }
+        assertEquals(renamed, repository.getActivityTemplate(source.id))
+        assertEquals(before, repository.getSequenceTemplateAuthoringState(sequence.id))
+    }
+
+    @Test
     fun staleSequenceAndSourceRevisionsLeaveSourceActionStateUntouched() {
         val source = repository.createActivityTemplate(activityDraft(), createdAt = at(1))
         val sequence = repository.createSequenceTemplate(singleStepSequence(source.id, "stale"), createdAt = at(2))
@@ -609,7 +692,7 @@ class TemplateAuthoringRepositoryTest {
             repository.saveActivityTemplate(
                 source.id,
                 1,
-                source.toAuthoringDraft().copy(name = "New source revision"),
+                source.toAuthoringDraft().copy(name = "New source revision", shortComment = "New configuration"),
                 at(3),
             )
         val before = requireNotNull(repository.getSequenceTemplateAuthoringState(sequence.id))
@@ -618,7 +701,13 @@ class TemplateAuthoringRepositoryTest {
             repository.updateStepFromSourceTemplate(sequence.id, step, 0, at(4))
         }
         assertThrows(IllegalArgumentException::class.java) {
-            repository.updateSourceTemplateFromStep(sequence.id, step, 1, 1, at(4))
+            repository.updateSourceTemplateFromStep(
+                sequence.id,
+                step,
+                1,
+                ActivityTemplateSourceStatus(source.id, 1, false, source.name),
+                at(4),
+            )
         }
 
         assertEquals(before, repository.getSequenceTemplateAuthoringState(sequence.id))
@@ -906,7 +995,7 @@ class TemplateAuthoringRepositoryTest {
         assertEquals(901, state.toAuthoringDraft().nodes.size)
         assertEquals(
             2,
-            queries.count { it.first.startsWith("SELECT * FROM activity_snapshots WHERE id IN") },
+            queries.count { "FROM activity_snapshots AS s" in it.first && "WHERE s.id IN" in it.first },
         )
     }
 
@@ -1105,7 +1194,12 @@ class TemplateAuthoringRepositoryTest {
                 at(3),
             )
         val duplicateStep = duplicated.nodes.flatMap { it.stepIds() }.single { it != originalStep }
-        repository.saveActivityTemplate(source.id, 1, source.toAuthoringDraft().copy(name = "Propagated"), at(4))
+        repository.saveActivityTemplate(
+            source.id,
+            1,
+            source.toAuthoringDraft().copy(name = "Propagated", shortComment = "New configuration"),
+            at(4),
+        )
         val propagation =
             repository.propagateActivityTemplateToLinkedSteps(
                 source.id,
@@ -1173,7 +1267,12 @@ class TemplateAuthoringRepositoryTest {
         assertEquals(local.sourceTemplateId, duplicate.sourceTemplateId)
         assertEquals(local.statisticsSeriesId, duplicate.statisticsSeriesId)
 
-        repository.saveActivityTemplate(source.id, 1, source.toAuthoringDraft().copy(name = "Template update"), at(5))
+        repository.saveActivityTemplate(
+            source.id,
+            1,
+            source.toAuthoringDraft().copy(name = "Template update", shortComment = "New configuration"),
+            at(5),
+        )
         val result =
             repository.propagateActivityTemplateToLinkedSteps(
                 source.id,
@@ -1587,7 +1686,13 @@ class TemplateAuthoringRepositoryTest {
             repository.updateStepFromSourceTemplate(sequence.id, step, 2, at(5))
         }
         assertThrows(IllegalArgumentException::class.java) {
-            repository.updateSourceTemplateFromStep(sequence.id, step, 2, 1, at(5))
+            repository.updateSourceTemplateFromStep(
+                sequence.id,
+                step,
+                2,
+                ActivityTemplateSourceStatus(source.id, 1, false, source.name),
+                at(5),
+            )
         }
         val replacement = repository.saveStepAsNewActivityTemplate(sequence.id, step, 2, savedAt = at(5))
         assertEquals(replacement.id, repository.getStepSnapshot(sequence.id, step)?.sourceTemplateId)
@@ -1755,7 +1860,7 @@ class TemplateAuthoringRepositoryTest {
         repository.saveActivityTemplate(
             source.id,
             1,
-            source.toAuthoringDraft().copy(name = "Walking updated"),
+            source.toAuthoringDraft().copy(name = "Walking updated", shortComment = "New configuration"),
             at(4),
         )
         StatisticsRepository(database) { StatisticsSeriesId("split-series") }
@@ -1895,7 +2000,7 @@ class TemplateAuthoringRepositoryTest {
         repository.saveActivityTemplate(
             source.id,
             1,
-            source.toAuthoringDraft().copy(name = "Collision updated"),
+            source.toAuthoringDraft().copy(name = "Collision updated", shortComment = "New configuration"),
             at(3),
         )
         var calls = 0

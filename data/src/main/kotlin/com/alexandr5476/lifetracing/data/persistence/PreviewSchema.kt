@@ -59,6 +59,9 @@ internal data class GroupDisplayRow(
     val firstMs: Long,
     val lastMs: Long,
     val memberCount: Int,
+    val zoneId: String,
+    val endZoneId: String?,
+    val shortComment: String?,
 )
 
 @Dao
@@ -88,10 +91,13 @@ internal interface PreviewDao {
             FROM history_group_members m JOIN activity_executions a ON a.id=m.execution_id
             WHERE m.group_id IN (SELECT group_id FROM selected) GROUP BY m.group_id
         )
-        SELECT m.execution_id AS executionId, g.id AS groupId, g.name, e.started_at_ms AS firstMs,
+        SELECT m.execution_id AS executionId, g.id AS groupId, COALESCE(s.name, g.name) AS name,
+            e.original_zone_id AS zoneId, e.end_zone_id AS endZoneId, s.short_comment AS shortComment, e.started_at_ms AS firstMs,
             e.completed_at_ms AS lastMs, totals.visibleMembers AS memberCount
         FROM selected m JOIN history_groups g ON g.id=m.group_id JOIN totals ON totals.group_id=g.id
-        JOIN activity_executions e ON e.id=g.id WHERE e.deleted_at_ms IS NULL
+        JOIN activity_executions e ON e.id=g.id
+        JOIN ($DISPLAY_ACTIVITY_SNAPSHOTS) s ON s.id=e.snapshot_id
+        WHERE e.deleted_at_ms IS NULL
         ORDER BY totals.totalMembers DESC, g.id""",
     )
     fun groups(ids: List<String>): List<GroupDisplayRow>

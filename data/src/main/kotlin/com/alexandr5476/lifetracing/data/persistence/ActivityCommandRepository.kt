@@ -345,12 +345,25 @@ class ActivityCommandRepository internal constructor(
         )
     }
 
-    fun getHistory(id: ActivityExecutionId): ActivityHistoryItem? =
+    fun getHistory(id: ActivityExecutionId): ActivityHistoryItem? = historyItem(id, display = true)
+
+    private fun historyItem(
+        id: ActivityExecutionId,
+        display: Boolean,
+    ): ActivityHistoryItem? =
         transaction {
             val execution =
                 database.activityExecutionDao().getAggregate(id.value)?.toDomain()
                     ?: return@transaction null
-            val snapshot = loadSnapshot(execution.snapshotId)
+            val original =
+                if (display) {
+                    requireNotNull(
+                        database.activitySnapshotDao().displayAggregate(execution.snapshotId.value),
+                    ).toDomain()
+                } else {
+                    loadSnapshot(execution.snapshotId)
+                }
+            val snapshot = database.historicalFields(listOf(id.value)).project(execution, original)
             ActivityExecutionValidator.requireValid(execution, snapshot)
             ActivityHistoryItem(execution, snapshot)
         }
@@ -421,7 +434,7 @@ class ActivityCommandRepository internal constructor(
         correction: ActivityHistoryCorrection,
         at: Instant,
     ) = transaction {
-        val item = requireNotNull(getHistory(id))
+        val item = requireNotNull(historyItem(id, display = false))
         val current = item.execution
         require(current.planEntryId != null && current.deletedAt == null && current.completedAt != null)
         if (correction.expectedUpdatedAt != current.updatedAt) throw ConcurrentModificationException("History changed")
@@ -454,17 +467,7 @@ class ActivityCommandRepository internal constructor(
             if (current.execution.updatedAt != expectedUpdatedAt) {
                 throw ConcurrentModificationException("Activity history changed concurrently")
             }
-            if (database.previewDao().isGroup(id.value)) {
-                val time = correction.time as? ActivityHistoryTimeCorrection.Timed
-                require(
-                    time != null &&
-                        time.startedAt == current.execution.startedAt &&
-                        time.completedAt == current.execution.completedAt &&
-                        correction.eventZoneId == current.execution.originalZoneId,
-                ) {
-                    "History group dates are derived from its members"
-                }
-            }
+            if (database.previewDao().isGroup(id.value)) requireDerivedGroupTime(current.execution, correction)
             ActivityHistoryCorrectionPolicy.requireEligible(current.execution)
             if (ActivityHistoryCorrectionPolicy.isNoOp(current.execution, current.snapshot, correction)) {
                 return@transaction current
@@ -478,14 +481,20 @@ class ActivityCommandRepository internal constructor(
                 )
             var snapshot = current.snapshot
             if (correction.shortComment != current.snapshot.shortComment) {
+                val frozen = loadSnapshot(current.snapshot.id)
                 val replacement =
                     snapshotFactory.replaceShortComment(
-                        current.snapshot,
+                        frozen,
                         correction.shortComment,
                         correctedAt,
                     )
-                snapshot = replacement.snapshot
-                require(ActivityHistoricalSnapshotPolicy.isCommentOnlyReplacement(current.snapshot, snapshot)) {
+                // Only the returned projection follows a rename. The replacement is derived from frozen bytes.
+                snapshot =
+                    database.historicalFields(listOf(id.value)).project(
+                        current.execution,
+                        replacement.snapshot.copy(name = current.snapshot.name),
+                    )
+                require(ActivityHistoricalSnapshotPolicy.isCommentOnlyReplacement(frozen, replacement.snapshot)) {
                     "Historical Short Comment replacement changed frozen Activity configuration"
                 }
                 corrected =
@@ -497,7 +506,7 @@ class ActivityCommandRepository internal constructor(
                                 .sortedBy { it.snapshotFieldId.value },
                     )
                 ActivityExecutionValidator.requireValid(corrected, snapshot)
-                database.activitySnapshotDao().insertAggregate(snapshot.toEntityAggregate())
+                database.activitySnapshotDao().insertAggregate(replacement.snapshot.toEntityAggregate())
             }
             database.activityExecutionDao().correctCompletedStandalone(
                 expectedUpdatedAt.toEpochMilli(),
@@ -507,6 +516,20 @@ class ActivityCommandRepository internal constructor(
             if (snapshot.id != current.snapshot.id) pruneActivitySnapshot(current.snapshot.id)
             ActivityHistoryItem(corrected, snapshot)
         }
+
+    private fun requireDerivedGroupTime(
+        execution: ActivityExecution,
+        correction: ActivityHistoryCorrection,
+    ) {
+        val time = correction.time as? ActivityHistoryTimeCorrection.Timed
+        require(
+            time?.startedAt == execution.startedAt &&
+                time?.completedAt == execution.completedAt &&
+                correction.eventZoneId == execution.originalZoneId,
+        ) {
+            "History group dates are derived from its members"
+        }
+    }
 
     fun softDeleteHistory(
         id: ActivityExecutionId,
@@ -666,11 +689,15 @@ private fun ActivityExecutionFieldValue.remap(
     fieldIds: Map<ActivitySnapshotFieldId, ActivitySnapshotFieldId>,
     optionIds: Map<ActivitySnapshotCategoryOptionId, ActivitySnapshotCategoryOptionId>,
 ): ActivityExecutionFieldValue =
-    when (this) {
-        is NumberExecutionValue -> NumberExecutionValue(fieldIds.getValue(snapshotFieldId), scaledValue)
-        is CategoryExecutionValue ->
-            CategoryExecutionValue(fieldIds.getValue(snapshotFieldId), optionIds.getValue(optionId))
-        is TextExecutionValue -> TextExecutionValue(fieldIds.getValue(snapshotFieldId), value)
+    if (snapshotFieldId !in fieldIds) {
+        this
+    } else {
+        when (this) {
+            is NumberExecutionValue -> NumberExecutionValue(fieldIds.getValue(snapshotFieldId), scaledValue)
+            is CategoryExecutionValue ->
+                CategoryExecutionValue(fieldIds.getValue(snapshotFieldId), optionIds.getValue(optionId))
+            is TextExecutionValue -> TextExecutionValue(fieldIds.getValue(snapshotFieldId), value)
+        }
     }
 
 internal fun resolveDirectTemplateValueOverrides(
@@ -718,7 +745,8 @@ private fun LifeTracingDatabase.writeActualDetails(
     var edited = current.copy(values = values, updatedAt = editedAt)
     ActivityExecutionValidator.requireValid(edited, snapshot)
     if (shortComment != snapshot.shortComment) {
-        val replacement = snapshotFactory.replaceShortComment(snapshot, shortComment, editedAt)
+        val frozen = requireNotNull(activitySnapshotDao().getAggregate(snapshot.id.value)).toDomain()
+        val replacement = snapshotFactory.replaceShortComment(frozen, shortComment, editedAt)
         activitySnapshotDao().insertAggregate(replacement.snapshot.toEntityAggregate())
         edited =
             edited.copy(

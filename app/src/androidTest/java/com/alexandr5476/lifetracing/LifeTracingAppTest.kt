@@ -68,7 +68,10 @@ class LifeTracingAppTest {
         composeTestRule
             .onNodeWithContentDescription(composeTestRule.activity.getString(R.string.daily_previous_day))
             .performClick()
-        composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.daily_return_today)).performClick()
+        composeTestRule
+            .onNodeWithContentDescription(
+                composeTestRule.activity.getString(R.string.daily_return_today),
+            ).performClick()
 
         assertEquals(listOf(DailyAction.PreviousDay, DailyAction.Today), actions)
     }

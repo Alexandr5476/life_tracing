@@ -80,6 +80,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
@@ -128,7 +130,13 @@ class PlanLifecycleAccessibilityTest {
                         .getOrNull(SemanticsProperties.ContentDescription)!!
                         .single()
             }
-            assertTrue(descriptions.all { it.contains("2026-10-24T08:00:27.123Z") })
+            val date =
+                DateTimeFormatter
+                    .ofLocalizedDate(FormatStyle.MEDIUM)
+                    .withLocale(localized.resources.configuration.locales[0])
+                    .format(LocalDate.of(2026, 10, 24))
+            assertTrue(descriptions.all { it.contains(date) && it.contains("08:00:27") && it.contains("UTC") })
+            assertTrue(descriptions.none { it.contains(".123") })
             assertTrue(descriptions.none { it.contains("Pacific/Auckland") })
             assertEquals(3, descriptions.distinct().size)
             assertTrue(descriptions.all { it.contains(localized.getString(R.string.daily_plan_cancelled)) })
@@ -486,7 +494,22 @@ class PlanLifecycleAccessibilityTest {
                     it.contains("interval") ||
                     it == "statistics_series"
             }
+        val snapshots = store!!.durableFacts().filterKeys { it.contains("snapshot") }
+        assertTrue(snapshots.getValue("activity_snapshots").isNotEmpty())
         val frozen = originals.associate { it.id to store!!.reads.getFocusedAction(it.id).snapshot }
+
+        fun FocusedPlanAction.Snapshot.withCurrentActivityTitle(): FocusedPlanAction.Snapshot =
+            when (this) {
+                is FocusedPlanAction.Snapshot.Activity -> copy(value = value.copy(name = "New activity"))
+                is FocusedPlanAction.Snapshot.Sequence ->
+                    copy(
+                        activitySnapshots =
+                            activitySnapshots.mapValues { (_, child) ->
+                                child.copy(name = "New activity")
+                            },
+                    )
+            }
+
         store!!.authoring.saveActivityTemplate(
             activity.id,
             activity.revision,
@@ -518,7 +541,12 @@ class PlanLifecycleAccessibilityTest {
                     }
             )
         assertEquals(expectedHistoricalFacts, store!!.durableFacts().filterKeys { it in historicalFacts })
-        originals.forEach { assertEquals(frozen.getValue(it.id), store!!.reads.getFocusedAction(it.id).snapshot) }
+        val durable = store!!.durableFacts()
+        snapshots.forEach { (table, rows) -> assertEquals(table, rows, durable.getValue(table)) }
+        originals.forEach {
+            val expected = frozen.getValue(it.id).withCurrentActivityTitle()
+            assertEquals(expected, store!!.reads.getFocusedAction(it.id).snapshot)
+        }
         val f = realHarness()
         launch(f)
         awaitIdle(f)
@@ -545,7 +573,8 @@ class PlanLifecycleAccessibilityTest {
                     val before = frozen.getValue(original.id) as FocusedPlanAction.Snapshot.Sequence
                     assertNotEquals(before.value.id, snapshot.value.id)
                     assertEquals(before.value.statisticsSeriesId, snapshot.value.statisticsSeriesId)
-                    assertEquals(before.activitySnapshots, snapshot.activitySnapshots)
+                    val shown = before.withCurrentActivityTitle() as FocusedPlanAction.Snapshot.Sequence
+                    assertEquals(shown.activitySnapshots, snapshot.activitySnapshots)
                     assertEquals("New sequence", snapshot.value.name)
                     assertEquals("new comment", snapshot.value.shortComment)
                 }
@@ -553,7 +582,19 @@ class PlanLifecycleAccessibilityTest {
         }
         val retained = store!!.reads.getFocusedAction(historyPlan.id)
         assertEquals(historical.identity, retained.identity)
-        assertEquals(historical.snapshot, retained.snapshot)
+        assertEquals(historical.snapshot.withCurrentActivityTitle(), retained.snapshot)
+        val reopened = store!!.durableFacts()
+        // The explicit update prunes both unreferenced Plan roots. History and the reused Step survive.
+        val oldActivity = requireNotNull(originals.first().activitySnapshotId).value
+        val oldSequence = requireNotNull(originals.last().sequenceSnapshotId).value
+        assertFalse(reopened.getValue("activity_snapshots").any { it.first() == oldActivity })
+        assertFalse(reopened.getValue("sequence_snapshots").any { it.first() == oldSequence })
+        for (table in listOf("activity_snapshots", "activity_snapshot_settings")) {
+            val expected = snapshots.getValue(table).filterNot { it.first() == oldActivity }
+            assertTrue(expected.any { it.first() == requireNotNull(historyPlan.activitySnapshotId).value })
+            val after = reopened.getValue(table).toSet()
+            expected.forEach { assertTrue("Frozen row changed in $table", it in after) }
+        }
         assertEquals(expectedHistoricalFacts, store!!.durableFacts().filterKeys { it in historicalFacts })
         assertEquals(2, f.commands.size)
     }

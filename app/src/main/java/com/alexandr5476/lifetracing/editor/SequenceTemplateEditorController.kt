@@ -18,6 +18,9 @@ import com.alexandr5476.lifetracing.domain.ActivityTemplateRevisionPolicy
 import com.alexandr5476.lifetracing.domain.ActivityTemplateSourceStatus
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DraftIdentity
+import com.alexandr5476.lifetracing.domain.HistoricalFieldChoiceRequired
+import com.alexandr5476.lifetracing.domain.HistoricalFieldDecision
+import com.alexandr5476.lifetracing.domain.HistoricalFieldReview
 import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
 import com.alexandr5476.lifetracing.domain.SequenceNodeId
 import com.alexandr5476.lifetracing.domain.SequenceTemplate
@@ -88,7 +91,7 @@ data class SequenceTemplateEditorState(
     val textInputs: Map<String, SequenceEditorTextInput> = emptyMap(),
     val manipulation: SequenceManipulationUiState? = null,
     val stepSourceIds: Map<SequenceNodeId, ActivityTemplateId?> = emptyMap(),
-    val sourceStatuses: Map<ActivityTemplateId, SequenceEditorStepSource> = emptyMap(),
+    val sourceStatuses: Map<ActivityTemplateId, ActivityTemplateSourceStatus> = emptyMap(),
     val appliedGeneration: Long = 0,
     val generation: Long = 0,
     val discardGeneration: Long = 0,
@@ -96,6 +99,7 @@ data class SequenceTemplateEditorState(
     val sequenceFieldEpoch: Long = 0,
     val sequenceFieldEpochs: Map<DraftIdentity<SequenceTemplateFieldId>, Long> = emptyMap(),
     val sourceAttempt: SequenceStepSourceAttempt? = null,
+    val historyReview: HistoricalFieldReview? = null,
 ) {
     internal val invalidInput by lazy {
         val ready = load as? SequenceTemplateEditorLoad.Ready
@@ -111,20 +115,6 @@ data class SequenceTemplateEditorState(
                     }
             )
     }
-}
-
-sealed interface SequenceEditorStepSource {
-    data object Loading : SequenceEditorStepSource
-
-    data object Unavailable : SequenceEditorStepSource
-
-    data class Archived(
-        val revision: Long,
-    ) : SequenceEditorStepSource
-
-    data class Active(
-        val revision: Long,
-    ) : SequenceEditorStepSource
 }
 
 data class SequenceEditorActivityChoice(
@@ -160,7 +150,14 @@ class SequenceTemplateEditorController internal constructor(
         error("Source actions are unavailable")
     },
     private val updateSource:
-        suspend (SequenceTemplateId, SequenceNodeId, Long, Long, Instant) -> Unit = { _, _, _, _, _ ->
+        suspend (
+            SequenceTemplateId,
+            SequenceNodeId,
+            Long,
+            ActivityTemplateSourceStatus,
+            Instant,
+            HistoricalFieldDecision?,
+        ) -> Unit = { _, _, _, _, _, _ ->
         error("Source actions are unavailable")
     },
     private val saveAsNewSource: suspend (SequenceTemplateId, SequenceNodeId, Long, Instant) -> Unit = { _, _, _, _ ->
@@ -227,6 +224,7 @@ class SequenceTemplateEditorController internal constructor(
     private fun commandsBlocked(): Boolean =
         closed ||
             saving ||
+            mutableState.value.historyReview != null ||
             hasCommittedAwaitingReload() ||
             mutableState.value.save is SequenceTemplateEditorSave.Committed ||
             mutableState.value.discardConfirmationVisible
@@ -234,7 +232,12 @@ class SequenceTemplateEditorController internal constructor(
     fun retry() {
         val recovery =
             synchronized(commandLock) {
-                if (routeUnavailable() || mutableState.value.discardConfirmationVisible) return
+                if (routeUnavailable() ||
+                    mutableState.value.discardConfirmationVisible ||
+                    mutableState.value.historyReview != null
+                ) {
+                    return
+                }
                 val committed = committedAwaitingReload
                 val source = sourceActionAwaitingReload
                 if (committed == null && source == null) {
@@ -649,10 +652,25 @@ class SequenceTemplateEditorController internal constructor(
             updateFromSource(id, stepId, revision, at)
         }
 
-    fun updateSourceTemplate(stepId: SequenceNodeId) =
-        runSourceAction(stepId, SequenceStepSourceOperation.UpdateSource) { id, revision, sourceRevision, at ->
-            updateSource(id, stepId, revision, requireNotNull(sourceRevision), at)
+    internal fun resolveHistory(
+        review: HistoricalFieldReview,
+        decision: HistoricalFieldDecision?,
+    ) {
+        synchronized(commandLock) {
+            if (closed || review !== mutableState.value.historyReview) return
+            require(decision == null || decision.review === review)
+            val attempt = requireNotNull(mutableState.value.sourceAttempt)
+            mutableState.update { it.copy(historyReview = null, sourceAttempt = null) }
+            if (decision != null) updateSourceTemplate(attempt.stepId, decision)
         }
+    }
+
+    fun updateSourceTemplate(
+        stepId: SequenceNodeId,
+        decision: HistoricalFieldDecision? = null,
+    ) = runSourceAction(stepId, SequenceStepSourceOperation.UpdateSource) { id, revision, activeSource, at ->
+        updateSource(id, stepId, revision, requireNotNull(activeSource), at, decision)
+    }
 
     fun saveStepAsNewTemplate(stepId: SequenceNodeId) =
         runSourceAction(stepId, SequenceStepSourceOperation.SaveAsNew) { id, revision, _, at ->
@@ -958,14 +976,14 @@ class SequenceTemplateEditorController internal constructor(
                 ) { "Sequence template is unavailable" }
                 require(authoring?.sequence?.deletedAt == null) { "Sequence template is unavailable" }
                 val draft = authoring?.toAuthoringDraft() ?: SequenceTemplateDraft("", null)
-                val loaded = loadEditorData(authoring)
+                val loadedSources = loadStepSources(authoring)
                 synchronized(commandLock) {
                     if (closed || loadGeneration != generation) return@launch
                     mutableState.value =
                         SequenceTemplateEditorState(
                             load = SequenceTemplateEditorLoad.Ready(draft, authoring?.sequence?.revision, draft),
                             stepSourceIds = authoring?.stepSourceIds().orEmpty(),
-                            sourceStatuses = loaded.sourceStatuses,
+                            sourceStatuses = loadedSources,
                             generation = generation,
                             appliedGeneration = mutableState.value.appliedGeneration,
                         )
@@ -1002,7 +1020,7 @@ class SequenceTemplateEditorController internal constructor(
 
     private suspend fun completeCommittedReload(committed: CommittedReload) {
         val canonical = requireNotNull(loadSequence(committed.sequence.id)) { "Committed Sequence is unavailable" }
-        val loaded = loadEditorData(canonical)
+        val loadedSources = loadStepSources(canonical)
         val canonicalDraft = canonical.toAuthoringDraft()
         synchronized(commandLock) {
             durableTarget = SequenceTemplateEditorTarget.Existing(committed.sequence.id)
@@ -1030,7 +1048,7 @@ class SequenceTemplateEditorController internal constructor(
                         sequenceFieldEpochs = emptyMap(),
                         generation = generation,
                         stepSourceIds = canonical.stepSourceIds(),
-                        sourceStatuses = loaded.sourceStatuses,
+                        sourceStatuses = loadedSources,
                         appliedGeneration = it.appliedGeneration + if (committed.exitAfter) 0 else 1,
                     )
                 }
@@ -1041,7 +1059,7 @@ class SequenceTemplateEditorController internal constructor(
     private fun runSourceAction(
         stepId: SequenceNodeId,
         operation: SequenceStepSourceOperation,
-        action: suspend (SequenceTemplateId, Long, Long?, Instant) -> Unit,
+        action: suspend (SequenceTemplateId, Long, ActivityTemplateSourceStatus?, Instant) -> Unit,
     ) {
         val command =
             synchronized(commandLock) {
@@ -1050,13 +1068,8 @@ class SequenceTemplateEditorController internal constructor(
                 if (ready.draft.findExistingStep(stepId) == null) return
                 if (!canStartSourceAction(ready)) return
                 val sourceId = mutableState.value.stepSourceIds[stepId]
-                val sourceRevision =
-                    (
-                        sourceId?.let(
-                            mutableState.value.sourceStatuses::get,
-                        ) as? SequenceEditorStepSource.Active
-                    )?.revision
-                if (operation != SequenceStepSourceOperation.SaveAsNew && sourceRevision == null) return
+                val activeSource = sourceId?.let(mutableState.value.sourceStatuses::get)?.takeUnless { it.isArchived }
+                if (operation != SequenceStepSourceOperation.SaveAsNew && activeSource == null) return
                 saving = true
                 mutableState.update {
                     it.copy(
@@ -1065,11 +1078,21 @@ class SequenceTemplateEditorController internal constructor(
                         sourceAttempt = SequenceStepSourceAttempt(stepId, operation),
                     )
                 }
-                SourceActionCommand(target.id, requireNotNull(ready.expectedRevision), sourceRevision)
+                SourceActionCommand(target.id, requireNotNull(ready.expectedRevision), activeSource)
             }
         scope.launch {
             try {
-                action(command.sequenceId, command.expectedRevision, command.sourceRevision, now())
+                action(command.sequenceId, command.expectedRevision, command.activeSource, now())
+            } catch (required: HistoricalFieldChoiceRequired) {
+                synchronized(commandLock) {
+                    saving = false
+                    if (!closed) {
+                        mutableState.update {
+                            it.copy(save = SequenceTemplateEditorSave.Idle, historyReview = required.review)
+                        }
+                    }
+                }
+                return@launch
             } catch (cancelled: CancellationException) {
                 synchronized(commandLock) { saving = false }
                 throw cancelled
@@ -1088,7 +1111,7 @@ class SequenceTemplateEditorController internal constructor(
     private suspend fun recoverSourceAction(sequenceId: SequenceTemplateId) {
         try {
             val canonical = requireNotNull(loadSequence(sequenceId)) { "Committed Sequence is unavailable" }
-            val loaded = loadEditorData(canonical)
+            val loadedSources = loadStepSources(canonical)
             val canonicalDraft = canonical.toAuthoringDraft()
             synchronized(commandLock) {
                 saving = false
@@ -1110,7 +1133,7 @@ class SequenceTemplateEditorController internal constructor(
                             sequenceFieldEpochs = emptyMap(),
                             generation = generation,
                             stepSourceIds = canonical.stepSourceIds(),
-                            sourceStatuses = loaded.sourceStatuses,
+                            sourceStatuses = loadedSources,
                             appliedGeneration = it.appliedGeneration + 1,
                         )
                     }
@@ -1127,32 +1150,20 @@ class SequenceTemplateEditorController internal constructor(
         }
     }
 
-    private suspend fun loadEditorData(authoring: SequenceTemplateAuthoringState?): LoadedEditorData {
+    private suspend fun loadStepSources(
+        authoring: SequenceTemplateAuthoringState?,
+    ): Map<ActivityTemplateId, ActivityTemplateSourceStatus> {
         val sourceIds =
             authoring
                 ?.stepSourceIds()
                 ?.values
                 ?.filterNotNull()
-                ?.distinct()
+                ?.toSet()
                 .orEmpty()
-        val statuses = if (sourceIds.isEmpty()) emptyMap() else loadSourceStatuses(sourceIds)
-        return LoadedEditorData(
-            sourceIds.associateWith { id ->
-                val canonicalStatus =
-                    statuses[id]?.takeIf {
-                        it.id == id && it.revision >= ActivityTemplateRevisionPolicy.INITIAL_REVISION
-                    }
-                when (val status = canonicalStatus) {
-                    null -> SequenceEditorStepSource.Unavailable
-                    else ->
-                        if (status.isArchived) {
-                            SequenceEditorStepSource.Archived(status.revision)
-                        } else {
-                            SequenceEditorStepSource.Active(status.revision)
-                        }
-                }
-            },
-        )
+        if (sourceIds.isEmpty()) return emptyMap()
+        return loadSourceStatuses(sourceIds).filter { (id, status) ->
+            id in sourceIds && id == status.id && status.revision >= ActivityTemplateRevisionPolicy.INITIAL_REVISION
+        }
     }
 
     private fun changeManipulation(
@@ -1308,16 +1319,12 @@ internal fun SequenceTemplateEditorState.sourceActionsAllowed(): Boolean {
     return !hasInvalidInput(ready.draft) && !isDirty(ready)
 }
 
-private data class LoadedEditorData(
-    val sourceStatuses: Map<ActivityTemplateId, SequenceEditorStepSource>,
-)
-
 private const val ACTIVITY_PICKER_PAGE_SIZE = 50
 
 private data class SourceActionCommand(
     val sequenceId: SequenceTemplateId,
     val expectedRevision: Long,
-    val sourceRevision: Long?,
+    val activeSource: ActivityTemplateSourceStatus?,
 )
 
 private data class CommittedReload(

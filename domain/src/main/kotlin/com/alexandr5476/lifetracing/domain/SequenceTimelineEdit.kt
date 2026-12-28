@@ -7,7 +7,14 @@ data class TimelineSpan(
     val end: Instant,
 )
 
-class SequenceTimelineOverlapException : IllegalArgumentException("Timeline intervals overlap")
+data class TimelineConflict(
+    val first: TimelineSpan,
+    val second: TimelineSpan,
+)
+
+class SequenceTimelineOverlapException(
+    val conflict: TimelineConflict,
+) : IllegalArgumentException("Timeline intervals overlap: $conflict")
 
 /** Edits are keyed by frozen execution identity. Gaps have no stored interval. */
 data class SequenceTimelineEdit(
@@ -27,30 +34,30 @@ data class SequenceTimelineEdit(
     ): SequenceHistoryTimingCorrection {
         val visible = execution.occurrences.filterNot { it.isDeletedFromHistory }.associateBy { it.id }
         validateTargets(visible, execution.intervals)
-        val pauseEdits =
-            execution.intervals
-                .filter {
-                    it.kind == SequenceIntervalKind.EXPLICIT_PAUSE &&
-                        it.id in intervalTimes
-                }.associate { it.span() to intervalTimes.getValue(it.id) }
-        val childTimings = children.mapNotNull { correctedChild(it.execution, pauseEdits) }
+        val changes = TimelineAdjustments(this, execution.intervals)
+        val childTimings = children.mapNotNull { correctedChild(it.execution, changes) }
         if (stepTimes.isEmpty() && intervalTimes.isEmpty() && addedPauses.isEmpty()) {
             return SequenceHistoryTimingCorrection(execution.updatedAt, childTimings = childTimings)
         }
+        val byOccurrence = children.associateBy { it.execution.sequenceOccurrenceId }
+        val originals =
+            visible.values
+                .mapNotNull { occurrence ->
+                    val start = occurrence.enteredAt ?: return@mapNotNull null
+                    val end = occurrence.completedAt ?: return@mapNotNull null
+                    occurrence.id to TimelineSpan(start, end)
+                }.toMap()
         val intervals =
-            correctedIntervals(
-                execution.intervals,
-                visible,
-                pauseEdits,
-                children.associateBy { it.execution.sequenceOccurrenceId },
-                snapshot.settings.noLiveTimeAccounting,
-            )
-        val stepSpans =
-            visible.values.mapNotNull { occurrence ->
-                stepTimes[occurrence.id] ?: occurrence.enteredAt?.let { start ->
-                    occurrence.completedAt?.let { end -> TimelineSpan(start, end) }
-                }
+            changes.correctedIntervals(originals, snapshot.settings.noLiveTimeAccounting, {
+                byOccurrence.getValue(it).snapshot.timeTrackingMode
+            }) {
+                SequenceIntervalId(
+                    java.util.UUID
+                        .randomUUID()
+                        .toString(),
+                )
             }
+        val stepSpans = (originals + stepTimes).values.toList()
         requireDisjoint(stepSpans)
         val intervalSpans = intervals.map { it.span() }
         requireDisjoint(intervalSpans)
@@ -86,79 +93,13 @@ data class SequenceTimelineEdit(
         require(addedPauses.distinctBy { it.id }.size == addedPauses.size)
     }
 
-    private fun correctedIntervals(
-        originalIntervals: List<SequenceInterval>,
-        visible: Map<SequenceOccurrenceId, RuntimeOccurrence>,
-        pauseEdits: Map<TimelineSpan, TimelineSpan>,
-        byOccurrence: Map<SequenceOccurrenceId?, SequenceHistoryChildExecution>,
-        noLiveAccounting: NoLiveTimeAccounting,
-    ): List<SequenceInterval> {
-        val pauseStarts = pauseEdits.mapKeys { it.key.start }.mapValues { it.value.start }
-        val pauseEnds = pauseEdits.mapKeys { it.key.end }.mapValues { it.value.end }
-        val intervals =
-            originalIntervals
-                .map { interval ->
-                    val original = interval.span()
-                    val span =
-                        if (interval.isStepClassification) {
-                            val owner = visible.getValue(requireNotNull(interval.occurrenceId))
-                            val edit = stepTimes[owner.id]
-                            TimelineSpan(
-                                if (original.start ==
-                                    owner.enteredAt
-                                ) {
-                                    edit?.start ?: original.start
-                                } else {
-                                    pauseEnds[original.start] ?: original.start
-                                },
-                                if (original.end ==
-                                    owner.completedAt
-                                ) {
-                                    edit?.end ?: original.end
-                                } else {
-                                    pauseStarts[original.end] ?: original.end
-                                },
-                            )
-                        } else {
-                            intervalTimes[interval.id] ?: original
-                        }
-                    interval.copy(startedAt = span.start, endedAt = span.end)
-                }.toMutableList()
-        intervals.addAll(addedPauses)
-        val classified = originalIntervals.filter { it.isStepClassification }.mapTo(hashSetOf()) { it.occurrenceId }
-        stepTimes.forEach { (id, span) ->
-            if (id !in classified && span.start < span.end) {
-                val child = byOccurrence.getValue(id)
-                // An immediate step may previously have had no materialized interval.
-                intervals +=
-                    SequenceInterval(
-                        SequenceIntervalId(
-                            java.util.UUID
-                                .randomUUID()
-                                .toString(),
-                        ),
-                        stepIntervalKind(child.snapshot, noLiveAccounting),
-                        span.start,
-                        span.end,
-                        id,
-                    )
-            }
-        }
-        return intervals
-    }
-
     private fun correctedChild(
         child: ActivityExecution,
-        pauseEdits: Map<TimelineSpan, TimelineSpan>,
+        changes: TimelineAdjustments,
     ): SequenceChildTimingCorrection? {
         val id = requireNotNull(child.sequenceOccurrenceId)
         val span = stepTimes[id]
-        val pauses =
-            child.pauses.map { pause ->
-                pauseEdits[TimelineSpan(pause.startedAt, requireNotNull(pause.endedAt))]?.let {
-                    pause.copy(startedAt = it.start, endedAt = it.end)
-                } ?: pause
-            }
+        val pauses = changes.correctedPauses(child.pauses)
         val values = stepValues[id]
         if (span == null && pauses == child.pauses && values == null) return null
         val end = span?.end ?: requireNotNull(child.completedAt)
@@ -172,17 +113,19 @@ data class SequenceTimelineEdit(
     }
 
     private fun requireDisjoint(spans: List<TimelineSpan>) {
-        var previous: Instant? = null
+        var previous: TimelineSpan? = null
         spans.sortedBy { it.start }.forEach {
             require(it.end >= it.start) { "Interval ends before it starts" }
             if (it.end == it.start) return@forEach
-            if (previous != null && it.start < previous) throw SequenceTimelineOverlapException()
-            previous = it.end
+            previous?.let { earlier ->
+                if (it.start < earlier.end) throw SequenceTimelineOverlapException(TimelineConflict(earlier, it))
+            }
+            previous = it
         }
     }
 }
 
-private fun SequenceInterval.span() = TimelineSpan(startedAt, requireNotNull(endedAt))
+internal fun SequenceInterval.span() = TimelineSpan(startedAt, requireNotNull(endedAt))
 
 val SequenceInterval.isStepClassification: Boolean
     get() = kind == SequenceIntervalKind.ACTIVE_STEP || kind == SequenceIntervalKind.STEP_PAUSE

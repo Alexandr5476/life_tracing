@@ -35,6 +35,10 @@ data class CompletedHistoryCursor(
 )
 
 sealed interface CompletedHistoryRoot {
+    val title: String
+    val shortComment: String?
+    val startedAt: Instant?
+    val activeDuration: Duration?
     val primaryLocalDate: LocalDate
     val completedAt: Instant
     val originalZoneId: ZoneId
@@ -56,6 +60,9 @@ data class CompletedActivityGroup(
     val start: Instant,
     val end: Instant,
     val memberCount: Int,
+    val zoneId: ZoneId? = null,
+    val endZoneId: ZoneId? = null,
+    val shortComment: String? = null,
 )
 
 data class CompletedActivityHistoryRoot(
@@ -63,11 +70,11 @@ data class CompletedActivityHistoryRoot(
     val snapshotId: ActivitySnapshotId,
     override val primaryLocalDate: LocalDate,
     override val completedAt: Instant,
-    val startedAt: Instant?,
-    val activeDuration: Duration?,
+    override val startedAt: Instant?,
+    override val activeDuration: Duration?,
     val planEntryId: PlanEntryId?,
-    val title: String,
-    val shortComment: String?,
+    override val title: String,
+    override val shortComment: String?,
     val timeTrackingMode: TimeTrackingMode,
     val timerTarget: Duration?,
     override val originalZoneId: ZoneId,
@@ -84,14 +91,14 @@ data class CompletedSequenceHistoryRoot(
     val snapshotId: SequenceSnapshotId,
     override val primaryLocalDate: LocalDate,
     override val completedAt: Instant,
-    val startedAt: Instant,
+    override val startedAt: Instant,
     val status: SequenceExecutionStatus,
-    val activeDuration: Duration,
+    override val activeDuration: Duration,
     val pauseDuration: Duration,
     val wallDuration: Duration,
     val planEntryId: PlanEntryId?,
-    val title: String,
-    val shortComment: String?,
+    override val title: String,
+    override val shortComment: String?,
     override val originalZoneId: ZoneId,
     override val originalUtcOffsetMinutes: Int?,
     override val endZoneId: ZoneId? = null,

@@ -9,13 +9,13 @@ import com.alexandr5476.lifetracing.domain.StatisticsSeriesDetail
 import java.io.Serializable
 
 internal enum class DetailAnchor {
-    HEADER,
-    STATUS,
     PERIOD,
+    STATUS,
     SERIES,
     METRICS,
     FIELDS,
     RETRY,
+    HEADER,
 }
 
 internal enum class DetailSeriesMetric(
@@ -134,7 +134,7 @@ internal class StatisticsDetailRows(
 
     fun index(target: Any): Int? =
         when (target) {
-            DetailAnchor.RETRY -> DetailAnchor.STATUS.ordinal
+            DetailAnchor.RETRY, DetailAnchor.HEADER -> DetailAnchor.STATUS.ordinal
             DetailAnchor.FIELDS -> fieldsHeadingIndex.takeIf { fields.isNotEmpty() }
             DetailAnchor.SERIES, DetailAnchor.METRICS ->
                 (target as DetailAnchor).ordinal.takeIf {
@@ -156,11 +156,35 @@ internal class StatisticsDetailRows(
         }
 }
 
-private fun seriesMetrics(detail: StatisticsSeriesDetail): List<DetailSeriesMetric> =
-    DetailSeriesMetric.entries.filter { metric ->
-        val isPause = metric == DetailSeriesMetric.PAUSE_TOTAL || metric == DetailSeriesMetric.PAUSE_AVERAGE
-        detail is StatisticsSeriesDetail.Sequence || !isPause
+private fun seriesMetrics(detail: StatisticsSeriesDetail): List<DetailSeriesMetric> {
+    val sequence = (detail as? StatisticsSeriesDetail.Sequence)?.statistics
+    val samples =
+        detail.fact(
+            { PeriodSamples(executionCount, durations.sampleCount) },
+            { PeriodSamples(executionCount, activeDurations.sampleCount) },
+        )
+    if (!samples.hasExecutions) return listOf(DetailSeriesMetric.EXECUTIONS)
+    val days = detail.fact({ activeDayCount }, { activeDayCount })
+    val hasPauses = sequence != null && !sequence.totalPauseIdleDuration.isZero
+    return DetailSeriesMetric.entries.filter { metric ->
+        when (metric) {
+            DetailSeriesMetric.DURATION_SAMPLES -> samples.hasMixedMeasurements
+            DetailSeriesMetric.FIRST_PERFORMED -> samples.hasSeveralExecutions
+            DetailSeriesMetric.FREQUENCY -> days > 1
+            DetailSeriesMetric.PAUSE_TOTAL -> hasPauses
+            DetailSeriesMetric.PAUSE_AVERAGE ->
+                hasPauses &&
+                    sequence?.averagePauseIdleMilliseconds != null &&
+                    samples.hasSeveralExecutions
+            DetailSeriesMetric.DURATION_AVERAGE,
+            DetailSeriesMetric.DURATION_MEDIAN,
+            DetailSeriesMetric.DURATION_MINIMUM,
+            DetailSeriesMetric.DURATION_MAXIMUM,
+            -> samples.hasDistribution
+            else -> true
+        }
     }
+}
 
 private fun List<StatisticsFieldDetail>.toDetailRows(): List<DetailFieldRow> {
     val nameCounts = groupingBy { it.field.displayName }.eachCount()

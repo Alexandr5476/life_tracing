@@ -1,10 +1,10 @@
 # LifeTracing implementation clarifications
 
-Read this addendum together with the frozen product v0.16, domain v0.10, and database v0.6 specifications. The historical versioned documents remain unchanged.
+Read this addendum together with the frozen product v0.16, domain v0.10, and database v0.6 specifications. The December preview product decisions in §§3.6, 14, 16, 31, 33–34, 38–41 and 45 supersede earlier conflicting text.
 
 ## Canonical completed-History display
 
-The approved production History Parent narrows product-spec §42 only for canonical completed-History detail. Field and Category-option labels are frozen at execution/snapshot history: use the snapshot local override when present, otherwise its `name_at_creation` or `label_at_creation`. Completed History does not consult mutable ActivityTemplate or SequenceTemplate display metadata, so later source rename/archive/schema evolution cannot reinterpret a stored result. Stable source Field and option identities, Statistics grouping, and all non-History Template, Plan, and SequenceTemplate rename-propagation semantics remain unchanged.
+The approved production History Parent narrows product-spec §42 only for canonical completed-History detail. Field and Category-option labels stay frozen in historical executions. Use the snapshot local override when present, otherwise its `name_at_creation` or `label_at_creation`. For these field and option labels, completed History does not consult mutable template metadata, so later source rename/archive/schema evolution cannot reinterpret a stored result. Stable source Field and option identities, Statistics grouping, and all non-History Template, Plan, and SequenceTemplate rename-propagation semantics remain unchanged.
 
 History navigation derives its reachable newest date from the latest persisted completed root's `primaryLocalDate`, or current local date when later. It never treats the current device date as a hard cap, so a later original-zone date remains reachable after a device timezone change or wall-clock rollback. The lookup uses bounded existing-index reads and does not reinterpret persisted timestamps or load unbounded history. Completed-History paging remains the bounded canonical read.
 
@@ -17,18 +17,7 @@ Canonical completed roots project the existing non-null `original_zone_id` and o
 performed Sequence children retain the same stored provenance. No device-zone fallback,
 persistence normalization, migration, or additional temporal lookup is permitted.
 
-History and Daily completed timestamps show the original ZoneId and the actual UTC offset
-of each displayed Instant in that zone. Each endpoint is interpreted independently across
-DST transitions; the stored original offset describes the primary instant (timed Activity
-start, No-live completion, Sequence start), not every endpoint. Invalid zone IDs or an
-inconsistent non-null primary offset fail at canonical mapping/validation. Legacy null
-offsets remain valid. Stored `primaryLocalDate` remains the selector/grouping authority.
-
-Daily completed timed Activity and terminal Sequence ranges include localized calendar
-dates on both endpoints when their actual Instants fall on different local dates in the
-stored original ZoneId. Same-original-day ranges retain compact time-only labels with
-endpoint-specific offsets. No-live completion remains one original-zone timestamp.
-This presentation does not change primary-date attribution or any durable fact.
+Compact ranges contain local clocks only. Details show the original zone once or both stored endpoint zones, the second date when different, and offsets to distinguish ambiguous clocks. The legacy end fallback is the original zone. No display prints fractional seconds. Drafts preserve the exact Instant and offset when untouched. Stored primary date and validation remain authoritative.
 
 Sequence child Activity timestamps use the child's stored zone. Sequence-owned occurrence
 and interval timestamps retain the root zone because those rows store no independent zone.
@@ -111,7 +100,7 @@ After any successful historical correction of a fulfilled Plan-linked terminal `
 
 ## Standalone Activity historical mutation boundary
 
-Canonical Activity correction is limited to completed, nondeleted, standalone `ActivityExecution` with `planEntryId == null`. A Plan-linked Activity correction command is invalid even when it is an exact no-op or changes only the Short Comment. Its execution, snapshot, values, Statistics contribution, source user state, and complete Plan state remain unchanged; v1 defines no `PlanEntry.fulfilledAt` consequence for such a correction.
+Canonical standalone correction requires a completed nondeleted Activity. For fulfilled Plan-linked Activities only actual fields and the execution comment are editable. Never change the Plan, snapshot it owns or its fulfillment time.
 
 A completed standalone Plan-linked Activity may still be soft-deleted. Deletion preserves its execution identity, snapshot, values, StatisticsSeries identity, `planEntryId`, and historical facts while setting only the Activity deletion metadata. The linked Plan remains the same `FULFILLED` value: `fulfilledAt`, fulfilled execution/snapshot linkage, source metadata, and Plan timestamps are not rewritten.
 
@@ -415,7 +404,7 @@ resolve canonical current identities under the controller lock.
 
 ## User-facing records and checkbox entry
 
-Use titles, dates, step positions, repeat iterations and interval times to identify records in the interface and in spoken accessibility descriptions. Keep database identifiers in navigation and internal matching. The Day, Plan, Statistics and Library tabs share the primary navigation. Start Activity also opens the regular reusable activity template editor, returning to the launcher after saving.
+Use titles, dates, step positions, repeat iterations and interval times to identify records in the interface and in spoken accessibility descriptions. Keep database identifiers in navigation and internal matching. The Day, Plan, Statistics and Library tabs share the primary navigation. Launcher creation follows the December 5 atomic save policy below.
 
 An Activity checkbox is a preset for a two-option Category. An unchecked default selects the No category option and therefore records an answered value. Yes selects the other option. Explicitly clearing a default or a recorded value represents missing data. History and Statistics retain the existing Category identities and missing-value semantics.
 
@@ -438,7 +427,7 @@ Each explicit pause can carry an optional comment. The active pause timer measur
 
 ## December Preview
 
-Day shows pending plans and completed roots in separate sections. Sequence wall time includes pauses and waiting. Local steps belong only to their sequence. The launcher offers backdated live starts with a blank end and manual history with an explicit end.
+Day shows pending plans and completed roots in separate sections. Sequence wall time includes pauses and waiting. The launcher offers backdated live starts with a blank end and manual history with an explicit end.
 
 History groups organize consecutive standalone completed activities on one history day. They measure elapsed time from the earliest start to the latest completion, including gaps. Groups may contain whole groups or be created wholly inside an existing group. At most three groups may surround a leaf, and boundaries cannot cross. Each group is a completed performance of a selected or newly created library Activity. Its frozen comment and actual custom fields can be edited independently. A group contributes its elapsed span to its Activity series. The global execution count includes group and member performances. Global tracked time includes the original activities once. Inserting an intervening unrelated execution hides a group while its members are no longer consecutive.
 
@@ -469,3 +458,23 @@ Day opens historical entry and planning forms at the selected date. Active Activ
 History opens directly into explicit editing. A step edit belongs to its Sequence draft. Deleting a whole terminal Sequence logically removes that execution and its children from history and statistics in one transaction. Its fulfilled plan retains its linkage and fulfillment. Historical step replacement keeps the performed interval and pauses, snapshots the selected library Activity and its defaults, and changes its Activity series. Converting a step to a pause records a visible pause and preserves later bounds. Closing the gap moves the later suffix under the existing timeline validity and plan-fulfillment rules. Existing historical child tombstones remain readable.
 
 New completed timed executions can record the time zone observed at the logical end separately from the start zone. This applies to standalone executions, sequence roots and performed children. Existing rows and logical deadlines without known end-zone provenance use the original zone for display. A later device observation cannot establish the zone at an earlier deadline. Historical correction interprets each endpoint in its own stored zone. Primary local-date attribution continues to follow the original event.
+
+
+### December 27 preview decisions
+
+For Activity display names, resolve the linked source by ID (including archived sources), falling back to the frozen name. This supersedes domain §§4A.1 and 32.1 for Activity names. No semantic revision, snapshot change or Series switch follows a display-only rename. The historical Field and option label rules above are separate. Product §3.6 extends historical fields on explicit authoring commit, independently of Step propagation. The user decides once per new default. Preserve every original executable snapshot, Plan and active configuration.
+
+Day and Plan share row content and timing rules. The launcher and Library share typed membership, one pin order and launch capability rules. Only a committed running result returns to Today as active. A backdated Sequence starts at the requested effective instant and reconciles to command time without replaying past alerts. Use command time for Recent.
+
+### Preview v16 historical edit boundary
+
+The preview addenda to the database and domain specifications govern Activity display labels and
+new historical fields. Existing snapshot-field ownership rules extend only to explicit
+`activity_history_field_sets` grants. A supplemental snapshot is shared across a single commit's
+eligible history and is never an executable configuration. Template changes, the reviewed defaults,
+and version invalidation are atomic. Live and Plan snapshots remain frozen. A reconciled backdated
+Sequence uses command time for creation and Recent, and logical event times for intervals and facts.
+Only a currently running timer can offer notification permission on that launch.
+For a backdated Sequence linked explicitly to a Plan, the logical end may predate the Plan itself.
+The v16 schema aligns with the existing Sequence fulfillment and correction rules above. Command
+time still governs update ordering. All Activity Plan chronology checks remain in effect.

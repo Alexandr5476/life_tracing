@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -30,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setText
 import androidx.compose.ui.unit.dp
@@ -60,6 +59,8 @@ internal fun TemporalInput(
     optional: Boolean = false,
     minutePrecision: Boolean = false,
     zone: ZoneId = ZoneId.systemDefault(),
+    validation: String? = null,
+    yearRange: IntRange? = null,
     supportingText: (@Composable () -> Unit)? = null,
     acceptText: (String) -> Boolean = { text ->
         onValueChange(text)
@@ -76,8 +77,9 @@ internal fun TemporalInput(
         parsed?.format(temporalFormatter(part, minutePrecision, locale)) ?: stringResource(R.string.pick_value)
     OutlinedButton(
         onClick = { editing = true },
+        shape = MaterialTheme.shapes.small,
         enabled = enabled,
-        modifier = modifier.fillMaxWidth().calendarTextAction(enabled, optional, part, acceptText),
+        modifier = modifier.fillMaxWidth().calendarTextAction(enabled, optional, part, validation, acceptText),
     ) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
             ProvideTextStyle(MaterialTheme.typography.labelMedium) { label() }
@@ -88,12 +90,12 @@ internal fun TemporalInput(
     if (editing && enabled) {
         val initial = remember { parsed ?: LocalDateTime.now(zone).withNano(0) }
         var chosen by rememberSaveable { mutableStateOf(initial.withNano(0)) }
-        AlertDialog(
+        LifeTracingAlertDialog(
             onDismissRequest = { editing = false },
             title = label,
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    if (part != TemporalPart.TIME) DateWheels(chosen, part) { chosen = it }
+                    if (part != TemporalPart.TIME) DateWheels(chosen, part, yearRange) { chosen = it }
                     if (part == TemporalPart.MOMENT || part == TemporalPart.TIME) {
                         ClockWheels(chosen, minutePrecision) { chosen = it }
                     }
@@ -109,15 +111,8 @@ internal fun TemporalInput(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    onValueChange(
-                        if (parsed?.withNano(0) ==
-                            chosen
-                        ) {
-                            value
-                        } else {
-                            chosen.toInputText(part, minutePrecision)
-                        },
-                    )
+                    // A confirmation with the same wall time must not reset the chosen UTC offset.
+                    if (parsed?.withNano(0) != chosen) onValueChange(chosen.toInputText(part, minutePrecision))
                     editing = false
                 }) { Text(stringResource(R.string.activity_editor_done)) }
             },
@@ -168,6 +163,7 @@ private val monthRange = Month.JANUARY.value..Month.DECEMBER.value
 private fun DateWheels(
     value: LocalDateTime,
     part: TemporalPart,
+    yearRange: IntRange?,
     change: (LocalDateTime) -> Unit,
 ) {
     val locale = LocalConfiguration.current.locales[0]
@@ -189,7 +185,7 @@ private fun DateWheels(
                 change(value.withMonth(it))
             }
         }
-        val years = minOf(1, value.year)..maxOf(LAST_PICKER_YEAR, value.year)
+        val years = yearRange ?: (minOf(1, value.year)..maxOf(LAST_PICKER_YEAR, value.year))
         Wheel(
             value.year,
             years,
@@ -208,7 +204,7 @@ private fun MonthMenu(
     var open by remember { mutableStateOf(false) }
     Box {
         TextButton(onClick = { open = true }) { Text(months[selected - 1] + " ▾") }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        LifeTracingDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             months.forEachIndexed { index, name ->
                 DropdownMenuItem(text = { Text(name) }, onClick = {
                     change(index + 1)
@@ -309,8 +305,10 @@ private fun Modifier.calendarTextAction(
     enabled: Boolean,
     optional: Boolean,
     part: TemporalPart,
+    validation: String?,
     change: (String) -> Boolean,
 ) = semantics {
+    validation?.let { this.error(it) }
     setText { input ->
         val text = input.text.trim()
         val valid = (optional && text.isEmpty()) || parseTemporalValue(text, part) != null

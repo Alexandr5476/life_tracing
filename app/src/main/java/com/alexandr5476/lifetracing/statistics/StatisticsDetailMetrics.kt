@@ -6,11 +6,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import com.alexandr5476.lifetracing.R
-import com.alexandr5476.lifetracing.domain.ActivitySeriesStatistics
 import com.alexandr5476.lifetracing.domain.DurationDistribution
 import com.alexandr5476.lifetracing.domain.ExactValue
-import com.alexandr5476.lifetracing.domain.SequenceSeriesStatistics
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesDetail
+import com.alexandr5476.lifetracing.ui.shortDuration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -41,11 +40,11 @@ internal fun seriesMetric(
                 performed(detail.fact({ lastPerformedAt }, { lastPerformedAt }), locale)
             DetailSeriesMetric.PAUSE_TOTAL -> {
                 val sequence = (detail as StatisticsSeriesDetail.Sequence).statistics
-                statisticsDuration(sequence.totalPauseIdleDuration, locale)
+                shortDuration(sequence.totalPauseIdleDuration)
             }
             DetailSeriesMetric.PAUSE_AVERAGE -> {
                 val sequence = (detail as StatisticsSeriesDetail.Sequence).statistics
-                averageDuration(sequence.averagePauseIdleMilliseconds, locale)
+                averageDuration(sequence.averagePauseIdleMilliseconds)
             }
             else -> durationMetric(detail.fact({ durations }, { activeDurations }), metric, locale, noSamples)
         }
@@ -53,15 +52,7 @@ internal fun seriesMetric(
     return stringResource(label, "") to (value ?: unavailable)
 }
 
-private inline fun <T> StatisticsSeriesDetail.fact(
-    activity: ActivitySeriesStatistics.() -> T,
-    sequence: SequenceSeriesStatistics.() -> T,
-): T =
-    when (this) {
-        is StatisticsSeriesDetail.Activity -> activity(statistics)
-        is StatisticsSeriesDetail.Sequence -> sequence(statistics)
-    }
-
+@Composable
 private fun durationMetric(
     distribution: DurationDistribution,
     metric: DetailSeriesMetric,
@@ -71,18 +62,16 @@ private fun durationMetric(
     when (metric) {
         DetailSeriesMetric.DURATION_SAMPLES -> statisticsCount(distribution.sampleCount, locale)
         DetailSeriesMetric.DURATION_TOTAL ->
-            if (distribution.sampleCount == 0L) noSamples else statisticsDuration(distribution.total, locale)
-        DetailSeriesMetric.DURATION_AVERAGE -> averageDuration(distribution.averageMilliseconds, locale)
-        DetailSeriesMetric.DURATION_MEDIAN -> averageDuration(distribution.medianMilliseconds, locale)
-        DetailSeriesMetric.DURATION_MINIMUM -> distribution.minimum?.let { statisticsDuration(it, locale) }
-        DetailSeriesMetric.DURATION_MAXIMUM -> distribution.maximum?.let { statisticsDuration(it, locale) }
+            if (distribution.sampleCount == 0L) noSamples else shortDuration(distribution.total)
+        DetailSeriesMetric.DURATION_AVERAGE -> averageDuration(distribution.averageMilliseconds)
+        DetailSeriesMetric.DURATION_MEDIAN -> averageDuration(distribution.medianMilliseconds)
+        DetailSeriesMetric.DURATION_MINIMUM -> distribution.minimum?.let { shortDuration(it) }
+        DetailSeriesMetric.DURATION_MAXIMUM -> distribution.maximum?.let { shortDuration(it) }
         else -> error("Expected a duration metric, found $metric")
     }
 
-private fun averageDuration(
-    value: ExactValue?,
-    locale: Locale,
-): String? = value?.let { statisticsAverageDuration(it, locale) }
+@Composable
+private fun averageDuration(value: ExactValue?): String? = value?.let { statisticsAverageDuration(it) }
 
 private fun performed(
     value: Instant?,

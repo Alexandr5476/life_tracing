@@ -29,6 +29,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -952,7 +953,7 @@ class ExpandedLiveSequenceScreenTest {
             val colors = if (dark) accent.dark else accent.light
             val identity = label(R.string.expanded_sequence_occurrence_identity, name, 2)
             composeRule
-                .onLazyNode(hasContentDescription(identity))
+                .onLazyNode(hasContentDescription(identity), useUnmergedTree = true)
                 .assertTextFullyVisible()
             val timing =
                 composeRule
@@ -963,6 +964,7 @@ class ExpandedLiveSequenceScreenTest {
                                 label(R.string.expanded_sequence_timing_unavailable),
                             ),
                         ),
+                        useUnmergedTree = true,
                     ).assertTextFullyVisible()
             assertEquals(colors.onPrimaryContainer, timing.layoutInput.style.color)
             composeRule
@@ -1241,7 +1243,10 @@ class ExpandedLiveSequenceScreenTest {
         composeRule.onNodeWithText(string(R.string.expanded_sequence_add)).assertIsNotEnabled()
         composeRule.onNodeWithText(string(R.string.activity_editor_name)).assertIsNotEnabled()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_to_end)).assertIsNotEnabled()
-        composeRule.onNodeWithText(string(R.string.expanded_sequence_stopwatch)).assertIsNotEnabled()
+        composeRule
+            .onNode(
+                hasText(string(R.string.expanded_sequence_stopwatch)) and hasAnyAncestor(isDialog()),
+            ).assertIsNotEnabled()
         composeRule.onNodeWithTag("expanded-sequence-add-catalog").revealInViewport()
         composeRule.onNodeWithText("Reusable target").assertIsNotEnabled().performClick()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_cancel)).performClick()

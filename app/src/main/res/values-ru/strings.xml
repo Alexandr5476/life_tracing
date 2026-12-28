@@ -59,7 +59,7 @@
     <string name="statistics_apply">Применить</string><string name="statistics_apply_range">Применить период</string><string name="statistics_invalid_range">Выберите обе даты. Конец периода должен быть не раньше начала.</string>
     <string name="statistics_previous">Назад</string><string name="statistics_next">Вперёд</string><string name="statistics_loading">Загрузка статистики…</string><string name="statistics_failure">Не удалось загрузить статистику.</string><string name="statistics_retry">Повторить</string><string name="statistics_empty">За этот период нет выполнений.</string>
     <string name="statistics_tracked_time">Учтённое время: %1$s</string><string name="statistics_top_level_executions">Завершённые дела и последовательности: %1$s</string><string name="statistics_active_days">Активные дни: %1$s</string><string name="statistics_average_per_active_day">Среднее время за активный день: %1$s</string><string name="statistics_sequence_pause_idle">Паузы и ожидание последовательностей: %1$s</string><string name="statistics_series_title">Серии</string><string name="statistics_executions">Выполнения: %1$s</string><string name="statistics_duration_total">Общее время: %1$s</string><string name="statistics_duration_average">Среднее время: %1$s</string>
-    <string name="statistics_unavailable">Недоступно</string><string name="statistics_no_duration_samples">Нет измерений длительности</string><string name="statistics_kind_activity">Занятие</string><string name="statistics_kind_sequence">Последовательность</string><string name="statistics_kind_one_off">Разовые занятия</string><string name="statistics_source_active">Текущий источник</string><string name="statistics_source_archived">Источник в архиве</string><string name="statistics_source_missing">Нет текущего источника</string><string name="statistics_source_system">Системная сводка разовых занятий</string>
+    <string name="statistics_unavailable">Недоступно</string><string name="statistics_no_duration_samples">Нет измерений длительности</string><string name="statistics_kind_activity">Дело</string><string name="statistics_kind_sequence">Последовательность</string><string name="statistics_kind_one_off">Разовые дела</string><string name="statistics_source_active">Текущий источник</string><string name="statistics_source_archived">Источник в архиве</string><string name="statistics_source_missing">Нет текущего источника</string><string name="statistics_source_system">Системная сводка разовых дел</string>
     <string name="statistics_refresh">Обновить</string><string name="statistics_detail_title">Подробности серии</string><string name="statistics_duration_median">Медианная длительность: %1$s</string><string name="statistics_duration_minimum">Минимальная длительность: %1$s</string><string name="statistics_duration_maximum">Максимальная длительность: %1$s</string><string name="statistics_total_pause_idle">Общая длительность пауз и ожидания: %1$s</string><string name="statistics_average_pause_idle">Средняя длительность пауз и ожидания: %1$s</string><string name="statistics_average_per_active_day_count">Выполнений в среднем за активный день: %1$s</string><string name="statistics_first_performed">Первое выполнение: %1$s</string><string name="statistics_last_performed">Последнее выполнение: %1$s</string><string name="statistics_field_title">Поля</string><string name="statistics_field_recorded">Записано: %1$s</string><string name="statistics_field_missing">Нет значения: %1$s</string><string name="statistics_field_coverage">Заполнено: %1$s</string><string name="statistics_number_total">Сумма: %1$s</string><string name="statistics_number_average">Среднее: %1$s</string><string name="statistics_number_median">Медиана: %1$s</string><string name="statistics_number_minimum">Минимум: %1$s</string><string name="statistics_number_maximum">Максимум: %1$s</string><string name="statistics_category_values">Значения</string><string name="statistics_field_text">Текстовые значения не агрегируются.</string><string name="statistics_period_title">Период</string>
     <string name="history_title">История</string>
     <string name="history_back">Назад</string>
@@ -148,14 +148,12 @@
     <string name="plan_execution_loading">Загрузка сохранённого плана…</string>
     <string name="plan_execution_load_failed">Не удалось загрузить действие плана.</string>
     <string name="plan_execution_checking">Проверка доступности…</string>
-    <string name="plan_execution_countdown">Начало через %1$s</string>
     <string name="plan_execution_committing">Сохранение…</string>
     <string name="plan_execution_stale">План изменился. Обновите исходный экран.</string>
     <string name="plan_execution_conflict">Уже выполняется другое дело.</string>
     <string name="plan_execution_rejected">Не удалось выполнить действие плана.</string>
     <string name="plan_execution_committed">Сохранено.</string>
     <string name="plan_execution_committed_coordination">Сохранено. Координация будет восстановлена.</string>
-    <string name="plan_execution_cancel">Отмена</string>
     <string name="plan_execution_retry">Повторить</string>
     <string name="plan_execution_reload">Обновить</string>
     <string name="plan_execution_missing">Нет значения</string>
@@ -175,7 +173,6 @@
     <string name="daily_no_plans">Ничего не запланировано.</string>
     <string name="daily_exact_time">В %1$s</string>
     <string name="daily_exact_time_unavailable">Точное время недоступно</string>
-    <string name="daily_floating_day">В любое время этого дня</string>
     <string name="daily_week_of">Неделя с %1$s</string>
     <string name="daily_plan_planned">Запланировано</string>
     <string name="daily_plan_fulfilled">Выполнено</string>
@@ -192,7 +189,6 @@
     <string name="daily_ended_early">Завершено досрочно</string>
     <string name="daily_start_activity">Начать дело</string>
     <string name="launcher_title">Начать дело</string>
-    <string name="launcher_browse_back">Назад</string>
     <string name="launcher_loading">Загрузка</string>
     <string name="launcher_home_failure">Не удалось обновить список.</string>
     <string name="launcher_retry">Повторить</string>
@@ -201,9 +197,6 @@
     <string name="launcher_pinned">Закреплённые</string>
     <string name="launcher_pinned_empty">Нет закреплённых дел.</string>
     <string name="launcher_pinned_failure">Не удалось сохранить порядок.</string>
-    <string name="launcher_drag_handle">Перетащить для изменения порядка</string>
-    <string name="launcher_move_up">Переместить %1$s выше</string>
-    <string name="launcher_move_down">Переместить %1$s ниже</string>
     <string name="launcher_search">Поиск</string>
     <string name="launcher_search_hint">Поиск в библиотеке</string>
     <string name="launcher_search_loading">Поиск…</string>
@@ -242,7 +235,7 @@
     <string name="library_retry">Повторить</string>
     <string name="library_pinned">Закреплённые</string>
     <string name="library_folders">Папки</string>
-    <string name="library_all">Все</string>
+    <string name="library_all">Всё остальное</string>
     <string name="library_empty">В этом месте пока ничего нет.</string>
     <string name="library_search_loading">Поиск…</string>
     <string name="library_search_failure">Не удалось выполнить поиск.</string>
@@ -270,7 +263,6 @@
     <string name="library_remove_tag">Убрать %1$s</string>
     <string name="library_move_up">Выше</string>
     <string name="library_move_down">Ниже</string>
-    <string name="library_reorder_pinned">Порядок</string>
     <string name="library_delete">Удалить</string>
     <string name="library_delete_folder">Удалить папку</string>
     <string name="library_archive">Архивировать</string>
@@ -357,7 +349,6 @@
     <string name="sequence_editor_load_more">Показать ещё</string>
     <string name="sequence_editor_cancel">Отмена</string>
     <string name="sequence_editor_edit_step">Изменить шаг</string>
-    <string name="sequence_editor_close_step">Свернуть шаг</string>
     <string name="sequence_editor_complete_only">Только завершение</string>
     <string name="sequence_editor_unavailable_activity">Недоступное дело</string>
     <string name="sequence_editor_invalid_number">Введите допустимое значение.</string>
@@ -466,10 +457,10 @@
     <string name="manual_history_started">Начало</string>
     <string name="manual_history_completed">Завершение</string>
     <string name="manual_history_datetime_hint">Местные дата и время</string>
-    <string name="manual_history_timer_target">Настроенная длительность таймера: %1$s</string>
+    <string name="manual_history_timer_target">Цель таймера · %1$s</string>
     <string name="manual_history_configured">Настроено: %1$s</string>
     <string name="manual_history_actual">Фактическое значение</string>
-    <string name="manual_history_set_missing">Нет значения</string>
+    <string name="manual_history_set_missing">Не указывать</string>
     <string name="manual_history_restore_value">Восстановить значение</string>
     <string name="manual_history_missing_value">Нет значения</string>
     <string name="manual_history_save">Сохранить запись</string>
@@ -705,23 +696,19 @@
     <string name="daily_current_occurrence">Текущий шаг %1$d: %2$s</string>
     <string name="launcher_select_template">Выбрать %1$s</string>
     <string name="launcher_options_for">Параметры запуска: %1$s</string>
-    <string name="launcher_field_actual">%1$s: фактическое значение</string>
     <string name="launcher_field_action">%1$s: %2$s</string>
     <string name="launcher_offset_choice">%1$s: %2$s</string>
     <string name="launcher_value_missing">Значение не указано</string>
-    <string name="launcher_value_present">Ввод значения включён</string>
     <string name="launcher_value_default">Заданное значение по умолчанию, без изменений</string>
     <string name="launcher_value_edited">Изменённое значение</string>
-    <string name="launcher_preflight">Обратный отсчёт до запуска. Запуск можно отменить.</string>
+    <string name="launcher_preflight">Подготовка к запуску</string>
     <string name="launcher_countdown_remaining">До начала осталось: %1$s</string>
     <string name="launcher_cancel_overlap">Отменить подтверждение пересечения</string>
-    <string name="launcher_target_ready">Выбрано: %1$s, %2$s</string>
     <string name="expanded_sequence_pane">Текущая последовательность</string>
     <string name="expanded_sequence_stale">Эта последовательность больше не активна. Возврат к дневнику.</string>
     <string name="expanded_sequence_refreshing">Обновление текущей последовательности…</string>
     <string name="expanded_sequence_command_in_flight">Сохранение команды…</string>
     <string name="expanded_sequence_progress">Завершено шагов: %1$d из %2$d</string>
-    <string name="expanded_sequence_position">Шаг %1$d</string>
     <string name="expanded_sequence_occurrence_identity">%1$s, шаг %2$d</string>
     <string name="expanded_sequence_missing_field">Отметить %1$s как отсутствующее значение</string>
     <string name="expanded_sequence_draft_values">Текущие редактируемые значения</string>
@@ -732,7 +719,6 @@
     <string name="expanded_sequence_configured_values">Настроенные значения по умолчанию</string>
     <string name="expanded_sequence_stopwatch_elapsed">Секундомер: прошло %1$s</string>
     <string name="expanded_sequence_timer_remaining">Таймер: осталось %1$s</string>
-    <string name="expanded_sequence_actual_duration">%1$s, записанная длительность %2$s</string>
     <string name="expanded_sequence_timer_target">Цель таймера %1$s</string>
     <string name="expanded_sequence_catalog_loading">Загрузка дел…</string>
     <string name="expanded_sequence_timer_validation">Введите положительное целое число секунд.</string>
@@ -761,10 +747,8 @@
     <string name="plan_execution_offset">%1$s: %2$s</string>
     <string name="plan_execution_ambiguous_start">Время начала встречается дважды. Выберите смещение UTC.</string>
     <string name="plan_execution_ambiguous_end">Время завершения встречается дважды. Выберите смещение UTC.</string>
-    <string name="plan_execution_overlap_interval">Интервал с %1$s по %2$s пересекается с завершённой историей. Всё равно сохранить?</string>
+    <string name="plan_execution_overlap_interval">Интервал %1$s пересекается с завершённой историей. Всё равно сохранить?</string>
     <string name="plan_execution_cancel_overlap">Отменить подтверждение пересечения</string>
-    <string name="plan_execution_preflight">Подготовка к запуску. Ещё можно отменить.</string>
-    <string name="plan_execution_remaining">Осталось до запуска: %1$s</string>
     <string name="plan_execution_status">Состояние плана: %1$s</string>
     <string name="plan_execution_selected_category">Выбрано: %1$s</string>
 
@@ -875,7 +859,6 @@
     <string name="sequence_source_active">Версия в библиотеке %1$d</string>
     <string name="sequence_source_archived">Дело в архиве, версия %1$d</string>
     <string name="sequence_source_missing">Дело недоступно в библиотеке</string>
-    <string name="sequence_source_loading">Проверяем библиотеку…</string>
     <string name="sequence_source_frozen_revision">Версия источника в шаге: %1$d.</string>
     <string name="sequence_source_context">%1$s. %2$s %3$s</string>
     <string name="sequence_source_available">Доступно</string>
@@ -933,24 +916,20 @@
     <string name="history_timed_range">Начато: %1$s\nЗавершено: %2$s</string>
     <string name="history_completion_time">Завершено: %1$s</string>
     <string name="history_actual_field">%1$s — фактически: %2$s</string>
-    <string name="manual_history_no_selection">Выберите дело из библиотеки.</string>
     <string name="manual_history_catalog_empty">В библиотеке нет дел</string>
     <string name="manual_history_catalog_item">%1$s. Дело в библиотеке %2$s</string>
     <string name="manual_history_more_pages">Есть ещё дела. Выбор сохранится.</string>
     <string name="manual_history_catalog_end">Конец списка дел.</string>
     <string name="manual_history_selected">Выбрано: %1$s</string>
-    <string name="manual_history_zone">Часовой пояс исторической записи: %1$s</string>
+    <string name="manual_history_zone">Часовой пояс · %1$s</string>
     <string name="manual_history_field_context">Поле %1$d: %2$s</string>
     <string name="manual_history_choice_context">%1$s: %2$s</string>
     <string name="manual_history_option_context">%1$s. Вариант %2$d: %3$s</string>
-    <string name="manual_history_actual_context">%1$s — фактическое значение</string>
     <string name="manual_history_present_value">Значение задано</string>
     <string name="manual_history_present_empty">Задан пустой текст</string>
-    <string name="manual_history_number_format">Единица: %1$s. Знаков после запятой: %2$d.</string>
     <string name="manual_history_committed">Сохранено. Возврат в историю.</string>
     <string name="manual_history_page">Страница каталога %1$d</string>
     <string name="manual_history_loading_replacement">Загрузка дел.</string>
-    <string name="manual_history_no_unit">нет</string>
     <string name="manual_history_retry_catalog">Загрузить список дел снова</string>
     <string name="manual_history_retry_source">Загрузить дело %1$s снова</string>
     <string name="manual_history_retry_save">Сохранить запись ещё раз</string>
@@ -1059,7 +1038,6 @@
     <string name="sequence_structural_summary_result">Результат и предупреждение о пересечении</string>
     <string name="sequence_structural_entry">Убрать шаг %2$d, %1$s</string>
     <string name="sequence_structural_deleted_pause">Пауза сдвигается вместе со своим шагом.</string>
-    <string name="statistics_loaded">Статистика загружена.</string>
     <string name="statistics_global_title">Общие показатели</string>
     <string name="statistics_period_applied">Применённый период: %1$s</string>
     <string name="statistics_period_editing">Редактируемый период: %1$s</string>
@@ -1124,8 +1102,6 @@
     <string name="live_pause_detail">Пауза %1$s · %2$s</string>
     <string name="continuous_loss">Потеря времени</string>
     <string name="measurement_enabled">Непрерывное измерение</string>
-    <string name="group_title">Название группы</string>
-    <string name="group_failed">Выбери соседние дела, которые ещё не входят в группу.</string>
     <string name="step_choose_existing">Выбрать из библиотеки</string>
     <string name="library_close_menu">Закрыть меню</string>
     <string name="pick_value">Выбрать</string>
@@ -1136,4 +1112,5 @@
     <string name="wheel_minute">Минуты</string>
     <string name="wheel_second">Секунды</string>
     <string name="wheel_clear">Убрать значение</string>
+    <string name="sequence_source_rename">Обновить дело и везде переименовать «%1$s» в «%2$s»</string>
 </resources>

@@ -35,6 +35,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -77,6 +78,7 @@ import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanSourceState
 import com.alexandr5476.lifetracing.domain.PlanTarget
 import com.alexandr5476.lifetracing.domain.PlanTrackableKind
+import com.alexandr5476.lifetracing.domain.RecordedTime
 import com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceMaterializer
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceStatus
@@ -234,6 +236,39 @@ class DailyScreenPresentationTest {
     }
 
     @Test
+    fun sameDayRefreshKeepsTheExpandedGroupAndItsParticipantInView() {
+        val group =
+            com.alexandr5476.lifetracing.domain
+                .CompletedActivityGroup("g", "Commute", at, instant(600), 2)
+        val earlier =
+            listOf("Train", "Walk").mapIndexed { index, title ->
+                val start = if (index == 0) 480L else 0L
+                completedActivity(title, Duration.ofMinutes(2)).copy(
+                    startedAt = instant(start),
+                    completedAt = instant(start + 120),
+                    group = group,
+                )
+            }
+        val recent =
+            List(30) { index ->
+                val end = 3_000 - index * 60L
+                completedActivity("Stop $index", Duration.ofMinutes(1)).copy(
+                    startedAt = instant(end - 60),
+                    completedAt = instant(end),
+                )
+            }
+        val content = state(DailyDateRelation.PAST, DailyRead(emptyList(), emptyList(), recent + earlier, null))
+        val day = mutableStateOf(content)
+        composeTestRule.setContent { LifeTracingTheme { DailyScreen(day.value, {}) } }
+        composeTestRule.onNodeWithText("Commute").revealInViewport().performClick()
+        composeTestRule.onNodeWithText("Walk").revealInViewport().assertIsDisplayed()
+        composeTestRule.runOnIdle { day.value = content.copy(load = DailyLoadState.Loading) }
+        composeTestRule.onNodeWithText("Walk").assertDoesNotExist()
+        composeTestRule.runOnIdle { day.value = content }
+        composeTestRule.onNodeWithText("Walk").assertIsDisplayed()
+    }
+
+    @Test
     fun nestedHistoryGroupsExpandOneLevelAtATime() {
         val outer =
             com.alexandr5476.lifetracing.domain
@@ -299,7 +334,7 @@ class DailyScreenPresentationTest {
                 .of(
                     2,
                     30,
-                ).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(effectiveLocale()))
+                ).format(DateTimeFormatter.ofPattern("HH:mm", effectiveLocale()))
         for (offset in listOf("+02:00", "+01:00")) {
             val attributed = string(R.string.calendar_time_with_offset, clock, offset)
             composeTestRule.onNodeWithText(string(R.string.daily_exact_time, attributed)).assertExists()
@@ -376,7 +411,7 @@ class DailyScreenPresentationTest {
         actions.clear()
         composeTestRule.onNodeWithContentDescription(string(R.string.daily_previous_day)).performClick()
         composeTestRule.onNodeWithContentDescription(string(R.string.daily_next_day)).performClick()
-        composeTestRule.onNodeWithText(string(R.string.daily_return_today)).performClick()
+        composeTestRule.onNodeWithContentDescription(string(R.string.daily_return_today)).performClick()
         assertEquals(listOf(DailyAction.PreviousDay, DailyAction.NextDay, DailyAction.Today), actions)
     }
 
@@ -451,9 +486,9 @@ class DailyScreenPresentationTest {
             )
 
         composeTestRule.onNodeWithText("Past day plan").fetchSemanticsNode()
-        composeTestRule.onNodeWithText(string(R.string.daily_floating_day)).fetchSemanticsNode()
+        composeTestRule.onNodeWithText(string(R.string.plan_anytime)).fetchSemanticsNode()
         composeTestRule
-            .onNodeWithText(string(R.string.daily_week_of, localizedDate(LocalDate.parse("2026-08-17"))))
+            .onNodeWithText(string(R.string.daily_week_of, weekDate(LocalDate.parse("2026-08-17"), effectiveLocale())))
             .fetchSemanticsNode()
         composeTestRule
             .onNodeWithText(string(R.string.daily_exact_time, localizedTime(LocalTime.of(10, 30))))
@@ -609,15 +644,14 @@ class DailyScreenPresentationTest {
                         .ofLocalizedTime(FormatStyle.SHORT)
                         .withLocale(language)
                         .format(LocalTime.of(2, 30))
-                val earlier = "$clock (UTC+02:00)"
-                val later = "$clock (UTC+01:00)"
-                val range = "$earlier – $later"
+                val range = "02:30–02:30"
                 composeTestRule.onAllNodesWithText(range).assertCountEquals(2)
                 composeTestRule.onAllNodesWithText(range)[0].revealInViewport().assertIsDisplayed()
                 composeTestRule
-                    .onNodeWithText("$clock · UTC+01:00")
-                    .revealInViewport()
-                    .assertIsDisplayed()
+                    .onAllNodesWithContentDescription("$clock (UTC+02:00)", substring = true)
+                    .assertCountEquals(2)
+                composeTestRule.onNodeWithText("02:30").revealInViewport().assertIsDisplayed()
+                composeTestRule.onAllNodesWithText("UTC", substring = true).assertCountEquals(0)
                 composeTestRule
                     .onNodeWithText("Crossing sequence")
                     .revealInViewport()
@@ -649,19 +683,19 @@ class DailyScreenPresentationTest {
 
         composeTestRule.onNodeWithText("No-live fact").fetchSemanticsNode()
         composeTestRule.onNodeWithText("0:00").assertDoesNotExist()
-        composeTestRule.onNodeWithText(durationText(300)).fetchSemanticsNode()
+        composeTestRule.onNodeWithText(string(R.string.record_minutes, 5)).fetchSemanticsNode()
         composeTestRule.onNodeWithText(historyRange(timed)).fetchSemanticsNode()
         composeTestRule.onNodeWithText("Completed sequence root").fetchSemanticsNode()
-        composeTestRule.onNodeWithText(durationText(240)).fetchSemanticsNode()
+        composeTestRule.onNodeWithText(string(R.string.record_minutes, 4)).fetchSemanticsNode()
         composeTestRule
             .onAllNodesWithText(
-                localizedTime(completedSequence.startedAt) + " – " + localizedTime(completedSequence.completedAt),
+                localizedTime(completedSequence.startedAt) + "–" + localizedTime(completedSequence.completedAt),
             )[0]
             .fetchSemanticsNode()
         composeTestRule.onNodeWithText(string(R.string.daily_completed)).assertExists()
         composeTestRule.onNodeWithText("Sequence child row").assertDoesNotExist()
         composeTestRule.onNodeWithText("Early sequence root").fetchSemanticsNode()
-        composeTestRule.onNodeWithText(durationText(180)).fetchSemanticsNode()
+        composeTestRule.onNodeWithText(string(R.string.record_minutes, 3)).fetchSemanticsNode()
         composeTestRule.onNodeWithText(string(R.string.daily_ended_early)).fetchSemanticsNode()
     }
 
@@ -839,19 +873,11 @@ class DailyScreenPresentationTest {
             start: Long,
             end: Long,
         ): String {
-            val clock =
-                DateTimeFormatter
-                    .ofLocalizedTime(
-                        FormatStyle.MEDIUM,
-                    ).withLocale(effectiveLocale())
-                    .withZone(ZoneOffset.UTC)
+            val clock = DateTimeFormatter.ofPattern("HH:mm", effectiveLocale()).withZone(ZoneOffset.UTC)
             return string(
-                R.string.day_timeline_bounds,
-                clock.format(instant(start)),
-                clock.format(instant(end)),
-                durationText(
-                    end - start,
-                ),
+                R.string.day_event_duration,
+                clock.format(instant(start)) + "–" + clock.format(instant(end)),
+                durationText(end - start),
             )
         }
         val paused = activity("Walk", TimeTrackingMode.STOPWATCH, pausedAtSeconds = 4)
@@ -885,7 +911,7 @@ class DailyScreenPresentationTest {
         val priorBounds =
             composeTestRule
                 .onNodeWithText(
-                    range(0, 10),
+                    string(R.string.record_seconds, 10),
                     useUnmergedTree = true,
                 ).getUnclippedBoundsInRoot()
         val currentBounds =
@@ -894,7 +920,7 @@ class DailyScreenPresentationTest {
                     "Current stopwatch",
                     useUnmergedTree = true,
                 ).getUnclippedBoundsInRoot()
-        assertTrue(priorBounds.bottom <= currentBounds.top)
+        assertTrue(currentBounds.bottom <= priorBounds.top)
     }
 
     @Test
@@ -2301,7 +2327,21 @@ class DailyScreenPresentationTest {
                         NextRuntimeDeadlineResolver.effectiveSettings(runtime, occurrence),
                     )
                 }
-            return DailyActive.Sequence(runtime, presentationState, view(current), view(next?.id))
+            val completed =
+                state.children
+                    .mapNotNull { (id, child) ->
+                        child.completedAt?.let { end ->
+                            id to
+                                RecordedTime(
+                                    child.startedAt,
+                                    end,
+                                    child.originalZoneId,
+                                    child.endZoneId,
+                                    child.activeDuration,
+                                )
+                        }
+                    }.toMap()
+            return DailyActive.Sequence(runtime, presentationState, view(current), view(next?.id), completed)
         }
     }
 
@@ -2328,7 +2368,7 @@ class DailyScreenPresentationTest {
     private fun historyRange(
         root: CompletedActivityHistoryRoot,
         locale: Locale = effectiveLocale(),
-    ): String = localizedTime(requireNotNull(root.startedAt), locale) + " – " + localizedTime(root.completedAt, locale)
+    ): String = localizedTime(requireNotNull(root.startedAt), locale) + "–" + localizedTime(root.completedAt, locale)
 
     private fun assertDailyFormatting(
         locale: Locale,
@@ -2344,7 +2384,7 @@ class DailyScreenPresentationTest {
             ).revealInViewport()
             .assertIsDisplayed()
         composeTestRule
-            .onNodeWithText(localizedString(locale, R.string.daily_week_of, localizedDate(weekStart, locale)))
+            .onNodeWithText(localizedString(locale, R.string.daily_week_of, weekDate(weekStart, locale)))
             .revealInViewport()
             .assertIsDisplayed()
         composeTestRule
@@ -2368,18 +2408,22 @@ class DailyScreenPresentationTest {
         locale: Locale = effectiveLocale(),
     ): String = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale).format(date)
 
+    private fun weekDate(
+        date: LocalDate,
+        locale: Locale,
+    ) = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).format(date)
+
     private fun localizedTime(
         time: LocalTime,
         locale: Locale = effectiveLocale(),
-    ): String = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(time)
+    ): String = DateTimeFormatter.ofPattern("HH:mm", locale).format(time)
 
     private fun localizedTime(
         instant: Instant,
         locale: Locale = effectiveLocale(),
     ): String =
         DateTimeFormatter
-            .ofLocalizedTime(FormatStyle.SHORT)
-            .withLocale(locale)
+            .ofPattern("HH:mm", locale)
             .format(instant.atZone(ZoneOffset.UTC))
 
     private fun effectiveLocale(): Locale = composeTestRule.activity.resources.configuration.locales[0]

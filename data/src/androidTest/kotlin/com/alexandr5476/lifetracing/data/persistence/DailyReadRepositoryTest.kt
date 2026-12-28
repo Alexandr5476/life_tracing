@@ -270,19 +270,24 @@ class DailyReadRepositoryTest {
         assertTrue(changed.dayPlans.all { it.overdue && it.plan.status == PlanEntryStatus.PLANNED })
         assertTrue(
             changed.dayPlans.all {
-                it.snapshot.title == "Frozen title" &&
+                it.snapshot.title == "Renamed source" &&
                     it.snapshot.shortComment == "Frozen note"
             },
         )
         assertTrue(changed.dayPlans.all { it.sourceState == PlanSourceState.CHANGED })
+        assertEquals("Frozen title", database.activitySnapshotDao().getById("linked-snapshot")?.name)
         database.activityTemplateDao().archive("source", 3)
-        assertTrue(read("2026-08-20").dayPlans.all { it.sourceState == PlanSourceState.ARCHIVED })
+        assertTrue(
+            read("2026-08-20").dayPlans.all {
+                it.sourceState == PlanSourceState.ARCHIVED && it.snapshot.title == "Renamed source"
+            },
+        )
 
         observedSql.clear()
         read("2026-08-20")
         val sql = synchronized(observedSql) { observedSql.map(String::lowercase) }
         assertEquals(1, sql.count { "from activity_templates where id in" in it })
-        assertEquals(1, sql.count { "from activity_snapshots where id in" in it })
+        assertEquals(1, sql.count { "from activity_snapshots" in it && "id in" in it })
         assertEquals(1, sql.count { "from activity_snapshot_settings where snapshot_id in" in it })
     }
 
@@ -613,6 +618,10 @@ class DailyReadRepositoryTest {
         assertEquals(DailyActiveSequenceState.WAITING_NEXT, waiting.state)
         assertNull(waiting.current)
         assertEquals(third.id, waiting.next?.occurrence?.id)
+        val completed = waiting.completedSteps.getValue(started.execution.currentOccurrenceId!!)
+        assertEquals(Instant.parse("2026-08-20T10:00:00Z"), completed.start)
+        assertEquals(Instant.parse("2026-08-20T10:04:00Z"), completed.end)
+        assertEquals(Duration.ofMinutes(3), completed.duration)
     }
 
     @Test
@@ -640,6 +649,10 @@ class DailyReadRepositoryTest {
         val projected = readSequence()
         assertEquals(DailyActiveSequenceState.RUNNING_CURRENT, projected.state)
         assertEquals(added.id, projected.current?.occurrence?.id)
+        val mark = projected.completedSteps.getValue(started.execution.currentOccurrenceId!!)
+        assertNull(mark.start)
+        assertNull(mark.duration)
+        assertEquals(Instant.parse("2026-08-20T10:01:00Z"), mark.end)
         assertEquals("Runtime one-off", projected.current?.activity?.name)
         assertTrue(requireNotNull(projected.current).occurrence.isRuntimeAdded)
         assertNull(projected.current?.occurrence?.sourceSequenceSnapshotNodeId)

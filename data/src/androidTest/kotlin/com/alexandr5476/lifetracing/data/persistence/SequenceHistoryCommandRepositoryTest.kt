@@ -333,6 +333,86 @@ class SequenceHistoryCommandRepositoryTest {
     }
 
     @Test
+    fun changingOnlyOneRepeatedValuePreservesSharedMillisecondBoundaryPausesAndZoneFacts() {
+        verifyRepeatedValueEdit(0)
+    }
+
+    @Test
+    fun fieldAndCommentOnlyEditsRetainLegacyOverlapButTimingEditsMustResolveIt() {
+        verifyRepeatedValueEdit(200)
+    }
+
+    private fun verifyRepeatedValueEdit(overlap: Int) {
+        val graph = seedMixedRepeatAndRuntimeAddedGraph("precise", closeGap = true)
+        val sql = database.openHelper.writableDatabase
+        val boundary = 30_321
+        val end = boundary + overlap
+        sql.execSQL("UPDATE sequence_occurrences SET completed_at_ms = $end WHERE id = 'precise-repeat-1'")
+        sql.execSQL("UPDATE sequence_intervals SET ended_at_ms = $end WHERE id = 'precise-repeat-1'")
+        sql.execSQL(
+            "UPDATE activity_executions SET completed_at_ms = $end, active_duration_ms = $end - 20000 " +
+                "WHERE id = 'precise-child-repeat-1'",
+        )
+        sql.execSQL("UPDATE sequence_occurrences SET entered_at_ms = $boundary WHERE id = 'precise-repeat-2'")
+        sql.execSQL("UPDATE sequence_intervals SET started_at_ms = $boundary WHERE id = 'precise-repeat-2-a'")
+        sql.execSQL(
+            "UPDATE activity_executions SET started_at_ms = $boundary, active_duration_ms = 38000 - $boundary, " +
+                "original_utc_offset_minutes = NULL, end_zone_id = 'Asia/Yekaterinburg' WHERE id = 'precise-child-repeat-2'",
+        )
+        val id = graph.executionId
+
+        fun readDetail() = requireNotNull(HistoryReadRepository(database).getSequenceDetail(id))
+        val before = readDetail()
+        val secondRepeat = before.occurrences.single { it.repeatIteration == 2 }
+        val target = secondRepeat.occurrenceId
+        val fieldId = requireNotNull(secondRepeat.child).fields.single().id
+        val newValue = NumberExecutionValue(fieldId, 0)
+        val edit = SequenceTimelineEdit(stepValues = mapOf(target to listOf(newValue)))
+        val result =
+            repository.correctTiming(
+                id,
+                SequenceHistoryTimingCorrection(before.updatedAt, timeline = edit),
+                second(60),
+            )
+        assertEquals(listOf(newValue), result.children.single { it.sequenceOccurrenceId == target }.values)
+        val after = readDetail()
+        val original = requireNotNull(secondRepeat.child)
+        val changed =
+            original.copy(
+                fields = listOf(original.fields.single().copy(actualValue = ActivityHistoryActualValue.Number(0))),
+            )
+        assertEquals(
+            before.copy(
+                updatedAt = second(60),
+                occurrences = before.occurrences.map { if (it == secondRepeat) it.copy(child = changed) else it },
+            ),
+            after,
+        )
+        val comment = SequenceTimelineEdit(stepComments = mapOf(target to "Only the second pass"))
+        repository.correctTiming(id, SequenceHistoryTimingCorrection(after.updatedAt, timeline = comment), second(61))
+        val reread = readDetail()
+        assertEquals(
+            "Only the second pass",
+            reread.occurrences
+                .single { it.occurrenceId == target }
+                .activity.shortComment,
+        )
+        assertEquals(after.intervals, reread.intervals)
+        assertEquals(changed, reread.occurrences.single { it.occurrenceId == target }.child)
+        assertThrows(SequenceTimelineOverlapException::class.java) {
+            repository.correctTiming(
+                id,
+                SequenceHistoryTimingCorrection(
+                    reread.updatedAt,
+                    timeline = SequenceTimelineEdit(stepTimes = mapOf(target to TimelineSpan(second(29), second(40)))),
+                ),
+                second(63),
+            )
+        }
+        assertEquals(reread, readDetail())
+    }
+
+    @Test
     fun timelineSavePublishesTimesFieldsAndCommentsTogetherAndRejectsStaleOrOverlappingDrafts() {
         database.openHelper.writableDatabase.execSQL(
             "INSERT INTO activity_snapshot_fields " +
@@ -373,7 +453,9 @@ class SequenceHistoryCommandRepositoryTest {
                 SequenceHistoryTimingCorrection(before.updatedAt, timeline = edit),
                 second(42),
             )
-        assertThrows(SequenceTimelineOverlapException::class.java) { save(draft) }
+        val failure = assertThrows(SequenceTimelineOverlapException::class.java) { save(draft) }
+        assertEquals(TimelineSpan(second(9), second(21)), failure.conflict.first)
+        assertEquals(TimelineSpan(second(20), second(30)), failure.conflict.second)
         assertEquals(before, current())
         val other = before.occurrences.last().occurrenceId
         save(draft.copy(stepTimes = draft.stepTimes + (other to TimelineSpan(second(22), second(31)))))

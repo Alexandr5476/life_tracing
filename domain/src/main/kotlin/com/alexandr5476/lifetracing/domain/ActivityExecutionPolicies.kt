@@ -437,7 +437,16 @@ object ActivityHistoryCorrectionPolicy {
         correction: ActivityHistoryCorrection,
     ): Boolean {
         requireEligible(execution)
-        val timeMatches =
+        return sameTime(execution, correction) &&
+            sameValues(execution.values, correction.values) &&
+            snapshot.shortComment == correction.shortComment
+    }
+
+    private fun sameTime(
+        execution: ActivityExecution,
+        correction: ActivityHistoryCorrection,
+    ): Boolean =
+        execution.originalZoneId == correction.eventZoneId &&
             when (val time = correction.time) {
                 is ActivityHistoryTimeCorrection.Timed ->
                     execution.startedAt == time.startedAt.toPersistenceInstant() &&
@@ -445,11 +454,6 @@ object ActivityHistoryCorrectionPolicy {
                 is ActivityHistoryTimeCorrection.NoLive ->
                     execution.startedAt == null && execution.completedAt == time.completedAt.toPersistenceInstant()
             }
-        return timeMatches &&
-            execution.originalZoneId == correction.eventZoneId &&
-            sameValues(execution.values, correction.values) &&
-            snapshot.shortComment == correction.shortComment
-    }
 
     fun correct(
         execution: ActivityExecution,
@@ -460,56 +464,67 @@ object ActivityHistoryCorrectionPolicy {
         requireEligible(execution)
         val persistedCorrectionTime = correctedAt.toPersistenceInstant()
         require(persistedCorrectionTime > execution.updatedAt) { "Historical correction time must advance" }
-        val corrected =
-            when (val time = correction.time) {
-                is ActivityHistoryTimeCorrection.Timed -> {
-                    require(snapshot.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING) {
-                        "Timed correction requires a timed Activity snapshot"
-                    }
-                    val start = time.startedAt.toPersistenceInstant()
-                    val completion = time.completedAt.toPersistenceInstant()
-                    require(start <= completion && completion <= persistedCorrectionTime) {
-                        "Corrected interval must be ordered and not in the future"
-                    }
-                    execution.copy(
-                        startedAt = start,
-                        completedAt = completion,
-                        activeDuration =
-                            ActivityExecutionDurationCalculator.calculate(
-                                start,
-                                completion,
-                                execution.pauses,
-                            ),
-                        originalZoneId = correction.eventZoneId,
-                        originalUtcOffsetMinutes =
-                            start.atZone(correction.eventZoneId).offset.totalSeconds / SECONDS_PER_MINUTE,
-                        primaryLocalDate = start.atZone(correction.eventZoneId).toLocalDate(),
-                        updatedAt = persistedCorrectionTime,
-                        values = correction.values.sortedBy { it.snapshotFieldId.value },
-                    )
-                }
-                is ActivityHistoryTimeCorrection.NoLive -> {
-                    require(snapshot.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) {
-                        "No-live correction requires a NO_LIVE_TRACKING snapshot"
-                    }
-                    val completion = time.completedAt.toPersistenceInstant()
-                    require(completion <= persistedCorrectionTime) { "Corrected completion must not be in the future" }
-                    execution.copy(
-                        startedAt = null,
-                        completedAt = completion,
-                        activeDuration = null,
-                        originalZoneId = correction.eventZoneId,
-                        originalUtcOffsetMinutes =
-                            completion.atZone(correction.eventZoneId).offset.totalSeconds / SECONDS_PER_MINUTE,
-                        primaryLocalDate = completion.atZone(correction.eventZoneId).toLocalDate(),
-                        updatedAt = persistedCorrectionTime,
-                        values = correction.values.sortedBy { it.snapshotFieldId.value },
-                    )
-                }
+        val timed =
+            if (sameTime(execution, correction)) {
+                execution.copy(updatedAt = persistedCorrectionTime)
+            } else {
+                correctTime(execution, snapshot, correction, persistedCorrectionTime)
             }
+        val corrected = timed.copy(values = correction.values.sortedBy { it.snapshotFieldId.value })
         ActivityExecutionValidator.requireValid(corrected, snapshot)
         return corrected
     }
+
+    private fun correctTime(
+        execution: ActivityExecution,
+        snapshot: ActivityConfigSnapshot,
+        correction: ActivityHistoryCorrection,
+        persistedCorrectionTime: Instant,
+    ): ActivityExecution =
+        when (val time = correction.time) {
+            is ActivityHistoryTimeCorrection.Timed -> {
+                require(snapshot.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING) {
+                    "Timed correction requires a timed Activity snapshot"
+                }
+                val start = time.startedAt.toPersistenceInstant()
+                val completion = time.completedAt.toPersistenceInstant()
+                require(start <= completion && completion <= persistedCorrectionTime) {
+                    "Corrected interval must be ordered and not in the future"
+                }
+                execution.copy(
+                    startedAt = start,
+                    completedAt = completion,
+                    activeDuration =
+                        ActivityExecutionDurationCalculator.calculate(
+                            start,
+                            completion,
+                            execution.pauses,
+                        ),
+                    originalZoneId = correction.eventZoneId,
+                    originalUtcOffsetMinutes =
+                        start.atZone(correction.eventZoneId).offset.totalSeconds / SECONDS_PER_MINUTE,
+                    primaryLocalDate = start.atZone(correction.eventZoneId).toLocalDate(),
+                    updatedAt = persistedCorrectionTime,
+                )
+            }
+            is ActivityHistoryTimeCorrection.NoLive -> {
+                require(snapshot.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) {
+                    "No-live correction requires a NO_LIVE_TRACKING snapshot"
+                }
+                val completion = time.completedAt.toPersistenceInstant()
+                require(completion <= persistedCorrectionTime) { "Corrected completion must not be in the future" }
+                execution.copy(
+                    startedAt = null,
+                    completedAt = completion,
+                    activeDuration = null,
+                    originalZoneId = correction.eventZoneId,
+                    originalUtcOffsetMinutes =
+                        completion.atZone(correction.eventZoneId).offset.totalSeconds / SECONDS_PER_MINUTE,
+                    primaryLocalDate = completion.atZone(correction.eventZoneId).toLocalDate(),
+                    updatedAt = persistedCorrectionTime,
+                )
+            }
+        }
 
     private fun sameValues(
         left: List<ActivityExecutionFieldValue>,

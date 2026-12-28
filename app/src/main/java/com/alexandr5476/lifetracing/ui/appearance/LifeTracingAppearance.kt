@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 
 internal fun AppearancePreferences.scaledDensity(parentDensity: Density): Density =
@@ -27,7 +28,7 @@ internal fun LifeTracingAppearance(
             themeMode = appearance.themeMode,
             accentPaletteId = appearance.accentPaletteId,
             systemIsDark = systemIsDark,
-            content = content,
+            content = { LifeTracingAccessibleTargets(content) },
         )
     }
 }

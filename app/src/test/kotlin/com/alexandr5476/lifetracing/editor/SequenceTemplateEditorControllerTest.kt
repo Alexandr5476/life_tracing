@@ -211,7 +211,7 @@ class SequenceTemplateEditorControllerTest {
                     loadSourceStatuses = { mapOf(source to ActivityTemplateSourceStatus(source, 12, true)) },
                 )
             controller.awaitReady()
-            assertFalse(controller.state.value.sourceStatuses[source] == SequenceEditorStepSource.Unavailable)
+            assertEquals(ActivityTemplateSourceStatus(source, 12, true), controller.state.value.sourceStatuses[source])
             controller.close()
         }
 
@@ -237,7 +237,7 @@ class SequenceTemplateEditorControllerTest {
                         { Instant.EPOCH },
                         loadSourceStatuses = { mapOf(source to status) },
                         updateFromSource = { _, _, _, _ -> writes++ },
-                        updateSource = { _, _, _, _, _ -> writes++ },
+                        updateSource = { _, _, _, _, _, _ -> writes++ },
                     )
                 controller.awaitReady()
                 val actions =
@@ -252,7 +252,7 @@ class SequenceTemplateEditorControllerTest {
                 controller.updateStepFromSource(SequenceNodeId("step-1"))
                 controller.updateSourceTemplate(SequenceNodeId("step-1"))
                 assertEquals(0, writes)
-                assertEquals(SequenceEditorStepSource.Unavailable, controller.state.value.sourceStatuses[source])
+                assertFalse(source in controller.state.value.sourceStatuses)
                 controller.close()
             }
         }
@@ -511,10 +511,10 @@ class SequenceTemplateEditorControllerTest {
                         sourceRefreshes++
                         canonical = canonical.copy(sequence = canonical.sequence.copy(revision = 8))
                     },
-                    updateSource = { _, target, sequenceRevision, sourceRevision, _ ->
+                    updateSource = { _, target, sequenceRevision, source, _, _ ->
                         assertEquals(stepId, target)
                         assertEquals(8, sequenceRevision)
-                        assertEquals(4, sourceRevision)
+                        assertEquals(4, source.revision)
                         sourceTemplateUpdates++
                         sourceRevisions[sourceId] = 5
                     },
@@ -612,7 +612,7 @@ class SequenceTemplateEditorControllerTest {
                             writes++
                             canonical = canonical.copy(sequence = canonical.sequence.copy(revision = 8))
                         },
-                        updateSource = { _, _, _, _, _ ->
+                        updateSource = { _, _, _, _, _, _ ->
                             if (kind != SourceActionKind.UPDATE_SOURCE) error("Wrong writer")
                             writes++
                             revisions[sourceId] = 5
@@ -1855,7 +1855,7 @@ class SequenceTemplateEditorControllerTest {
         }
 
     private fun SequenceTemplateEditorState.activeRevision(id: ActivityTemplateId): Long? =
-        (sourceStatuses[id] as? SequenceEditorStepSource.Active)?.revision
+        sourceStatuses[id]?.takeUnless { it.isArchived }?.revision
 
     private enum class SourceActionKind {
         UPDATE_FROM,

@@ -2,6 +2,7 @@ package com.alexandr5476.lifetracing.history
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -25,14 +26,19 @@ import com.alexandr5476.lifetracing.data.persistence.SequenceHistoryCommandRepos
 import com.alexandr5476.lifetracing.data.persistence.StatisticsRepository
 import com.alexandr5476.lifetracing.data.persistence.TemplateAuthoringRepository
 import com.alexandr5476.lifetracing.domain.ActiveSessionKind
+import com.alexandr5476.lifetracing.domain.ActivityFieldDraft
+import com.alexandr5476.lifetracing.domain.ActivityHistoryActualValue
 import com.alexandr5476.lifetracing.domain.ActivityHistoryTimeCorrection
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
+import com.alexandr5476.lifetracing.domain.ActivityTemplate
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.CompletedHistoryQuery
 import com.alexandr5476.lifetracing.domain.CompletedSequenceHistoryRoot
+import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DailyQuery
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.HistoryDateRange
+import com.alexandr5476.lifetracing.domain.NumberExecutionValue
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanSchedule
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceStatus
@@ -41,7 +47,11 @@ import com.alexandr5476.lifetracing.domain.SequenceHistoryDetail
 import com.alexandr5476.lifetracing.domain.SequenceHistoryStructuralRemovalMode
 import com.alexandr5476.lifetracing.domain.SequenceHistoryTimingCorrection
 import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
+import com.alexandr5476.lifetracing.domain.SequenceRepeatBlockDraft
+import com.alexandr5476.lifetracing.domain.SequenceTemplate
 import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
+import com.alexandr5476.lifetracing.domain.SequenceTimelineEdit
+import com.alexandr5476.lifetracing.domain.StatisticsFieldId
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
@@ -57,6 +67,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.math.BigInteger
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -632,6 +643,121 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         val after = requireNotNull(history.getSequenceDetail(execution))
         assertEquals(java.time.Duration.ofSeconds(20), after.root.activeDuration)
         assertEquals(after, HistoryReadRepository.create(context).getSequenceDetail(execution))
+    }
+
+    @Test
+    fun onlySecondRepeatedValueChangesAcrossRecreationAndSaveAtAnAmbiguousMillisecondBoundary() {
+        val context = composeTestRule.activity
+        clearActiveSession(context)
+        val start = Instant.parse("2025-10-26T00:59:40.123Z")
+        val zone = ZoneId.of("Europe/Berlin")
+        val (activity, sequence) = repeatWithMeasurement(context, start)
+        val plans = PlanRepository.create(context)
+        val plan =
+            plans.createSequencePlanFromTemplate(
+                sequence.id,
+                PlanSchedule.FloatingDay(start.atZone(zone).toLocalDate()),
+                start.minusSeconds(1),
+            )
+        val live = LiveSessionRepository.create(context)
+        val first =
+            live.startSequenceFromPlan(
+                PlanReadRepository.create(context).getFocusedAction(plan.id).identity,
+                start,
+                start,
+                zone,
+            )
+        val id = first.execution.id
+        val boundary = start.plusMillis(20_204)
+        val second = live.completeCurrentSequenceStep(requireNotNull(first.execution.currentOccurrenceId), boundary)
+        live.pauseActiveSequence(id, boundary.plusSeconds(4))
+        live.resumeActiveSequence(id, boundary.plusSeconds(9))
+        live.completeCurrentSequenceStep(requireNotNull(second.execution.currentOccurrenceId), boundary.plusSeconds(14))
+
+        val fulfilled = requireNotNull(plans.getPlan(plan.id))
+        assertEquals(id, fulfilled.fulfilledSequenceExecutionId)
+        val history = HistoryReadRepository.create(context)
+
+        fun read() = requireNotNull(history.getSequenceDetail(id))
+        val before = read()
+        val target = before.occurrences.single { it.repeatIteration == 2 }
+        val child = requireNotNull(target.child)
+        val field = child.fields.single()
+        assertEquals(boundary, before.occurrences.first().completedAt)
+        assertEquals(boundary, target.enteredAt)
+        assertEquals(java.time.Duration.ofSeconds(9), child.activeDuration)
+        val stats = StatisticsRepository.create(context)
+
+        fun values() =
+            stats.numberFieldStatistics(
+                activity.statisticsSeriesId,
+                StatisticsFieldId.Activity(activity.fields.single().id),
+                StatisticsPeriod.AllTime,
+            )
+        assertEquals(BigInteger.valueOf(4_000), values().values.totalScaled)
+
+        openSequence(id)
+        scrollToHistoryOccurrence(target.occurrenceId.value)
+        val input = "timeline-field-" + field.id.value
+        composeTestRule.onNodeWithTag(input).revealInViewport().performTextReplacement("0")
+        composeTestRule.onNodeWithTag("timeline-apply").performClick()
+        val expected =
+            SequenceTimelineEdit(
+                stepValues =
+                    mapOf(
+                        target.occurrenceId to listOf(NumberExecutionValue(field.id, 0)),
+                    ),
+            )
+        assertEquals(expected, activeController().state.value.timelineEdit)
+        composeTestRule.activityRule.scenario.recreate()
+        composeTestRule.waitUntil(5_000) {
+            composeTestRule.onAllNodesWithTag("timeline-save").fetchSemanticsNodes().size ==
+                1
+        }
+        assertEquals(expected, activeController().state.value.timelineEdit)
+        assertEquals(before, read())
+        composeTestRule.onNodeWithTag("timeline-save").revealInViewport().performClick()
+        composeTestRule.waitUntil(5_000) {
+            val state = activeController().state.value
+            state.issue != null || (!state.isMutating && state.timelineEdit == SequenceTimelineEdit())
+        }
+        assertNull(activeController().state.value.issue)
+        backToHistory()
+        val after = read()
+        val changed = child.copy(fields = listOf(field.copy(actualValue = ActivityHistoryActualValue.Number(0))))
+        val occurrences = before.occurrences.map { if (it == target) it.copy(child = changed) else it }
+        assertEquals(before.copy(updatedAt = after.updatedAt, occurrences = occurrences), after)
+        assertEquals(fulfilled, plans.getPlan(plan.id))
+        val numbers = values()
+        assertEquals(2L, numbers.recordedCount)
+        assertEquals(BigInteger.valueOf(2_000), numbers.values.totalScaled)
+        openSequence(id)
+        scrollToHistoryOccurrence(target.occurrenceId.value)
+        composeTestRule.onNodeWithTag(input).revealInViewport().assertTextContains("0")
+    }
+
+    private fun repeatWithMeasurement(
+        context: Context,
+        start: Instant,
+    ): Pair<ActivityTemplate, SequenceTemplate> {
+        val authoring = TemplateAuthoringRepository.create(context)
+        val suffix = System.nanoTime()
+        val number = ActivityFieldDraft(DraftIdentity.New("count"), 0, "Count", CustomFieldType.NUMBER, null, 0, 2_000)
+        val activity =
+            authoring.createActivityTemplate(
+                ActivityTemplateDraft("Walk $suffix", null, TimeTrackingMode.STOPWATCH, null, fields = listOf(number)),
+                createdAt = start.minusSeconds(3),
+            )
+        val child = ActivityStepDraft(DraftIdentity.New("walk"), 0, StepActivityDraft.FromTemplate(activity.id))
+        val repeat =
+            SequenceNodeDraft.Repeat(
+                SequenceRepeatBlockDraft(DraftIdentity.New("repeat"), 0, 2, listOf(child)),
+            )
+        return activity to
+            authoring.createSequenceTemplate(
+                SequenceTemplateDraft("Round trip $suffix", null, nodes = listOf(repeat)),
+                createdAt = start.minusSeconds(2),
+            )
     }
 
     @Test

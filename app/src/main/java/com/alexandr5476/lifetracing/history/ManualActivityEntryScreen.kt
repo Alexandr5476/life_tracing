@@ -2,7 +2,6 @@
 
 package com.alexandr5476.lifetracing.history
 
-import android.text.format.DateUtils
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,11 +17,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -32,35 +35,30 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.setText
-import androidx.compose.ui.semantics.stateDescription
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityTemplate
 import com.alexandr5476.lifetracing.domain.ActivityTemplateField
+import com.alexandr5476.lifetracing.domain.CategoryOptionId
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
-import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
-import com.alexandr5476.lifetracing.ui.components.CategoryCheckbox
+import com.alexandr5476.lifetracing.ui.components.DisclosureHeading
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
-import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
-import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
+import com.alexandr5476.lifetracing.ui.durationText
+import com.alexandr5476.lifetracing.ui.occurrenceLabel
 import com.alexandr5476.lifetracing.ui.theme.spacing
-import java.time.Duration
-import java.time.ZoneOffset
 
 @Composable
 fun ManualActivityEntryRoute(
@@ -106,10 +104,15 @@ internal fun ManualActivityEntryScreen(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val lifecycleState by lifecycle.currentStateFlow.collectAsState()
     val interactive = isRouteVisible && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+    val selected = (state.selected as? ManualEntryLoad.Content)?.value?.id
+    val browsing = rememberSaveable(selected?.value) { mutableStateOf(false) }
+    // Collapsing the picker revokes retained actions from its rows, including Load More.
     val admission =
-        rememberManualEntryAdmission(state, readCurrent ?: { current }, {
-            ownsRoute() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-        }, interactive, onAction)
+        key(browsing.value) {
+            rememberManualEntryAdmission(state, readCurrent ?: { current }, {
+                ownsRoute() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            }, interactive, onAction)
+        }
     val focus =
         rememberHistoryFocus(
             interactive,
@@ -119,7 +122,7 @@ internal fun ManualActivityEntryScreen(
         )
     LifeTracingAccessibleTargets {
         CompositionLocalProvider(LocalManualEntryAdmission provides admission, LocalHistoryFocus provides focus) {
-            EntrySurface(state, admission.back(onBack))
+            EntrySurface(state, browsing, admission.back(onBack))
         }
     }
 }
@@ -127,6 +130,7 @@ internal fun ManualActivityEntryScreen(
 @Composable
 private fun EntrySurface(
     state: ManualActivityEntryState,
+    browsing: MutableState<Boolean>,
     onBack: () -> Unit,
 ) {
     val enabled = !state.blocksExit && LocalManualEntryAdmission.current.canFocus()
@@ -134,27 +138,41 @@ private fun EntrySurface(
     val recovery = remember { FocusRequester() }
     val sourceRecovery = remember { FocusRequester() }
     EntryRecoveryFocus(state, recovery, sourceRecovery)
+    val scroll = rememberScrollState()
+    val source = (state.selected as? ManualEntryLoad.Content)?.value
+    var previous by remember { mutableStateOf(source?.id) }
+    LaunchedEffect(source?.id) {
+        if (source != null && source.id != previous) scroll.scrollTo(0)
+        previous = source?.id
+    }
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(MaterialTheme.spacing.large),
+            Modifier.fillMaxSize().verticalScroll(scroll).padding(MaterialTheme.spacing.large),
             verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
         ) {
-            FlowRow(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
-            ) {
-                Text(
-                    stringResource(R.string.manual_history_title),
-                    historyFocusTarget(
-                        LocalHistoryFocus.current.back,
-                        enabled,
-                    ).testTag("manual-entry-heading").focusable().semantics {
-                        heading()
-                    },
-                    style = MaterialTheme.typography.headlineSmall,
-                )
+            Text(
+                stringResource(R.string.manual_history_title),
+                historyFocusTarget(LocalHistoryFocus.current.back, enabled)
+                    .testTag("manual-entry-heading")
+                    .focusable()
+                    .semantics { heading() },
+                style = MaterialTheme.typography.headlineSmall,
+            )
+            if (source != null) {
+                val owner = LocalManualEntryAdmission.current
+                val expanded = browsing.value
+                DisclosureHeading(
+                    stringResource(R.string.manual_history_selected, source.name),
+                    expanded,
+                    historyFocusTarget(enabled = enabled).testTag("manual-history-source"),
+                    enabled,
+                ) {
+                    if (owner.canFocus()) browsing.value = !expanded
+                }
             }
-            Catalog(state, enabled)
+            if (source == null || browsing.value || state.catalog is ManualEntryLoad.Failure) {
+                Catalog(state, enabled) { browsing.value = false }
+            }
             EntrySelection(state, enabled, recovery, sourceRecovery)
             Command(state.command, state.startedIssue, state.completedIssue, recovery)
         }
@@ -181,7 +199,7 @@ private fun EntrySelection(
         }
     }
     when (val source = state.selected) {
-        ManualEntryLoad.Idle -> Status(R.string.manual_history_no_selection)
+        ManualEntryLoad.Idle -> Unit
         ManualEntryLoad.Loading -> Status(R.string.manual_history_template_loading)
         is ManualEntryLoad.Failure -> {
             if ((state.command as? ManualEntryCommand.Failure)?.issue != source.issue) {
@@ -243,6 +261,7 @@ private fun EntryRecoveryFocus(
 private fun Catalog(
     state: ManualActivityEntryState,
     enabled: Boolean,
+    collapse: () -> Unit,
 ) {
     Text(
         stringResource(R.string.manual_history_choose_activity),
@@ -272,7 +291,8 @@ private fun Catalog(
             )
         }
         is ManualEntryLoad.Content -> {
-            Text(stringResource(R.string.manual_history_page, state.catalogPageNumber))
+            val paged = state.canLoadMore || state.catalogPageNumber > 1
+            if (paged) Text(stringResource(R.string.manual_history_page, state.catalogPageNumber))
             if (catalog.value.isEmpty()) Status(R.string.manual_history_catalog_empty)
             val selectedId = (state.selected as? ManualEntryLoad.Content)?.value?.id
             catalog.value.forEach { item ->
@@ -284,6 +304,7 @@ private fun Catalog(
                         tag = "manual-history-activity-${item.id.value}",
                         description = item.name,
                         selected = selectedId == item.id,
+                        repeatSelection = collapse.takeIf { selectedId == item.id },
                     )
                 }
             }
@@ -295,7 +316,7 @@ private fun Catalog(
                     enabled,
                     tag = "manual-history-load-more",
                 )
-            } else if (catalog.value.isNotEmpty()) {
+            } else if (paged && catalog.value.isNotEmpty()) {
                 Status(R.string.manual_history_catalog_end)
             }
         }
@@ -309,16 +330,21 @@ private fun EntryForm(
     enabled: Boolean,
     recovery: FocusRequester,
 ) {
-    Text(
-        stringResource(R.string.manual_history_selected, template.name),
-        Modifier.semantics {
-            heading()
-        },
-        style = MaterialTheme.typography.titleLarge,
-    )
-    Text(stringResource(R.string.manual_history_zone, state.entryZoneId.id), Modifier.testTag("manual-history-zone"))
-    if (template.timeTrackingMode == TimeTrackingMode.TIMER) {
-        Text(stringResource(R.string.manual_history_timer_target, requireNotNull(template.timerTarget).durationText()))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium)) {
+        Text(
+            stringResource(R.string.manual_history_zone, state.entryZoneId.id),
+            Modifier.testTag("manual-history-zone"),
+            style = MaterialTheme.typography.bodySmall,
+        )
+        if (template.timeTrackingMode == TimeTrackingMode.TIMER) {
+            Text(
+                stringResource(
+                    R.string.manual_history_timer_target,
+                    durationText(requireNotNull(template.timerTarget)),
+                ),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
     }
     if (template.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING) {
         TimeInput(R.string.manual_history_started, state.startedText, state.startedIssue, enabled, "started") {
@@ -331,11 +357,10 @@ private fun EntryForm(
     }
     state.completedAmbiguity?.let { AmbiguityChoices(it, false, enabled) }
     val invalid = state.command as? ManualEntryCommand.Invalid
-    template.fields.filter { it.deletedAt == null }.forEachIndexed { index, field ->
+    template.fields.filter { it.deletedAt == null }.forEach { field ->
         key(field.id) {
             Field(
                 field,
-                index,
                 state.values.getValue(field.id),
                 invalid?.takeIf { it.fieldId == field.id }?.issue,
                 enabled,
@@ -371,8 +396,8 @@ private fun TimeInput(
         modifier =
             manualEntryInputTarget(enabled)
                 .fillMaxWidth()
-                .testTag("manual-history-$endpoint")
-                .semantics { message?.let { error(it) } },
+                .testTag("manual-history-$endpoint"),
+        validation = message,
         acceptText = input,
         label = { Text(stringResource(label)) },
         supportingText = issue?.let { { IssueText(it) } },
@@ -389,17 +414,7 @@ private fun AmbiguityChoices(
     val endpoint = stringResource(if (started) R.string.manual_history_started else R.string.manual_history_completed)
     ambiguity.offsets.forEachIndexed { index, offset ->
         key(offset) {
-            val label =
-                stringResource(
-                    if (index ==
-                        0
-                    ) {
-                        R.string.manual_history_first_occurrence
-                    } else {
-                        R.string.manual_history_second_occurrence
-                    },
-                    offset.utcLabel(),
-                )
+            val label = offset.occurrenceLabel(index)
             EntryButton(
                 if (started) {
                     ManualActivityEntryAction.SelectStartedOffset(
@@ -419,166 +434,40 @@ private fun AmbiguityChoices(
 }
 
 @Composable
-@Suppress("CyclomaticComplexMethod") // Declarative presentation of the three canonical Field types.
 private fun Field(
     field: ActivityTemplateField,
-    index: Int,
     draft: ManualEntryFieldDraft,
     issue: ManualEntryIssue?,
     enabled: Boolean,
 ) {
-    val context = stringResource(R.string.manual_history_field_context, index + 1, field.name)
-    val type =
-        stringResource(
-            when (field.type) {
-                CustomFieldType.NUMBER -> R.string.activity_editor_number
-                CustomFieldType.CATEGORY -> R.string.activity_editor_category
-                CustomFieldType.TEXT -> R.string.activity_editor_text
-            },
-        )
-    val presence =
-        stringResource(
-            when {
-                draft.missing -> R.string.manual_history_missing_value
-                field.type == CustomFieldType.TEXT && draft.text.isEmpty() -> R.string.manual_history_present_empty
-                else -> R.string.manual_history_present_value
-            },
-        )
-    val categoryError =
-        if (issue ==
-            ManualEntryIssue.INVALID_CATEGORY
-        ) {
-            stringResource(R.string.manual_history_invalid_category)
-        } else {
-            null
-        }
-    Column(
-        modifier =
-            Modifier.testTag("manual-history-field-${field.id.value}-group").semantics {
-                categoryError?.let { error(it) }
-            },
-        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-    ) {
-        Text(context, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-        Text(type)
-        if (field.type == CustomFieldType.NUMBER) {
-            Text(
-                stringResource(
-                    R.string.manual_history_number_format,
-                    field.unit ?: stringResource(R.string.manual_history_no_unit),
-                    field.displayPrecision ?: DEFAULT_NUMBER_PRECISION,
-                ),
-            )
-        }
-        Text(
-            stringResource(R.string.manual_history_configured, configured(field)),
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Text(presence, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        when (field.type) {
-            CustomFieldType.NUMBER, CustomFieldType.TEXT -> {
-                val input =
-                    LocalManualEntryAdmission.current.input {
-                        if (field.type == CustomFieldType.NUMBER) {
-                            ManualActivityEntryAction.EditNumber(field.id, it)
-                        } else {
-                            ManualActivityEntryAction.EditText(field.id, it)
-                        }
-                    }
-                LifeTracingOutlinedTextField(
-                    if (field.type == CustomFieldType.NUMBER) draft.numberText else draft.text,
-                    { input(it) },
-                    enabled = enabled,
-                    isError = issue != null,
-                    modifier =
-                        manualEntryInputTarget(
-                            enabled,
-                        ).fillMaxWidth()
-                            .testTag("manual-history-field-${field.id.value}-actual")
-                            .semantics {
-                                stateDescription = presence
-                                setText { enabled && input(it.text) }
-                            },
-                    label = { Text(stringResource(R.string.manual_history_actual_context, context)) },
-                    supportingText = issue?.let { { IssueText(it) } },
-                )
-            }
-            CustomFieldType.CATEGORY -> {
-                val options = field.categoryOptions.filterNot { it.isArchived }
-                val checkbox = options.asCheckboxOptions { it.label }
-                if (checkbox != null) {
-                    val owner = LocalManualEntryAdmission.current
-                    val yes = owner.action(ManualActivityEntryAction.SelectCategory(field.id, checkbox.yes.id))
-                    val no = owner.action(ManualActivityEntryAction.SelectCategory(field.id, checkbox.no.id))
-                    val checked = draft.selectedOptionId?.takeUnless { draft.missing }?.let { it == checkbox.yes.id }
-                    CategoryCheckbox(field.name, checked, enabled && owner.canFocus()) { if (it) yes() else no() }
-                } else {
-                    options.forEachIndexed { optionIndex, option ->
-                        key(option.id) {
-                            EntryButton(
-                                ManualActivityEntryAction.SelectCategory(field.id, option.id),
-                                option.label,
-                                enabled,
-                                tag = "manual-history-option-${option.id.value}",
-                                selected =
-                                    !draft.missing && draft.selectedOptionId == option.id,
-                                description =
-                                    stringResource(
-                                        R.string.manual_history_option_context,
-                                        context,
-                                        optionIndex + 1,
-                                        option.label,
-                                    ),
-                            )
-                        }
-                    }
-                }
-                issue?.let { IssueText(it) }
-            }
-        }
-        EntryButton(
-            if (draft.missing) {
-                ManualActivityEntryAction.SetPresent(
-                    field.id,
-                )
-            } else {
-                ManualActivityEntryAction.SetMissing(field.id)
-            },
-            stringResource(
-                if (draft.missing) R.string.manual_history_restore_value else R.string.manual_history_set_missing,
-            ),
+    val owner = LocalManualEntryAdmission.current
+    val actions =
+        EntryFieldActions<CategoryOptionId>(
             enabled,
-            tag = "manual-history-field-${field.id.value}-missing",
-            description =
-                stringResource(
-                    R.string.manual_history_choice_context,
-                    context,
-                    stringResource(
-                        if (draft.missing) {
-                            R.string.manual_history_restore_value
-                        } else {
-                            R.string.manual_history_set_missing
-                        },
-                    ),
+            input =
+                owner.input {
+                    if (field.type == CustomFieldType.NUMBER) {
+                        ManualActivityEntryAction.EditNumber(field.id, it)
+                    } else {
+                        ManualActivityEntryAction.EditText(field.id, it)
+                    }
+                },
+            choose = { owner.action(ManualActivityEntryAction.SelectCategory(field.id, it))() },
+            toggleMissing =
+                owner.action(
+                    if (draft.missing) {
+                        ManualActivityEntryAction.SetPresent(
+                            field.id,
+                        )
+                    } else {
+                        ManualActivityEntryAction.SetMissing(field.id)
+                    },
                 ),
-            valueState = presence,
         )
+    TemplateEntryField(field, draft, actions, issue?.manualMessage()) { input ->
+        if (input) manualEntryInputTarget(enabled) else historyFocusTarget(enabled = enabled)
     }
 }
-
-@Composable
-private fun configured(field: ActivityTemplateField): String =
-    when (field.type) {
-        CustomFieldType.NUMBER ->
-            formatLauncherNumber(field.defaultNumberScaled, field.displayPrecision)
-                .ifBlank { stringResource(R.string.manual_history_missing_value) }
-        CustomFieldType.CATEGORY ->
-            field.categoryOptions.firstOrNull { it.id == field.defaultCategoryOptionId }?.label
-                ?: stringResource(R.string.manual_history_missing_value)
-        CustomFieldType.TEXT ->
-            field.defaultText?.ifEmpty { stringResource(R.string.manual_history_present_empty) }
-                ?: stringResource(R.string.manual_history_missing_value)
-    }
 
 @Composable
 private fun Command(
@@ -644,12 +533,12 @@ private fun EntryButton(
     tag: String = "",
     description: String? = null,
     selected: Boolean? = null,
-    valueState: String? = null,
     requester: FocusRequester? = null,
+    repeatSelection: (() -> Unit)? = null,
 ) {
     val owner = LocalManualEntryAdmission.current
     val actionable = enabled && owner.canFocus()
-    val click = owner.action(action)
+    val click = repeatSelection?.let { owner.back(it) } ?: owner.action(action)
     val modifier =
         historyFocusTarget(requester, actionable)
             .fillMaxWidth()
@@ -661,7 +550,6 @@ private fun EntryButton(
                     this.selected = selected
                     role = Role.RadioButton
                 }
-                if (valueState != null) stateDescription = valueState
             }
     if (selected != null) {
         LifeTracingChoiceButton(selected, click, modifier, actionable) { Text(label) }
@@ -703,9 +591,3 @@ private fun IssueText(issue: ManualEntryIssue) {
         color = MaterialTheme.colorScheme.error,
     )
 }
-
-private const val DEFAULT_NUMBER_PRECISION = 3
-
-private fun Duration.durationText(): String = DateUtils.formatElapsedTime(seconds.coerceAtLeast(0))
-
-private fun ZoneOffset.utcLabel(): String = "UTC${if (this == ZoneOffset.UTC) "+00:00" else id}"

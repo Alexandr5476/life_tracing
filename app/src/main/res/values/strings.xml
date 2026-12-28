@@ -53,7 +53,6 @@
     <string name="daily_no_plans">Nothing planned.</string>
     <string name="daily_exact_time">At %1$s</string>
     <string name="daily_exact_time_unavailable">Exact time unavailable</string>
-    <string name="daily_floating_day">Any time on this day</string>
     <string name="daily_week_of">Week of %1$s</string>
     <string name="daily_plan_planned">Planned</string>
     <string name="daily_plan_fulfilled">Fulfilled</string>
@@ -70,7 +69,6 @@
     <string name="daily_ended_early">Ended early</string>
     <string name="daily_start_activity">Start activity</string>
     <string name="launcher_title">Start activity</string>
-    <string name="launcher_browse_back">Back</string>
     <string name="launcher_loading">Loading launcher</string>
     <string name="launcher_home_failure">Launcher could not be refreshed.</string>
     <string name="launcher_retry">Retry</string>
@@ -79,9 +77,6 @@
     <string name="launcher_pinned">Pinned</string>
     <string name="launcher_pinned_empty">No pinned activities.</string>
     <string name="launcher_pinned_failure">Pinned order could not be saved.</string>
-    <string name="launcher_drag_handle">Drag to reorder</string>
-    <string name="launcher_move_up">Move %1$s up</string>
-    <string name="launcher_move_down">Move %1$s down</string>
     <string name="launcher_search">Search</string>
     <string name="launcher_search_hint">Search library</string>
     <string name="launcher_search_loading">Searching…</string>
@@ -206,14 +201,12 @@
     <string name="plan_execution_loading">Loading the frozen plan…</string>
     <string name="plan_execution_load_failed">The plan action could not be loaded.</string>
     <string name="plan_execution_checking">Checking availability…</string>
-    <string name="plan_execution_countdown">Starts in %1$s</string>
     <string name="plan_execution_committing">Saving…</string>
     <string name="plan_execution_stale">This plan changed. Reload the original screen.</string>
     <string name="plan_execution_conflict">Another live activity is already active and was left unchanged.</string>
     <string name="plan_execution_rejected">This plan action could not be completed.</string>
     <string name="plan_execution_committed">Saved.</string>
     <string name="plan_execution_committed_coordination">Saved. Runtime coordination will recover.</string>
-    <string name="plan_execution_cancel">Cancel</string>
     <string name="plan_execution_retry">Retry</string>
     <string name="plan_execution_reload">Reload</string>
     <string name="plan_execution_missing">Missing</string>
@@ -242,7 +235,7 @@
     <string name="library_retry">Retry</string>
     <string name="library_pinned">Pinned</string>
     <string name="library_folders">Folders</string>
-    <string name="library_all">All</string>
+    <string name="library_all">Everything else</string>
     <string name="library_empty">This location is empty.</string>
     <string name="library_search_loading">Searching…</string>
     <string name="library_search_failure">Search could not be completed.</string>
@@ -271,7 +264,6 @@
     <string name="library_remove_tag">Remove %1$s</string>
     <string name="library_move_up">Move up</string>
     <string name="library_move_down">Move down</string>
-    <string name="library_reorder_pinned">Reorder</string>
     <string name="library_delete">Delete</string>
     <string name="library_delete_folder">Delete folder</string>
     <string name="library_archive">Archive</string>
@@ -357,7 +349,6 @@
     <string name="sequence_editor_load_more">Load more</string>
     <string name="sequence_editor_cancel">Cancel</string>
     <string name="sequence_editor_edit_step">Edit step</string>
-    <string name="sequence_editor_close_step">Close step</string>
     <string name="sequence_editor_complete_only">Complete only</string>
     <string name="sequence_editor_unavailable_activity">Unavailable activity</string>
     <string name="sequence_editor_invalid_number">Enter a valid value.</string>
@@ -466,7 +457,7 @@
     <string name="manual_history_started">Started</string>
     <string name="manual_history_completed">Completed</string>
     <string name="manual_history_datetime_hint">Local date and time</string>
-    <string name="manual_history_timer_target">Configured timer target: %1$s</string>
+    <string name="manual_history_timer_target">Timer target · %1$s</string>
     <string name="manual_history_configured">Configured: %1$s</string>
     <string name="manual_history_actual">Actual value</string>
     <string name="manual_history_set_missing">Set missing</string>
@@ -703,23 +694,19 @@
     <string name="daily_current_occurrence">Current step %1$d: %2$s</string>
     <string name="launcher_select_template">Select %1$s</string>
     <string name="launcher_options_for">Start options for %1$s</string>
-    <string name="launcher_field_actual">%1$s: actual value</string>
     <string name="launcher_field_action">%1$s: %2$s</string>
     <string name="launcher_offset_choice">%1$s: %2$s</string>
     <string name="launcher_value_missing">Missing value</string>
-    <string name="launcher_value_present">Value entry enabled</string>
     <string name="launcher_value_default">Configured default, unchanged</string>
     <string name="launcher_value_edited">Edited value</string>
-    <string name="launcher_preflight">Pre-start countdown. You can cancel before starting.</string>
+    <string name="launcher_preflight">Preparing to start</string>
     <string name="launcher_countdown_remaining">Time remaining before start: %1$s</string>
     <string name="launcher_cancel_overlap">Cancel overlap confirmation</string>
-    <string name="launcher_target_ready">Selected %1$s: %2$s</string>
     <string name="expanded_sequence_pane">Live sequence</string>
     <string name="expanded_sequence_stale">This sequence is no longer active. Returning to Daily.</string>
     <string name="expanded_sequence_refreshing">Refreshing live sequence…</string>
     <string name="expanded_sequence_command_in_flight">Saving command…</string>
     <string name="expanded_sequence_progress">%1$d completed steps out of %2$d</string>
-    <string name="expanded_sequence_position">Step %1$d</string>
     <string name="expanded_sequence_occurrence_identity">%1$s, step %2$d</string>
     <string name="expanded_sequence_missing_field">Set %1$s to Missing</string>
     <string name="expanded_sequence_draft_values">Current editable values</string>
@@ -730,7 +717,6 @@
     <string name="expanded_sequence_configured_values">Configured defaults</string>
     <string name="expanded_sequence_stopwatch_elapsed">Stopwatch elapsed %1$s</string>
     <string name="expanded_sequence_timer_remaining">Timer remaining %1$s</string>
-    <string name="expanded_sequence_actual_duration">%1$s, recorded duration %2$s</string>
     <string name="expanded_sequence_timer_target">Timer target %1$s</string>
     <string name="expanded_sequence_catalog_loading">Loading activities…</string>
     <string name="expanded_sequence_timer_validation">Enter a positive whole number of seconds.</string>
@@ -759,10 +745,8 @@
     <string name="plan_execution_offset">%1$s: %2$s</string>
     <string name="plan_execution_ambiguous_start">Start time occurs twice. Choose its UTC offset.</string>
     <string name="plan_execution_ambiguous_end">Completion time occurs twice. Choose its UTC offset.</string>
-    <string name="plan_execution_overlap_interval">The interval from %1$s to %2$s overlaps completed history. Save anyway?</string>
+    <string name="plan_execution_overlap_interval">The interval %1$s overlaps completed history. Save anyway?</string>
     <string name="plan_execution_cancel_overlap">Cancel overlap confirmation</string>
-    <string name="plan_execution_preflight">Preparing to start. You can still cancel.</string>
-    <string name="plan_execution_remaining">Countdown remaining: %1$s</string>
     <string name="plan_execution_status">Plan status: %1$s</string>
     <string name="plan_execution_selected_category">Selected: %1$s</string>
 
@@ -873,7 +857,6 @@
     <string name="sequence_source_active">Library revision %1$d</string>
     <string name="sequence_source_archived">Archived library activity, revision %1$d</string>
     <string name="sequence_source_missing">Library activity unavailable</string>
-    <string name="sequence_source_loading">Checking the library…</string>
     <string name="sequence_source_frozen_revision">Step source revision %1$d.</string>
     <string name="sequence_source_context">%1$s. %2$s %3$s</string>
     <string name="sequence_source_available">Available</string>
@@ -931,24 +914,20 @@
     <string name="history_timed_range">Started: %1$s\nCompleted: %2$s</string>
     <string name="history_completion_time">Completed: %1$s</string>
     <string name="history_actual_field">%1$s — actual: %2$s</string>
-    <string name="manual_history_no_selection">No activity selected. Choose an activity from the catalog.</string>
     <string name="manual_history_catalog_empty">No activities in the library</string>
     <string name="manual_history_catalog_item">%1$s. Library activity %2$s</string>
     <string name="manual_history_more_pages">More activities are available. Load more replaces this page; your selection is retained.</string>
     <string name="manual_history_catalog_end">End of activity catalog.</string>
     <string name="manual_history_selected">Selected: %1$s</string>
-    <string name="manual_history_zone">Historical entry time zone: %1$s</string>
+    <string name="manual_history_zone">Time zone · %1$s</string>
     <string name="manual_history_field_context">Field %1$d: %2$s</string>
     <string name="manual_history_choice_context">%1$s: %2$s</string>
     <string name="manual_history_option_context">%1$s. Option %2$d: %3$s</string>
-    <string name="manual_history_actual_context">%1$s — actual value</string>
     <string name="manual_history_present_value">Present value</string>
     <string name="manual_history_present_empty">Present empty text</string>
-    <string name="manual_history_number_format">Unit: %1$s. Decimal places: %2$d.</string>
     <string name="manual_history_committed">Saved. Returning to History.</string>
     <string name="manual_history_page">Catalog page %1$d</string>
     <string name="manual_history_loading_replacement">Loading replacement page. Your selected activity is retained.</string>
-    <string name="manual_history_no_unit">none</string>
     <string name="manual_history_retry_catalog">Retry activity catalog</string>
     <string name="manual_history_retry_source">Retry selected activity %1$s</string>
     <string name="manual_history_retry_save">Retry saving completed activity</string>
@@ -1057,7 +1036,6 @@
     <string name="sequence_structural_summary_result">Result and overlap warning</string>
     <string name="sequence_structural_entry">Remove step %2$d, %1$s</string>
     <string name="sequence_structural_deleted_pause">The pause shifts with its step.</string>
-    <string name="statistics_loaded">Statistics loaded.</string>
     <string name="statistics_global_title">Global metrics</string>
     <string name="statistics_period_applied">Applied period: %1$s</string>
     <string name="statistics_period_editing">Editing period: %1$s</string>
@@ -1122,8 +1100,6 @@
     <string name="live_pause_detail">Pause %1$s · %2$s</string>
     <string name="continuous_loss">Lost time</string>
     <string name="measurement_enabled">Continuous measurement</string>
-    <string name="group_title">Group name</string>
-    <string name="group_failed">Could not group these activities. Select consecutive activities.</string>
     <string name="step_choose_existing">Choose from library</string>
     <string name="library_close_menu">Close menu</string>
     <string name="pick_value">Select</string>
@@ -1134,4 +1110,5 @@
     <string name="wheel_minute">Minutes</string>
     <string name="wheel_second">Seconds</string>
     <string name="wheel_clear">Clear</string>
+    <string name="sequence_source_rename">Update the activity and rename “%1$s” to “%2$s” everywhere</string>
 </resources>

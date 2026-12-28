@@ -5,8 +5,6 @@ package com.alexandr5476.lifetracing.settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,6 +19,8 @@ import androidx.compose.ui.semantics.stateDescription
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
+import com.alexandr5476.lifetracing.ui.components.RecordLabel
+import com.alexandr5476.lifetracing.ui.components.RecordList
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 @Composable
@@ -37,36 +37,28 @@ internal fun ArchivedRow(
     val rowKey = id.archivedRowKey()
     val target = row.archiveTarget(ordinal)
     val details =
-        row.shortComment?.let { stringResource(R.string.archived_templates_row_with_comment, target, it) }
+        row.shortComment?.takeIf(String::isNotBlank)?.let {
+            stringResource(R.string.archived_templates_row_with_comment, target, it)
+        }
             ?: stringResource(R.string.archived_templates_row, target)
     val action = stringResource(R.string.archived_templates_restore_target, target)
     val pending = stringResource(R.string.archived_templates_restoring_row)
-    Card(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .testTag("archived-row-$rowKey"),
-    ) {
-        Column(
-            modifier = Modifier.padding(MaterialTheme.spacing.large),
-            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
+    RecordList(Modifier.testTag("archived-row-$rowKey")) {
+        ArchivedDetails(row, ordinal, details)
+        SettingsActionButton(
+            { ownsRestore(id) },
+            onClick = { onRestore(id) },
+            enabled = enabled,
+            modifier =
+                focus
+                    .target(rowKey, enabled)
+                    .testTag("archived-restore-$rowKey")
+                    .semantics {
+                        contentDescription = action
+                        if (restoring) stateDescription = pending
+                    },
         ) {
-            ArchivedDetails(row, ordinal, details)
-            SettingsActionButton(
-                { ownsRestore(id) },
-                onClick = { onRestore(id) },
-                enabled = enabled,
-                modifier =
-                    focus
-                        .target(rowKey, enabled)
-                        .testTag("archived-restore-$rowKey")
-                        .semantics {
-                            contentDescription = action
-                            if (restoring) stateDescription = pending
-                        },
-            ) {
-                Text(if (restoring) pending else stringResource(R.string.archived_templates_restore))
-            }
+            Text(if (restoring) pending else stringResource(R.string.archived_templates_restore))
         }
     }
 }
@@ -89,7 +81,7 @@ private fun ArchivedDetails(
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Text(row.name, style = MaterialTheme.typography.titleMedium)
+        RecordLabel(row.name, row.shortComment)
         if (ordinal !=
             null
         ) {
@@ -98,7 +90,6 @@ private fun ArchivedDetails(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        row.shortComment?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     }
 }
 

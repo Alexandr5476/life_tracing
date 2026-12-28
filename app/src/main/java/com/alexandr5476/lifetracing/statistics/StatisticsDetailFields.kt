@@ -2,16 +2,10 @@
 
 package com.alexandr5476.lifetracing.statistics
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -22,7 +16,7 @@ import com.alexandr5476.lifetracing.domain.CountRatio
 import com.alexandr5476.lifetracing.domain.NumberFieldStatistics
 import com.alexandr5476.lifetracing.domain.StatisticsCategoryOptionId
 import com.alexandr5476.lifetracing.domain.StatisticsFieldDetail
-import com.alexandr5476.lifetracing.ui.theme.spacing
+import com.alexandr5476.lifetracing.ui.components.RecordList
 import java.math.BigInteger
 import java.util.Locale
 
@@ -36,23 +30,18 @@ internal fun FieldContent(
     val field = row.detail
     val type = stringResource(fieldTypeLabel(field))
     val context = stringResource(R.string.statistics_detail_field_context, name, type)
-    Card(Modifier.fillMaxWidth()) {
-        Column(
-            Modifier.padding(MaterialTheme.spacing.medium),
-            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-        ) {
-            Text(
-                context,
-                detailReadTarget(focus, row.key, admission)
-                    .testTag("statistics-field-${row.key.tag}")
-                    .semantics {
-                        heading()
-                        this[DetailFieldIdentity] = field.field.id
-                    },
-                style = MaterialTheme.typography.titleSmall,
-            )
-            FieldMetrics(row.key, context, field, focus, admission)
-        }
+    RecordList {
+        Text(
+            context,
+            detailReadTarget(focus, row.key, admission)
+                .testTag("statistics-field-${row.key.tag}")
+                .semantics {
+                    heading()
+                    this[DetailFieldIdentity] = field.field.id
+                },
+            style = MaterialTheme.typography.titleSmall,
+        )
+        FieldMetrics(row.key, context, field, focus, admission)
     }
 }
 

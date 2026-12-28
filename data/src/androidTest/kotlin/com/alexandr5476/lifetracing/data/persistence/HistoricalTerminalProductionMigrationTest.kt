@@ -274,7 +274,7 @@ class HistoricalTerminalProductionMigrationTest {
                 occurrence.repeatSourceSnapshotNodeId,
             )
             assertEquals(if (index in 1..2) index else null, occurrence.repeatIteration)
-            assertEquals("Frozen activity", occurrence.activity.title)
+            assertEquals("Current activity", occurrence.activity.title)
             val entered = (if (index == 0) 0 else (index - 1) * 30).toLong()
             assertEquals(if (index == 1) null else start.plusSeconds(entered), occurrence.enteredAt)
             assertEquals(if (index == 1) null else start.plusSeconds(entered + 30), occurrence.completedAt)

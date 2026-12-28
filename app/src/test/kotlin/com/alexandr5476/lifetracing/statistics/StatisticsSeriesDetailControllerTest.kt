@@ -2,6 +2,7 @@ package com.alexandr5476.lifetracing.statistics
 
 import com.alexandr5476.lifetracing.domain.ActivitySeriesStatistics
 import com.alexandr5476.lifetracing.domain.DurationDistribution
+import com.alexandr5476.lifetracing.domain.ExactValue
 import com.alexandr5476.lifetracing.domain.SequenceSeriesStatistics
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesDetail
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
 import java.time.Duration
@@ -174,6 +176,40 @@ class StatisticsSeriesDetailControllerTest {
         withTimeout(2_000) {
             state.first { (it.load as? StatisticsSeriesDetailLoadState.Content)?.detail === expected }
         }
+
+    @Test
+    fun durationsKeepZeroAndShowDistributionOnlyForMultipleMeasurements() {
+        val zero = ExactValue.of(0, 1)
+        val detail = sequenceDetail()
+
+        fun metrics(count: Long): List<DetailSeriesMetric> {
+            val durations =
+                if (count == 0L) {
+                    emptyDurations()
+                } else {
+                    DurationDistribution(count, Duration.ZERO, zero, zero, Duration.ZERO, Duration.ZERO)
+                }
+            val statistics = detail.statistics.copy(executionCount = count, activeDurations = durations)
+            return StatisticsDetailRows(detail.copy(statistics = statistics)).metrics
+        }
+
+        for (count in 0L..2L) {
+            val rows = metrics(count)
+            if (count == 0L) assertEquals(listOf(DetailSeriesMetric.EXECUTIONS), rows)
+            assertEquals(count > 0, DetailSeriesMetric.DURATION_TOTAL in rows, "$count zero-duration measurements")
+            assertFalse(DetailSeriesMetric.DURATION_SAMPLES in rows)
+            assertFalse(DetailSeriesMetric.PAUSE_TOTAL in rows)
+            assertFalse(DetailSeriesMetric.PAUSE_AVERAGE in rows)
+            for (metric in listOf(
+                DetailSeriesMetric.DURATION_MINIMUM,
+                DetailSeriesMetric.DURATION_MAXIMUM,
+                DetailSeriesMetric.DURATION_AVERAGE,
+                DetailSeriesMetric.DURATION_MEDIAN,
+            )) {
+                assertEquals(count > 1, metric in rows, "$count measurements for $metric")
+            }
+        }
+    }
 
     private fun activityDetail(): StatisticsSeriesDetail.Activity =
         StatisticsSeriesDetail.Activity(

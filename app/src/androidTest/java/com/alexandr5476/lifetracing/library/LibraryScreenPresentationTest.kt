@@ -16,6 +16,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -216,7 +217,7 @@ class LibraryScreenPresentationTest {
         }
         for (searching in listOf(false, true)) {
             if (searching) state = state.copy(query = "Same", search = LibraryLoad.Content(items))
-            val projected = if (searching) items else listOf(activity) + items
+            val projected = items
             val descriptions = mutableSetOf<String>()
             projected.forEachIndexed { index, item ->
                 val section =
@@ -281,7 +282,7 @@ class LibraryScreenPresentationTest {
             }
             assertEquals(projected.size, descriptions.size)
         }
-        assertEquals(listOf(activity.id, activity.id, second.id, sequence.id) + items.map { it.id }, opened)
+        assertEquals((items + items).map { it.id }, opened)
         assertEquals(opened, started)
         composeTestRule.onAllNodesWithText("Useful item detail", useUnmergedTree = true).assertCountEquals(2)
     }
@@ -462,6 +463,50 @@ class LibraryScreenPresentationTest {
     }
 
     @Test
+    fun narrowRussianFiltersFitWithoutHiddenActionsOrHorizontalScrolling() {
+        val config =
+            android.content.res.Configuration(composeTestRule.activity.resources.configuration).apply {
+                setLocale(Locale.forLanguageTag("ru"))
+            }
+        val context = composeTestRule.activity.createConfigurationContext(config)
+        composeTestRule.setContent {
+            CompositionLocalProvider(
+                LocalConfiguration provides config,
+                LocalContext provides context,
+                LocalDensity provides Density(LocalDensity.current.density, 1.5f),
+            ) {
+                LifeTracingTheme {
+                    Box(Modifier.width(320.dp).testTag("narrow-catalog")) {
+                        LibraryScreen(catalog(listOf(trackable("Лес", false))), {}, onRouteBack = {})
+                    }
+                }
+            }
+        }
+        val width = composeTestRule.onNodeWithTag("narrow-catalog").fetchSemanticsNode().boundsInRoot
+        for (label in listOf(
+            R.string.library_filter_all,
+            R.string.library_filter_activities,
+            R.string.library_filter_sequences,
+        )) {
+            val target =
+                composeTestRule
+                    .onNode(
+                        hasText(context.getString(label)) and hasClickAction(),
+                    ).assertIsDisplayed()
+            val bounds = target.fetchSemanticsNode().touchBoundsInRoot
+            assertTrue(bounds.left >= width.left && bounds.right <= width.right)
+            assertTrue(bounds.width >= 48 * context.resources.displayMetrics.density - 1)
+            val text =
+                composeTestRule
+                    .onNodeWithText(
+                        context.getString(label),
+                        useUnmergedTree = true,
+                    ).fetchSemanticsNode()
+            assertTrue("Entire label is visible", text.boundsInRoot.width >= text.size.width - 1)
+        }
+    }
+
+    @Test
     fun englishRussianActionsReflowAndReserveTargetsAtCombinedScaleExtremes() {
         var locale by mutableStateOf(Locale.US)
         var small by mutableStateOf(false)
@@ -535,7 +580,14 @@ class LibraryScreenPresentationTest {
                 }
                 // Compare at a common scroll offset, after every individual target has been inspected.
                 val bounds = nodes.map { it.fetchSemanticsNode().touchBoundsInRoot }
-                for (a in bounds.indices) for (b in a + 1 until bounds.size) assertTrue(!bounds[a].overlaps(bounds[b]))
+                for (a in bounds.indices) {
+                    for (b in a + 1 until bounds.size) {
+                        assertTrue(
+                            "Targets $a and $b in $language, minimum=$minimum: $bounds",
+                            !bounds[a].overlaps(bounds[b]),
+                        )
+                    }
+                }
                 quick.performSemanticsAction(SemanticsActions.RequestFocus)
                 quick.awaitKeyboardFocus()
                 quick.performKeyInput { pressKey(Key.Enter) }
@@ -588,7 +640,11 @@ class LibraryScreenPresentationTest {
                             null,
                             emptyList(),
                             listOf(item),
-                            LibraryContents(emptyList(), listOf(item), emptyList()),
+                            LibraryContents(
+                                listOf(folder("folder", "Trips")),
+                                listOf(item, trackable("Other", false)),
+                                emptyList(),
+                            ),
                         ),
                     ),
             ),
@@ -604,7 +660,7 @@ class LibraryScreenPresentationTest {
             .onNodeWithContentDescription(text(R.string.library_location, text(R.string.library_root)))
             .assertDoesNotExist()
         composeTestRule
-            .onNode(hasText(text(R.string.library_all)) and hasClickAction().not())
+            .onNode(hasText(text(R.string.library_all)) and hasClickAction())
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
         val labels =
             listOf(R.string.library_filter_all, R.string.library_filter_activities, R.string.library_filter_sequences)
@@ -619,7 +675,8 @@ class LibraryScreenPresentationTest {
             }
         }
         composeTestRule.onNode(hasSetTextAction()).performTextInput("native")
-        assertEquals(listOf(LibraryAction.Search("native")), actions)
+        composeTestRule.waitUntil { actions.isNotEmpty() }
+        composeTestRule.runOnIdle { assertEquals(listOf(LibraryAction.Search("native")), actions) }
     }
 
     @Test
@@ -644,7 +701,8 @@ class LibraryScreenPresentationTest {
         )
         composeTestRule.setContent { LifeTracingTheme { LibraryScreen(state, actions::add) {} } }
 
-        composeTestRule.onAllNodesWithText("Sequence")[0].assertIsDisplayed()
+        composeTestRule.onAllNodesWithText("Sequence").assertCountEquals(1)
+        composeTestRule.onNodeWithText("Sequence").assertIsDisplayed()
         composeTestRule.onAllNodesWithText("Catalog activity alpha")[0].assertIsDisplayed()
         composeTestRule.onNodeWithText("Archived").assertDoesNotExist()
         composeTestRule.onNodeWithText("Projects").revealInViewport().performClick()
@@ -653,7 +711,8 @@ class LibraryScreenPresentationTest {
         assertEquals(LibraryAction.SetFilter(LibraryKindFilter.SEQUENCES), actions.last())
 
         state = state.copy(filter = LibraryKindFilter.SEQUENCES)
-        composeTestRule.onAllNodesWithText("Sequence")[0].assertIsDisplayed()
+        composeTestRule.onAllNodesWithText("Sequence").assertCountEquals(1)
+        composeTestRule.onNodeWithText("Sequence").assertIsDisplayed()
         composeTestRule.onAllNodesWithText("Catalog activity alpha").assertCountEquals(0)
     }
 
@@ -934,7 +993,11 @@ class LibraryScreenPresentationTest {
         val context = composeTestRule.activity.createConfigurationContext(configuration)
         val source = folder("source", "Source")
         val destination = folder("destination", "Destination")
-        val activity = trackable("Compact activity", false).copy(pinnedRank = 0, shortComment = "Compact body")
+        val activity =
+            trackable(
+                "Compact activity",
+                false,
+            ).copy(pinnedRank = 0, shortComment = "Compact body", folderId = source.id)
         val sequence = trackable("Compact sequence", true).copy(pinnedRank = 1)
         val unpinned = trackable("Unpinned activity", false)
         val actions = mutableListOf<LibraryAction>()
@@ -1015,12 +1078,13 @@ class LibraryScreenPresentationTest {
         clickInside(composeTestRule.onNodeWithText(unpin), widthPixels)
         assertEquals(LibraryAction.SetPinned(sequence.id, false), actions.last())
 
-        clickInside(composeTestRule.onNodeWithText(context.getString(R.string.library_reorder_pinned)), widthPixels)
+        longPressRow(activity.name, widthPixels)
         clickInside(
             composeTestRule.onNode(hasText(context.getString(R.string.library_move_down)) and isEnabled()),
             widthPixels,
         )
         assertEquals(LibraryAction.ReorderPinned(listOf(sequence.id, activity.id)), actions.last())
+        longPressRow(sequence.name, widthPixels)
         clickInside(
             composeTestRule.onNode(hasText(context.getString(R.string.library_move_up)) and isEnabled()),
             widthPixels,

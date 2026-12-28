@@ -2,15 +2,13 @@
 
 package com.alexandr5476.lifetracing.daily
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -26,6 +24,8 @@ import androidx.compose.ui.res.stringResource
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActiveSequenceRuntime
 import com.alexandr5476.lifetracing.runtime.AndroidRuntimeCoordinator
+import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
+import com.alexandr5476.lifetracing.ui.components.RecordDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -56,37 +56,43 @@ internal fun SequenceNote(
     }
     var failed by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = {
-        if (!busy) close()
-    }, title = { Text(step?.activity?.name ?: runtime.snapshot.name) }, text = {
-        Column {
-            OutlinedTextField(note, { note = it }, label = { Text(stringResource(R.string.live_comment)) })
+    RecordDialog(
+        title = step?.activity?.name ?: runtime.snapshot.name,
+        onDismissRequest = { if (!busy) close() },
+        content = {
+            LifeTracingOutlinedTextField(note, {
+                note = it
+            }, label = { Text(stringResource(R.string.live_comment)) }, enabled = !busy)
             if (failed) Text(stringResource(R.string.live_edit_failed))
-        }
-    }, confirmButton = {
-        TextButton(enabled = !busy, onClick = {
-            busy = true
-            scope.launch {
-                try {
-                    withContext(Dispatchers.IO) {
-                        requireNotNull(
-                            coordinator?.preview,
-                        ).sequenceNote(runtime.execution.id, note, step?.occurrence?.id)
-                        requireNotNull(coordinator).onRuntimeStateChanged()
+        },
+        dismissButton = {
+            TextButton(enabled = !busy, onClick = close) { Text(stringResource(R.string.launcher_cancel)) }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy, onClick = {
+                busy = true
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            requireNotNull(
+                                coordinator?.preview,
+                            ).sequenceNote(runtime.execution.id, note, step?.occurrence?.id)
+                            requireNotNull(coordinator).onRuntimeStateChanged()
+                        }
+                        close()
+                    } catch (
+                        error: kotlinx.coroutines.CancellationException,
+                    ) {
+                        throw error
+                    } catch (_: Exception) {
+                        failed = true
+                    } finally {
+                        busy = false
                     }
-                    close()
-                } catch (
-                    error: kotlinx.coroutines.CancellationException,
-                ) {
-                    throw error
-                } catch (_: Exception) {
-                    failed = true
-                } finally {
-                    busy = false
                 }
-            }
-        }) { Text(stringResource(R.string.activity_editor_done)) }
-    })
+            }) { Text(stringResource(R.string.activity_editor_done)) }
+        },
+    )
 }
 
 @Composable
@@ -118,7 +124,7 @@ internal fun ContinuousSwitch() {
         }
     }
     Row(
-        Modifier.fillMaxWidth().toggleable(
+        Modifier.fillMaxWidth().minimumInteractiveComponentSize().toggleable(
             value = enabled == true,
             enabled = !busy && enabled != null,
             role = androidx.compose.ui.semantics.Role.Switch,

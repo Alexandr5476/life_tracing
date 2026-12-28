@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,9 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
@@ -37,7 +33,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
-import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
+import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
 
 /** The dialog owns native focus; the controller's single-use offer owns insertion and pagination. */
 @Composable
@@ -52,18 +48,13 @@ internal fun SequenceAddStepPicker(
         rememberSequenceEditorActions(controller, state, normalModeOnly = true, available = {
             controller.ownsStepInsertion(offer)
         })
-    val context = LocalContext.current
-    val configuration = LocalConfiguration.current
-    val density = LocalDensity.current
     val focus = remember(offer) { EditorFocus() }
     val locals: @Composable (@Composable () -> Unit) -> Unit = { content ->
         CompositionLocalProvider(
-            LocalContext provides context,
-            LocalConfiguration provides configuration,
-            LocalDensity provides density,
             LocalEditorFocus provides focus,
             LocalEditorTargetExists provides { controller.ownsStepInsertion(offer) },
-        ) { LifeTracingAccessibleTargets { content() } }
+            content = content,
+        )
     }
     val dismiss = {
         lease.invoke {
@@ -73,15 +64,15 @@ internal fun SequenceAddStepPicker(
     }
     DisposableEffect(offer) { onDispose { controller.dismissStepInsertion(offer) } }
     val destination = parentContext ?: stringResource(R.string.sequence_step_top_destination)
-    AlertDialog(
+    LifeTracingAlertDialog(
         onDismissRequest = dismiss,
-        modifier = focus.root,
         title = {
             locals { Text(stringResource(R.string.sequence_editor_pick_activity), Modifier.semantics { heading() }) }
         },
         text = {
             locals {
-                Column {
+                // Track the focus of the choices separately from Cancel, the fallback landing target.
+                Column(focus.root) {
                     Text(destination)
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 400.dp)) {
                         itemsIndexed(state.availableActivities, key = {

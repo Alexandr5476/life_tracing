@@ -6,6 +6,8 @@ import com.alexandr5476.lifetracing.domain.ActivitySnapshotCategoryOptionDraft
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldDraft
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
+import com.alexandr5476.lifetracing.domain.ActivityTemplateId
+import com.alexandr5476.lifetracing.domain.ActivityTemplateSourceStatus
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
@@ -158,20 +160,13 @@ internal class SequenceStepActions(
         captured: ActivitySnapshotFieldDraft,
         checked: Boolean,
     ) = activity { configuration ->
-        if (captured.type != CustomFieldType.NUMBER || configuration.fields.none { it.matches(captured) }) {
-            configuration
-        } else {
-            configuration.copy(
-                fields =
-                    configuration.fields.map {
-                        when {
-                            checked -> it.copy(isMainValue = it.identity == captured.identity)
-                            it.identity == captured.identity -> it.copy(isMainValue = false)
-                            else -> it
-                        }
-                    },
-            )
-        }
+        val fields =
+            configuration.fields.withMainValue(
+                checked,
+                { it.type == CustomFieldType.NUMBER && it.matches(captured) },
+                { it.isMainValue },
+            ) { target, main -> target.copy(isMainValue = main) }
+        configuration.copy(fields = fields)
     }
 }
 
@@ -231,3 +226,15 @@ internal class SequenceStepInsertionOffer(
     val generation: Long,
     val modeGeneration: Long,
 )
+
+/** The editable local name is retained for Save as new and Update source only. */
+internal fun StepActivityDraft.displayName(
+    sources: Map<ActivityTemplateId, ActivityTemplateSourceStatus>,
+    choice: SequenceEditorActivityChoice?,
+): String? =
+    when (this) {
+        is StepActivityDraft.Existing -> sources[sourceTemplateId]?.name ?: configuration.name
+        is StepActivityDraft.Duplicate -> sources[sourceTemplateId]?.name ?: configuration.name
+        is StepActivityDraft.Local -> configuration.name
+        is StepActivityDraft.FromTemplate -> choice?.takeIf { it.id == templateId }?.name
+    }

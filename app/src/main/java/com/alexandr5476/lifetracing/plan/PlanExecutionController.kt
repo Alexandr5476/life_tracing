@@ -11,7 +11,6 @@
 package com.alexandr5476.lifetracing.plan
 
 import com.alexandr5476.lifetracing.domain.ActiveSession
-import com.alexandr5476.lifetracing.domain.ActivityExecutionId
 import com.alexandr5476.lifetracing.domain.ActivityExecutionValueOverride
 import com.alexandr5476.lifetracing.domain.EffectiveSequenceStepSettingsResolver
 import com.alexandr5476.lifetracing.domain.ExpiredFinishTimerStartException
@@ -23,14 +22,15 @@ import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanHistoricalOverlapException
 import com.alexandr5476.lifetracing.domain.PlanTarget
 import com.alexandr5476.lifetracing.domain.PlanTrackableKind
-import com.alexandr5476.lifetracing.domain.SequenceExecutionId
 import com.alexandr5476.lifetracing.domain.StalePlanActionException
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.WallClock
 import com.alexandr5476.lifetracing.domain.firstEffectiveStep
+import com.alexandr5476.lifetracing.launcher.LauncherCommit
 import com.alexandr5476.lifetracing.launcher.LiveSwitchPreview
 import com.alexandr5476.lifetracing.launcher.PreflightHandle
 import com.alexandr5476.lifetracing.launcher.PreflightScheduler
+import com.alexandr5476.lifetracing.launcher.PreflightTiming
 import com.alexandr5476.lifetracing.launcher.emptyLiveSwitchPreviews
 import com.alexandr5476.lifetracing.runtime.RuntimeMutationAdmission
 import com.alexandr5476.lifetracing.runtime.RuntimeMutationGate
@@ -72,11 +72,12 @@ sealed interface PlanExecutionCommandState {
     ) : PlanExecutionCommandState
 
     data class Preflight(
-        val attemptId: Long,
-        val duration: Duration,
+        override val attemptId: Long,
+        override val duration: Duration,
         val startedAt: Instant,
-        val endsAt: Instant,
-    ) : PlanExecutionCommandState
+        override val endsAt: Instant,
+    ) : PlanExecutionCommandState,
+        PreflightTiming
 
     data class Overlap(
         val request: PlanTimeEntryRequest,
@@ -103,11 +104,11 @@ sealed interface PlanExecutionCommandState {
     ) : PlanExecutionCommandState
 
     data class Committed(
-        val result: PlanExecutionCommit,
+        val result: LauncherCommit,
     ) : PlanExecutionCommandState
 
     data class CommittedCoordinationFailure(
-        val result: PlanExecutionCommit,
+        val result: LauncherCommit,
         val message: String,
     ) : PlanExecutionCommandState
 }
@@ -117,28 +118,16 @@ data class PlanExecutionState(
     val command: PlanExecutionCommandState = PlanExecutionCommandState.Idle,
 )
 
-sealed interface PlanExecutionCommit {
-    val isLive: Boolean
-
-    data class Activity(
-        val executionId: ActivityExecutionId,
-        override val isLive: Boolean,
-    ) : PlanExecutionCommit
-
-    data class Sequence(
-        val executionId: SequenceExecutionId,
-    ) : PlanExecutionCommit {
-        override val isLive = true
-    }
-}
-
 data class PlanTimeEntryRequest(
     val startedAt: Instant?,
     val completedAt: Instant?,
     val zoneId: ZoneId,
     val values: List<ActivityExecutionValueOverride>,
     val overlapApproved: Boolean = false,
-)
+) {
+    internal val isSequenceStart: Boolean
+        get() = startedAt != null && completedAt == null && values.isEmpty() && !overlapApproved
+}
 
 internal data class PlanExecutionDurableCommand(
     val identity: PlanActionIdentity,
@@ -154,7 +143,7 @@ class PlanExecutionController internal constructor(
     val expectedIdentity: PlanActionIdentity,
     private val readFocusedAction: suspend (PlanEntryId) -> FocusedPlanAction,
     private val hasLiveSession: suspend () -> Boolean,
-    private val execute: suspend (PlanExecutionDurableCommand) -> PlanExecutionCommit,
+    private val execute: suspend (PlanExecutionDurableCommand) -> LauncherCommit,
     private val coordinateRuntimeStateChanged: suspend () -> Unit,
     private val wallClock: WallClock,
     private val zoneId: () -> ZoneId,
@@ -162,7 +151,7 @@ class PlanExecutionController internal constructor(
     private val mutationGate: RuntimeMutationGate = RuntimeMutationGate(),
     private val overlapsCompletedHistory: suspend (Instant, Instant) -> Boolean = { _, _ -> false },
     internal val liveSwitchPreviews: kotlinx.coroutines.flow.Flow<LiveSwitchPreview?> = emptyLiveSwitchPreviews,
-    private val switchLive: suspend (ActiveSession, PlanExecutionDurableCommand) -> PlanExecutionCommit =
+    private val switchLive: suspend (ActiveSession, PlanExecutionDurableCommand) -> LauncherCommit =
         { _, _ -> error("Switch unavailable") },
 ) {
     private val lock = Any()
@@ -221,7 +210,7 @@ class PlanExecutionController internal constructor(
         confirmOverlap: Boolean = false,
     ) {
         val target = (mutableState.value.prepared as? PlanExecutionLoad.Content)?.value ?: return
-        if (target.action.snapshot !is FocusedPlanAction.Snapshot.Activity) return
+        if (target.action.snapshot is FocusedPlanAction.Snapshot.Sequence && !request.isSequenceStart) return
         synchronized(lock) {
             if (closed || !visible) return
             val previous = mutableState.value.command
@@ -262,26 +251,20 @@ class PlanExecutionController internal constructor(
         confirmed: Boolean,
     ) {
         try {
-            val snapshot = (target.action.snapshot as FocusedPlanAction.Snapshot.Activity).value
-            require(request.zoneId == zoneId()) { "Device time zone changed" }
-            require(
-                if (snapshot.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) {
-                    request.startedAt == null && request.completedAt != null
-                } else {
-                    request.startedAt != null
-                },
-            ) { "Invalid Plan time entry" }
+            if (request.zoneId != zoneId()) {
+                publish(attempt, PlanExecutionCommandState.ZoneChanged)
+                return
+            }
             val commandBoundary = wallClock.now()
-            require(request.completedAt == null || request.completedAt <= commandBoundary)
-            require(request.startedAt == null || request.startedAt <= commandBoundary)
-            require(
-                request.startedAt == null || request.completedAt == null || request.startedAt <= request.completedAt,
-            )
+            request.validate(target, commandBoundary)
             if (request.completedAt == null && expectedSession(attempt) == null && hasLiveSession()) {
                 publish(attempt, PlanExecutionCommandState.Conflict("Active session", request.values, request))
                 return
             }
-            if (request.completedAt == null && request.startedAt == commandBoundary) {
+            if (target.action.snapshot is FocusedPlanAction.Snapshot.Activity &&
+                request.completedAt == null &&
+                request.startedAt == commandBoundary
+            ) {
                 checkAndStart(attempt, target, request.values)
                 return
             }
@@ -317,7 +300,7 @@ class PlanExecutionController internal constructor(
             if (request.zoneId != zoneId()) {
                 mutableState.update {
                     it.copy(
-                        command = PlanExecutionCommandState.Rejected("Device time zone changed"),
+                        command = PlanExecutionCommandState.ZoneChanged,
                     )
                 }
                 return
@@ -490,7 +473,7 @@ class PlanExecutionController internal constructor(
                 publishCommit(attempt, PlanExecutionCommandState.Rejected(failure.message()))
                 return
             }
-        if (!committed.isLive) {
+        if (!committed.isLive && expectedSession(attempt) == null) {
             publishCommit(attempt, PlanExecutionCommandState.Committed(committed))
             return
         }
@@ -596,4 +579,23 @@ internal fun preparePlanExecutionTarget(action: FocusedPlanAction): PreparedPlan
             PreparedPlanExecution(action, countdown, true)
         }
     }
+}
+
+private fun PlanTimeEntryRequest.validate(
+    target: PreparedPlanExecution,
+    boundary: Instant,
+) {
+    when (val snapshot = target.action.snapshot) {
+        is FocusedPlanAction.Snapshot.Sequence -> require(isSequenceStart)
+        is FocusedPlanAction.Snapshot.Activity -> {
+            if (snapshot.value.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) {
+                require(startedAt == null && completedAt != null)
+            } else {
+                require(startedAt != null)
+            }
+        }
+    }
+    require(completedAt == null || completedAt <= boundary)
+    require(startedAt == null || startedAt <= boundary)
+    require(startedAt == null || completedAt == null || startedAt <= completedAt)
 }

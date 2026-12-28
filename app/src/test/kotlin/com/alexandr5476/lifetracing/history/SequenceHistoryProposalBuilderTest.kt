@@ -28,6 +28,7 @@ import com.alexandr5476.lifetracing.domain.SequenceSnapshotId
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotNodeId
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotSettings
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.ui.exactHistoricalTimestamp
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,7 +49,6 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.ConcurrentModificationException
-import java.util.Locale
 
 class SequenceHistoryProposalBuilderTest {
     @Test
@@ -228,11 +228,41 @@ class SequenceHistoryProposalBuilderTest {
     }
 
     @Test
+    fun timingDraftUsesEachEndpointZoneAndRoundTripsExactFacts() {
+        val source = detail()
+        val destination = ZoneId.of("Asia/Yekaterinburg")
+        val origin = ZoneId.of("Europe/Moscow")
+        val first = source.occurrences.first()
+        val child = requireNotNull(first.child).copy(originalZoneId = origin, endZoneId = destination)
+        val changed =
+            source.copy(
+                root = source.root.copy(endZoneId = destination),
+                occurrences = listOf(first.copy(child = child)) + source.occurrences.drop(1),
+            )
+        val draft = SequenceHistoryProposalBuilder.timingDraft(changed)
+
+        fun local(target: SequenceHistoryTimestampTarget) = draft.timestamps.getValue(target).text
+        val started = requireNotNull(child.startedAt).toHistoricalLocalDateTime(origin).text
+        val ended = requireNotNull(child.completedAt).toHistoricalLocalDateTime(destination).text
+        assertEquals(started, local(SequenceHistoryTimestampTarget.ChildStartedAt(TARGET)))
+        assertEquals(ended, local(SequenceHistoryTimestampTarget.ChildCompletedAt(TARGET)))
+        assertEquals(started, local(SequenceHistoryTimestampTarget.OccurrenceEnteredAt(TARGET)))
+        assertEquals(ended, local(SequenceHistoryTimestampTarget.OccurrenceCompletedAt(TARGET)))
+        assertEquals(
+            changed.root.completedAt
+                .toHistoricalLocalDateTime(destination)
+                .text,
+            local(SequenceHistoryTimestampTarget.RootEndedAt),
+        )
+        assertEquals(SequenceHistoryTimingBuildResult.NoChange, SequenceHistoryProposalBuilder.timing(changed, draft))
+    }
+
+    @Test
     fun mutationPreviewDisambiguatesDstOccurrencesEvenWhenLocalWallTimeMatches() {
         val earlier = Instant.parse("2026-10-25T00:30:00Z")
         val later = Instant.parse("2026-10-25T01:30:00Z")
-        val earlierText = mutationPreviewInstantText(earlier, BERLIN, Locale.US)
-        val laterText = mutationPreviewInstantText(later, BERLIN, Locale.US)
+        val earlierText = exactHistoricalTimestamp(earlier, BERLIN)
+        val laterText = exactHistoricalTimestamp(later, BERLIN)
 
         assertTrue(earlierText.contains(ZoneOffset.ofHours(2).id))
         assertTrue(laterText.contains(ZoneOffset.ofHours(1).id))
@@ -242,16 +272,14 @@ class SequenceHistoryProposalBuilderTest {
     @Test
     fun reviewTimestampAlwaysNamesActualOffsetAndZone() {
         val instant = Instant.parse("2026-01-01T10:00:10.123Z")
-        for (locale in listOf(Locale.US, Locale.forLanguageTag("ru"))) {
-            val preview = mutationPreviewInstantText(instant, BERLIN, locale)
-            assertTrue(preview.contains("Europe/Berlin"))
-            assertTrue(preview.contains("+01:00"))
-            assertTrue(preview.contains(".123"))
-        }
+        val preview = exactHistoricalTimestamp(instant, BERLIN)
+        assertTrue(preview.contains("Europe/Berlin"))
+        assertTrue(preview.contains("+01:00"))
+        assertFalse(preview.contains(".123"))
     }
 
     @Test
-    fun mutationPreviewPreservesSecondAndMillisecondPrecision() {
+    fun mutationPreviewShowsSecondsWhileTheDraftPreservesMilliseconds() {
         val detail = detail()
         val target = SequenceHistoryTimestampTarget.RootEndedAt
         val timingDraft = SequenceHistoryProposalBuilder.timingDraft(detail)
@@ -273,16 +301,21 @@ class SequenceHistoryProposalBuilderTest {
                 .single { it.target == target }
 
         assertFalse(
-            mutationPreviewInstantText(timingChange.before, ZoneOffset.UTC, Locale.US) ==
-                mutationPreviewInstantText(timingChange.after, ZoneOffset.UTC, Locale.US),
+            exactHistoricalTimestamp(timingChange.before, ZoneOffset.UTC) ==
+                exactHistoricalTimestamp(timingChange.after, ZoneOffset.UTC),
         )
 
         val base = Instant.parse("2026-01-01T10:00:10.000Z")
         val oneMillisecondLater = base.plusMillis(1)
 
-        assertFalse(
-            mutationPreviewInstantText(base, ZoneOffset.UTC, Locale.US) ==
-                mutationPreviewInstantText(oneMillisecondLater, ZoneOffset.UTC, Locale.US),
+        assertEquals(
+            exactHistoricalTimestamp(base, ZoneOffset.UTC),
+            exactHistoricalTimestamp(oneMillisecondLater, ZoneOffset.UTC),
+        )
+        val local = oneMillisecondLater.toHistoricalLocalDateTime(BERLIN)
+        assertEquals(
+            HistoricalLocalDateTimeResolution.Resolved(oneMillisecondLater),
+            resolveHistoricalLocalDateTime(local.text, BERLIN, local.selectedOffset),
         )
     }
 
@@ -353,8 +386,8 @@ class SequenceHistoryProposalBuilderTest {
 
         assertEquals(Duration.ofSeconds(10), Duration.between(laterMove.after, laterMove.before))
         assertFalse(
-            mutationPreviewInstantText(laterMove.before, ZoneOffset.UTC, Locale.US) ==
-                mutationPreviewInstantText(laterMove.after, ZoneOffset.UTC, Locale.US),
+            exactHistoricalTimestamp(laterMove.before, ZoneOffset.UTC) ==
+                exactHistoricalTimestamp(laterMove.after, ZoneOffset.UTC),
         )
     }
 
@@ -409,14 +442,14 @@ class SequenceHistoryProposalBuilderTest {
                 .first { it.before == targetEnd && it.after == targetStart }
 
         assertTrue(proposal.isConfirmable)
-        val beforePreview = java.time.ZonedDateTime.parse(mutationPreviewInstantText(move.before, zone, Locale.US))
-        val afterPreview = java.time.ZonedDateTime.parse(mutationPreviewInstantText(move.after, zone, Locale.US))
+        val beforePreview = java.time.ZonedDateTime.parse(exactHistoricalTimestamp(move.before, zone))
+        val afterPreview = java.time.ZonedDateTime.parse(exactHistoricalTimestamp(move.after, zone))
         assertEquals(beforePreview.toLocalDateTime(), afterPreview.toLocalDateTime())
         assertEquals(move.before, beforePreview.toInstant())
         assertEquals(move.after, afterPreview.toInstant())
         assertFalse(
-            mutationPreviewInstantText(move.before, zone, Locale.US) ==
-                mutationPreviewInstantText(move.after, zone, Locale.US),
+            exactHistoricalTimestamp(move.before, zone) ==
+                exactHistoricalTimestamp(move.after, zone),
         )
     }
 

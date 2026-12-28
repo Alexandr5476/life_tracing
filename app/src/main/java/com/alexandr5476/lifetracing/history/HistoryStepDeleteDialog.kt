@@ -2,10 +2,6 @@
 
 package com.alexandr5476.lifetracing.history
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -34,7 +30,10 @@ import com.alexandr5476.lifetracing.domain.SequenceIntervalKind
 import com.alexandr5476.lifetracing.domain.SequenceTimelineEdit
 import com.alexandr5476.lifetracing.domain.TimelineSpan
 import com.alexandr5476.lifetracing.domain.uncoveredBy
+import com.alexandr5476.lifetracing.ui.HistoricalRange
 import com.alexandr5476.lifetracing.ui.components.CatalogSearchField
+import com.alexandr5476.lifetracing.ui.components.RecordDialog
+import com.alexandr5476.lifetracing.ui.durationText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.Duration
@@ -72,23 +71,21 @@ internal fun HistoryStepDeleteDialog(
     val needsApproval = proposal?.hasIntervalOverlap == true && !approvedOverlap
     val span = Duration.between(step.enteredAt, step.completedAt)
     val cancel = { if (enabled) close() }
-    AlertDialog(
+    RecordDialog(
         onDismissRequest = cancel,
-        title = { Text(step.activity.title) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                when (mode) {
-                    StepChangeMode.CHOOSE ->
-                        StepChangeChoices(step.canDeleteChild() && actions.prepare != null, span.isZero, enabled) {
-                            mode =
-                                it
-                        }
-                    StepChangeMode.REPLACE -> ReplacementChoice(actions, candidate) { candidate = it }
-                    StepChangeMode.PAUSE, StepChangeMode.CLOSE ->
-                        RemovalPreview(mode, proposal, span, detail, enabled) { id, place ->
-                            placements = placements + (id to place)
-                        }
-                }
+        title = step.activity.title,
+        content = {
+            when (mode) {
+                StepChangeMode.CHOOSE ->
+                    StepChangeChoices(step.canDeleteChild() && actions.prepare != null, span.isZero, enabled) {
+                        mode =
+                            it
+                    }
+                StepChangeMode.REPLACE -> ReplacementChoice(actions, candidate) { candidate = it }
+                StepChangeMode.PAUSE, StepChangeMode.CLOSE ->
+                    RemovalPreview(mode, proposal, span, detail, enabled) { id, place ->
+                        placements = placements + (id to place)
+                    }
             }
         },
         confirmButton = {
@@ -200,9 +197,9 @@ private fun RemovalPreview(
             mode == StepChangeMode.PAUSE ->
                 stringResource(
                     R.string.history_step_pause_preview,
-                    sequenceDurationText(span),
+                    durationText(span),
                 )
-            else -> stringResource(R.string.history_step_close_preview, sequenceDurationText(span))
+            else -> stringResource(R.string.history_step_close_preview, durationText(span))
         }
     Text(explanation)
     if (proposal == null) {
@@ -221,12 +218,11 @@ private fun RemovalPreview(
         for (placement in OwnerlessIntervalPlacement.entries) {
             val fixed = placement == OwnerlessIntervalPlacement.FIXED
             val label =
-                compactHistoryRange(
+                HistoricalRange(
                     if (fixed) choice.fixedStartedAt else choice.translatedStartedAt,
                     if (fixed) choice.fixedEndedAt else choice.translatedEndedAt,
                     detail.originalZoneId,
-                    locale,
-                )
+                ).details(locale, seconds = true)
             FilterChip(
                 choice.selectedPlacement == placement,
                 {
@@ -261,6 +257,15 @@ private fun ReplacementLibrary(
     actions: TimelineActions,
     choose: (HistoryReplacementActivity) -> Unit,
 ) {
+    HistoryActivityPicker(actions.choices, { id -> requireNotNull(actions.prepare).invoke(id) }, choose)
+}
+
+@Composable
+internal fun <T> HistoryActivityPicker(
+    choices: suspend (String, Int) -> List<HistoryLibraryChoice>,
+    prepare: suspend (String) -> T,
+    choose: (T) -> Unit,
+) {
     var query by rememberSaveable { mutableStateOf("") }
     var offset by rememberSaveable(query) { mutableIntStateOf(0) }
     var entries by remember(query, offset) { mutableStateOf(emptyList<HistoryLibraryChoice>()) }
@@ -268,11 +273,12 @@ private fun ReplacementLibrary(
     var loading by remember(query, offset) { mutableStateOf(true) }
     var retry by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
+    var preparing by remember { mutableStateOf(false) }
     LaunchedEffect(query, offset, retry) {
         try {
             loading = true
             failed = false
-            entries = actions.choices(query, offset)
+            entries = choices(query, offset)
         } catch (
             e: CancellationException,
         ) {
@@ -283,25 +289,32 @@ private fun ReplacementLibrary(
             loading = false
         }
     }
-    CatalogSearchField(query, { query = it }, Modifier.testTag("history-replacement-search"))
+    CatalogSearchField(query, { query = it }, Modifier.testTag("history-replacement-search"), enabled = !preparing)
     entries.forEach { item ->
-        TextButton(modifier = Modifier.testTag("history-replacement-choice-${item.id}"), enabled = !loading, onClick = {
-            scope.launch {
-                try {
-                    loading = true
-                    actions.prepare?.invoke(item.id)?.let(choose)
-                } catch (
-                    e: CancellationException,
-                ) {
-                    throw e
-                } catch (_: Exception) {
-                    failed = true
-                } finally {
-                    loading =
-                        false
+        TextButton(
+            modifier = Modifier.testTag("history-replacement-choice-${item.id}"),
+            enabled =
+                !loading && !preparing,
+            onClick = {
+                if (preparing) return@TextButton
+                preparing = true
+                scope.launch {
+                    try {
+                        loading = true
+                        choose(prepare(item.id))
+                    } catch (
+                        e: CancellationException,
+                    ) {
+                        throw e
+                    } catch (_: Exception) {
+                        failed = true
+                    } finally {
+                        preparing = false
+                        loading = false
+                    }
                 }
-            }
-        }) { Text(item.name) }
+            },
+        ) { Text(item.name) }
     }
     if (!loading && entries.isEmpty() && !failed) Text(stringResource(R.string.history_step_no_results))
     if (failed) TextButton(onClick = { retry++ }) { Text(stringResource(R.string.history_retry)) }

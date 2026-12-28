@@ -27,6 +27,7 @@ import com.alexandr5476.lifetracing.domain.SequenceStepOverrides
 import com.alexandr5476.lifetracing.domain.StalePlanActionException
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.WallClock
+import com.alexandr5476.lifetracing.launcher.LauncherCommit
 import com.alexandr5476.lifetracing.launcher.PreflightHandle
 import com.alexandr5476.lifetracing.launcher.PreflightScheduler
 import kotlinx.coroutines.CompletableDeferred
@@ -174,14 +175,44 @@ class PlanExecutionControllerTest {
         }
 
     @Test
-    fun sequenceCannotLaunchPlanTimeEntry() =
+    fun sequenceCannotInventACompletionOrAcceptActivityFields() =
         runBlocking {
             val harness = Harness(sequenceAction(Duration.ZERO, Duration.ZERO))
             val controller = harness.controller(this)
             controller.awaitPrepared()
-            controller.launchTimeEntry(PlanTimeEntryRequest(NOW.minusSeconds(60), null, ZoneOffset.UTC, emptyList()))
+            val start = NOW.minusSeconds(60)
+            controller.launchTimeEntry(PlanTimeEntryRequest(start, NOW, ZoneOffset.UTC, emptyList()))
+            controller.launchTimeEntry(PlanTimeEntryRequest(null, NOW, ZoneOffset.UTC, emptyList()))
+            controller.launchTimeEntry(
+                PlanTimeEntryRequest(
+                    start,
+                    null,
+                    ZoneOffset.UTC,
+                    listOf(ActivityExecutionValueOverride(ActivitySnapshotFieldId("a"), null)),
+                ),
+            )
             assertEquals(PlanExecutionCommandState.Idle, controller.state.value.command)
             assertTrue(harness.commands.isEmpty())
+        }
+
+    @Test
+    fun pastSequencePlanBypassesPreflightAndCommitsOnlyTheCapturedIdentityOnce() =
+        runBlocking {
+            val harness = Harness(sequenceAction(Duration.ofSeconds(10), Duration.ofSeconds(20)))
+            val controller = harness.controller(this)
+            controller.awaitPrepared()
+            val start = NOW.minusMillis(419_673)
+            val request = PlanTimeEntryRequest(start, null, ZoneOffset.UTC, emptyList())
+            controller.launchTimeEntry(request)
+            controller.launchTimeEntry(request)
+            assertTrue(controller.state.value.command !is PlanExecutionCommandState.Idle)
+            controller.awaitCommitted()
+            assertTrue(harness.scheduler.scheduled.isEmpty())
+            val command = harness.commands.single()
+            assertEquals(request, command.timeEntry)
+            assertEquals(harness.action.identity, command.identity)
+            assertEquals(NOW, command.at)
+            assertEquals(1, harness.coordinations)
         }
 
     @Test
@@ -394,12 +425,12 @@ class PlanExecutionControllerTest {
                     commands += command
                     failure?.let { throw it }
                     if (command.identity.kind == PlanTrackableKind.ACTIVITY) {
-                        PlanExecutionCommit.Activity(
+                        LauncherCommit.Activity(
                             ActivityExecutionId("activity"),
                             command.timeEntry?.completedAt == null && !command.noLive,
                         )
                     } else {
-                        PlanExecutionCommit.Sequence(
+                        LauncherCommit.Sequence(
                             com.alexandr5476.lifetracing.domain
                                 .SequenceExecutionId("sequence"),
                         )

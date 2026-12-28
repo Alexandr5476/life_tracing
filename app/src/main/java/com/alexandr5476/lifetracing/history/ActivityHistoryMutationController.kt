@@ -35,7 +35,6 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 
 enum class ActivityHistoryMutationIssue {
     INVALID_DATE_TIME,
@@ -193,11 +192,23 @@ class ActivityHistoryMutationController internal constructor(
             ActivityHistoryMutationAction.Cancel -> cancelTransient()
             is ActivityHistoryMutationAction.EditStarted ->
                 editDraft {
-                    copy(startedText = action.text, startedOffset = null, startedOffsets = emptyList())
+                    if (startedText ==
+                        action.text
+                    ) {
+                        this
+                    } else {
+                        copy(startedText = action.text, startedOffset = null, startedOffsets = emptyList())
+                    }
                 }
             is ActivityHistoryMutationAction.EditCompleted ->
                 editDraft {
-                    copy(completedText = action.text, completedOffset = null, completedOffsets = emptyList())
+                    if (completedText ==
+                        action.text
+                    ) {
+                        this
+                    } else {
+                        copy(completedText = action.text, completedOffset = null, completedOffsets = emptyList())
+                    }
                 }
             is ActivityHistoryMutationAction.EditComment ->
                 editDraft { copy(shortComment = action.text, shortCommentWasEdited = true) }
@@ -325,10 +336,8 @@ class ActivityHistoryMutationController internal constructor(
                         executionId,
                         detail.updatedAt,
                         zone,
-                        detail.root.startedAt?.let { instant ->
-                            DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(instant.atZone(zone))
-                        },
-                        DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(detail.root.completedAt.atZone(endZone)),
+                        startedOccurrence?.text,
+                        completedOccurrence.text,
                         endZoneId = endZone,
                         startedOffset = startedOccurrence?.selectedOffset,
                         completedOffset = completedOccurrence.selectedOffset,

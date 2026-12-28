@@ -97,3 +97,8 @@ internal fun hasLongPressLabel(label: String) =
     SemanticsMatcher("Long press labelled '$label'") { node ->
         node.config.getOrNull(SemanticsActions.OnLongClick)?.label == label
     }
+
+internal fun hasClickLabel(label: String) =
+    SemanticsMatcher("Action labelled '$label'") { node ->
+        node.config.getOrNull(SemanticsActions.OnClick)?.label == label
+    }

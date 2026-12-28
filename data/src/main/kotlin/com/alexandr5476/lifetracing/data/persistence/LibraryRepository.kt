@@ -63,6 +63,7 @@ import com.alexandr5476.lifetracing.domain.Tag
 import com.alexandr5476.lifetracing.domain.TagId
 import com.alexandr5476.lifetracing.domain.TemplateAuthoringDraftValidator
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.domain.catalogActions
 import com.alexandr5476.lifetracing.domain.firstEffectiveStep
 import com.alexandr5476.lifetracing.domain.toOneOffDraft
 import java.time.Duration
@@ -276,19 +277,20 @@ class LibraryRepository internal constructor(
         expectedRevision: Long,
     ): Boolean =
         transaction {
-            val isLive =
+            val mode =
                 when (id) {
                     is LibraryTemplateId.Activity -> {
                         val template = requireActiveActivity(id.id)
                         if (template.revision != expectedRevision) throw StaleLauncherTargetException()
-                        template.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING
+                        template.timeTrackingMode
                     }
                     is LibraryTemplateId.Sequence -> {
                         val template = requireActiveSequence(id.id)
                         if (template.revision != expectedRevision) throw StaleLauncherTargetException()
-                        true
+                        null
                     }
                 }
+            val isLive = id.catalogActions(mode = mode).startsLive
             isLive && liveSessions.getActiveSessionLocked() != null
         }
 
@@ -613,7 +615,9 @@ class LibraryRepository internal constructor(
     ): ActivityExecution =
         liveSessions.transactionWithTimerStarts {
             val template = requireActiveActivity(templateId)
-            require(template.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING) {
+            require(
+                LibraryTemplateId.Activity(templateId).catalogActions(mode = template.timeTrackingMode).startsLive,
+            ) {
                 "NO_LIVE_TRACKING Template requires quick completion"
             }
             val snapshot = activitySnapshotFactory.fromTemplate(template, createdAt)
@@ -637,7 +641,9 @@ class LibraryRepository internal constructor(
         transaction {
             val template = requireActiveActivity(templateId)
             if (expectedRevision != null && template.revision != expectedRevision) throw StaleLauncherTargetException()
-            require(template.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) {
+            require(
+                LibraryTemplateId.Activity(templateId).catalogActions(mode = template.timeTrackingMode).marksComplete,
+            ) {
                 "Quick completion requires NO_LIVE_TRACKING"
             }
             val snapshot = activitySnapshotFactory.fromTemplate(template, createdAt)
@@ -669,7 +675,7 @@ class LibraryRepository internal constructor(
             val snapshot = sequenceSnapshotFactory.fromTemplate(template, activityModes(template), createdAt)
             database.sequenceSnapshotDao().insertAggregate(snapshot.toEntityAggregate())
             val state = liveSessions.startSequenceFromSnapshot(snapshot.id, startedAt, createdAt, zoneId)
-            check(database.libraryDao().touchSequence(templateId.value, startedAt.toEpochMilli()) == 1) {
+            check(database.libraryDao().touchSequence(templateId.value, createdAt.toEpochMilli()) == 1) {
                 "SequenceTemplate is missing user state"
             }
             state

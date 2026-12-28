@@ -19,6 +19,7 @@ import com.alexandr5476.lifetracing.domain.ActivityTemplate
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateValidator
+import com.alexandr5476.lifetracing.domain.CatalogPrimary
 import com.alexandr5476.lifetracing.domain.CategoryOptionId
 import com.alexandr5476.lifetracing.domain.ExpiredFinishTimerStartException
 import com.alexandr5476.lifetracing.domain.FolderId
@@ -32,6 +33,7 @@ import com.alexandr5476.lifetracing.domain.SequenceExecutionId
 import com.alexandr5476.lifetracing.domain.StaleLauncherTargetException
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.WallClock
+import com.alexandr5476.lifetracing.domain.catalogActions
 import com.alexandr5476.lifetracing.history.ManualEntryFieldDraft
 import com.alexandr5476.lifetracing.history.withNumberText
 import com.alexandr5476.lifetracing.runtime.RuntimeMutationGate
@@ -92,9 +94,8 @@ sealed interface LauncherCommit {
 
     data class Sequence(
         val executionId: SequenceExecutionId,
-    ) : LauncherCommit {
-        override val isLive: Boolean = true
-    }
+        override val isLive: Boolean = true,
+    ) : LauncherCommit
 }
 
 sealed interface LauncherCommandState {
@@ -105,12 +106,13 @@ sealed interface LauncherCommandState {
     ) : LauncherCommandState
 
     data class Preflight(
-        val attemptId: Long,
+        override val attemptId: Long,
         val targetId: LibraryTemplateId?,
-        val duration: Duration,
+        override val duration: Duration,
         val startedAt: Instant,
-        val endsAt: Instant,
-    ) : LauncherCommandState
+        override val endsAt: Instant,
+    ) : LauncherCommandState,
+        PreflightTiming
 
     data class Committing(
         val attemptId: Long,
@@ -185,7 +187,18 @@ data class StartActivityState(
     val oneOff: OneOffDraft? = null,
     val organizationInFlight: Boolean = false,
     val organizationFailure: String? = null,
-)
+    val sequenceOptions: CatalogSequenceStart? = null,
+) {
+    val hasOptions: Boolean get() = sequenceOptions != null || options != LauncherLoad.Idle
+
+    internal fun canSelect(quickEditorOpen: Boolean = false): Boolean =
+        !organizationInFlight &&
+            !quickEditorOpen &&
+            !hasOptions &&
+            oneOff == null &&
+            selected !is LauncherLoad.Loading &&
+            command == LauncherCommandState.Idle
+}
 
 sealed interface StartActivityAction {
     data object Retry : StartActivityAction
@@ -239,7 +252,13 @@ sealed interface StartActivityAction {
     ) : StartActivityAction
 
     data class OpenOptions(
-        val id: ActivityTemplateId,
+        val id: LibraryTemplateId,
+    ) : StartActivityAction {
+        constructor(id: ActivityTemplateId) : this(LibraryTemplateId.Activity(id))
+    }
+
+    data class EditElapsed(
+        val text: String,
     ) : StartActivityAction
 
     data object CloseOptions : StartActivityAction
@@ -358,6 +377,7 @@ internal sealed interface LauncherDurableCommand {
         val expectedRevision: Long,
         override val at: Instant,
         override val zoneId: ZoneId,
+        val startedAt: Instant = at,
     ) : LauncherDurableCommand
 }
 
@@ -473,7 +493,7 @@ class StartActivityController internal constructor(
             when {
                 pendingCreation != null -> launchCreation(requireNotNull(pendingCreation), expected)
                 state.oneOff != null -> executeOneOff(expected)
-                state.options is LauncherLoad.Content -> submitOptions(conflict.overlapApproved, expected)
+                state.hasOptions -> submitOptions(conflict.overlapApproved, expected)
                 else -> launch(lastOverride, expected)
             }
         }
@@ -502,17 +522,19 @@ class StartActivityController internal constructor(
             is StartActivityAction.EditOneOffTimerMinutes -> editOneOff { it.copy(timerMinutes = action.value) }
             StartActivityAction.ExecuteOneOff -> executeOneOff()
             is StartActivityAction.OpenOptions -> openOptions(action.id)
+            is StartActivityAction.EditElapsed -> editSequenceOptions { it.withElapsed(action.text, wallClock.now()) }
             StartActivityAction.CloseOptions -> closeOptions()
             is StartActivityAction.EditOptionComment -> editOptions { it.copy(comment = action.value) }
-            is StartActivityAction.EditOptionStart ->
-                editOptions {
-                    it.copy(startedText = action.text, startedOffset = null, startedOffsets = emptyList())
-                }
+            is StartActivityAction.EditOptionStart -> editStart(action.text)
             is StartActivityAction.EditOptionEnd ->
                 editOptions {
-                    it.copy(completedText = action.text, completedOffset = null, completedOffsets = emptyList())
+                    if (action.text == it.completedText) {
+                        it
+                    } else {
+                        it.copy(completedText = action.text, completedOffset = null, completedOffsets = emptyList())
+                    }
                 }
-            is StartActivityAction.ChooseOptionStartOffset -> editOptions { it.copy(startedOffset = action.offset) }
+            is StartActivityAction.ChooseOptionStartOffset -> chooseStartOffset(action.offset)
             is StartActivityAction.ChooseOptionEndOffset -> editOptions { it.copy(completedOffset = action.offset) }
             is StartActivityAction.EditOptionNumber ->
                 editOptionValue(action.fieldId) {
@@ -715,7 +737,8 @@ class StartActivityController internal constructor(
     }
 
     private fun selectLocked(id: LibraryTemplateId): Long? {
-        if (mutableState.value.oneOff != null) return null
+        if (id.catalogActions(replacing = replaceCommand != null).primary == null) return null
+        if (mutableState.value.oneOff != null || mutableState.value.hasOptions || !visible || closed) return null
         when (mutableState.value.command) {
             is LauncherCommandState.Committing,
             is LauncherCommandState.Committed,
@@ -755,7 +778,6 @@ class StartActivityController internal constructor(
         id: LibraryTemplateId,
         pinned: Boolean,
     ) {
-        if (!visible || mutableState.value.command != LauncherCommandState.Idle) return
         changePins {
             setPinned(id, pinned)
             val current = mutableState.value
@@ -765,8 +787,10 @@ class StartActivityController internal constructor(
     }
 
     private fun changePins(change: suspend () -> Unit) {
-        if (closed || mutableState.value.organizationInFlight) return
-        mutableState.update { it.copy(organizationInFlight = true, organizationFailure = null) }
+        mutableState.update {
+            if (closed || !visible || replaceCommand != null || !it.canSelect()) return
+            it.copy(organizationInFlight = true, organizationFailure = null)
+        }
         scope.launch {
             try {
                 change()
@@ -788,7 +812,7 @@ class StartActivityController internal constructor(
             if (closed ||
                 !visible ||
                 mutableState.value.command != LauncherCommandState.Idle ||
-                mutableState.value.options != LauncherLoad.Idle ||
+                mutableState.value.hasOptions ||
                 mutableState.value.oneOff != null
             ) {
                 return
@@ -868,62 +892,52 @@ class StartActivityController internal constructor(
                 publishCommitResult(attempt, LauncherCommandState.Rejected(failure.message()))
                 return
             }
-        if (committed.isLive || replaceCommand != null) {
-            try {
-                coordinateRuntimeStateChanged()
-            } catch (failure: Exception) {
-                publishCommitResult(
-                    attempt,
-                    LauncherCommandState.CommittedCoordinationFailure(committed, failure.message()),
-                )
-                return
-            }
-        }
-        publishCommitResult(attempt, LauncherCommandState.Committed(committed))
+        finishCommitted(attempt, committed)
     }
 
-    private fun openOptions(
-        id: ActivityTemplateId,
-        retained: StartOptionsDraft? = null,
-    ) {
+    private fun openOptions(id: LibraryTemplateId) {
         val generation =
             synchronized(lifecycleLock) {
+                val state = mutableState.value
                 if (closed ||
                     !visible ||
-                    mutableState.value.command != LauncherCommandState.Idle ||
-                    mutableState.value.options != LauncherLoad.Idle
+                    !id.catalogActions(replacing = replaceCommand != null).offersOptions ||
+                    state.hasOptions ||
+                    state.oneOff != null ||
+                    state.command != LauncherCommandState.Idle
                 ) {
                     return
                 }
-                optionsGeneration.incrementAndGet().also { next ->
+                optionsGeneration.incrementAndGet().also {
                     mutableState.update { it.copy(options = LauncherLoad.Loading) }
                 }
             }
         scope.launch {
             try {
-                val template = readActivityTemplate(id)
+                val draft =
+                    (id as? LibraryTemplateId.Activity)?.let {
+                        readActivityTemplate(it.id)
+                            ?.takeIf { template ->
+                                template.deletedAt == null && template.id == it.id
+                            }?.initialStartOptions(wallClock.now(), zoneId())
+                    }
+                val sequence =
+                    (id as? LibraryTemplateId.Sequence)?.let {
+                        val target = readTarget(it)
+                        require(target is LibraryLaunchTarget.Sequence && target.id == id)
+                        SequenceStartDraft.initial(target, wallClock.now(), zoneId())
+                    }
                 synchronized(lifecycleLock) {
                     if (closed || optionsGeneration.get() != generation) return@launch
                     mutableState.update { state ->
                         state.copy(
                             options =
-                                if (template == null || template.deletedAt != null) {
-                                    LauncherLoad.Failure("Activity is unavailable")
-                                } else {
-                                    val current = template.initialStartOptions(wallClock.now(), zoneId())
-                                    LauncherLoad.Content(
-                                        if (retained == null) {
-                                            current
-                                        } else {
-                                            current.copy(
-                                                startedText = retained.startedText,
-                                                completedText = retained.completedText,
-                                                startedOffset = retained.startedOffset,
-                                                completedOffset = retained.completedOffset,
-                                            )
-                                        },
-                                    )
+                                when {
+                                    draft != null -> LauncherLoad.Content(draft)
+                                    sequence != null -> LauncherLoad.Idle
+                                    else -> LauncherLoad.Failure("Template unavailable")
                                 },
+                            sequenceOptions = sequence,
                         )
                     }
                 }
@@ -949,7 +963,9 @@ class StartActivityController internal constructor(
             }
             optionsGeneration.incrementAndGet()
             cancelPendingLaunchLocked()
-            mutableState.update { it.copy(options = LauncherLoad.Idle, command = LauncherCommandState.Idle) }
+            mutableState.update {
+                it.copy(options = LauncherLoad.Idle, sequenceOptions = null, command = LauncherCommandState.Idle)
+            }
         }
     }
 
@@ -985,18 +1001,142 @@ class StartActivityController internal constructor(
     private fun reviewOptionsTemplate() {
         val id =
             synchronized(lifecycleLock) {
-                val draft = (mutableState.value.options as? LauncherLoad.Content)?.value ?: return
-                if (mutableState.value.command != LauncherCommandState.Idle || !draft.stale) return
-                mutableState.update { it.copy(options = LauncherLoad.Idle) }
-                draft.template.id
+                val state = mutableState.value
+                if (state.command != LauncherCommandState.Idle) return
+                val activity = (state.options as? LauncherLoad.Content)?.value?.takeIf { it.stale }
+                val sequence = state.sequenceOptions?.takeIf { it.issue == StartOptionsIssue.STALE_TEMPLATE }
+                val target =
+                    activity?.let { LibraryTemplateId.Activity(it.template.id) } ?: sequence?.target?.id ?: return
+                mutableState.update { it.copy(options = LauncherLoad.Idle, sequenceOptions = null) }
+                target
             }
         openOptions(id)
+    }
+
+    private fun editStart(text: String) {
+        if (mutableState.value.sequenceOptions != null) {
+            editSequenceOptions { it.withLocal(text) }
+        } else {
+            editOptions {
+                if (text ==
+                    it.startedText
+                ) {
+                    it
+                } else {
+                    it.copy(startedText = text, startedOffset = null, startedOffsets = emptyList())
+                }
+            }
+        }
+    }
+
+    private fun chooseStartOffset(offset: ZoneOffset) {
+        if (mutableState.value.sequenceOptions != null) {
+            editSequenceOptions { it.choose(offset) }
+        } else {
+            editOptions { it.copy(startedOffset = offset) }
+        }
+    }
+
+    private fun editSequenceOptions(transform: (CatalogSequenceStart) -> CatalogSequenceStart) {
+        synchronized(lifecycleLock) {
+            val state = mutableState.value
+            val draft = state.sequenceOptions ?: return
+            if (!closed &&
+                visible &&
+                state.command == LauncherCommandState.Idle &&
+                draft.issue != StartOptionsIssue.STALE_TEMPLATE
+            ) {
+                mutableState.update { it.copy(sequenceOptions = transform(draft)) }
+            }
+        }
+    }
+
+    private fun submitSequenceOptions(
+        draft: CatalogSequenceStart,
+        expected: ActiveSession?,
+    ) {
+        synchronized(lifecycleLock) {
+            val state = mutableState.value
+            if (closed ||
+                !visible ||
+                state.command != LauncherCommandState.Idle ||
+                state.sequenceOptions !== draft ||
+                draft.issue == StartOptionsIssue.STALE_TEMPLATE
+            ) {
+                return
+            }
+            val attempt = nextAttempt(expected)
+            mutableState.update { it.copy(command = LauncherCommandState.Checking(attempt)) }
+            pendingLaunchJob =
+                scope.launch {
+                    try {
+                        val first = draft.resolve(wallClock.now(), zoneId())
+                        if (first.issue != null) {
+                            sequenceIssue(attempt, first)
+                            return@launch
+                        }
+                        val conflict = initialLiveConflict?.invoke(draft.target) ?: hasLiveSession()
+                        if (conflict && expected == null) {
+                            publishAttempt(attempt, checkingAttempt(attempt), LauncherCommandState.Conflict("Occupied"))
+                            return@launch
+                        }
+                        beginDurable(attempt, fromPreflight = false) {
+                            commit(attempt, draft.target.id) { at, zone ->
+                                val start = draft.resolve(at, zone)
+                                if (start.issue != null) throw InvalidSequenceStart(start)
+                                LauncherDurableCommand.StartSequence(
+                                    draft.target.id.id,
+                                    draft.target.revision,
+                                    at,
+                                    zone,
+                                    requireNotNull(start.instant),
+                                )
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: StaleLauncherTargetException) {
+                        sequenceIssue(attempt, SequenceStartResolution(issue = StartOptionsIssue.STALE_TEMPLATE))
+                    } catch (_: Exception) {
+                        sequenceIssue(attempt, SequenceStartResolution(issue = StartOptionsIssue.READ_FAILURE))
+                    }
+                }
+        }
+    }
+
+    private class InvalidSequenceStart(
+        val result: SequenceStartResolution,
+    ) : IllegalArgumentException()
+
+    private fun sequenceIssue(
+        attempt: Long,
+        result: SequenceStartResolution,
+    ) {
+        synchronized(lifecycleLock) {
+            val current = mutableState.value
+            val draft = current.sequenceOptions ?: return
+            if (attemptGeneration.get() != attempt ||
+                (!checkingAttempt(attempt)(current.command) && !committingAttempt(attempt)(current.command))
+            ) {
+                return
+            }
+            mutableState.update {
+                it.copy(
+                    command = LauncherCommandState.Idle,
+                    sequenceOptions = draft.reviewIssue(result, zoneId()),
+                )
+            }
+        }
     }
 
     private fun submitOptions(
         approvedOverlap: Boolean,
         expected: ActiveSession? = null,
     ) {
+        mutableState.value.sequenceOptions?.let {
+            submitSequenceOptions(it, expected)
+            return
+        }
         val draft = (mutableState.value.options as? LauncherLoad.Content)?.value ?: return
         val approved = draft.overlap.takeIf { approvedOverlap }
         synchronized(lifecycleLock) {
@@ -1192,21 +1332,7 @@ class StartActivityController internal constructor(
                 optionIssue(attempt, StartOptionsValidation.Invalid(StartOptionsIssue.SAVE_FAILURE))
                 return
             }
-        if (!committed.isLive && replaceCommand == null) {
-            publishCommitResult(attempt, LauncherCommandState.Committed(committed))
-            return
-        }
-        try {
-            coordinateRuntimeStateChanged()
-            publishCommitResult(attempt, LauncherCommandState.Committed(committed))
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            publishCommitResult(
-                attempt,
-                LauncherCommandState.CommittedCoordinationFailure(committed, failure.message()),
-            )
-        }
+        finishCommitted(attempt, committed)
     }
 
     private class StartOptionsValidationException(
@@ -1268,7 +1394,7 @@ class StartActivityController internal constructor(
             if (closed ||
                 !visible ||
                 mutableState.value.command != LauncherCommandState.Idle ||
-                mutableState.value.options != LauncherLoad.Idle ||
+                mutableState.value.hasOptions ||
                 mutableState.value.oneOff != null
             ) {
                 return
@@ -1295,7 +1421,8 @@ class StartActivityController internal constructor(
                 beginDurable(attemptId, fromPreflight = false) { commit(attemptId, target, override) }
                 return
             }
-            val hasConflict = initialLiveConflict?.invoke(target) ?: (target.isLive && hasLiveSession())
+            val hasConflict =
+                initialLiveConflict?.invoke(target) ?: (target.catalogActions().startsLive && hasLiveSession())
             if (hasConflict && expectedSession(attemptId) == null) {
                 publishAttempt(
                     attemptId,
@@ -1383,7 +1510,7 @@ class StartActivityController internal constructor(
     ) = commit(attemptId, target.id) { now, zone ->
         when (target) {
             is LibraryLaunchTarget.Activity ->
-                if (target.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) {
+                if (target.catalogActions().primary == CatalogPrimary.MARK) {
                     LauncherDurableCommand.CompleteNoLive(
                         target.id.id,
                         override,
@@ -1404,27 +1531,43 @@ class StartActivityController internal constructor(
         targetId: LibraryTemplateId?,
         build: (Instant, ZoneId) -> LauncherDurableCommand,
     ) {
-        val admission = mutationGate.admit { build(wallClock.now(), zoneId()) }
         val committed =
             try {
+                val admission = mutationGate.admit { build(wallClock.now(), zoneId()) }
                 requireNotNull(admission).turn.run { executeAttempt(attemptId, admission.command) }
+            } catch (invalid: InvalidSequenceStart) {
+                sequenceIssue(attemptId, invalid.result)
+                return
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (conflict: LiveSessionConflictException) {
                 publishCommitResult(attemptId, LauncherCommandState.Conflict(conflict.message()))
                 return
             } catch (ignored: StaleLauncherTargetException) {
-                if (targetId != null) {
+                if (mutableState.value.sequenceOptions != null) {
+                    sequenceIssue(attemptId, SequenceStartResolution(issue = StartOptionsIssue.STALE_TEMPLATE))
+                } else if (targetId != null) {
                     rehydrateTarget(attemptId, targetId, committingAttempt(attemptId))
                 } else {
                     publishCommitResult(attemptId, LauncherCommandState.Rejected(ignored.message()))
                 }
                 return
             } catch (failure: Exception) {
-                publishCommitResult(attemptId, LauncherCommandState.Rejected(failure.message()))
+                if (mutableState.value.sequenceOptions != null) {
+                    sequenceIssue(attemptId, SequenceStartResolution(issue = StartOptionsIssue.SAVE_FAILURE))
+                } else {
+                    publishCommitResult(attemptId, LauncherCommandState.Rejected(failure.message()))
+                }
                 return
             }
-        if (!committed.isLive && replaceCommand == null) {
+        finishCommitted(attemptId, committed)
+    }
+
+    private suspend fun finishCommitted(
+        attemptId: Long,
+        committed: LauncherCommit,
+    ) {
+        if (!committed.isLive && replaceCommand == null && expectedSession(attemptId) == null) {
             publishCommitResult(attemptId, LauncherCommandState.Committed(committed))
             return
         }
@@ -1527,18 +1670,12 @@ class StartActivityController internal constructor(
     ): String? {
         if (override == null) return null
         val activity = target as? LibraryLaunchTarget.Activity ?: return "Only an Activity accepts Main Value"
-        if (activity.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING) {
+        if (activity.catalogActions().primary != CatalogPrimary.MARK) {
             return "Quick Main Value is only accepted for No-live completion"
         }
         if (activity.mainValue?.fieldId != override.fieldId) return "Main Value Field is stale or mismatched"
         return null
     }
-
-    private val LibraryLaunchTarget.isLive: Boolean
-        get() = this is LibraryLaunchTarget.Sequence || timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING
-
-    private val LibraryLaunchTarget.timeTrackingMode: TimeTrackingMode
-        get() = (this as LibraryLaunchTarget.Activity).timeTrackingMode
 
     private fun Throwable.message(): String = message ?: javaClass.simpleName
 

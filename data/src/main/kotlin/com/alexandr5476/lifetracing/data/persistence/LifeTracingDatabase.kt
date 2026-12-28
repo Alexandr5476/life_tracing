@@ -8,6 +8,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
+        HistoryFieldSet::class,
         HistoryGroupEntity::class,
         HistoryGroupMember::class,
         ContinuousState::class,
@@ -49,11 +50,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ActiveSessionEntity::class,
         PlanEntryEntity::class,
     ],
-    version = HISTORY_ENDPOINT_VERSION,
+    version = HISTORY_FIELDS_VERSION,
     exportSchema = true,
 )
 @Suppress("TooManyFunctions")
 internal abstract class LifeTracingDatabase : RoomDatabase() {
+    abstract fun historyFieldDao(): HistoryFieldDao
+
     abstract fun previewDao(): PreviewDao
 
     abstract fun folderDao(): FolderDao
@@ -102,6 +105,7 @@ internal abstract class LifeTracingDatabase : RoomDatabase() {
                     MIGRATION_12_13,
                     MIGRATION_13_14,
                     MIGRATION_14_15,
+                    MIGRATION_15_16,
                 )
 
         fun builder(
@@ -126,15 +130,18 @@ internal abstract class LifeTracingDatabase : RoomDatabase() {
                     MIGRATION_12_13,
                     MIGRATION_13_14,
                     MIGRATION_14_15,
+                    MIGRATION_15_16,
                 )
 
         private val FRESH_SCHEMA_CALLBACK =
             object : Callback() {
                 override fun onOpen(db: SupportSQLiteDatabase) {
                     reconcileHistoryGroupHooks(db)
+                    HistoryGroupEndpoints.upgradeIfNeeded(db)
                 }
 
                 override fun onCreate(db: SupportSQLiteDatabase) {
+                    db.execSQL("DROP TABLE IF EXISTS activity_history_field_sets")
                     PlanEntrySchemaV9.dropPlan(db)
                     ActiveSessionSchemaV8.drop(db)
                     SequenceExecutionSchemaV7.drop(db)
@@ -153,6 +160,7 @@ internal abstract class LifeTracingDatabase : RoomDatabase() {
                     HistoryDiscoveryIndexSchemaV10.create(db)
                     MIGRATION_11_12.migrate(db)
                     MIGRATION_14_15.migrate(db)
+                    MIGRATION_15_16.migrate(db)
                     installContinuousTriggers(db)
                 }
             }

@@ -633,7 +633,7 @@ class SequenceRuntimeEngine(
             execution =
                 state.execution.copy(
                     currentOccurrenceId = occurrence.id,
-                    updatedAt = at,
+                    updatedAt = maxOf(at, state.execution.createdAt),
                     occurrences = state.execution.occurrences.map { if (it.id == occurrence.id) current else it },
                     intervals =
                         state.execution.intervals +
@@ -939,7 +939,7 @@ class SequenceRuntimeEngine(
                     pauseDuration = pauseDuration,
                     wallDuration = wallDuration,
                     currentOccurrenceId = currentIndex?.let { occurrences[it].id },
-                    updatedAt = updatedAt,
+                    updatedAt = maxOf(updatedAt, original.createdAt),
                     occurrences = occurrences,
                     intervals = intervals,
                 ),
@@ -951,8 +951,13 @@ class SequenceRuntimeEngine(
 fun stepIntervalKind(
     activity: ActivityConfigSnapshot,
     noLiveAccounting: NoLiveTimeAccounting,
+): SequenceIntervalKind = stepIntervalKind(activity.timeTrackingMode, noLiveAccounting)
+
+internal fun stepIntervalKind(
+    mode: TimeTrackingMode,
+    noLiveAccounting: NoLiveTimeAccounting,
 ): SequenceIntervalKind =
-    if (activity.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING ||
+    if (mode != TimeTrackingMode.NO_LIVE_TRACKING ||
         noLiveAccounting == NoLiveTimeAccounting.ACTIVE
     ) {
         SequenceIntervalKind.ACTIVE_STEP

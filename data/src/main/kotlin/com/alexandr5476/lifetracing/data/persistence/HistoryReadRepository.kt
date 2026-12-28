@@ -143,10 +143,11 @@ class HistoryReadRepository internal constructor(
                     execution.status == ActivityExecutionStatus.COMPLETED,
             ) { "Activity detail is available only for completed standalone history" }
             if (execution.deletedAt != null) return@transaction null
-            val snapshot =
-                requireNotNull(database.activitySnapshotDao().getAggregate(execution.snapshotId.value)) {
+            val original =
+                requireNotNull(database.activitySnapshotDao().displayAggregate(execution.snapshotId.value)) {
                     "Activity history references a missing snapshot: ${execution.snapshotId.value}"
                 }.toDomain()
+            val snapshot = database.historicalFields(listOf(execution.id.value)).project(execution, original)
             ActivityExecutionValidator.requireValid(execution, snapshot)
             ActivityHistoryDetail(
                 root = execution.toHistoryRoot(snapshot),
@@ -186,7 +187,7 @@ class HistoryReadRepository internal constructor(
                 graph.children.associate {
                     requireNotNull(
                         it.execution.sequenceOccurrenceId,
-                    ) to it.execution
+                    ) to it
                 }
             val comments = graph.comments
             SequenceHistoryDetail(
@@ -237,9 +238,9 @@ class HistoryReadRepository internal constructor(
                                     activity.toHistoryMainValue(),
                                 ),
                                 children[occurrence.id]
-                                    ?.takeIf { it.deletedAt == null }
-                                    ?.toHistoryChild(activity),
-                                children[occurrence.id]?.toHistoryMutationFacts(),
+                                    ?.takeIf { it.execution.deletedAt == null }
+                                    ?.let { it.execution.toHistoryChild(it.snapshot) },
+                                children[occurrence.id]?.execution?.toHistoryMutationFacts(),
                             )
                         },
                 intervals = execution.intervals,

@@ -8,5 +8,6 @@
     <string name="day_current_step">Текущий шаг</string>
     <string name="day_pause">Пауза</string>
     <string name="day_upcoming_step">Предстоящий шаг: %1$s</string>
-    <string name="day_timeline_bounds">%1$s–%2$s · %3$s</string>
+    <string name="previous_calendar_month">Предыдущий месяц</string>
+    <string name="next_calendar_month">Следующий месяц</string>
 </resources>

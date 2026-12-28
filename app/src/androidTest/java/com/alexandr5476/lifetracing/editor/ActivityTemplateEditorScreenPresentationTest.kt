@@ -419,6 +419,34 @@ class ActivityTemplateEditorScreenPresentationTest {
     }
 
     @Test
+    fun previouslyPublishedUncheckCannotClearANewerMainValueOnAnotherField() {
+        val first = ActivityFieldDraft(DraftIdentity.New("one"), 0, "Same", CustomFieldType.NUMBER, isMainValue = true)
+        val second = first.copy(identity = DraftIdentity.New("two"), position = 1, isMainValue = false)
+        val controller = controller(fieldsDraft(first, second))
+        present(controller)
+        val oldUncheck =
+            requireNotNull(
+                control(R.string.activity_editor_main_value, fieldContext(first, 1))
+                    .revealInViewport()
+                    .assertIsOn()
+                    .fetchSemanticsNode()
+                    .config[SemanticsActions.OnClick]
+                    .action,
+            )
+        val current = control(R.string.activity_editor_main_value, fieldContext(second, 2))
+        current.revealInViewport().performClick().assertIsOn()
+        composeTestRule.runOnIdle { oldUncheck() }
+        current.assertIsOn()
+        assertEquals(
+            listOf(false, true),
+            controller.state.value
+                .readyDraft()!!
+                .fields
+                .map { it.isMainValue },
+        )
+    }
+
+    @Test
     fun duplicateFieldControlsAndMainValueDispatchToStableIdentities() {
         val first = ActivityFieldDraft(DraftIdentity.New("one"), 0, "Same", CustomFieldType.NUMBER)
         val second = first.copy(identity = DraftIdentity.New("two"), position = 1)

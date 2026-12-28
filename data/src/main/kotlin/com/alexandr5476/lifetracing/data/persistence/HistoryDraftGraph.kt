@@ -61,6 +61,11 @@ internal data class HistoryDraftGraph(
         return graph.copy(root = graph.root.copy(intervals = intervals))
     }
 
+    private fun withUpdatedExecutions(updated: List<ActivityExecution>): List<SequenceHistoryChildExecution> {
+        val byExecution = children.associateBy { it.execution.id }
+        return updated.map { byExecution.getValue(it.id).copy(execution = it) }
+    }
+
     private fun edit(
         edit: SequenceTimelineEdit,
         stamp: Instant,
@@ -79,10 +84,7 @@ internal data class HistoryDraftGraph(
         edit.stepComments.forEach { (id, text) -> notes[stepCommentKey(id.value)] = text.trim() }
         return copy(
             root = result.execution,
-            children =
-                result.children.map {
-                    SequenceHistoryChildExecution(it, activities.getValue(it.snapshotId))
-                },
+            children = withUpdatedExecutions(result.children),
             comments = notes,
         )
     }
@@ -128,13 +130,7 @@ internal data class HistoryDraftGraph(
                     pauseDuration = durations.pause,
                     wallDuration = durations.wall,
                 ),
-            children =
-                result.children.map {
-                    SequenceHistoryChildExecution(
-                        it,
-                        activities.getValue(it.snapshotId),
-                    )
-                },
+            children = withUpdatedExecutions(result.children),
         )
     }
 
@@ -223,20 +219,21 @@ internal data class HistoryDraftGraph(
                     .distinct()
                     .chunked(SQLITE_BIND_CHUNK_SIZE)
                     .flatMap(
-                        database.activitySnapshotDao()::getAggregates,
+                        database.activitySnapshotDao()::displayAggregates,
                     ).map(ActivitySnapshotAggregateEntity::toDomain)
                     .associateBy {
                         it.id
                     }
+            val rows = database.activityExecutionDao().getSequenceChildAggregates(root.id.value)
+            val supplements = database.historicalFields(rows.map { it.execution.id })
             val children =
-                database.activityExecutionDao().getSequenceChildAggregates(root.id.value).map { row ->
+                rows.map { row ->
                     val child = row.toDomain()
-                    SequenceHistoryChildExecution(
-                        child,
+                    val original =
                         requireNotNull(activities[child.snapshotId]) {
                             "Child snapshot does not match its occurrence"
-                        },
-                    )
+                        }
+                    SequenceHistoryChildExecution(child, supplements.project(child, original))
                 }
             SequenceExecutionValidator.requireValid(root, snapshot)
             children.forEach { ActivityExecutionValidator.requireValid(it.execution, it.snapshot) }

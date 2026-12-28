@@ -257,6 +257,29 @@ class ActivityHistoryMutationControllerTest : ActivityHistoryMutationTestFixture
         }
 
     @Test
+    fun confirmingBothRepeatedClocksRetainsTheSelectedOffsetsAndMilliseconds() =
+        runBlocking {
+            val first = Instant.parse("2026-10-25T00:30:00.227Z")
+            val last = Instant.parse("2026-10-25T01:30:00.998Z")
+            val fixture = fixture(detail(startedAt = first, completedAt = last))
+            fixture.awaitLoaded()
+            fixture.controller.dispatch(ActivityHistoryMutationAction.BeginCorrection)
+            val draft = requireNotNull(fixture.controller.state.value.draft)
+            assertEquals(ZoneOffset.ofHours(2), draft.startedOffset)
+            assertEquals(ZoneOffset.ofHours(1), draft.completedOffset)
+            fixture.controller.dispatch(ActivityHistoryMutationAction.EditStarted(requireNotNull(draft.startedText)))
+            fixture.controller.dispatch(ActivityHistoryMutationAction.EditCompleted(draft.completedText))
+            val confirmed = requireNotNull(fixture.controller.state.value.draft)
+            assertEquals(draft.startedOffset, confirmed.startedOffset)
+            assertEquals(draft.completedOffset, confirmed.completedOffset)
+            fixture.controller.dispatch(ActivityHistoryMutationAction.EditComment("changed"))
+            fixture.controller.dispatch(ActivityHistoryMutationAction.Save)
+            fixture.awaitRefresh()
+            assertEquals(ActivityHistoryTimeCorrection.Timed(first, last), fixture.corrections.single().time)
+            fixture.close()
+        }
+
+    @Test
     fun persistedMillisecondTimestampInitializesAndParsesWithoutLoss() =
         runBlocking {
             val persisted = Instant.parse("2026-01-15T09:00:00.123Z")

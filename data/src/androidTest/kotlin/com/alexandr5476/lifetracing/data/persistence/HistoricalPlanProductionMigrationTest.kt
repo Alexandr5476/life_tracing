@@ -169,7 +169,7 @@ class HistoricalPlanProductionMigrationTest {
                 assertEquals(3, week.dayPresence.sumOf { it.count })
                 week.selectedDayPlans.forEach { row ->
                     assertEquals(PlanSourceState.ARCHIVED, row.sourceState)
-                    assertEquals("Frozen activity", row.title)
+                    assertEquals("Current activity", row.title)
                     assertTrue(row.overdue)
                     assertFalse(row.engaged)
                 }
@@ -249,7 +249,10 @@ class HistoricalPlanProductionMigrationTest {
                         ),
                 )
             assertEquals(expectedSequence, sequence)
-            assertEquals(mapOf(frozen.activity.id to frozen.activity), focusedSequence.activitySnapshots)
+            assertEquals(
+                mapOf(frozen.activity.id to frozen.activity.copy(name = "Current activity")),
+                focusedSequence.activitySnapshots,
+            )
             assertEquals(2L, sequence.sourceRevision)
             val repeat = sequence.nodes[1] as SequenceSnapshotRepeatBlock
             assertEquals(2, repeat.repeatCount)
@@ -602,7 +605,10 @@ class HistoricalPlanProductionMigrationTest {
         assertTrue(focused.engaged)
         assertEquals(PlanSourceState.CHANGED, focused.sourceState)
         if (expected is ActiveActivityRuntime) {
-            assertEquals(fixture.activity, (focused.snapshot as FocusedPlanAction.Snapshot.Activity).value)
+            assertEquals(
+                fixture.activity.copy(name = "Current activity"),
+                (focused.snapshot as FocusedPlanAction.Snapshot.Activity).value,
+            )
         } else {
             assertEquals(fixture.sequence, (focused.snapshot as FocusedPlanAction.Snapshot.Sequence).value)
         }
@@ -1059,6 +1065,7 @@ class HistoricalPlanProductionMigrationTest {
             original = source.historicalPlanFacts().withCurrentHistoryDefaults() +
                 mapOf(
                     "sequence_history_comments" to emptyList(),
+                    "activity_history_field_sets" to emptyList(),
                     "history_groups" to emptyList(),
                     "history_group_members" to emptyList(),
                     "continuous_measurement" to emptyList(),

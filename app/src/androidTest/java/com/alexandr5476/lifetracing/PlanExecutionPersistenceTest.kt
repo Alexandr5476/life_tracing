@@ -12,6 +12,7 @@ import com.alexandr5476.lifetracing.data.persistence.LibraryRepository
 import com.alexandr5476.lifetracing.data.persistence.LiveSessionRepository
 import com.alexandr5476.lifetracing.data.persistence.PlanReadRepository
 import com.alexandr5476.lifetracing.data.persistence.PlanRepository
+import com.alexandr5476.lifetracing.data.persistence.RuntimeRecoveryStore
 import com.alexandr5476.lifetracing.data.persistence.StatisticsRepository
 import com.alexandr5476.lifetracing.data.persistence.TemplateAuthoringRepository
 import com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
@@ -40,12 +41,14 @@ import com.alexandr5476.lifetracing.domain.SequenceSnapshotRepeatBlock
 import com.alexandr5476.lifetracing.domain.SequenceStepOverrides
 import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
 import com.alexandr5476.lifetracing.domain.SequenceTemplateSettings
+import com.alexandr5476.lifetracing.domain.StalePlanActionException
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.WallClock
 import com.alexandr5476.lifetracing.domain.actionIdentity
 import com.alexandr5476.lifetracing.domain.toAuthoringDraft
+import com.alexandr5476.lifetracing.launcher.LauncherCommit
 import com.alexandr5476.lifetracing.launcher.PreflightHandle
 import com.alexandr5476.lifetracing.launcher.PreflightScheduler
 import com.alexandr5476.lifetracing.plan.PlanExecutionCommandState
@@ -75,6 +78,62 @@ import java.time.ZoneOffset
 
 @RunWith(AndroidJUnit4::class)
 class PlanExecutionPersistenceTest {
+    @Test
+    fun elapsedSequencePlanCommitsATerminalResultOnceWithoutInventingAnActiveSession() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "elapsed-plan-" + java.util.UUID.randomUUID() + ".db"
+        val now = Instant.parse("2026-10-15T12:00:00.423Z")
+        val start = now.minusSeconds(420)
+        try {
+            val command =
+                RuntimeRecoveryStore(context, name).use { store ->
+                    val timer =
+                        store.authoring.createActivityTemplate(
+                            ActivityTemplateDraft("Warmup", null, TimeTrackingMode.TIMER, Duration.ofMinutes(5)),
+                            createdAt = start.minusSeconds(2),
+                        )
+                    val sequence =
+                        store.authoring.createSequenceTemplate(
+                            sequenceDraft("Run", timer.id, Duration.ofSeconds(30)),
+                            createdAt = start.minusSeconds(1),
+                        )
+                    val plan =
+                        store.plans.createSequencePlanFromTemplate(
+                            sequence.id,
+                            PlanSchedule.FloatingDay(LocalDate.of(2026, 10, 15)),
+                            now.minusSeconds(1),
+                        )
+                    val identity = store.planReads.getFocusedAction(plan.id).identity
+                    val entry = PlanTimeEntryRequest(start, null, ZoneOffset.UTC, emptyList())
+                    val command = PlanExecutionDurableCommand(identity, false, emptyList(), now, ZoneOffset.UTC, entry)
+                    for (invalid in listOf(
+                        entry.copy(completedAt = now),
+                        entry.copy(startedAt = now.plusMillis(1)),
+                        entry.copy(zoneId = ZoneOffset.ofHours(1)),
+                        entry.copy(startedAt = null),
+                    )) {
+                        assertThrows(IllegalArgumentException::class.java) {
+                            executePlanCommand(command.copy(timeEntry = invalid), store.live)
+                        }
+                    }
+                    val result = executePlanCommand(command, store.live) as LauncherCommit.Sequence
+                    assertFalse(result.isLive)
+                    assertNull(store.live.getActiveRuntime())
+                    assertEquals(start, store.sequence(result.executionId).startedAt)
+                    assertEquals(start.plusSeconds(300), store.sequence(result.executionId).endedAt)
+                    assertEquals(result.executionId, store.plans.getPlan(plan.id)?.fulfilledSequenceExecutionId)
+                    command
+                }
+            RuntimeRecoveryStore(context, name).use { reopened ->
+                assertNull(reopened.live.getActiveRuntime())
+                assertThrows(StalePlanActionException::class.java) { executePlanCommand(command, reopened.live) }
+                assertEquals(start.plusSeconds(300), reopened.plans.getPlan(command.identity.planEntryId)?.fulfilledAt)
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
     @Test
     fun productionPlanTimeEntryDispatchPersistsLiveAndHistoryForCanonicalReaders() {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -119,7 +178,7 @@ class PlanExecutionPersistenceTest {
                     ),
                     live,
                     activities,
-                ) as com.alexandr5476.lifetracing.plan.PlanExecutionCommit.Activity
+                ) as com.alexandr5476.lifetracing.launcher.LauncherCommit.Activity
             assertTrue(liveCommit.isLive)
             assertEquals(liveStart, (live.getActiveRuntime() as ActiveActivityRuntime).execution.startedAt)
             assertEquals(livePlan.id, (live.getActiveRuntime() as ActiveActivityRuntime).execution.planEntryId)
@@ -175,7 +234,7 @@ class PlanExecutionPersistenceTest {
                     ),
                     live,
                     activities,
-                ) as com.alexandr5476.lifetracing.plan.PlanExecutionCommit.Activity
+                ) as com.alexandr5476.lifetracing.launcher.LauncherCommit.Activity
             assertFalse(historyCommit.isLive)
             assertNull(live.getActiveSession())
             val fulfilled = requireNotNull(plans.getPlan(historyPlan.id))

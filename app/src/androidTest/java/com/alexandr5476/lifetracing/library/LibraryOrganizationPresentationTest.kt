@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
@@ -33,10 +34,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.Density
 import androidx.test.platform.app.InstrumentationRegistry
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
@@ -130,21 +133,26 @@ class LibraryOrganizationPresentationTest {
         val actions = mutableListOf<LibraryAction>()
         compose.setContent { LifeTracingTheme { LibraryScreen(state(listOf(only)), actions::add) {} } }
         keyboard.enter()
-        val entry = compose.onNodeWithText(text(R.string.library_reorder_pinned))
+        val entry = compose.onNodeWithText(text(R.string.library_pinned))
         entry.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
-        entry.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
-        entry.awaitKeyboardFocus()
         entry.assert(
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, text(R.string.library_expanded)),
         )
         val context = context(only, R.string.library_pinned, 1)
-        compose.onNodeWithContentDescription(text(R.string.library_pinned_move_up, context)).assertIsNotEnabled()
-        compose.onNodeWithContentDescription(text(R.string.library_pinned_move_down, context)).assertIsNotEnabled()
-        entry.performSemanticsAction(SemanticsActions.OnClick)
+        val row = compose.onNode(hasLongPressLabel(text(R.string.library_organize_template, context)))
+        row.assertExists()
+        compose.onNodeWithContentDescription(text(R.string.library_pinned_move_up, context)).assertDoesNotExist()
+        compose.onNodeWithContentDescription(text(R.string.library_pinned_move_down, context)).assertDoesNotExist()
+        entry.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
         entry.awaitKeyboardFocus()
         entry.assert(
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, text(R.string.library_collapsed)),
         )
+        row.assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.library_empty)).assertDoesNotExist()
+        entry.performSemanticsAction(SemanticsActions.OnClick)
+        entry.awaitKeyboardFocus()
+        row.assertExists()
         assertTrue(actions.isEmpty())
     }
 
@@ -196,20 +204,16 @@ class LibraryOrganizationPresentationTest {
                 .performClick()
             assertEquals(LibraryAction.AssignTag(item.id, tagB.id), actions.last())
             openMenu(context)
-            compose
-                .onNodeWithContentDescription(
-                    text(R.string.library_move_target_root, context),
-                ).revealInViewport()
-                .performClick()
-            assertEquals(LibraryAction.MoveTemplate(item.id, null), actions.last())
+            compose.onNodeWithContentDescription(text(R.string.library_move_target_root, context)).assertDoesNotExist()
+            compose.onNodeWithText(text(R.string.library_close_menu)).performClick()
         }
         state =
             content(
-                listOf(first.copy(pinnedRank = 0, tagIds = setOf(tagB.id)), second, third),
+                listOf(first.copy(pinnedRank = 0, tagIds = setOf(tagB.id), folderId = folderB.id), second, third),
                 listOf(folderA, folderB),
                 listOf(tagA, tagB),
             )
-        val context = context(first, R.string.library_all, 1)
+        val context = context(first, R.string.library_pinned, 1)
         openMenu(context)
         val unpin = compose.onNodeWithContentDescription(text(R.string.library_unpin_target, context))
         unpin.revealInViewport().assertIsSelected().performClick()
@@ -226,7 +230,14 @@ class LibraryOrganizationPresentationTest {
             .assertIsSelected()
             .performClick()
         assertEquals(LibraryAction.UnassignTag(first.id, tagB.id), actions.last())
-        assertEquals(14, actions.size)
+        openMenu(context)
+        compose
+            .onNodeWithContentDescription(
+                text(R.string.library_move_target_root, context),
+            ).revealInViewport()
+            .performClick()
+        assertEquals(LibraryAction.MoveTemplate(first.id, null), actions.last())
+        assertEquals(12, actions.size)
     }
 
     @Test
@@ -300,9 +311,14 @@ class LibraryOrganizationPresentationTest {
         }
         keyboard.enter()
         val context = text(R.string.library_create_folder_here, text(R.string.library_root))
-        val entry = compose.onNodeWithContentDescription(context)
+        val entry = compose.onNodeWithContentDescription(text(R.string.library_create))
+
+        fun chooseFolder() {
+            compose.onNodeWithContentDescription(context).performSemanticsAction(SemanticsActions.OnClick)
+        }
         entry.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus)
         entry.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
+        chooseFolder()
         compose.onNodeWithText(context).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
         val input = dialogInput(context)
         input.awaitKeyboardFocus()
@@ -321,6 +337,7 @@ class LibraryOrganizationPresentationTest {
         entry.awaitKeyboardFocus()
         assertTrue(actions.isEmpty())
         entry.performSemanticsAction(SemanticsActions.OnClick)
+        chooseFolder()
         dialogInput(context).awaitKeyboardFocus().performTextInput("Hidden draft")
         val hiddenConfirm =
             compose
@@ -344,6 +361,7 @@ class LibraryOrganizationPresentationTest {
         compose.runOnIdle { hiddenConfirm() }
         assertTrue(actions.isEmpty())
         entry.performSemanticsAction(SemanticsActions.OnClick)
+        chooseFolder()
         val accept =
             compose.onNodeWithContentDescription(
                 text(R.string.library_confirm_context, text(R.string.library_create), context),
@@ -356,10 +374,36 @@ class LibraryOrganizationPresentationTest {
         entry.awaitKeyboardFocus()
         assertTrue(actions.isEmpty())
         entry.performSemanticsAction(SemanticsActions.OnClick)
+        chooseFolder()
         dialogInput(context).awaitKeyboardFocus().performTextInput("Created")
         accept.performSemanticsAction(SemanticsActions.RequestFocus).awaitKeyboardFocus()
         keyboard.sendKey(accept, android.view.KeyEvent.KEYCODE_ENTER)
         assertEquals(listOf(LibraryAction.CreateFolder("Created")), actions)
+    }
+
+    @Test
+    fun longFolderNameKeepsRenameInputAndConfirmationReachable() {
+        val source = folder("large", "Путешествия на велосипеде по горам и старым городам ".repeat(6).trim())
+        val state = content(emptyList(), listOf(source))
+        val actions = mutableListOf<LibraryAction>()
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                LifeTracingTheme { LibraryScreen(state, actions::add) {} }
+            }
+        }
+        compose
+            .onNode(hasLongPressLabel(text(R.string.library_organize_folder, source.name, 1)))
+            .revealInViewport()
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        val rename = text(R.string.library_rename_folder_target, text(R.string.library_folder_context, source.name, 1))
+        compose.onNodeWithContentDescription(rename).revealInViewport().performSemanticsAction(SemanticsActions.OnClick)
+        dialogInput(rename).performScrollTo().assertIsDisplayed().performTextReplacement("Поездки")
+        compose
+            .onNodeWithContentDescription(
+                text(R.string.library_confirm_context, text(R.string.library_rename), rename),
+            ).assertIsDisplayed()
+            .performClick()
+        assertEquals(listOf(LibraryAction.RenameFolder(source.id, "Поездки")), actions)
     }
 
     @Test
@@ -640,7 +684,7 @@ class LibraryOrganizationPresentationTest {
                 LibraryBrowse(
                     null,
                     emptyList(),
-                    emptyList(),
+                    items.filter { it.pinnedRank != null },
                     LibraryContents(
                         shownFolders,
                         items.filter { it.id is LibraryTemplateId.Activity },
@@ -660,27 +704,34 @@ class LibraryOrganizationPresentationTest {
         var state by mutableStateOf(state(pinned).copy(filter = LibraryKindFilter.ACTIVITIES))
         val actions = mutableListOf<LibraryAction>()
         compose.setContent { LifeTracingTheme { LibraryScreen(state, actions::add) {} } }
-        compose.onNodeWithText(text(R.string.library_reorder_pinned)).revealInViewport().performClick()
         val firstContext = context(first, R.string.library_pinned, 1)
-        val lastContext = context(third, R.string.library_pinned, 3)
-        compose.onNodeWithContentDescription(text(R.string.library_pinned_move_up, firstContext)).assertIsNotEnabled()
-        compose.onNodeWithContentDescription(text(R.string.library_pinned_move_down, firstContext)).assertIsEnabled()
-        compose.onNodeWithContentDescription(text(R.string.library_pinned_move_up, lastContext)).assertIsEnabled()
-        compose.onNodeWithContentDescription(text(R.string.library_pinned_move_down, lastContext)).assertIsNotEnabled()
-        val context =
-            text(
-                R.string.library_template_context,
-                text(R.string.library_sequence),
-                "Same",
-                text(R.string.library_pinned),
-                2,
-            )
-        val up = compose.onNodeWithContentDescription(text(R.string.library_pinned_move_up, context))
-        up.revealInViewport().performClick()
-        assertEquals(listOf(LibraryAction.ReorderPinned(listOf(second.id, first.id, third.id))), actions)
+        val lastContext = context(third, R.string.library_pinned, 2)
+
+        fun open(context: String) {
+            compose
+                .onNode(hasLongPressLabel(text(R.string.library_organize_template, context)))
+                .revealInViewport()
+                .performSemanticsAction(SemanticsActions.OnLongClick)
+        }
+
+        fun up(context: String) = compose.onNodeWithContentDescription(text(R.string.library_pinned_move_up, context))
+
+        fun down(context: String) =
+            compose.onNodeWithContentDescription(text(R.string.library_pinned_move_down, context))
+        up(firstContext).assertDoesNotExist()
+        open(firstContext)
+        up(firstContext).assertIsNotEnabled()
+        down(firstContext).assertIsEnabled()
+        compose.onNodeWithText(text(R.string.library_close_menu)).performClick()
+        assertTrue(actions.isEmpty())
+        open(lastContext)
+        down(lastContext).assertIsNotEnabled()
+        up(lastContext).assertIsEnabled().revealInViewport().performClick()
+        assertEquals(listOf(LibraryAction.ReorderPinned(listOf(third.id, second.id, first.id))), actions)
+        open(lastContext)
         state = state.copy(isMutating = true)
-        up.assertIsNotEnabled()
-        compose.onNodeWithContentDescription(text(R.string.library_pinned_move_down, context)).assertIsNotEnabled()
+        up(lastContext).assertIsNotEnabled()
+        down(lastContext).assertIsNotEnabled()
     }
 
     private fun dialogInput(context: String) =

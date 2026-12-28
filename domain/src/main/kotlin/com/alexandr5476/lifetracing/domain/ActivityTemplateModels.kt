@@ -12,6 +12,7 @@ data class ActivityTemplateSourceStatus(
     val id: ActivityTemplateId,
     val revision: Long,
     val isArchived: Boolean,
+    val name: String? = null,
 )
 
 @JvmInline
@@ -177,7 +178,7 @@ object ActivityTemplateFieldEvolution {
 enum class ActivityTemplateEdit(
     val isSemantic: Boolean,
 ) {
-    NAME(true),
+    NAME(false),
     SHORT_COMMENT(true),
     TRACKING_CONFIGURATION(true),
     SETTINGS(true),

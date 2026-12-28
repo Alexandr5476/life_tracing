@@ -6,6 +6,13 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 
+/** Read projection only. All writes and lineage checks retain the stored snapshot label. */
+internal const val DISPLAY_ACTIVITY_SNAPSHOTS =
+    "SELECT s.id, COALESCE(t.name, s.name) AS name, s.short_comment, s.time_tracking_mode, " +
+        "s.timer_target_ms, s.source_template_id, s.source_revision, s.statistics_series_id, " +
+        "s.locally_modified, s.created_at_ms FROM activity_snapshots AS s " +
+        "LEFT JOIN activity_templates AS t ON t.id = s.source_template_id"
+
 internal data class ActivitySnapshotAggregateEntity(
     val snapshot: ActivitySnapshotEntity,
     val settings: ActivitySnapshotSettingsEntity,
@@ -29,9 +36,16 @@ internal abstract class ActivitySnapshotDao {
 
     @Query(
         "SELECT id, name, short_comment, time_tracking_mode, timer_target_ms " +
-            "FROM activity_snapshots WHERE id IN (:ids)",
+            "FROM (" + DISPLAY_ACTIVITY_SNAPSHOTS + ") WHERE id IN (:ids)",
     )
     abstract fun getSummaries(ids: List<String>): List<ActivitySnapshotSummaryEntity>
+
+    // The step editor must retain local configuration for “save as new” and “update source”.
+    @Query(DISPLAY_ACTIVITY_SNAPSHOTS + " AND s.locally_modified = 0 WHERE s.id IN (:ids)")
+    protected abstract fun getAuthoringSnapshots(ids: List<String>): List<ActivitySnapshotEntity>
+
+    @Query(DISPLAY_ACTIVITY_SNAPSHOTS + " WHERE s.id IN (:ids)")
+    protected abstract fun getLabeledSnapshots(ids: List<String>): List<ActivitySnapshotEntity>
 
     @Query("SELECT * FROM activity_snapshots WHERE id IN (:ids)")
     protected abstract fun getByIds(ids: List<String>): List<ActivitySnapshotEntity>
@@ -94,13 +108,30 @@ internal abstract class ActivitySnapshotDao {
     }
 
     @Transaction
-    open fun getAggregates(ids: List<String>): List<ActivitySnapshotAggregateEntity> {
-        if (ids.isEmpty()) return emptyList()
+    open fun getAggregates(ids: List<String>): List<ActivitySnapshotAggregateEntity> =
+        if (ids.isEmpty()) emptyList() else hydrate(ids, getByIds(ids))
+
+    @Transaction
+    open fun authoringAggregates(ids: List<String>): List<ActivitySnapshotAggregateEntity> =
+        if (ids.isEmpty()) emptyList() else hydrate(ids, getAuthoringSnapshots(ids))
+
+    @Transaction
+    open fun displayAggregate(id: String): ActivitySnapshotAggregateEntity? =
+        displayAggregates(listOf(id)).singleOrNull()
+
+    @Transaction
+    open fun displayAggregates(ids: List<String>): List<ActivitySnapshotAggregateEntity> =
+        if (ids.isEmpty()) emptyList() else hydrate(ids, getLabeledSnapshots(ids))
+
+    private fun hydrate(
+        ids: List<String>,
+        rows: List<ActivitySnapshotEntity>,
+    ): List<ActivitySnapshotAggregateEntity> {
         val settings = getSettingsByIds(ids).associateBy(ActivitySnapshotSettingsEntity::snapshotId)
         val fields = getFieldsByIds(ids).groupBy(ActivitySnapshotFieldEntity::snapshotId)
         val fieldOwners = fields.flatMap { (snapshotId, rows) -> rows.map { it.id to snapshotId } }.toMap()
         val options = getOptionsByIds(ids).groupBy { fieldOwners[it.snapshotFieldId] }
-        return getByIds(ids).map { snapshot ->
+        return rows.map { snapshot ->
             ActivitySnapshotAggregateEntity(
                 snapshot,
                 checkNotNull(settings[snapshot.id]) { "Snapshot ${snapshot.id} is missing settings" },

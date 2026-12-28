@@ -143,7 +143,7 @@ class StandaloneActivityRecoveryTest(
         mutateSourceTemplate()
         reopen()
 
-        assertEquals(before, active())
+        assertOnlySourceNameChanged(before)
         assertEquals(ActivityTemplateId("source"), active().snapshot.sourceTemplateId)
         assertEquals(1L, active().snapshot.sourceRevision)
         assertEquals(StatisticsSeriesId("activity-series"), active().execution.statisticsSeriesId)
@@ -152,7 +152,7 @@ class StandaloneActivityRecoveryTest(
         val result = repository.reconcileActiveSession(at(79))
         assertEquals(before.session, result.finalSession)
         assertTrue(result.appliedEvents.isEmpty())
-        assertEquals(before, active())
+        assertOnlySourceNameChanged(before)
         assertOnlyOriginalExecution(before.execution)
         assertFalse(observedSql.any { it.contains("FROM activity_templates", ignoreCase = true) })
     }
@@ -178,12 +178,12 @@ class StandaloneActivityRecoveryTest(
         mutateSourceTemplate()
         reopen()
 
-        assertEquals(before, active())
+        assertOnlySourceNameChanged(before)
         val result = repository.reconcileActiveSession(at(100))
 
         assertEquals(before.session, result.finalSession)
         assertTrue(result.appliedEvents.isEmpty())
-        assertEquals(before, active())
+        assertOnlySourceNameChanged(before)
         assertNull(NextRuntimeDeadlineResolver.resolve(active()))
         val progress = display(active(), 100)
         assertEquals(Duration.ofSeconds(80), progress.activeElapsed(0))
@@ -198,9 +198,9 @@ class StandaloneActivityRecoveryTest(
         mutateSourceTemplate()
         reopen()
 
-        assertEquals(before, active())
+        assertOnlySourceNameChanged(before)
         assertNaturalCompletion(before, 1_000)
-        assertCanonicalTerminalFact(before)
+        assertCanonicalTerminalFact(before, "Changed source")
     }
 
     @Test
@@ -423,7 +423,15 @@ class StandaloneActivityRecoveryTest(
         assertEquals(fulfilledPlan, database.planEntryDao().getById("plan"))
     }
 
-    private fun assertCanonicalTerminalFact(before: ActiveActivityRuntime) {
+    private fun assertOnlySourceNameChanged(before: ActiveActivityRuntime) {
+        assertEquals(before.copy(snapshot = before.snapshot.copy(name = "Changed source")), active())
+        assertEquals(before.snapshot, snapshotFromStorage(before.snapshot.id))
+    }
+
+    private fun assertCanonicalTerminalFact(
+        before: ActiveActivityRuntime,
+        title: String = before.snapshot.name,
+    ) {
         val date = at(0).atZone(ZoneOffset.UTC).toLocalDate()
         val zone = CurrentZoneIdProvider { ZoneOffset.UTC }
         val planRow =
@@ -451,7 +459,8 @@ class StandaloneActivityRecoveryTest(
         assertEquals(before.execution.planEntryId, root.planEntryId)
         assertEquals(at(80), root.completedAt)
         assertEquals(Duration.ofSeconds(60), root.activeDuration)
-        assertEquals(before.snapshot.name, root.title)
+        assertEquals(title, planRow.title)
+        assertEquals(title, root.title)
         val detail = requireNotNull(history.getActivityDetail(before.execution.id))
         assertEquals(root, detail.root)
         assertEquals(ActivityHistoryActualValue.Number(7_000), detail.fields.single().actualValue)

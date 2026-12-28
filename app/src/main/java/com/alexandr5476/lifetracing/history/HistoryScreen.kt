@@ -11,9 +11,7 @@
 
 package com.alexandr5476.lifetracing.history
 
-import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,8 +21,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,7 +40,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.alexandr5476.lifetracing.R
@@ -57,16 +52,19 @@ import com.alexandr5476.lifetracing.domain.CompletedHistoryRoot
 import com.alexandr5476.lifetracing.domain.CompletedSequenceHistoryRoot
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceStatus
 import com.alexandr5476.lifetracing.domain.SequenceExecutionStatus
-import com.alexandr5476.lifetracing.domain.SequenceHistoryActualValue
-import com.alexandr5476.lifetracing.domain.SequenceHistoryConfiguredValue
 import com.alexandr5476.lifetracing.domain.SequenceHistoryDetail
 import com.alexandr5476.lifetracing.domain.SequenceIntervalKind
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
+import com.alexandr5476.lifetracing.ui.HistoricalRange
+import com.alexandr5476.lifetracing.ui.components.CompletedContent
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.RecordList
+import com.alexandr5476.lifetracing.ui.components.RecordStyle
+import com.alexandr5476.lifetracing.ui.durationText
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.Duration
 import java.time.Instant
@@ -383,10 +381,10 @@ private fun HistoryScreenContent(
                 ) { Text(newerLabel) }
             }
             when (val load = state.load) {
-                HistoryRootsLoad.Loading -> HistoryCard { HistoryReadStatus(R.string.history_loading) }
+                HistoryRootsLoad.Loading -> RecordList { HistoryReadStatus(R.string.history_loading) }
                 HistoryRootsLoad.Empty -> {
                     state.discoveryFailure?.let { FailureCard(onRetry = retry, enabled = enabled) }
-                        ?: HistoryCard { HistoryReadStatus(R.string.history_empty) }
+                        ?: RecordList { HistoryReadStatus(R.string.history_empty) }
                 }
                 is HistoryRootsLoad.Failure -> FailureCard(onRetry = retry, enabled = enabled)
                 is HistoryRootsLoad.Content ->
@@ -453,7 +451,7 @@ private fun HistoryRootRow(
         }
     val description = historyRootDescription(root, record)
     val openLabel = stringResource(R.string.history_open_record, record)
-    HistoryCard(
+    RecordList(
         modifier =
             historyFocusTarget(enabled = enabled)
                 .semantics { contentDescription = description }
@@ -466,38 +464,7 @@ private fun HistoryRootRow(
                 ),
         onClick = open,
         enabled = enabled,
-    ) {
-        when (root) {
-            is CompletedActivityHistoryRoot -> {
-                Text(root.title, style = MaterialTheme.typography.titleMedium)
-                root.shortComment?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                Text(historyRootTimingInZone(root.startedAt, root.completedAt, root.originalZoneId, root.endZoneId))
-                Text(
-                    stringResource(R.string.history_active_duration, durationOrMissing(root.activeDuration)),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    historyTracking(root.timeTrackingMode, root.timerTarget),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
-            is CompletedSequenceHistoryRoot -> {
-                Text(root.title, style = MaterialTheme.typography.titleMedium)
-                root.shortComment?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                Text(historyRootTimingInZone(root.startedAt, root.completedAt, root.originalZoneId, root.endZoneId))
-                Text(
-                    stringResource(R.string.history_active_duration, durationText(root.activeDuration)),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(stringResource(R.string.history_pause_duration, durationText(root.pauseDuration)))
-                Text(stringResource(R.string.history_wall_duration, durationText(root.wallDuration)))
-                Text(
-                    stringResource(sequenceStatusResource(root.status)),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
-        }
-    }
+    ) { CompletedContent(root, describedByParent = true) }
 }
 
 @Composable
@@ -505,48 +472,37 @@ internal fun historyRootDescription(
     root: CompletedHistoryRoot,
     record: String,
 ): String {
-    val title =
-        when (root) {
-            is CompletedActivityHistoryRoot -> root.title
-            is CompletedSequenceHistoryRoot -> root.title
-        }
-    val timing =
-        when (root) {
-            is CompletedActivityHistoryRoot ->
-                historyRootTimingInZone(
-                    root.startedAt,
-                    root.completedAt,
-                    root.originalZoneId,
-                    root.endZoneId,
-                )
-            is CompletedSequenceHistoryRoot ->
-                historyRootTimingInZone(
-                    root.startedAt,
-                    root.completedAt,
-                    root.originalZoneId,
-                    root.endZoneId,
-                )
-        }
+    val timing = historyRootTimingInZone(root.startedAt, root.completedAt, root.originalZoneId, root.endZoneId)
     val facts =
         when (root) {
             is CompletedActivityHistoryRoot ->
-                listOf(
+                listOfNotNull(
                     stringResource(R.string.history_completed),
-                    stringResource(R.string.history_active_duration, durationOrMissing(root.activeDuration)),
+                    root.activeDuration?.let { stringResource(R.string.history_active_duration, durationText(it)) },
                     historyTracking(root.timeTrackingMode, root.timerTarget),
-                    root.shortComment.orEmpty(),
                 )
             is CompletedSequenceHistoryRoot ->
-                listOf(
-                    stringResource(sequenceStatusResource(root.status)),
-                    stringResource(R.string.history_active_duration, durationText(root.activeDuration)),
-                    stringResource(R.string.history_pause_duration, durationText(root.pauseDuration)),
-                    stringResource(R.string.history_wall_duration, durationText(root.wallDuration)),
-                    root.shortComment.orEmpty(),
-                )
+                listOf(stringResource(sequenceStatusResource(root.status))) +
+                    sequenceMetrics(root.activeDuration, root.pauseDuration, root.wallDuration)
         }
-    return (listOf(record, title, timing) + facts).filter(String::isNotBlank).joinToString(". ")
+    return (listOf(record, root.title, timing) + facts + root.shortComment.orEmpty())
+        .filter(String::isNotBlank)
+        .joinToString(". ")
 }
+
+@Composable
+internal fun sequenceMetrics(
+    active: Duration,
+    pause: Duration,
+    wall: Duration,
+): List<String> =
+    buildList {
+        add(stringResource(R.string.history_active_duration, durationText(active)))
+        if (!pause.isZero) {
+            add(stringResource(R.string.history_pause_duration, durationText(pause)))
+            add(stringResource(R.string.history_wall_duration, durationText(wall)))
+        }
+    }
 
 @Composable
 internal fun ActivityDetail(
@@ -560,15 +516,17 @@ internal fun ActivityDetail(
             style = MaterialTheme.typography.headlineSmall,
         )
     }
-    detail.root.shortComment?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
+    detail.root.shortComment
+        ?.takeIf(String::isNotBlank)
+        ?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
     Text(
         historyRootTimingInZone(
             detail.root.startedAt,
             detail.root.completedAt,
             detail.originalZoneId,
+            detail.root.endZoneId,
         ),
     )
-    Text(detail.originalZoneId.id, style = MaterialTheme.typography.bodySmall)
     detail.root.activeDuration?.let { Text(stringResource(R.string.history_active_duration, durationText(it))) }
     Text(
         historyTracking(detail.root.timeTrackingMode, detail.root.timerTarget),
@@ -586,14 +544,11 @@ internal fun ActivityDetail(
             Text(
                 stringResource(
                     R.string.live_pause_detail,
-                    compactHistoryRange(
+                    HistoricalRange(
                         pause.startedAt,
                         pause.endedAt ?: pause.startedAt,
                         detail.originalZoneId,
-                        LocalConfiguration.current.locales[0],
-                        includeDate = false,
-                        includeZone = false,
-                    ),
+                    ).clocks(LocalConfiguration.current.locales[0]),
                     text,
                 ),
             )
@@ -632,7 +587,7 @@ private fun ActivityHistoryMutationSurface(
             )
             when (val load = state.load) {
                 HistoryDetailLoad.Loading ->
-                    HistoryCard {
+                    RecordList {
                         HistoryReadStatus(
                             if (state.correctionCommitted) {
                                 R.string.history_correction_reloading
@@ -642,7 +597,7 @@ private fun ActivityHistoryMutationSurface(
                         )
                     }
                 HistoryDetailLoad.Unavailable ->
-                    HistoryCard {
+                    RecordList {
                         state.issue?.let { MutationIssue(it) }
                         HistoryReadStatus(
                             if (state.deleted) R.string.history_deleted_returning else R.string.history_unavailable,
@@ -769,108 +724,60 @@ internal fun MutationIssue(issue: ActivityHistoryMutationIssue) {
 }
 
 @Composable
-private fun HistoryField(field: ActivityHistoryField) =
-    HistoryFieldContent(
-        field.name,
-        field.unit,
-        field.displayPrecision,
-        field.categoryOptions.associate {
-            it.id to
-                it.label
-        },
-        field.configuredValue,
-        field.actualValue,
-    )
-
-@Composable
-private fun HistoryFieldContent(
-    name: String,
-    unit: String?,
-    precision: Int?,
-    labels: Map<*, String>,
-    configured: Any,
-    actual: Any,
-) {
-    val configuredText = historyConfigured(configured, labels, precision, unit)
-    val actualText = historyActual(actual, precision, unit)
-    val actualAccessible = historyAccessibleValue(actual, actualText)
-    val configuredAccessible = historyAccessibleValue(configured, configuredText)
-    val actualDescription = stringResource(R.string.history_actual_field, name, actualAccessible)
-    val configuredDescription = stringResource(R.string.history_configured_value, configuredAccessible)
+private fun HistoryField(field: ActivityHistoryField) {
+    val actual = historyActual(field.actualValue, field.displayPrecision, field.unit)
+    val configured = field.configuredText()
+    val actualDescription = stringResource(R.string.history_actual_field, field.name, actual)
+    val configuredDescription = stringResource(R.string.history_configured_value, configured)
     Column(
         Modifier.semantics(mergeDescendants = true) {
             contentDescription = "$actualDescription. $configuredDescription"
         },
     ) {
         Text(
-            stringResource(R.string.history_field_value, name, actualText),
+            stringResource(R.string.history_field_value, field.name, actual),
             style = MaterialTheme.typography.bodyLarge,
         )
-        Text(
-            stringResource(R.string.history_configured_value, configuredText),
-            style = MaterialTheme.typography.bodySmall,
-        )
+        if (field.configuredValue.differsFrom(field.actualValue)) {
+            Text(configuredDescription, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
 @Composable
-internal fun historyConfigured(
-    value: Any,
-    labels: Map<*, String>,
-    precision: Int?,
-    unit: String?,
-): String =
-    when (value) {
-        ActivityHistoryConfiguredValue.Missing,
-        SequenceHistoryConfiguredValue.Missing,
-        -> stringResource(R.string.history_missing_value)
-        is ActivityHistoryConfiguredValue.Number -> numberText(value.scaledValue, precision, unit)
-        is SequenceHistoryConfiguredValue.Number -> numberText(value.scaledValue, precision, unit)
+internal fun ActivityHistoryField.configuredText(): String =
+    when (val value = configuredValue) {
+        ActivityHistoryConfiguredValue.Missing -> stringResource(R.string.history_missing_value)
+        is ActivityHistoryConfiguredValue.Number -> numberText(value.scaledValue, displayPrecision, unit)
         is ActivityHistoryConfiguredValue.Category ->
-            labels[value.optionId] ?: stringResource(R.string.history_missing_value)
-        is SequenceHistoryConfiguredValue.Category ->
-            labels[value.optionId] ?: stringResource(R.string.history_missing_value)
-        is ActivityHistoryConfiguredValue.Text -> value.value
-        is SequenceHistoryConfiguredValue.Text -> value.value
-        else -> stringResource(R.string.history_missing_value)
+            categoryOptions
+                .firstOrNull { it.id == value.optionId }
+                ?.label
+                ?: stringResource(R.string.history_missing_value)
+        is ActivityHistoryConfiguredValue.Text ->
+            value.value.ifEmpty {
+                stringResource(
+                    R.string.manual_history_present_empty,
+                )
+            }
     }
 
 @Composable
 internal fun historyActual(
-    value: Any,
+    value: ActivityHistoryActualValue,
     precision: Int?,
     unit: String?,
 ): String =
     when (value) {
-        ActivityHistoryActualValue.Missing,
-        SequenceHistoryActualValue.Missing,
-        -> stringResource(R.string.history_missing_value)
+        ActivityHistoryActualValue.Missing -> stringResource(R.string.history_missing_value)
         is ActivityHistoryActualValue.Number -> numberText(value.scaledValue, precision, unit)
-        is SequenceHistoryActualValue.Number -> numberText(value.scaledValue, precision, unit)
         is ActivityHistoryActualValue.Category -> value.label
-        is SequenceHistoryActualValue.Category -> value.label
-        is ActivityHistoryActualValue.Text -> value.value
-        is SequenceHistoryActualValue.Text -> value.value
-        else -> stringResource(R.string.history_missing_value)
-    }
-
-@Composable
-internal fun historyAccessibleValue(
-    value: Any,
-    formatted: String,
-): String =
-    if (value is ActivityHistoryConfiguredValue.Text &&
-        value.value.isEmpty() ||
-        value is ActivityHistoryActualValue.Text &&
-        value.value.isEmpty() ||
-        value is SequenceHistoryConfiguredValue.Text &&
-        value.value.isEmpty() ||
-        value is SequenceHistoryActualValue.Text &&
-        value.value.isEmpty()
-    ) {
-        stringResource(R.string.manual_history_present_empty)
-    } else {
-        formatted
+        is ActivityHistoryActualValue.Text ->
+            value.value.ifEmpty {
+                stringResource(
+                    R.string.manual_history_present_empty,
+                )
+            }
     }
 
 @Composable
@@ -883,7 +790,7 @@ internal fun FailureCard(
     onRetry: () -> Unit,
     enabled: Boolean = true,
 ) {
-    HistoryCard(container = MaterialTheme.colorScheme.errorContainer) {
+    RecordList(style = RecordStyle.ERROR) {
         Text(
             stringResource(R.string.history_read_failure),
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -898,42 +805,6 @@ internal fun FailureCard(
                     .testTag("history-retry"),
         ) { Text(stringResource(R.string.history_retry)) }
     }
-}
-
-@Composable
-internal fun HistoryCard(
-    modifier: Modifier = Modifier,
-    container: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surfaceContainerLow,
-    onClick: (() -> Unit)? = null,
-    enabled: Boolean = true,
-    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
-) {
-    val cardModifier = modifier.fillMaxWidth()
-    val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    val colors = CardDefaults.cardColors(containerColor = container)
-    if (onClick == null) {
-        Card(cardModifier, border = border, colors = colors, elevation = CardDefaults.cardElevation(0.dp)) {
-            HistoryCardContent(content)
-        }
-    } else {
-        Card(
-            onClick = onClick,
-            enabled = enabled,
-            modifier = cardModifier,
-            border = border,
-            colors = colors,
-            elevation = CardDefaults.cardElevation(0.dp),
-        ) { HistoryCardContent(content) }
-    }
-}
-
-@Composable
-private fun HistoryCardContent(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    Column(
-        Modifier.padding(MaterialTheme.spacing.large),
-        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-        content = content,
-    )
 }
 
 @Composable
@@ -954,67 +825,7 @@ internal fun historyRootTimingInZone(
     end: Instant,
     zoneId: ZoneId,
     endZoneId: ZoneId? = null,
-): String =
-    compactHistoryRange(
-        start,
-        end,
-        zoneId,
-        LocalConfiguration.current.locales[0],
-        endZoneId =
-            endZoneId ?: zoneId,
-    )
-
-internal fun compactHistoryRange(
-    start: Instant?,
-    end: Instant,
-    zoneId: ZoneId,
-    locale: java.util.Locale,
-    includeDate: Boolean = true,
-    includeZone: Boolean = true,
-    endZoneId: ZoneId = zoneId,
-): String {
-    val first = start?.atZone(zoneId)
-    val last = end.atZone(endZoneId)
-    val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
-    val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)
-    val offsetChange = first != null && first.offset != last.offset
-
-    fun offsetText(offset: java.time.ZoneOffset) = if (offset.totalSeconds == 0) "+00:00" else offset.id
-
-    fun endpoint(
-        at: java.time.ZonedDateTime,
-        withDate: Boolean,
-    ): String =
-        (if (withDate) date.format(at) + " · " else "") + time.format(at) +
-            (if (offsetChange) " (UTC" + offsetText(at.offset) + ")" else "") +
-            (if (includeZone && first != null && zoneId != endZoneId) " · " + at.zone.id else "")
-    val times =
-        if (first == null) {
-            endpoint(last, includeDate)
-        } else {
-            endpoint(first, includeDate) + " – " + endpoint(last, first.toLocalDate() != last.toLocalDate())
-        }
-    if (!includeZone) return times
-    val ambiguous =
-        listOfNotNull(first, last).any {
-            it.zone.rules
-                .getValidOffsets(it.toLocalDateTime())
-                .size > 1
-        }
-    return if (ambiguous && !offsetChange) "$times · UTC" + offsetText(last.offset) else times
-}
-
-@Suppress("UnusedParameter")
-internal fun mutationPreviewInstantText(
-    instant: Instant,
-    zoneId: ZoneId,
-    locale: java.util.Locale,
-): String {
-    // Exact, reversible endpoint text includes seconds, fractions, actual offset and ZoneId.
-    // locale remains in this API for existing structural callers.
-    return com.alexandr5476.lifetracing.ui
-        .exactHistoricalTimestamp(instant, zoneId)
-}
+): String = HistoricalRange(start, end, zoneId, endZoneId).details(LocalConfiguration.current.locales[0])
 
 @Composable
 internal fun historyTracking(
@@ -1057,8 +868,6 @@ internal fun intervalKindResource(kind: SequenceIntervalKind): Int =
         SequenceIntervalKind.IMPLICIT_IDLE -> R.string.history_interval_implicit_idle
         SequenceIntervalKind.TRANSITION_COUNTDOWN -> R.string.history_interval_transition_countdown
     }
-
-internal fun durationText(value: Duration): String = DateUtils.formatElapsedTime(value.seconds.coerceAtLeast(0))
 
 internal fun numberText(
     value: Long,

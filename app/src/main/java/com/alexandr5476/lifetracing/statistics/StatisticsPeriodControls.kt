@@ -3,13 +3,13 @@
 package com.alexandr5476.lifetracing.statistics
 
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,7 +30,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -291,8 +290,8 @@ private fun PeriodKindButtons(
     tag: String,
     onSelectPeriod: (StatisticsPeriod) -> Unit,
 ) {
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+    FlowRow(
+        Modifier.fillMaxWidth().selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         StatisticsPeriodKind.entries.forEach { kind ->
@@ -401,7 +400,8 @@ private fun PeriodInput(
     TemporalInput(
         value,
         onValueChange,
-        modifier.semantics { validation?.let { error(it) } },
+        modifier,
+        validation = validation,
         label = { Text(stringResource(label)) },
         enabled = enabled,
         part =

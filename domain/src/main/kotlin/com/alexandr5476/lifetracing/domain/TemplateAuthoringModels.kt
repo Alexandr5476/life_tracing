@@ -48,6 +48,8 @@ data class ActivityTemplateDraft(
     val timerTarget: Duration?,
     val settings: ActivityTemplateSettings = ActivityTemplateSettings(),
     val fields: List<ActivityFieldDraft> = emptyList(),
+    val expectedName: String? = null,
+    val historyDecision: HistoricalFieldDecision? = null,
 )
 
 /** Author-created fields have local draft identities until a template or snapshot is committed. */
@@ -154,6 +156,8 @@ sealed interface StepActivityDraft {
         val sourceRevision: Long? = null,
         val statisticsSeriesId: StatisticsSeriesId? = null,
         val locallyModified: Boolean = false,
+        /** The editable value at opening, independent of a concurrent presentation-only source rename. */
+        val nameWhenOpened: String = configuration.name,
     ) : StepActivityDraft
 
     data class FromTemplate(
@@ -173,6 +177,7 @@ sealed interface StepActivityDraft {
         val sourceRevision: Long?,
         val statisticsSeriesId: StatisticsSeriesId?,
         val locallyModified: Boolean,
+        val nameWhenOpened: String? = if (locallyModified) null else configuration.name,
     ) : StepActivityDraft
 }
 
@@ -274,7 +279,6 @@ object TemplateAuthoringPolicy {
     // Persisted positions carry ordering; aggregate materialization order is incidental.
     private fun activitySemanticState(template: ActivityTemplate) =
         listOf(
-            template.name,
             template.shortComment,
             template.timeTrackingMode,
             template.timerTarget,
@@ -283,10 +287,11 @@ object TemplateAuthoringPolicy {
         )
 
     private fun activityPresentationState(template: ActivityTemplate) =
-        template.fields.associate { field ->
-            field.id to
-                (field.name to field.categoryOptions.associate { it.id to it.label })
-        }
+        template.name to
+            template.fields.associate { field ->
+                field.id to
+                    (field.name to field.categoryOptions.associate { it.id to it.label })
+            }
 
     private fun activityFieldSemanticState(field: ActivityTemplateField) =
         listOf(
@@ -464,6 +469,7 @@ fun ActivityTemplate.toAuthoringDraft() =
                 },
             )
         },
+        expectedName = name,
     )
 
 fun ActivityConfigSnapshot.toAuthoringDraft() =

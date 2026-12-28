@@ -40,6 +40,7 @@ import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.TimerZeroBehavior
 import com.alexandr5476.lifetracing.domain.toAuthoringDraft
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
+import com.alexandr5476.lifetracing.ui.hasLongPressLabel
 import com.alexandr5476.lifetracing.ui.onLazyNode
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CoroutineScope
@@ -235,7 +236,7 @@ class SequenceManipulationAccessibilityPersistenceTest {
                     text(R.string.sequence_manipulation_enter),
                     text(R.string.sequence_manipulation_top_step, "Same", 1),
                 )
-            activate(compose.onLazyNode(hasContentDescription(entry)))
+            activate(compose.onLazyNode(hasLongPressLabel(entry)), structure = true)
             activate(compose.onLazyNode(hasText(text(R.string.sequence_manipulation_move))))
             val rejected =
                 compose
@@ -514,10 +515,16 @@ class SequenceManipulationAccessibilityPersistenceTest {
         activate(compose.onNodeWithTag(key))
     }
 
-    private fun activate(node: androidx.compose.ui.test.SemanticsNodeInteraction) {
+    private fun activate(
+        node: androidx.compose.ui.test.SemanticsNodeInteraction,
+        structure: Boolean = false,
+    ) {
         node.performSemanticsAction(SemanticsActions.RequestFocus)
         keyboard.awaitFocus(node)
-        keyboard.sendKey(node, android.view.KeyEvent.KEYCODE_ENTER)
+        keyboard.sendKey(
+            node,
+            if (structure) android.view.KeyEvent.KEYCODE_MENU else android.view.KeyEvent.KEYCODE_ENTER,
+        )
         compose.waitForIdle()
         if (compose.onAllNodes(hasTestTag("sequence-destinations")).fetchSemanticsNodes().isNotEmpty()) {
             // Observe the deferred production landing before requesting a destination or Cancel's focus.

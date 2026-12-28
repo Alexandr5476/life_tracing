@@ -448,18 +448,45 @@ class LiveSessionRepository internal constructor(
         startedAt: Instant,
         createdAt: Instant,
         zoneId: ZoneId,
-    ): SequenceRuntimeState =
-        transaction {
-            requireLiveSlot()
-            val snapshot = loadSequenceSnapshot(snapshotId)
-            val activities = loadActivitySnapshots(snapshot)
-            val state = sequenceEngine.start(snapshot, activities, startedAt, createdAt, zoneId)
-            database.sequenceExecutionDao().insertAggregate(state.execution.toEntityAggregate())
-            state.children.values.forEach { database.activityExecutionDao().insertAggregate(it.toEntityAggregate()) }
+    ): SequenceRuntimeState = transaction { startSequenceLocked(snapshotId, startedAt, createdAt, zoneId) }
+
+    /** A template and a plan enter the same engine. No intermediate timers escape the transaction. */
+    private fun startSequenceLocked(
+        snapshotId: SequenceSnapshotId,
+        startedAt: Instant,
+        createdAt: Instant,
+        zoneId: ZoneId,
+        planId: PlanEntryId? = null,
+    ): SequenceRuntimeState {
+        require(startedAt <= createdAt) { "Sequence start cannot be in the future" }
+        requireLiveSlot()
+        val snapshot = loadSequenceSnapshot(snapshotId)
+        val activities = loadActivitySnapshots(snapshot)
+        val initial = sequenceEngine.start(snapshot, activities, startedAt, createdAt, zoneId)
+        val recovered =
+            if (initial.execution.startedAt < initial.execution.createdAt) {
+                sequenceEngine.reconcile(initial, snapshot, activities, initial.execution.createdAt)
+            } else {
+                initial
+            }
+        val state =
+            if (planId ==
+                null
+            ) {
+                recovered
+            } else {
+                recovered.copy(execution = recovered.execution.copy(planEntryId = planId))
+            }
+        database.sequenceExecutionDao().insertAggregate(state.execution.toEntityAggregate())
+        state.children.values.forEach { database.activityExecutionDao().insertAggregate(it.toEntityAggregate()) }
+        if (state.execution.endedAt == null) {
             database.activeSessionDao().insert(sequenceSession(state.execution))
-            recordSequenceTimerStart(emptyMap(), state, activities)
-            state
+            state.currentChild?.let { child -> recordTimerStart(activities.getValue(child.snapshotId), child) }
+        } else if (planId != null) {
+            fulfillSequencePlanIfLinked(state.execution.id, createdAt)
         }
+        return state
+    }
 
     internal fun startSequenceFromPlan(
         planEntryId: PlanEntryId,
@@ -484,20 +511,13 @@ class LiveSessionRepository internal constructor(
     ): SequenceRuntimeState =
         transaction {
             val plan = requireStartablePlan(planEntryId, PlanTrackableKind.SEQUENCE, expected)
-            requireLiveSlot()
-            val snapshot = loadSequenceSnapshot(requireNotNull(plan.sequenceSnapshotId))
-            val activities = loadActivitySnapshots(snapshot)
-            val generated = sequenceEngine.start(snapshot, activities, startedAt, createdAt, zoneId)
-            val state = generated.copy(execution = generated.execution.copy(planEntryId = planEntryId))
-            database.sequenceExecutionDao().insertAggregate(state.execution.toEntityAggregate())
-            state.children.values.forEach { database.activityExecutionDao().insertAggregate(it.toEntityAggregate()) }
-            database.activeSessionDao().insert(sequenceSession(state.execution))
+            val snapshotId = requireNotNull(plan.sequenceSnapshotId)
+            val state = startSequenceLocked(snapshotId, startedAt, createdAt, zoneId, planEntryId)
             plan.sourceSequenceTemplateId?.let {
-                check(database.planEntryDao().touchSequenceSource(it.value, startedAt.toEpochMilli()) == 1) {
+                check(database.planEntryDao().touchSequenceSource(it.value, createdAt.toEpochMilli()) == 1) {
                     "Plan Sequence source Recent update failed"
                 }
             }
-            recordSequenceTimerStart(emptyMap(), state, activities)
             state
         }
 
@@ -1422,7 +1442,7 @@ class LiveSessionRepository internal constructor(
 
     private fun loadActivitySnapshot(id: ActivitySnapshotId): ActivityConfigSnapshot =
         requireNotNull(
-            database.activitySnapshotDao().getAggregate(id.value),
+            database.activitySnapshotDao().displayAggregate(id.value),
         ) { "Unknown Activity snapshot: ${id.value}" }
             .toDomain()
 
@@ -1496,7 +1516,10 @@ class LiveSessionRepository internal constructor(
         ) { "Linked Activity Plan cannot be fulfilled" }
     }
 
-    private fun fulfillSequencePlanIfLinked(id: SequenceExecutionId) {
+    private fun fulfillSequencePlanIfLinked(
+        id: SequenceExecutionId,
+        commandTime: Instant? = null,
+    ) {
         val execution = requireNotNull(database.sequenceExecutionDao().getAggregate(id.value)).toDomain()
         val planId = execution.planEntryId ?: return
         require(
@@ -1510,6 +1533,7 @@ class LiveSessionRepository internal constructor(
                 execution.snapshotId.value,
                 execution.id.value,
                 endedAt.toEpochMilli(),
+                (commandTime ?: endedAt).toEpochMilli(),
             ) == 1,
         ) { "Linked Sequence Plan cannot be fulfilled" }
     }
@@ -1540,7 +1564,7 @@ class LiveSessionRepository internal constructor(
         return ids
             .map(ActivitySnapshotId::value)
             .chunked(SQLITE_SAFE_BIND_COUNT)
-            .flatMap(database.activitySnapshotDao()::getAggregates)
+            .flatMap(database.activitySnapshotDao()::displayAggregates)
             .associate {
                 val domain = it.toDomain()
                 domain.id to domain

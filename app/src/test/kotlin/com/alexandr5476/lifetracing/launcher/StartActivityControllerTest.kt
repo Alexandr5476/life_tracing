@@ -33,6 +33,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
@@ -819,6 +820,43 @@ class StartActivityControllerTest {
         }
 
     @Test
+    fun hiddenLauncherCannotReorderFromARetainedMenu() =
+        runBlocking {
+            val harness = Harness()
+            val controller = harness.controller(this)
+            controller.awaitHome()
+            val fromMenu = controller.retainedMove()
+            controller.onHidden()
+            controller.dispatch(fromMenu)
+            kotlinx.coroutines.yield()
+            assertTrue(harness.reorders.isEmpty())
+            assertEquals(0, harness.pinnedOrderCommits)
+            controller.close()
+        }
+
+    @Test
+    fun replacementPickerCannotOrganizePins() =
+        runBlocking {
+            val harness = Harness()
+            val controller = harness.controller(this)
+            controller.useForReplacement { error("No launch") }
+            controller.awaitHome()
+            controller.dispatch(controller.retainedMove())
+            kotlinx.coroutines.yield()
+            controller.changeItemPin(activityId("pinned-2"), false)
+            kotlinx.coroutines.yield()
+            assertTrue(harness.reorders.isEmpty())
+            assertTrue(harness.pinChanges.isEmpty())
+            assertEquals(0, harness.pinnedOrderCommits)
+            controller.close()
+        }
+
+    private fun StartActivityController.retainedMove(): StartActivityAction.ReorderPinned {
+        val original = (state.value.home as LauncherLoad.Content).value.pinned
+        return StartActivityAction.ReorderPinned(original.reversed().map { it.id })
+    }
+
+    @Test
     fun reorderPassesTheCompleteIdentityOrderAndRefreshesPinned() =
         runBlocking {
             val harness = Harness()
@@ -868,6 +906,71 @@ class StartActivityControllerTest {
             )
             assertEquals(1, harness.pinnedReads)
             assertEquals(0, harness.pinnedOrderCommits)
+            controller.close()
+        }
+
+    @Test
+    fun replacementRejectsSequenceSelectionAndAllOptionsAtTheCommandBoundary() =
+        runBlocking {
+            val harness = Harness()
+            val controller = harness.controller(this)
+            controller.useForReplacement { error("Unsupported target") }
+            controller.awaitHome()
+            val sequence = sequenceTarget("replacement").id
+            controller.dispatch(StartActivityAction.Select(sequence))
+            controller.dispatch(StartActivityAction.OpenOptions(sequence))
+            controller.dispatch(
+                StartActivityAction.OpenOptions(LibraryTemplateId.Activity(ActivityTemplateId("activity"))),
+            )
+            assertEquals(LauncherLoad.Idle, controller.state.value.selected)
+            assertFalse(controller.state.value.hasOptions)
+            assertTrue(harness.commands.isEmpty())
+            controller.close()
+        }
+
+    @Test
+    fun sequenceOptionsKeepASingleInstantAcrossConfirmationAndRejectStaleSources() =
+        runBlocking {
+            val harness = Harness()
+            val target = sequenceTarget("routine", countdown = Duration.ofSeconds(20))
+            harness.target = target
+            val controller = harness.controller(this)
+            controller.awaitHome()
+            controller.dispatch(StartActivityAction.OpenOptions(target.id))
+            withTimeout(2_000) { controller.state.first { it.sequenceOptions != null } }
+            controller.dispatch(StartActivityAction.EditElapsed("7"))
+            harness.wall.value = NOW.plusSeconds(5)
+            harness.writerFailure = StaleLauncherTargetException()
+            controller.dispatch(StartActivityAction.SaveOptions)
+            withTimeout(
+                2_000,
+            ) { controller.state.first { it.sequenceOptions?.issue == StartOptionsIssue.STALE_TEMPLATE } }
+            val command = harness.commands.single() as LauncherDurableCommand.StartSequence
+            assertEquals(NOW.minusSeconds(420), command.startedAt)
+            assertEquals(NOW.plusSeconds(5), command.at)
+            assertEquals(target.revision, command.expectedRevision)
+            controller.dispatch(StartActivityAction.SaveOptions)
+            assertEquals(1, harness.commands.size)
+            harness.target = target.copy(revision = 2)
+            harness.writerFailure = null
+            controller.dispatch(StartActivityAction.ReviewOptionsTemplate)
+            withTimeout(2_000) { controller.state.first { it.sequenceOptions?.target?.revision == 2L } }
+            controller.dispatch(StartActivityAction.EditOptionStart("2026-08-20T09:53"))
+            harness.live = true
+            controller.dispatch(StartActivityAction.SaveOptions)
+            controller.awaitConflict()
+            assertEquals(1, harness.commands.size)
+            harness.live = false
+            controller.dispatch(StartActivityAction.ConfirmSwitch(null))
+            controller.dispatch(StartActivityAction.SaveOptions)
+            controller.awaitCommitted()
+            assertEquals(2, harness.commands.size)
+            assertEquals(
+                NOW.minusSeconds(420),
+                (harness.commands.last() as LauncherDurableCommand.StartSequence).startedAt,
+            )
+            assertTrue(harness.scheduler.scheduled.isEmpty())
+            assertEquals(1, harness.coordinationCalls)
             controller.close()
         }
 

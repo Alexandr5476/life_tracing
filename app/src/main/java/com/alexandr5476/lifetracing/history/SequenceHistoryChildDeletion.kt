@@ -95,7 +95,10 @@ internal fun SequenceChildDeletionConfirmation(
             Text(
                 stringResource(
                     R.string.history_interval_ended,
-                    exactHistoricalTimestamp(child.completedAt, detail.originalZoneId),
+                    exactHistoricalTimestamp(
+                        child.completedAt,
+                        target.endZone(detail.originalZoneId),
+                    ),
                 ),
             )
         }

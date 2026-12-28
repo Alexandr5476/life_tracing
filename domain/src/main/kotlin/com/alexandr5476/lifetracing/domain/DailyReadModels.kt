@@ -1,5 +1,6 @@
 package com.alexandr5476.lifetracing.domain
 
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -76,8 +77,18 @@ sealed interface DailyActive {
         val state: ActiveSequenceState,
         val current: DailySequenceOccurrence?,
         val next: DailySequenceOccurrence?,
+        val completedSteps: Map<SequenceOccurrenceId, RecordedTime> = emptyMap(),
     ) : DailyActive
 }
+
+/** An actual end is also the only recorded instant for a no-live completion. */
+data class RecordedTime(
+    val start: Instant?,
+    val end: Instant,
+    val zone: ZoneId,
+    val endZone: ZoneId?,
+    val duration: Duration?,
+)
 
 typealias DailyActiveSequenceState = ActiveSequenceState
 

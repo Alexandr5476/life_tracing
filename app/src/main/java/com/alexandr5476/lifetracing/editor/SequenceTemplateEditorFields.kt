@@ -25,6 +25,7 @@ import com.alexandr5476.lifetracing.domain.SequenceCategoryOptionDraft
 import com.alexandr5476.lifetracing.domain.SequenceFieldDraft
 import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
+import com.alexandr5476.lifetracing.ui.components.LabeledCheckbox
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
@@ -193,31 +194,24 @@ private fun SequenceNumberField(
     ) { text ->
         actions.numberDefault(field, text)
     }
-    FlowRow {
-        SequenceMainValueCheckbox(
-            checked = field.isMainValue,
-            onCheckedChange = { checked ->
-                actions.update { draft ->
-                    if (draft.fields.none { it.identity == field.identity && it.type == CustomFieldType.NUMBER }) {
-                        draft
-                    } else {
-                        draft.copy(
-                            fields =
-                                draft.fields.map {
-                                    when {
-                                        checked -> it.copy(isMainValue = it.identity == field.identity)
-                                        it.identity == field.identity -> it.copy(isMainValue = false)
-                                        else -> it
-                                    }
-                                },
-                        )
-                    }
-                }
-            },
-            modifier = editorFocusTarget(sequenceFieldDescription(R.string.sequence_editor_main_value, context)),
-            enabled = editable,
-        )
-        Text(stringResource(R.string.sequence_editor_main_value))
+    LabeledCheckbox(
+        label = stringResource(R.string.sequence_editor_main_value),
+        checked = field.isMainValue,
+        modifier =
+            editorFocusTarget(
+                sequenceFieldDescription(R.string.sequence_editor_main_value, context),
+            ).fillMaxWidth(),
+        enabled = editable,
+    ) { checked ->
+        actions.update { draft ->
+            val fields =
+                draft.fields.withMainValue(
+                    checked,
+                    { it.identity == field.identity && it.type == CustomFieldType.NUMBER },
+                    { it.isMainValue },
+                ) { target, main -> target.copy(isMainValue = main) }
+            draft.copy(fields = fields)
+        }
     }
 }
 

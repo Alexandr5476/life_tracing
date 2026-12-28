@@ -123,6 +123,10 @@ internal data class StatisticsFieldCategoryCountRow(
     val count: Long,
 )
 
+private const val FIELD_SNAPSHOT_JOIN =
+    "ON snapshot_fields.snapshot_id IN (SELECT executions.snapshot_id UNION ALL " +
+        "SELECT h.snapshot_id FROM activity_history_field_sets h WHERE h.activity_execution_id = executions.id) "
+
 @Dao
 // Fixed-width 64-bit SQL projections stay together with their eligibility predicates for auditability.
 @Suppress("TooManyFunctions", "MaxLineLength", "LargeClass")
@@ -469,7 +473,7 @@ internal interface StatisticsDao {
             "CASE WHEN snapshot_options.source_option_id IS NULL THEN snapshot_options.id ELSE NULL END, " +
             "source_options.label, MIN(COALESCE(snapshot_options.local_label_override, snapshot_options.label_at_creation)) " +
             "FROM activity_executions AS executions INNER JOIN activity_snapshot_fields AS snapshot_fields " +
-            "ON snapshot_fields.snapshot_id = executions.snapshot_id INNER JOIN activity_snapshot_category_options AS snapshot_options " +
+            FIELD_SNAPSHOT_JOIN + "INNER JOIN activity_snapshot_category_options AS snapshot_options " +
             "ON snapshot_options.snapshot_field_id = snapshot_fields.id LEFT JOIN activity_template_category_options AS source_options " +
             "ON source_options.id = snapshot_options.source_option_id WHERE executions.statistics_series_id = :seriesId " +
             "AND executions.status = 'COMPLETED' AND executions.deleted_at_ms IS NULL " +
@@ -685,7 +689,7 @@ internal interface StatisticsDao {
             "snapshot_fields.display_precision, source_fields.name AS current_display_name, " +
             "MIN(snapshot_fields.id) AS snapshot_field_id, MIN(snapshot_fields.name_at_creation) AS name_at_creation " +
             "FROM activity_executions AS executions INNER JOIN activity_snapshot_fields AS snapshot_fields " +
-            "ON snapshot_fields.snapshot_id = executions.snapshot_id LEFT JOIN activity_template_fields AS source_fields " +
+            FIELD_SNAPSHOT_JOIN + "LEFT JOIN activity_template_fields AS source_fields " +
             "ON source_fields.id = snapshot_fields.source_field_id WHERE executions.statistics_series_id = :seriesId " +
             "AND executions.status = 'COMPLETED' AND executions.deleted_at_ms IS NULL " +
             "AND snapshot_fields.source_field_id IS NOT NULL " +
@@ -952,7 +956,7 @@ internal interface StatisticsDao {
             "source_options.label AS current_label, " +
             "MIN(COALESCE(snapshot_options.local_label_override, snapshot_options.label_at_creation)) AS fallback_label " +
             "FROM activity_executions AS executions INNER JOIN activity_snapshot_fields AS snapshot_fields " +
-            "ON snapshot_fields.snapshot_id = executions.snapshot_id INNER JOIN activity_snapshot_category_options AS snapshot_options " +
+            FIELD_SNAPSHOT_JOIN + "INNER JOIN activity_snapshot_category_options AS snapshot_options " +
             "ON snapshot_options.snapshot_field_id = snapshot_fields.id LEFT JOIN activity_template_category_options AS source_options " +
             "ON source_options.id = snapshot_options.source_option_id WHERE executions.statistics_series_id = :seriesId " +
             "AND executions.status = 'COMPLETED' AND executions.deleted_at_ms IS NULL " +

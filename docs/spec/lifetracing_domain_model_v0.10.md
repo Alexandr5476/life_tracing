@@ -189,7 +189,7 @@ Rating/Boolean и другие специальные UX-типы могут п�
 - defaultValue?;
 - isMainValue.
 
-Type/name/unit не мигрируют как та же statistical identity в первой версии.
+Type/unit не мигрируют как та же statistical identity в первой версии.
 
 ## 3.6. CategoryFieldSchema
 
@@ -302,7 +302,7 @@ Revision увеличивается при semantic/config edit, который 
 
 Включаются, например:
 
-- name;
+- имя SequenceTemplate (имя ActivityTemplate относится к метаданным по §32.1).
 - ShortComment;
 - tracking config;
 - custom fields/defaults;
@@ -1073,7 +1073,7 @@ Field Statistics:
 
 - Missing != 0;
 - old archived fields остаются статистически доступны;
-- type/name/unit replacement создаёт новую field identity.
+- type/unit replacement создаёт новую field identity.
 
 History edit инвалидирует/пересчитывает соответствующие aggregates.
 
@@ -1535,7 +1535,7 @@ Execution 0..1 -> 1 PlanEntry                [fulfillment semantics OPEN]
 20. Historical overlap разрешён, но active union не превышает wall span из-за двойного счёта.
 21. Runtime-added Step не меняет SequenceTemplate.
 22. Completed Step не переоткрывается; Do again создаёт новый occurrence.
-23. Field type/name/unit не мигрируют как та же statistical identity.
+23. Field type/unit не мигрируют как та же statistical identity.
 24. StatsCache не source of truth.
 25. Folder tree не содержит cycle.
 26. Library one-off Execution не создаёт Template автоматически.
@@ -1628,24 +1628,9 @@ Series lifecycle не зависит от lifecycle Library Template.
 
 # 32. Final decisions incorporated in v0.5
 
-## 32.1. Snapshot-local name
+## 32.1. Имя снимка и отображение связанного дела
 
-ActivityConfigSnapshot имеет собственное `name`.
-
-Правила:
-
-- при создании из Template snapshot.name = Template.name;
-- snapshot.name может редактироваться независимо;
-- source Template.name не меняется;
-- StatisticsSeriesId не меняется;
-- ShortComment остаётся отдельным полем.
-
-Это применимо к:
-
-- Plan snapshot;
-- Sequence Step snapshot;
-- Activity Execution snapshot;
-- one-off Activity config.
+При создании из шаблона снимок сохраняет имя на момент создания. Для связанного дела по ID источника читается актуальное имя, в том числе после архивации. Если связи нет или источник недоступен, используется сохранённое имя. Смена имени источника не заменяет снимки и не меняет локальный комментарий, настройки выполнения или StatisticsSeriesId. Правило распространяется на планы, шаги, группы и выполнения. Изменение локальной конфигурации шага само по себе не меняет шаблон источника.
 
 ## 32.2. Cancelled Plan
 
@@ -2046,3 +2031,23 @@ For a local calendar window it combines:
 Week/Month broad entries remain separate higher-level collections.
 
 ZoneId change invalidates/rebuilds this projection.
+
+### Preview · Activity display identity and historical fields
+
+Activity name is presentation metadata. Changing it preserves semantic revision, historical snapshots
+and series identity. Resolve the display label by the stable source template ID, including archived
+templates, with the snapshot name as fallback. Sequence template names keep their own revision rules.
+
+A completed Activity may own supplemental historical fields granted when its linked template is
+saved. The execution's effective editable schema consists of its immutable baseline plus those explicit
+grants. Existing field and option identities remain fixed. Supplemental fields do not redefine the
+main value or defaults of the captured configuration. Only selected defaults become actuals at save.
+A field with no default is granted empty. Include standalone, group and completed, non-deleted child
+facts of terminal Sequences regardless of Plan linkage. Exclude live state, deleted facts, unperformed
+occurrences, and future completions of already frozen Plans or live activities. A change of source
+invalidates the old supplements. Review and commit compare the original template and the applicable
+history before accepting a decision.
+
+For an explicitly Plan-linked Sequence, fulfillment is the logical end even when reconciliation
+places it before Plan creation. Preserve the actual creation instant and use command time for
+the Plan update. This is also the rule for an already completed result on first reconciliation.

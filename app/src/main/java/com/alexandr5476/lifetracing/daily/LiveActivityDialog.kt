@@ -2,16 +2,9 @@
 
 package com.alexandr5476.lifetracing.daily
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,7 +17,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
 import com.alexandr5476.lifetracing.domain.ActivityExecutionFieldValue
@@ -37,6 +29,9 @@ import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
 import com.alexandr5476.lifetracing.launcher.parseLauncherNumber
 import com.alexandr5476.lifetracing.ui.components.CategoryCheckbox
+import com.alexandr5476.lifetracing.ui.components.LifeTracingDropdownMenu
+import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
+import com.alexandr5476.lifetracing.ui.components.RecordDialog
 import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -56,22 +51,17 @@ internal fun LiveActivityDialog(
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf(false) }
-    AlertDialog(
+    RecordDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(runtime.snapshot.name) },
-        text = {
-            Column(
-                Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                NoteInput(comment, { comment = it }, busy, R.string.live_comment)
-                LiveFields(runtime, values, invalid, busy)
-                if (pause != null) {
-                    NoteInput(pauseComment, { pauseComment = it }, busy, R.string.live_pause_comment)
-                }
-                TextButton(enabled = !busy, onClick = onReplace) { Text(stringResource(R.string.live_replace)) }
-                if (failure) Text(stringResource(R.string.live_edit_failed), color = MaterialTheme.colorScheme.error)
+        title = runtime.snapshot.name,
+        content = {
+            NoteInput(comment, { comment = it }, busy, R.string.live_comment)
+            LiveFields(runtime, values, invalid, busy)
+            if (pause != null) {
+                NoteInput(pauseComment, { pauseComment = it }, busy, R.string.live_pause_comment)
             }
+            TextButton(enabled = !busy, onClick = onReplace) { Text(stringResource(R.string.live_replace)) }
+            if (failure) Text(stringResource(R.string.live_edit_failed), color = MaterialTheme.colorScheme.error)
         },
         confirmButton = {
             TextButton(enabled = !busy && invalid.values.none { it }, onClick = {
@@ -135,7 +125,7 @@ internal fun LiveValueField(
     val name = field.localNameOverride ?: field.nameAtCreation
     when (field.type) {
         CustomFieldType.TEXT ->
-            OutlinedTextField(
+            LifeTracingOutlinedTextField(
                 (value as? TextExecutionValue)?.value.orEmpty(),
                 { update(it.takeIf(String::isNotEmpty)?.let { text -> TextExecutionValue(field.id, text) }) },
                 Modifier.fillMaxWidth(),
@@ -149,7 +139,7 @@ internal fun LiveValueField(
                 )
             }
             val invalid = input.isNotBlank() && parseLauncherNumber(input, field.displayPrecision) == null
-            OutlinedTextField(
+            LifeTracingOutlinedTextField(
                 input,
                 { raw ->
                     input = raw
@@ -202,7 +192,7 @@ private fun LiveCategoryField(
                         ),
                 )
             }
-            DropdownMenu(expanded, { expanded = false }) {
+            LifeTracingDropdownMenu(expanded, { expanded = false }) {
                 options.forEach { option ->
                     DropdownMenuItem(
                         text = { Text(option.localLabelOverride ?: option.labelAtCreation) },
@@ -263,5 +253,7 @@ private fun NoteInput(
     busy: Boolean,
     label: Int,
 ) {
-    OutlinedTextField(value, change, Modifier.fillMaxWidth(), enabled = !busy, label = { Text(stringResource(label)) })
+    LifeTracingOutlinedTextField(value, change, Modifier.fillMaxWidth(), enabled = !busy, label = {
+        Text(stringResource(label))
+    })
 }

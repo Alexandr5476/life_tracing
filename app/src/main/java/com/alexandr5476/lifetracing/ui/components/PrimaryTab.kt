@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -74,7 +75,7 @@ internal fun PrimaryTabs(
                             .weight(if (compact && active) 2f else 1f)
                             .testTag("primary-tab-" + tab.name.lowercase(java.util.Locale.ROOT))
                             .then(if (tab == PrimaryTab.SETTINGS) settingsModifier else Modifier)
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = LocalMinimumInteractiveComponentSize.current)
                             .selectable(selected = active, role = Role.Tab, onClick = { if (!active) onSelect(tab) })
                             .padding(vertical = 3.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,

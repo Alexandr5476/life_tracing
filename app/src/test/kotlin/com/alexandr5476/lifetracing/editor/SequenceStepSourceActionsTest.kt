@@ -185,7 +185,7 @@ class SequenceStepSourceActionsTest {
                 }
                 if (status == "archived") {
                     assertEquals(
-                        SequenceEditorStepSource.Archived(1),
+                        ActivityTemplateSourceStatus(SOURCE, 1, true),
                         fixture.editor.state.value.sourceStatuses[SOURCE],
                     )
                 }
@@ -463,8 +463,8 @@ class SequenceStepSourceActionsTest {
                     }
                 },
                 updateFromSource = { _, step, _, _ -> write(step) },
-                updateSource = { _, step, _, revision, _ ->
-                    assertEquals(1, revision)
+                updateSource = { _, step, _, source, _, _ ->
+                    assertEquals(1, source.revision)
                     write(step)
                 },
                 saveAsNewSource = { _, step, _, _ -> write(step) },

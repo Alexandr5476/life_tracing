@@ -24,6 +24,7 @@ import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.TimerZeroBehavior
 import com.alexandr5476.lifetracing.domain.WallClock
+import com.alexandr5476.lifetracing.launcher.LauncherCommit
 import com.alexandr5476.lifetracing.launcher.PreflightHandle
 import com.alexandr5476.lifetracing.launcher.PreflightScheduler
 import com.alexandr5476.lifetracing.matches
@@ -107,7 +108,7 @@ class PlanExecutionRouteSessionTest {
                     action,
                     execute = { command ->
                         commands += command
-                        PlanExecutionCommit.Activity(ActivityExecutionId("historical"), false)
+                        LauncherCommit.Activity(ActivityExecutionId("historical"), false)
                     },
                     zoneId = {
                         if (calls.incrementAndGet() == 3) deviceZone = ZoneId.of("Europe/Berlin")
@@ -221,7 +222,7 @@ class PlanExecutionRouteSessionTest {
             val action = focused(snapshot(emptyList()))
             val controller =
                 controller(this, action) {
-                    PlanExecutionCommit.Activity(ActivityExecutionId("execution"), false)
+                    LauncherCommit.Activity(ActivityExecutionId("execution"), false)
                 }
             val owner = PlanExecutionRouteSessionOwner()
             var creations = 0
@@ -334,7 +335,7 @@ class PlanExecutionRouteSessionTest {
                 controller(this, action) {
                     entered.complete(Unit)
                     releaseCommit.await()
-                    PlanExecutionCommit.Activity(ActivityExecutionId("execution"), false)
+                    LauncherCommit.Activity(ActivityExecutionId("execution"), false)
                 }
             val owner = PlanExecutionRouteSessionOwner()
             val session =
@@ -375,7 +376,7 @@ class PlanExecutionRouteSessionTest {
                     val controller =
                         controller(this, action, execute = {
                             commands += it
-                            PlanExecutionCommit.Activity(ActivityExecutionId("saved"), !completed)
+                            LauncherCommit.Activity(ActivityExecutionId("saved"), !completed)
                         })
                     withTimeout(2_000) { controller.state.first { it.prepared is PlanExecutionLoad.Content } }
                     val session =
@@ -463,7 +464,7 @@ class PlanExecutionRouteSessionTest {
                 val controller =
                     controller(this, action, execute = {
                         commands += it
-                        PlanExecutionCommit.Activity(ActivityExecutionId("live"), true)
+                        LauncherCommit.Activity(ActivityExecutionId("live"), true)
                     })
                 withTimeout(2_000) { controller.state.first { it.prepared is PlanExecutionLoad.Content } }
                 val session =
@@ -489,7 +490,7 @@ class PlanExecutionRouteSessionTest {
         scope: CoroutineScope,
         action: FocusedPlanAction,
         zoneId: () -> ZoneId = { ZoneOffset.UTC },
-        execute: suspend (PlanExecutionDurableCommand) -> PlanExecutionCommit = { error("not launched") },
+        execute: suspend (PlanExecutionDurableCommand) -> LauncherCommit = { error("not launched") },
     ) = PlanExecutionController(
         scope,
         action.identity,

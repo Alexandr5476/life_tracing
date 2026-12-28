@@ -3,10 +3,8 @@
 package com.alexandr5476.lifetracing.library
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,21 +14,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -43,20 +33,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
@@ -65,23 +47,38 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
+import com.alexandr5476.lifetracing.domain.CatalogPrimary
 import com.alexandr5476.lifetracing.domain.Folder
 import com.alexandr5476.lifetracing.domain.FolderTreeValidator
-import com.alexandr5476.lifetracing.domain.LibraryContents
 import com.alexandr5476.lifetracing.domain.LibraryKindFilter
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
-import com.alexandr5476.lifetracing.domain.LibraryTrackableKind
 import com.alexandr5476.lifetracing.domain.SequenceTemplateId
-import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.domain.catalogActions
+import com.alexandr5476.lifetracing.ui.components.CatalogControls
+import com.alexandr5476.lifetracing.ui.components.CatalogItemsSection
+import com.alexandr5476.lifetracing.ui.components.CatalogKindSelector
+import com.alexandr5476.lifetracing.ui.components.CatalogOrderActions
+import com.alexandr5476.lifetracing.ui.components.CatalogOrganizationDialog
+import com.alexandr5476.lifetracing.ui.components.CatalogRow
 import com.alexandr5476.lifetracing.ui.components.CatalogSearchField
+import com.alexandr5476.lifetracing.ui.components.CatalogSection
+import com.alexandr5476.lifetracing.ui.components.CatalogSections
+import com.alexandr5476.lifetracing.ui.components.CatalogTap
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
+import com.alexandr5476.lifetracing.ui.components.LifeTracingDropdownMenu
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
-import com.alexandr5476.lifetracing.ui.components.dialogPresentation
+import com.alexandr5476.lifetracing.ui.components.PinnedOrder
+import com.alexandr5476.lifetracing.ui.components.RecordList
+import com.alexandr5476.lifetracing.ui.components.RecordStyle
+import com.alexandr5476.lifetracing.ui.components.catalogItems
+import com.alexandr5476.lifetracing.ui.components.catalogPagePadding
+import com.alexandr5476.lifetracing.ui.components.contextKey
+import com.alexandr5476.lifetracing.ui.components.startOptionsLabel
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
-private val LocalStartOptions = androidx.compose.runtime.staticCompositionLocalOf<(ActivityTemplateId) -> Unit> { {} }
+private val LocalStartOptions = androidx.compose.runtime.staticCompositionLocalOf<(LibraryTemplateId) -> Unit> { {} }
 
 @Composable
 fun LibraryRoute(
@@ -92,7 +89,7 @@ fun LibraryRoute(
     onOpenActivity: (ActivityTemplateId) -> Unit = {},
     onOpenSequence: (SequenceTemplateId) -> Unit = {},
     onQuickStart: (LibraryTemplateId) -> Unit = {},
-    onOptions: (ActivityTemplateId) -> Unit = {},
+    onOptions: (LibraryTemplateId) -> Unit = {},
     isRouteVisible: Boolean = true,
     currentRouteVisible: () -> Boolean = { isRouteVisible },
 ) {
@@ -152,21 +149,23 @@ internal fun LibraryScreen(
         onAction(it)
     }
     LifeTracingAccessibleTargets {
-        CompositionLocalProvider(
-            LocalLibraryFocus provides focus,
-            LocalLibraryVisible provides isRouteVisible,
-            LocalLibraryOrganization provides scope,
-        ) {
-            LibraryContent(
-                state,
-                dispatch,
-                onCreateActivity,
-                onCreateSequence,
-                onOpenActivity,
-                onOpenSequence,
-                onQuickStart,
-                feedback.succeeded,
-            )
+        CatalogSections {
+            CompositionLocalProvider(
+                LocalLibraryFocus provides focus,
+                LocalLibraryVisible provides isRouteVisible,
+                LocalLibraryOrganization provides scope,
+            ) {
+                LibraryContent(
+                    state,
+                    dispatch,
+                    onCreateActivity,
+                    onCreateSequence,
+                    onOpenActivity,
+                    onOpenSequence,
+                    onQuickStart,
+                    feedback.succeeded,
+                )
+            }
         }
     }
 }
@@ -197,7 +196,7 @@ private fun LibraryContent(
                     .then(focus.root)
                     .semantics { isTraversalGroup = true }
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(catalogPagePadding()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val createActivity = libraryPresentationCallback(block = onCreateActivity)
@@ -215,9 +214,12 @@ private fun LibraryContent(
                         .focusRequester(LocalLibraryFocus.current.landing)
                         .semantics { stateDescription = searchDescription },
                 )
-                if (state.folderId == null) LibraryCreateMenu(createActivity, createSequence)
+                LibraryCreateMenu(createActivity, createSequence, state, onAction)
             }
-            FilterRow(state.filter) { onAction(LibraryAction.SetFilter(it)) }
+            CatalogKindSelector(
+                state.filter,
+                target = { libraryFocusTarget() },
+            ) { onAction(LibraryAction.SetFilter(it)) }
             if (state.query.isBlank()) {
                 BrowseContent(
                     state.browse,
@@ -279,39 +281,58 @@ private fun OrganizationReadStatus(
 private fun LibraryCreateMenu(
     activity: () -> Unit,
     sequence: () -> Unit,
+    state: LibraryPresentationState,
+    onAction: (LibraryAction) -> Unit,
 ) {
     var menu by remember { mutableStateOf<Any?>(null) }
-    Box {
-        val add = stringResource(R.string.library_create)
-        val showMenu = libraryPresentationCallback(consume = false) { menu = Any() }
-        IconButton(
-            onClick = showMenu,
-            modifier =
-                Modifier.libraryActionSemantics(showMenu, add).semantics {
-                    contentDescription =
-                        add
-                },
-        ) {
-            Text("+", style = MaterialTheme.typography.headlineSmall)
-        }
-        val owner = menu
-        DropdownMenu(expanded = owner != null, onDismissRequest = { menu = null }) {
-            for ((labelId, create) in listOf(
-                R.string.library_new_activity to activity,
-                R.string.library_new_sequence to sequence,
-            )) {
-                val select = {
-                    if (owner != null && menu === owner) {
-                        menu = null
-                        create()
+    val context = stringResource(R.string.library_create_folder_here, LocalLibraryOrganization.current.location)
+    FolderNameAction(
+        label = R.string.library_create_folder,
+        confirm = R.string.library_create,
+        isMutating = state.isMutating,
+        context = context,
+        requiresOrganization = false,
+        trigger = { target, enabled, openFolder ->
+            Box {
+                val add = stringResource(R.string.library_create)
+                val show = libraryPresentationCallback(consume = false) { menu = Any() }
+                IconButton(
+                    onClick = show,
+                    modifier = target.libraryActionSemantics(show, add).semantics { contentDescription = add },
+                ) { Text("+", style = MaterialTheme.typography.headlineSmall) }
+                val owner = menu
+                LifeTracingDropdownMenu(expanded = owner != null, onDismissRequest = { menu = null }) {
+                    val entries =
+                        buildList {
+                            if (state.folderId == null) {
+                                add(R.string.library_new_activity to activity)
+                                add(R.string.library_new_sequence to sequence)
+                            }
+                            add(R.string.library_create_folder to openFolder)
+                        }
+                    for ((labelId, create) in entries) {
+                        val folder = labelId == R.string.library_create_folder
+                        val available = !folder || enabled
+                        val select = {
+                            if (owner != null && menu === owner && available) {
+                                menu = null
+                                create()
+                            }
+                        }
+                        DropdownMenuItem(
+                            text = { Text(stringResource(labelId)) },
+                            enabled = available,
+                            modifier =
+                                Modifier.libraryActionSemantics(select).semantics {
+                                    if (folder) contentDescription = context
+                                },
+                            onClick = select,
+                        )
                     }
                 }
-                DropdownMenuItem(text = {
-                    Text(stringResource(labelId))
-                }, modifier = Modifier.libraryActionSemantics(select), onClick = select)
             }
-        }
-    }
+        },
+    ) { onAction(LibraryAction.CreateFolder(it)) }
 }
 
 @Composable
@@ -336,39 +357,6 @@ private fun Breadcrumb(
 }
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
-private fun FilterRow(
-    selected: LibraryKindFilter,
-    onSelect: (LibraryKindFilter) -> Unit,
-) {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        LibraryKindFilter.entries.forEach { filter ->
-            val label =
-                stringResource(
-                    when (filter) {
-                        LibraryKindFilter.ALL -> R.string.library_filter_all
-                        LibraryKindFilter.ACTIVITIES -> R.string.library_filter_activities
-                        LibraryKindFilter.SEQUENCES -> R.string.library_filter_sequences
-                    },
-                )
-            val colors = MaterialTheme.colorScheme
-            val active = filter == selected
-            Text(
-                label,
-                libraryFocusTarget()
-                    .clip(MaterialTheme.shapes.medium)
-                    .background(
-                        if (active) colors.secondaryContainer else colors.surfaceContainerLow,
-                    ).selectable(active, onClick = { onSelect(filter) })
-                    .padding(horizontal = 9.dp, vertical = 8.dp),
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-@Composable
 private fun BrowseContent(
     load: LibraryLoad<LibraryBrowse>,
     filter: LibraryKindFilter,
@@ -380,28 +368,36 @@ private fun BrowseContent(
     onQuickStart: (LibraryTemplateId) -> Unit,
 ) {
     when (load) {
-        LibraryLoad.Loading -> LibraryCard { Text(stringResource(R.string.library_loading)) }
+        LibraryLoad.Loading -> RecordList { Text(stringResource(R.string.library_loading)) }
         is LibraryLoad.Failure -> FailureCard(R.string.library_load_failure, onAction)
         is LibraryLoad.Content -> {
             val browse = load.value
-            val pinned = browse.pinned.filtered(filter)
-            val items = browse.contents.trackables().filtered(filter)
-            if (browse.pinned.isNotEmpty()) {
-                PinnedSection(
-                    browse.pinned,
-                    filter,
+            val order = PinnedOrder(browse.pinned, filter)
+            val items = browse.contents.catalogItems(browse.folderId, order)
+            val folders = browse.contents.folders
+            if (order.visible.isNotEmpty()) {
+                TrackableSection(
+                    R.string.library_pinned,
+                    order.visible,
                     organization,
                     isMutating,
                     onAction,
                     onOpenActivity,
                     onOpenSequence,
                     onQuickStart,
+                    order,
                 )
             }
-            FolderSection(browse.contents.folders, organization, isMutating, onAction)
+            if (folders.isNotEmpty()) {
+                CatalogSection(R.string.library_folders, location = browse.folderId?.value) {
+                    folders.forEachIndexed { index, folder ->
+                        key(folder.id) { FolderRow(folder, index + 1, organization, isMutating, onAction) }
+                    }
+                }
+            }
             if (items.isNotEmpty()) {
                 TrackableSection(
-                    R.string.library_all,
+                    if (browse.folderId == null) R.string.library_all else R.string.catalog_contents,
                     items,
                     organization,
                     isMutating,
@@ -409,10 +405,11 @@ private fun BrowseContent(
                     onOpenActivity,
                     onOpenSequence,
                     onQuickStart,
+                    location = browse.folderId?.value,
                 )
             }
-            if (pinned.isEmpty() && browse.contents.folders.isEmpty() && items.isEmpty()) {
-                LibraryCard { Text(stringResource(R.string.library_empty)) }
+            if (order.visible.isEmpty() && folders.isEmpty() && items.isEmpty()) {
+                RecordList { Text(stringResource(R.string.library_empty)) }
             }
         }
     }
@@ -429,11 +426,11 @@ private fun SearchContent(
     onQuickStart: (LibraryTemplateId) -> Unit,
 ) {
     when (load) {
-        LibraryLoad.Loading -> LibraryCard { Text(stringResource(R.string.library_search_loading)) }
+        LibraryLoad.Loading -> RecordList { Text(stringResource(R.string.library_search_loading)) }
         is LibraryLoad.Failure -> FailureCard(R.string.library_search_failure, onAction)
         is LibraryLoad.Content -> {
             if (load.value.isEmpty()) {
-                LibraryCard { Text(stringResource(R.string.library_search_empty)) }
+                RecordList { Text(stringResource(R.string.library_search_empty)) }
             } else {
                 TrackableSection(
                     R.string.library_search_results,
@@ -454,7 +451,7 @@ private fun SearchContent(
 private fun FailureCard(
     message: Int,
     onAction: (LibraryAction) -> Unit,
-) = LibraryCard(container = MaterialTheme.colorScheme.errorContainer) {
+) = RecordList(style = RecordStyle.ERROR) {
     val visible = LocalLibraryVisible.current
     Text(
         stringResource(message),
@@ -471,33 +468,6 @@ private fun FailureCard(
 }
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
-private fun FolderSection(
-    folders: List<Folder>,
-    organization: LibraryLoad<LibraryOrganization>,
-    isMutating: Boolean,
-    onAction: (LibraryAction) -> Unit,
-) = LibraryCard {
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-    ) {
-        SectionTitle(R.string.library_folders)
-        FolderNameAction(
-            label = R.string.library_create_folder,
-            confirm = R.string.library_create,
-            isMutating = isMutating,
-            context = stringResource(R.string.library_create_folder_here, LocalLibraryOrganization.current.location),
-            requiresOrganization = false,
-        ) { onAction(LibraryAction.CreateFolder(it)) }
-    }
-    folders.forEachIndexed { index, folder ->
-        key(folder.id) { FolderRow(folder, index + 1, organization, isMutating, onAction) }
-    }
-}
-
-@Composable
 private fun TrackableSection(
     title: Int,
     items: List<LibraryTrackable>,
@@ -507,115 +477,24 @@ private fun TrackableSection(
     onOpenActivity: (ActivityTemplateId) -> Unit,
     onOpenSequence: (SequenceTemplateId) -> Unit,
     onQuickStart: (LibraryTemplateId) -> Unit,
-) = LibraryCard {
-    SectionTitle(title)
-    items.forEachIndexed { index, item ->
-        if (index > 0) HorizontalDivider()
-        key(item.id) {
-            TrackableRow(
-                item,
-                title,
-                index + 1,
-                organization,
-                isMutating,
-                onAction,
-                onOpenActivity,
-                onOpenSequence,
-                onQuickStart,
-            )
-        }
-    }
+    order: PinnedOrder? = null,
+    location: String? = null,
+) = CatalogItemsSection(title, items, location = location) { item, position ->
+    TrackableRow(
+        item,
+        title,
+        position,
+        organization,
+        isMutating,
+        onAction,
+        onOpenActivity,
+        onOpenSequence,
+        onQuickStart,
+        order,
+    )
 }
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
-private fun PinnedSection(
-    allPinned: List<LibraryTrackable>,
-    filter: LibraryKindFilter,
-    organization: LibraryLoad<LibraryOrganization>,
-    isMutating: Boolean,
-    onAction: (LibraryAction) -> Unit,
-    onOpenActivity: (ActivityTemplateId) -> Unit,
-    onOpenSequence: (SequenceTemplateId) -> Unit,
-    onQuickStart: (LibraryTemplateId) -> Unit,
-) = LibraryCard {
-    var showOrdering by remember { mutableStateOf(false) }
-    val handle = rememberLibraryFocusHandle(true)
-    val recovery = LocalLibraryFocus.current
-    val expanded = stringResource(if (showOrdering) R.string.library_expanded else R.string.library_collapsed)
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-    ) {
-        SectionTitle(R.string.library_pinned)
-        TextButton(
-            onClick = {
-                showOrdering = !showOrdering
-                if (!showOrdering) recovery.restoreTarget = handle
-            },
-            modifier =
-                libraryFocusTarget().focusRequester(handle.requester).semantics {
-                    stateDescription = expanded
-                    selected = showOrdering
-                },
-        ) { Text(stringResource(R.string.library_reorder_pinned)) }
-    }
-    allPinned.filtered(filter).forEachIndexed { index, item ->
-        if (index > 0) HorizontalDivider()
-        key(item.id) {
-            TrackableRow(
-                item,
-                R.string.library_pinned,
-                index + 1,
-                organization,
-                isMutating,
-                onAction,
-                onOpenActivity,
-                onOpenSequence,
-                onQuickStart,
-            )
-        }
-    }
-    if (showOrdering) {
-        allPinned.forEachIndexed { index, item ->
-            key(item.id) {
-                val context = libraryTemplateContext(item, R.string.library_pinned, index + 1)
-                Column(Modifier.fillMaxWidth()) {
-                    Text(context)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-                        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-                    ) {
-                        OrganizationButton(
-                            stringResource(R.string.library_move_up),
-                            stringResource(R.string.library_pinned_move_up, context),
-                            !isMutating && index > 0,
-                            requiresOrganization = false,
-                        ) {
-                            onAction(
-                                LibraryAction.ReorderPinned(allPinned.move(index, index - 1).map(LibraryTrackable::id)),
-                            )
-                        }
-                        OrganizationButton(
-                            stringResource(R.string.library_move_down),
-                            stringResource(R.string.library_pinned_move_down, context),
-                            !isMutating && index < allPinned.lastIndex,
-                            requiresOrganization = false,
-                        ) {
-                            onAction(
-                                LibraryAction.ReorderPinned(allPinned.move(index, index + 1).map(LibraryTrackable::id)),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-@OptIn(ExperimentalLayoutApi::class)
 private fun TrackableRow(
     item: LibraryTrackable,
     section: Int,
@@ -626,6 +505,7 @@ private fun TrackableRow(
     onOpenActivity: (ActivityTemplateId) -> Unit,
     onOpenSequence: (SequenceTemplateId) -> Unit,
     onQuickStart: (LibraryTemplateId) -> Unit,
+    order: PinnedOrder?,
 ) {
     val open =
         libraryPresentationCallback {
@@ -635,81 +515,70 @@ private fun TrackableRow(
             }
         }
     val quickStart = libraryPresentationCallback { onQuickStart(item.id) }
-    val kind =
-        stringResource(
-            if (item.kind == LibraryTrackableKind.ACTIVITY) {
-                R.string.library_activity
-            } else {
-                R.string.library_sequence
-            },
-        )
-    // Section/position disambiguate discovery labels only; callbacks capture the typed ID.
-    val context = stringResource(R.string.library_template_context, kind, item.name, stringResource(section), position)
+    val context = libraryTemplateContext(item, section, position)
     val openLabel = stringResource(R.string.library_open_template, context)
-    val openDescription =
-        item.shortComment?.let {
-            stringResource(R.string.library_template_details, openLabel, it)
-        } ?: openLabel
-    val markComplete = item.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING
+    val actions = item.catalogActions(replacing = false)
     val quickLabel =
-        stringResource(if (markComplete) R.string.quick_mark_named else R.string.library_quick_start_template, context)
+        stringResource(
+            if (actions.primary ==
+                CatalogPrimary.MARK
+            ) {
+                R.string.quick_mark_named
+            } else {
+                R.string.library_quick_start_template
+            },
+            context,
+        )
+    val options = LocalStartOptions.current
+    val optionsLabel = item.startOptionsLabel()
+    val openOptions = libraryPresentationCallback { options(item.id) }
+    val canOrganize = organization is LibraryLoad.Content || (order?.visible?.size ?: 0) > 1
     val organizeLabel = stringResource(R.string.library_organize_template, context)
     var showOrganization by remember(item.id) { mutableStateOf(false) }
     val organize = libraryPresentationCallback(consume = false) { showOrganization = true }
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Column(
-            libraryFocusTarget()
-                .weight(1f)
-                .sizeIn(minHeight = 48.dp, minWidth = 48.dp)
-                .organizationShortcut(organize)
-                .libraryActionSemantics(open, openLabel)
-                .combinedClickable(
-                    role = Role.Button,
-                    onClickLabel = openLabel,
-                    onClick = open,
-                    onLongClickLabel = organizeLabel,
-                    onLongClick = organize,
-                ).semantics { contentDescription = openDescription }
-                .padding(vertical = 8.dp),
-        ) {
-            Text(item.name, style = MaterialTheme.typography.titleSmall)
-            Text(
-                item.shortComment ?: kind,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        (item.id as? LibraryTemplateId.Activity)?.let { id ->
-            val options = LocalStartOptions.current
-            val label = stringResource(R.string.launcher_options_for, item.name)
-            val openOptions = libraryPresentationCallback { options(id.id) }
-            IconButton(
-                onClick = openOptions,
-                modifier =
-                    libraryFocusTarget().libraryActionSemantics(openOptions, label).semantics {
-                        contentDescription =
-                            label
-                    },
-            ) { Text("⋯") }
-        }
-        com.alexandr5476.lifetracing.ui.components
-            .PlayButton(
-                quickLabel,
-                quickStart,
-                libraryFocusTarget().libraryActionSemantics(quickStart, quickLabel).testTag("library-quick-start"),
-                markComplete = markComplete,
-            )
-    }
-    val canOrganize = organization is LibraryLoad.Content
+    CatalogRow(
+        item,
+        actions,
+        controls =
+            CatalogControls(
+                open = CatalogTap(openLabel, open, libraryFocusTarget().libraryActionSemantics(open, openLabel)),
+                play =
+                    CatalogTap(
+                        quickLabel,
+                        quickStart,
+                        libraryFocusTarget()
+                            .libraryActionSemantics(
+                                quickStart,
+                                quickLabel,
+                            ).testTag("library-quick-start"),
+                    ),
+                options =
+                    CatalogTap(
+                        optionsLabel,
+                        openOptions,
+                        libraryFocusTarget().libraryActionSemantics(openOptions, optionsLabel),
+                    ),
+                organize = CatalogTap(organizeLabel, organize).takeIf { canOrganize },
+            ),
+    )
     androidx.compose.runtime.LaunchedEffect(canOrganize) {
         if (!canOrganize) showOrganization = false
     }
     if (showOrganization && canOrganize) {
         LibraryOrganizationDialog(item.name, { showOrganization = false }) {
+            androidx.compose.foundation.layout.FlowRow {
+                CatalogOrderActions(order, item.id, context) { label, description, ids ->
+                    OrganizationButton(
+                        label,
+                        description,
+                        !isMutating && ids != null,
+                        requiresOrganization = false,
+                    ) {
+                        showOrganization = false
+                        if (ids != null) onAction(LibraryAction.ReorderPinned(ids))
+                    }
+                }
+            }
             OrganizationActions(item, context, organization, isMutating) { action ->
                 showOrganization = false
                 onAction(action)
@@ -723,23 +592,9 @@ private fun LibraryOrganizationDialog(
     name: String,
     close: () -> Unit,
     content: @Composable () -> Unit,
-) {
-    val present = dialogPresentation()
-    AlertDialog(
-        onDismissRequest = close,
-        title = { Text(name) },
-        text = {
-            present {
-                RestoreLibraryInvoker(LocalLibraryFocus.current, LocalLibraryVisible.current)
-                Column(Modifier.verticalScroll(rememberScrollState())) { content() }
-            }
-        },
-        confirmButton = {
-            present {
-                TextButton(onClick = close) { Text(stringResource(R.string.library_close_menu)) }
-            }
-        },
-    )
+) = CatalogOrganizationDialog(name, close) {
+    RestoreLibraryInvoker(LocalLibraryFocus.current, LocalLibraryVisible.current)
+    content()
 }
 
 @Composable
@@ -763,12 +618,14 @@ private fun OrganizationActions(
             !isMutating,
             selected = pinned,
         ) { onAction(LibraryAction.SetPinned(item.id, !pinned)) }
-        OrganizationButton(
-            stringResource(R.string.library_move_to_root),
-            stringResource(R.string.library_move_target_root, context),
-            !isMutating,
-        ) {
-            onAction(LibraryAction.MoveTemplate(item.id, null))
+        if (item.folderId != null) {
+            OrganizationButton(
+                stringResource(R.string.library_move_to_root),
+                stringResource(R.string.library_move_target_root, context),
+                !isMutating,
+            ) {
+                onAction(LibraryAction.MoveTemplate(item.id, null))
+            }
         }
     }
     catalog.folders.forEachIndexed { index, folder ->
@@ -846,7 +703,7 @@ private fun FolderRow(
         libraryFocusTarget()
             .focusRequester(folderFocus.requester)
             .fillMaxWidth()
-            .organizationShortcut(organize)
+            .contextKey(organize)
             .libraryActionSemantics(open, openLabel)
             .combinedClickable(
                 onClick = open,
@@ -919,52 +776,3 @@ private fun FolderOrganizationActions(
     }
     FolderDeleteAction(folder, context, isMutating, onAction)
 }
-
-@Composable
-private fun SectionTitle(id: Int) =
-    Text(
-        stringResource(id),
-        modifier = Modifier.semantics { heading() },
-        style = MaterialTheme.typography.titleMedium,
-    )
-
-@Composable
-private fun LibraryCard(
-    container: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surfaceContainerLow,
-    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
-) = Card(
-    modifier = Modifier.fillMaxWidth(),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    colors = CardDefaults.cardColors(containerColor = container),
-    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-) {
-    Column(
-        modifier = Modifier.padding(MaterialTheme.spacing.large),
-        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-        content = content,
-    )
-}
-
-private fun LibraryContents.trackables() = activities + sequences
-
-private fun List<LibraryTrackable>.filtered(filter: LibraryKindFilter) =
-    filterNot(LibraryTrackable::isArchived).filter {
-        filter == LibraryKindFilter.ALL ||
-            (filter == LibraryKindFilter.ACTIVITIES && it.kind == LibraryTrackableKind.ACTIVITY) ||
-            (filter == LibraryKindFilter.SEQUENCES && it.kind == LibraryTrackableKind.SEQUENCE)
-    }
-
-private fun <T> List<T>.move(
-    from: Int,
-    to: Int,
-): List<T> = toMutableList().also { it.add(to, it.removeAt(from)) }
-
-private fun Modifier.organizationShortcut(open: () -> Unit): Modifier =
-    onPreviewKeyEvent { event ->
-        if (event.key == Key.Menu || (event.key == Key.F10 && event.isShiftPressed)) {
-            if (event.type == KeyEventType.KeyUp) open()
-            true
-        } else {
-            false
-        }
-    }

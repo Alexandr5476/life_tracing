@@ -42,7 +42,6 @@ class ActivityTemplateTest {
     fun `semantic edits increment revision once per committed edit`() {
         assertEquals(ActivityTemplateRevisionPolicy.INITIAL_REVISION, template().revision)
         listOf(
-            ActivityTemplateEdit.NAME,
             ActivityTemplateEdit.SHORT_COMMENT,
             ActivityTemplateEdit.TRACKING_CONFIGURATION,
             ActivityTemplateEdit.SETTINGS,
@@ -50,6 +49,11 @@ class ActivityTemplateTest {
         ).forEach { edit ->
             assertEquals(2, ActivityTemplateRevisionPolicy.after(1, edit))
         }
+    }
+
+    @Test
+    fun `a linked activity rename is presentation only`() {
+        assertEquals(9L, ActivityTemplateRevisionPolicy.after(9L, ActivityTemplateEdit.NAME))
     }
 
     @Test

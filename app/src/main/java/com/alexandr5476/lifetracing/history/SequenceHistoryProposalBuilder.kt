@@ -19,6 +19,7 @@ import com.alexandr5476.lifetracing.domain.SequenceOccurrenceId
 import com.alexandr5476.lifetracing.domain.SequenceOccurrenceTimingCorrection
 import com.alexandr5476.lifetracing.domain.SequenceStructuralChildTimingCorrection
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 
 sealed interface SequenceHistoryTimestampTarget {
@@ -50,6 +51,36 @@ sealed interface SequenceHistoryTimestampTarget {
         val intervalId: SequenceIntervalId,
     ) : SequenceHistoryTimestampTarget
 }
+
+internal fun SequenceHistoryOccurrence.startZone(fallback: ZoneId): ZoneId = child?.originalZoneId ?: fallback
+
+internal fun SequenceHistoryOccurrence.endZone(fallback: ZoneId): ZoneId = child?.endZoneId ?: startZone(fallback)
+
+internal fun SequenceHistoryTimestampTarget.endpointZone(
+    detail: SequenceHistoryDetail,
+    owner: SequenceHistoryOccurrence?,
+): ZoneId {
+    val original = detail.originalZoneId
+    return when (this) {
+        SequenceHistoryTimestampTarget.RootEndedAt -> detail.root.endZoneId ?: original
+        is SequenceHistoryTimestampTarget.ChildCompletedAt,
+        is SequenceHistoryTimestampTarget.OccurrenceCompletedAt,
+        -> owner?.endZone(original) ?: original
+        is SequenceHistoryTimestampTarget.ChildStartedAt,
+        is SequenceHistoryTimestampTarget.OccurrenceEnteredAt,
+        -> owner?.startZone(original) ?: original
+        else -> original
+    }
+}
+
+internal fun SequenceHistoryTimestampTarget.occurrence(): SequenceOccurrenceId? =
+    when (this) {
+        is SequenceHistoryTimestampTarget.OccurrenceEnteredAt -> occurrenceId
+        is SequenceHistoryTimestampTarget.OccurrenceCompletedAt -> occurrenceId
+        is SequenceHistoryTimestampTarget.ChildStartedAt -> occurrenceId
+        is SequenceHistoryTimestampTarget.ChildCompletedAt -> occurrenceId
+        else -> null
+    }
 
 data class SequenceHistoryTimestampDraft(
     val text: String,
@@ -190,30 +221,36 @@ object SequenceHistoryProposalBuilder {
     ): SequenceHistoryOccurrenceDescriptor? = detail.occurrenceIndex().descriptorsById[occurrenceId]
 
     fun timingDraft(detail: SequenceHistoryDetail): SequenceHistoryTimingDraft {
-        val zone = detail.originalZoneId
         val values = linkedMapOf<SequenceHistoryTimestampTarget, SequenceHistoryTimestampDraft>()
 
         fun add(
             target: SequenceHistoryTimestampTarget,
             instant: Instant?,
+            occurrence: SequenceHistoryOccurrence? = null,
         ) {
             instant ?: return
-            val local = instant.toHistoricalLocalDateTime(zone)
+            val local = instant.toHistoricalLocalDateTime(target.endpointZone(detail, occurrence))
             values[target] = SequenceHistoryTimestampDraft(local.text, local.selectedOffset, local.validOffsets)
         }
         add(SequenceHistoryTimestampTarget.RootStartedAt, detail.root.startedAt)
         add(SequenceHistoryTimestampTarget.RootEndedAt, detail.root.completedAt)
         detail.occurrences.forEach { occurrence ->
             if (occurrence.status != RuntimeOccurrenceStatus.DELETED_EXECUTION) {
-                add(SequenceHistoryTimestampTarget.OccurrenceEnteredAt(occurrence.occurrenceId), occurrence.enteredAt)
+                add(
+                    SequenceHistoryTimestampTarget.OccurrenceEnteredAt(occurrence.occurrenceId),
+                    occurrence.enteredAt,
+                    occurrence,
+                )
                 add(
                     SequenceHistoryTimestampTarget.OccurrenceCompletedAt(occurrence.occurrenceId),
                     occurrence.completedAt,
+                    occurrence,
                 )
             }
             occurrence.child?.let {
-                add(SequenceHistoryTimestampTarget.ChildStartedAt(occurrence.occurrenceId), it.startedAt)
-                add(SequenceHistoryTimestampTarget.ChildCompletedAt(occurrence.occurrenceId), it.completedAt)
+                val id = occurrence.occurrenceId
+                add(SequenceHistoryTimestampTarget.ChildStartedAt(id), it.startedAt, occurrence)
+                add(SequenceHistoryTimestampTarget.ChildCompletedAt(id), it.completedAt, occurrence)
             }
         }
         detail.intervals.forEach { interval ->
@@ -231,10 +268,9 @@ object SequenceHistoryProposalBuilder {
         val intervalsById = detail.intervals.uniqueIndex(SequenceInterval::id, "Sequence interval")
         val resolved = linkedMapOf<SequenceHistoryTimestampTarget, Instant>()
         draft.timestamps.forEach { (target, value) ->
-            when (
-                val result =
-                    resolveHistoricalLocalDateTime(value.text, detail.originalZoneId, value.selectedOffset)
-            ) {
+            val owner = target.occurrence()?.let(occurrenceIndex.occurrencesById::get)
+            val zone = target.endpointZone(detail, owner)
+            when (val result = resolveHistoricalLocalDateTime(value.text, zone, value.selectedOffset)) {
                 is HistoricalLocalDateTimeResolution.Resolved -> resolved[target] = result.instant
                 HistoricalLocalDateTimeResolution.Invalid ->
                     return SequenceHistoryTimingBuildResult.Invalid(

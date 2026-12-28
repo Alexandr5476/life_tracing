@@ -2,18 +2,19 @@
 
 package com.alexandr5476.lifetracing.editor
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -22,19 +23,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -44,32 +46,33 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
+import com.alexandr5476.lifetracing.domain.ActivityTemplateId
+import com.alexandr5476.lifetracing.domain.ActivityTemplateSourceStatus
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
 import com.alexandr5476.lifetracing.domain.SequenceNodeId
 import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
-import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
+import com.alexandr5476.lifetracing.ui.components.DisclosureIndicator
+import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
+import com.alexandr5476.lifetracing.ui.components.contextKey
 
 /** Computed once per draft presentation, with O(1) row/context lookup during traversal. */
 @Composable
 internal fun sequenceManipulationContexts(
     draft: SequenceTemplateDraft,
-    choices: Map<com.alexandr5476.lifetracing.domain.ActivityTemplateId, SequenceEditorActivityChoice>,
+    choices: Map<ActivityTemplateId, SequenceEditorActivityChoice>,
+    sources: Map<ActivityTemplateId, ActivityTemplateSourceStatus>,
 ): Map<DraftIdentity<SequenceNodeId>, String> {
     val resources = LocalResources.current
     val configuration = LocalConfiguration.current
-    return remember(draft.nodes, choices, resources, configuration) {
+    return remember(draft.nodes, choices, sources, resources, configuration) {
         buildMap {
-            fun name(step: ActivityStepDraft): String =
-                when (val activity = step.activity) {
-                    is StepActivityDraft.Existing -> activity.configuration.name
-                    is StepActivityDraft.Local -> activity.configuration.name
-                    is StepActivityDraft.Duplicate -> activity.configuration.name
-                    is StepActivityDraft.FromTemplate ->
-                        choices[activity.templateId]?.name
-                            ?: resources.getString(R.string.sequence_editor_unavailable_activity)
-                }
+            fun name(step: ActivityStepDraft): String {
+                val pending = step.activity as? StepActivityDraft.FromTemplate
+                return step.activity.displayName(sources, choices[pending?.templateId])
+                    ?: resources.getString(R.string.sequence_editor_unavailable_activity)
+            }
             draft.nodes.forEach { node ->
                 when (node) {
                     is SequenceNodeDraft.Step ->
@@ -107,19 +110,50 @@ internal fun sequenceManipulationContexts(
     }
 }
 
+private fun SequenceTemplateEditorController.activateNode(
+    identity: DraftIdentity<SequenceNodeId>,
+    presented: SequenceTemplateEditorState,
+    edit: (() -> Unit)?,
+) {
+    if (state.value.manipulation?.selected != presented.manipulation?.selected) return
+    when {
+        edit != null -> edit()
+        presented.manipulation != null -> selectManipulation(identity)
+        else -> enterManipulation(identity)
+    }
+}
+
+/** One focus target per node. Select first in structure mode, then tap the selected step to edit. */
 @Composable
-internal fun SequenceNodeManipulationAction(
+internal fun SequenceNodeHeader(
     identity: DraftIdentity<SequenceNodeId>,
     context: String,
     state: SequenceTemplateEditorState,
     controller: SequenceTemplateEditorController,
     enabled: Boolean,
+    detail: String? = null,
+    edit: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
 ) {
     val actions = LocalSequenceEditorActions.current
     val active = state.manipulation != null
-    val label =
-        stringResource(if (active) R.string.sequence_manipulation_select else R.string.sequence_manipulation_enter)
-    val description = stringResource(R.string.activity_editor_control_context, label, context)
+    val chosen = state.manipulation?.selected == identity
+    val canEdit = edit != null && state.permitsEditingStep(identity)
+    val primary =
+        stringResource(
+            when {
+                canEdit -> R.string.sequence_editor_edit_step
+                active -> R.string.sequence_manipulation_select
+                else -> R.string.sequence_manipulation_enter
+            },
+        )
+    val description = stringResource(R.string.activity_editor_control_context, primary, context)
+    val enterLabel =
+        stringResource(
+            R.string.activity_editor_control_context,
+            stringResource(R.string.sequence_manipulation_enter),
+            context,
+        )
     val identityState =
         stringResource(
             if (identity is DraftIdentity.Existing) {
@@ -128,20 +162,38 @@ internal fun SequenceNodeManipulationAction(
                 R.string.sequence_manipulation_new
             },
         )
+    val status = listOfNotNull(detail, identityState.takeIf { active }).joinToString(" · ")
+    val enter: () -> Unit = { actions.invoke { controller.enterManipulation(identity) } }
+    val hold = enter.takeIf { enabled && !active }
     key(actions) {
-        TextButton(
-            onClick = {
-                actions.invoke {
-                    if (active) controller.selectManipulation(identity) else controller.enterManipulation(identity)
-                }
-            },
-            enabled = enabled,
-            modifier =
-                editorFocusTarget(description).semantics {
-                    selected = state.manipulation?.selected == identity
-                    stateDescription = identityState
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = LocalMinimumInteractiveComponentSize.current)
+                .then(if (canEdit) Modifier.testTag("step-disclosure-${identity.editorKey()}") else Modifier)
+                .then(editorFocusTarget(description))
+                .clip(MaterialTheme.shapes.small)
+                .contextKey(hold)
+                .combinedClickable(
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClickLabel = primary,
+                    onLongClickLabel = enterLabel.takeIf { hold != null },
+                    onLongClick = hold,
+                    onClick = {
+                        actions.invoke {
+                            controller.activateNode(identity, state, edit.takeIf { canEdit })
+                        }
+                    },
+                ).semantics {
+                    if (active) selected = chosen
+                    if (status.isNotBlank()) stateDescription = status
                 },
-        ) { Text(label) }
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) { content() }
+            if (canEdit) DisclosureIndicator(expanded = false)
+        }
     }
 }
 
@@ -264,18 +316,6 @@ private fun SequenceDestinationDialog(
             controller.dismissManipulationDestinations(offer)
         }
     }
-    val context = LocalContext.current
-    val configuration = LocalConfiguration.current
-    val density = LocalDensity.current
-    val locals: @Composable (@Composable () -> Unit) -> Unit = { content ->
-        CompositionLocalProvider(
-            LocalContext provides context,
-            LocalConfiguration provides configuration,
-            LocalDensity provides density,
-        ) {
-            LifeTracingAccessibleTargets { content() }
-        }
-    }
     val first = remember { FocusRequester() }
     val listState = rememberLazyListState()
     val operation =
@@ -288,98 +328,95 @@ private fun SequenceDestinationDialog(
         )
     val sourceContext =
         stringResource(R.string.sequence_manipulation_destination_title, operation, contexts[offer.source].orEmpty())
-    AlertDialog(
+    LifeTracingAlertDialog(
         onDismissRequest = { lease.invoke(dismiss) },
         title = {
-            locals {
-                Text(
-                    stringResource(R.string.sequence_manipulation_destinations_heading),
-                    Modifier.semantics {
-                        heading()
-                        contentDescription = sourceContext
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
+            Text(
+                stringResource(R.string.sequence_manipulation_destinations_heading),
+                Modifier.semantics {
+                    heading()
+                    contentDescription = sourceContext
+                },
+                style = MaterialTheme.typography.titleMedium,
+            )
         },
         text = {
-            locals {
-                val window = LocalWindowInfo.current
-                val inputMode = LocalInputModeManager.current.inputMode
-                var pending by remember { mutableStateOf(true) }
-                LaunchedEffect(window.isWindowFocused, inputMode, pending) {
-                    if (pending && window.isWindowFocused && inputMode == InputMode.Keyboard) {
-                        // The full source context can exceed a viewport at accessible font sizes.
-                        listState.scrollToItem(1)
-                        withFrameNanos { }
-                        lease.invoke { pending = !first.requestFocus() }
-                    }
+            val window = LocalWindowInfo.current
+            val inputMode = LocalInputModeManager.current.inputMode
+            var pending by remember { mutableStateOf(true) }
+            LaunchedEffect(window.isWindowFocused, inputMode, pending) {
+                if (pending && window.isWindowFocused && inputMode == InputMode.Keyboard) {
+                    // The full source context can exceed a viewport at accessible font sizes.
+                    listState.scrollToItem(1)
+                    withFrameNanos { }
+                    lease.invoke { pending = !first.requestFocus() }
                 }
-                LazyColumn(
-                    modifier = Modifier.heightIn(max = 420.dp).testTag("sequence-destinations"),
-                    state = listState,
-                ) {
-                    item(key = "source-context") { SequenceEditorHeading(sourceContext) }
-                    items(offer.choices, key = { sequenceDestinationKey(it.destination) }) { choice ->
-                        val container =
-                            choice.destination.repeat?.let { contexts[it] }.orEmpty().ifEmpty {
-                                stringResource(R.string.sequence_manipulation_top_level)
-                            }
-                        val placement =
-                            when {
-                                choice.previous != null && choice.next != null ->
-                                    stringResource(
-                                        R.string.sequence_manipulation_between,
-                                        contexts[choice.previous].orEmpty(),
-                                        contexts[choice.next].orEmpty(),
-                                    )
-                                choice.previous != null ->
-                                    stringResource(
-                                        R.string.sequence_manipulation_after,
-                                        contexts[choice.previous].orEmpty(),
-                                    )
-                                choice.next != null ->
-                                    stringResource(
-                                        R.string.sequence_manipulation_before,
-                                        contexts[choice.next].orEmpty(),
-                                    )
-                                else -> stringResource(R.string.sequence_manipulation_empty)
-                            }
-                        val label =
-                            stringResource(
-                                R.string.sequence_manipulation_destination,
-                                container,
-                                choice.destination.position + 1,
-                                placement,
-                            )
-                        TextButton(
-                            onClick = { lease.invoke { choose(choice) } },
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .then(
-                                        if (choice === offer.choices.first()) {
-                                            Modifier.focusRequester(first)
-                                        } else {
-                                            Modifier
-                                        },
-                                    ).testTag(sequenceDestinationKey(choice.destination))
-                                    .semantics { contentDescription = label },
-                        ) { Text(label) }
-                    }
+            }
+            LazyColumn(
+                modifier = Modifier.heightIn(max = 420.dp).testTag("sequence-destinations"),
+                state = listState,
+            ) {
+                item(key = "source-context") { SequenceEditorHeading(sourceContext) }
+                items(offer.choices, key = { sequenceDestinationKey(it.destination) }) { choice ->
+                    val container =
+                        choice.destination.repeat?.let { contexts[it] }.orEmpty().ifEmpty {
+                            stringResource(R.string.sequence_manipulation_top_level)
+                        }
+                    val placement =
+                        when {
+                            choice.previous != null && choice.next != null ->
+                                stringResource(
+                                    R.string.sequence_manipulation_between,
+                                    contexts[choice.previous].orEmpty(),
+                                    contexts[choice.next].orEmpty(),
+                                )
+                            choice.previous != null ->
+                                stringResource(
+                                    R.string.sequence_manipulation_after,
+                                    contexts[choice.previous].orEmpty(),
+                                )
+                            choice.next != null ->
+                                stringResource(
+                                    R.string.sequence_manipulation_before,
+                                    contexts[choice.next].orEmpty(),
+                                )
+                            else -> stringResource(R.string.sequence_manipulation_empty)
+                        }
+                    val label =
+                        stringResource(
+                            R.string.sequence_manipulation_destination,
+                            container,
+                            choice.destination.position + 1,
+                            placement,
+                        )
+                    TextButton(
+                        onClick = { lease.invoke { choose(choice) } },
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (choice === offer.choices.first()) {
+                                        Modifier.focusRequester(first)
+                                    } else {
+                                        Modifier
+                                    },
+                                ).testTag(sequenceDestinationKey(choice.destination))
+                                .semantics { contentDescription = label },
+                    ) { Text(label) }
                 }
             }
         },
         confirmButton = {},
         dismissButton = {
-            locals {
-                TextButton(onClick = {
-                    lease.invoke(dismiss)
-                }) { Text(stringResource(R.string.sequence_manipulation_cancel_destination)) }
-            }
+            TextButton(onClick = {
+                lease.invoke(dismiss)
+            }) { Text(stringResource(R.string.sequence_manipulation_cancel_destination)) }
         },
     )
 }
 
 internal fun sequenceDestinationKey(destination: SequenceDropDestination) =
     "sequence-destination-${destination.repeat?.editorKey() ?: "top"}-${destination.position}"
+
+internal fun SequenceTemplateEditorState.permitsEditingStep(identity: DraftIdentity<SequenceNodeId>): Boolean =
+    manipulation?.let { it.selected == identity } ?: true

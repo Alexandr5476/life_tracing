@@ -2,7 +2,6 @@
 
 package com.alexandr5476.lifetracing.plan
 
-import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +15,6 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -24,27 +22,21 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
@@ -59,27 +51,29 @@ import com.alexandr5476.lifetracing.domain.CategoryExecutionValue
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.FocusedPlanAction
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
-import com.alexandr5476.lifetracing.domain.PlanSourceState
 import com.alexandr5476.lifetracing.domain.PlanTarget
 import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.history.HistoricalLocalDateTimeResolution
 import com.alexandr5476.lifetracing.history.resolveHistoricalLocalDateTime
-import com.alexandr5476.lifetracing.launcher.formatLauncherCountdown
+import com.alexandr5476.lifetracing.launcher.LauncherCommit
+import com.alexandr5476.lifetracing.launcher.PreflightCard
+import com.alexandr5476.lifetracing.launcher.SequenceStartInputs
+import com.alexandr5476.lifetracing.ui.HistoricalRange
+import com.alexandr5476.lifetracing.ui.components.CatalogTap
 import com.alexandr5476.lifetracing.ui.components.CategoryCheckbox
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
-import com.alexandr5476.lifetracing.ui.components.LifeTracingLinearProgressIndicator
+import com.alexandr5476.lifetracing.ui.components.LifeTracingDropdownMenu
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.StartOptionsButton
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
 import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
+import com.alexandr5476.lifetracing.ui.occurrenceLabel
 import com.alexandr5476.lifetracing.ui.theme.spacing
-import kotlinx.coroutines.delay
-import java.time.Duration
-import java.time.Instant
 import java.time.ZoneOffset
 
 @Composable
@@ -87,7 +81,7 @@ internal fun PlanExecutionRoute(
     session: PlanExecutionRouteSession,
     onBack: () -> Unit,
     onReloadOrigin: () -> Unit,
-    onCommitted: (PlanExecutionCommit) -> Unit,
+    onCommitted: (LauncherCommit) -> Unit,
     isRouteVisible: Boolean = true,
 ) {
     val state by session.controller.state.collectAsState()
@@ -100,7 +94,7 @@ internal fun PlanExecutionRoute(
         }
     }
     BackHandler(enabled = isRouteVisible) {
-        if (session.timeDraft != null &&
+        if (session.editingTime &&
             state.command == PlanExecutionCommandState.Idle
         ) {
             session.closeTimeEntry()
@@ -126,7 +120,7 @@ internal fun PlanExecutionScreen(
     isRouteVisible: Boolean = true,
 ) {
     val backFocus = remember(session) { FocusRequester() }
-    val timeEntryOpen = session.timeDraft != null
+    val timeEntryOpen = session.editingTime
     LaunchedEffect(session, isRouteVisible) {
         if (isRouteVisible && !timeEntryOpen) backFocus.requestFocus()
     }
@@ -170,16 +164,18 @@ internal fun PlanExecutionScreen(
                             session.controller.retryPreparation()
                         }
                     is PlanExecutionLoad.Content ->
-                        if (state.command !is PlanExecutionCommandState.Conflict) {
+                        if (state.command !is PlanExecutionCommandState.Conflict &&
+                            state.command !is PlanExecutionCommandState.Preflight
+                        ) {
                             PreparedContent(prepared.value, state.command, session)
                         }
                 }
                 val selectedName =
-                    when (val target = (state.prepared as? PlanExecutionLoad.Content)?.value?.action?.snapshot) {
-                        is FocusedPlanAction.Snapshot.Activity -> target.value.name
-                        is FocusedPlanAction.Snapshot.Sequence -> target.value.name
-                        null -> null
-                    }
+                    (state.prepared as? PlanExecutionLoad.Content)
+                        ?.value
+                        ?.action
+                        ?.snapshot
+                        ?.title
                 CommandContent(state.command, session.controller, selectedName, onBack, onReloadOrigin)
             }
         }
@@ -196,7 +192,9 @@ private fun PreparedContent(
     FrozenPlanContext(prepared.action)
     when (val snapshot = prepared.action.snapshot) {
         is FocusedPlanAction.Snapshot.Activity -> {
-            snapshot.value.shortComment?.let { Text(it) }
+            snapshot.value.shortComment
+                ?.takeIf(String::isNotBlank)
+                ?.let { Text(it) }
             if (session.timeDraft != null) {
                 TimeEntryEditor(snapshot.value, session, command)
             } else {
@@ -219,51 +217,88 @@ private fun PreparedContent(
             }
         }
         is FocusedPlanAction.Snapshot.Sequence -> {
-            snapshot.value.shortComment?.let { Text(it) }
-            LifeTracingPrimaryButton(
-                enabled = idle,
-                onClick = session.controller::launch,
-                modifier = Modifier.testTag("plan-execution-submit"),
-            ) {
-                Text(stringResource(R.string.plan_start_action))
-            }
+            snapshot.value.shortComment
+                ?.takeIf(String::isNotBlank)
+                ?.let { Text(it) }
+            SequencePlanStart(snapshot.value.name, command, session)
         }
     }
 }
 
 @Composable
-private fun FrozenPlanContext(action: FocusedPlanAction) {
-    val title =
-        when (val snapshot = action.snapshot) {
-            is FocusedPlanAction.Snapshot.Activity -> snapshot.value.name
-            is FocusedPlanAction.Snapshot.Sequence -> snapshot.value.name
+private fun SequencePlanStart(
+    name: String,
+    command: PlanExecutionCommandState,
+    session: PlanExecutionRouteSession,
+) {
+    val draft = session.sequenceDraft
+    val idle = command == PlanExecutionCommandState.Idle
+    if (draft == null) {
+        FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
+            LifeTracingPrimaryButton(
+                enabled = idle,
+                onClick = session.controller::launch,
+                modifier = Modifier.testTag("plan-execution-submit"),
+            ) { Text(stringResource(R.string.plan_start_action)) }
+            StartOptionsButton(
+                CatalogTap(
+                    stringResource(R.string.launcher_sequence_options_for, name),
+                    session::openSequenceOptions,
+                    Modifier.testTag("plan-sequence-options"),
+                ),
+                idle,
+            )
         }
+        return
+    }
+    val editable =
+        idle || command == PlanExecutionCommandState.ZoneChanged || command is PlanExecutionCommandState.Rejected
+    SequenceStartInputs(
+        draft,
+        editable,
+        session::editSequenceStart,
+        session::editSequenceElapsed,
+        session::chooseSequenceOffset,
+    )
+    if (command == PlanExecutionCommandState.ZoneChanged) {
+        StatusText(stringResource(R.string.plan_time_entry_zone_changed))
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
+        LifeTracingPrimaryButton(
+            enabled = editable,
+            onClick = { session.submitSequence(draft) },
+            modifier = Modifier.testTag("launcher-options-save"),
+        ) { Text(stringResource(R.string.plan_start_action)) }
+        LifeTracingSecondaryButton(
+            onClick = session::closeTimeEntry,
+            enabled = editable,
+            modifier = Modifier.testTag("plan-sequence-cancel"),
+        ) { Text(stringResource(R.string.launcher_cancel)) }
+    }
+}
+
+private val FocusedPlanAction.Snapshot.title: String
+    get() =
+        when (this) {
+            is FocusedPlanAction.Snapshot.Activity -> value.name
+            is FocusedPlanAction.Snapshot.Sequence -> value.name
+        }
+
+@Composable
+private fun FrozenPlanContext(action: FocusedPlanAction) {
+    val title = action.snapshot.title
     Text(title, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
     FrozenPlanStatus(action.identity.status)
     Text(
         stringResource(
             when (val snapshot = action.snapshot) {
                 is FocusedPlanAction.Snapshot.Sequence -> R.string.plan_execution_sequence
-                is FocusedPlanAction.Snapshot.Activity ->
-                    if (snapshot.value.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) {
-                        R.string.plan_execution_no_live
-                    } else {
-                        R.string.plan_execution_timed
-                    }
+                is FocusedPlanAction.Snapshot.Activity -> snapshot.value.timeTrackingMode.planModeLabel()
             },
         ),
     )
     FrozenTargetContext(action.identity.target)
-    Text(
-        stringResource(
-            when (action.sourceState) {
-                PlanSourceState.CURRENT -> R.string.plan_source_current
-                PlanSourceState.CHANGED -> R.string.plan_source_changed
-                PlanSourceState.ARCHIVED -> R.string.plan_source_archived
-                PlanSourceState.UNAVAILABLE -> R.string.plan_source_unavailable
-            },
-        ),
-    )
+    Text(action.sourceState.sourceLabel())
 }
 
 @Composable
@@ -281,27 +316,7 @@ private fun FrozenPlanStatus(status: PlanEntryStatus) {
 
 @Composable
 private fun FrozenTargetContext(target: PlanTarget) {
-    when (target) {
-        is PlanTarget.FloatingDay -> Text(stringResource(R.string.plan_execution_day, target.date.toString()))
-        is PlanTarget.Week -> Text(stringResource(R.string.plan_execution_week, target.weekStart.toString()))
-        is PlanTarget.ExactDay -> {
-            val zone = java.time.ZoneId.systemDefault()
-            val local = target.scheduledAt.atZone(zone)
-            val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
-            val format =
-                java.time.format.DateTimeFormatter
-                    .ofLocalizedDateTime(java.time.format.FormatStyle.SHORT)
-            val clock = format.withLocale(locale).format(local)
-            val label =
-                if (zone.rules.getValidOffsets(local.toLocalDateTime()).size == 2) {
-                    stringResource(R.string.calendar_time_with_offset, clock, local.offset.id)
-                } else {
-                    clock
-                }
-            Text(stringResource(R.string.plan_execution_exact, label))
-        }
-        is PlanTarget.Month -> Unit
-    }
+    if (target !is PlanTarget.Month) Text(target.scheduleLabel())
 }
 
 @Composable
@@ -456,8 +471,11 @@ private fun TimeEntryEditor(
         StatusText(
             stringResource(
                 R.string.plan_execution_overlap_interval,
-                requireNotNull(command.request.startedAt).atZone(command.request.zoneId).toString(),
-                requireNotNull(command.request.completedAt).atZone(command.request.zoneId).toString(),
+                HistoricalRange(
+                    requireNotNull(command.request.startedAt),
+                    requireNotNull(command.request.completedAt),
+                    command.request.zoneId,
+                ).details(LocalConfiguration.current.locales[0], seconds = true),
             ),
         )
         LifeTracingPrimaryButton(
@@ -502,15 +520,7 @@ private fun TimeOffsetChoices(
                     .semantics { this.selected = selected == offset }
                     .testTag("plan-time-" + (if (started) "start" else "end") + "-offset-" + index),
         ) {
-            val label =
-                if (index ==
-                    0
-                ) {
-                    R.string.manual_history_first_occurrence
-                } else {
-                    R.string.manual_history_second_occurrence
-                }
-            val offsetLabel = stringResource(R.string.plan_execution_offset, context, stringResource(label, offset.id))
+            val offsetLabel = stringResource(R.string.plan_execution_offset, context, offset.occurrenceLabel(index))
             Text(
                 if (selected == offset) {
                     stringResource(R.string.plan_time_entry_selected_offset, offsetLabel)
@@ -573,9 +583,6 @@ private fun CategoryEditor(
         }
         return
     }
-    val context = LocalContext.current
-    val configuration = LocalConfiguration.current
-    val density = LocalDensity.current
     Box {
         LifeTracingSecondaryButton(
             onClick = { open = true },
@@ -591,60 +598,51 @@ private fun CategoryEditor(
                 ),
             )
         }
-        DropdownMenu(expanded = open && enabled, onDismissRequest = { open = false }) {
-            // Native windows install platform locals; retain this route's effective locale and scale.
-            CompositionLocalProvider(
-                LocalContext provides context,
-                LocalConfiguration provides configuration,
-                LocalDensity provides density,
-            ) {
-                LifeTracingAccessibleTargets {
-                    DropdownMenuItem(
-                        text = {
-                            val missing = stringResource(R.string.plan_execution_field_missing, label)
-                            Text(
-                                if (selected == null) {
-                                    stringResource(R.string.plan_execution_selected_category, missing)
-                                } else {
-                                    missing
-                                },
-                            )
-                        },
-                        modifier =
-                            Modifier.minimumInteractiveComponentSize().semantics {
-                                this.selected =
-                                    selected == null
-                            },
-                        onClick = {
-                            open = false
-                            session.markMissing(field)
+        LifeTracingDropdownMenu(expanded = open && enabled, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = {
+                    val missing = stringResource(R.string.plan_execution_field_missing, label)
+                    Text(
+                        if (selected == null) {
+                            stringResource(R.string.plan_execution_selected_category, missing)
+                        } else {
+                            missing
                         },
                     )
-                    field.categoryOptions.sortedBy { it.position }.forEach { option ->
-                        DropdownMenuItem(
-                            text = {
-                                val optionLabel =
-                                    stringResource(R.string.plan_execution_category_value, label, option.label())
-                                Text(
-                                    if (selected == option.id) {
-                                        stringResource(R.string.plan_execution_selected_category, optionLabel)
-                                    } else {
-                                        optionLabel
-                                    },
-                                )
-                            },
-                            modifier =
-                                Modifier.minimumInteractiveComponentSize().semantics {
-                                    this.selected =
-                                        selected == option.id
-                                },
-                            onClick = {
-                                open = false
-                                session.editCategory(field, option.id)
+                },
+                modifier =
+                    Modifier.minimumInteractiveComponentSize().semantics {
+                        this.selected =
+                            selected == null
+                    },
+                onClick = {
+                    open = false
+                    session.markMissing(field)
+                },
+            )
+            field.categoryOptions.sortedBy { it.position }.forEach { option ->
+                DropdownMenuItem(
+                    text = {
+                        val optionLabel =
+                            stringResource(R.string.plan_execution_category_value, label, option.label())
+                        Text(
+                            if (selected == option.id) {
+                                stringResource(R.string.plan_execution_selected_category, optionLabel)
+                            } else {
+                                optionLabel
                             },
                         )
-                    }
-                }
+                    },
+                    modifier =
+                        Modifier.minimumInteractiveComponentSize().semantics {
+                            this.selected =
+                                selected == option.id
+                        },
+                    onClick = {
+                        open = false
+                        session.editCategory(field, option.id)
+                    },
+                )
             }
         }
     }
@@ -661,7 +659,7 @@ private fun CommandContent(
     when (command) {
         PlanExecutionCommandState.Idle -> Unit
         is PlanExecutionCommandState.Checking -> MessageCard(R.string.plan_execution_checking)
-        is PlanExecutionCommandState.Preflight -> PreflightCard(command, cancel)
+        is PlanExecutionCommandState.Preflight -> PreflightCard(command, selectedName, cancel)
         is PlanExecutionCommandState.Overlap -> Unit
         is PlanExecutionCommandState.Committing -> MessageCard(R.string.plan_execution_committing)
         PlanExecutionCommandState.Stale ->
@@ -683,47 +681,6 @@ private fun CommandContent(
         is PlanExecutionCommandState.CommittedCoordinationFailure ->
             MessageCard(R.string.plan_execution_committed_coordination)
     }
-}
-
-@Composable
-private fun PreflightCard(
-    state: PlanExecutionCommandState.Preflight,
-    cancel: () -> Unit,
-) {
-    var elapsed by remember(state.attemptId) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    val elapsedStart = remember(state.attemptId) { elapsed }
-    val wallStart = remember(state.attemptId) { Instant.now() }
-    LaunchedEffect(state.attemptId) {
-        while (true) {
-            delay(250)
-            elapsed = SystemClock.elapsedRealtime()
-        }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-        StatusText(stringResource(R.string.plan_execution_preflight))
-        PlanPreflightCountdown(state, wallStart.plusMillis(elapsed - elapsedStart))
-        LifeTracingSecondaryButton(onClick = cancel) { Text(stringResource(R.string.plan_execution_cancel)) }
-    }
-}
-
-/** Passive clock output. Only the existing display loop supplies time; never a live region. */
-@Composable
-internal fun PlanPreflightCountdown(
-    state: PlanExecutionCommandState.Preflight,
-    now: Instant,
-) {
-    val remaining = Duration.between(now, state.endsAt).coerceAtLeast(Duration.ZERO)
-    val formatted = formatLauncherCountdown(remaining)
-    val description = stringResource(R.string.plan_execution_remaining, formatted)
-    Text(
-        stringResource(R.string.plan_execution_countdown, formatted),
-        modifier = Modifier.semantics { contentDescription = description },
-    )
-    val progress = 1f - remaining.toMillis().toFloat() / state.duration.toMillis().coerceAtLeast(1L)
-    LifeTracingLinearProgressIndicator(
-        progress = { progress.coerceIn(0f, 1f) },
-        modifier = Modifier.clearAndSetSemantics { hideFromAccessibility() },
-    )
 }
 
 @Composable

@@ -22,6 +22,7 @@ import com.alexandr5476.lifetracing.domain.SequenceIntervalId
 import com.alexandr5476.lifetracing.domain.SequenceOccurrenceId
 import com.alexandr5476.lifetracing.domain.SequenceTimelineEdit
 import com.alexandr5476.lifetracing.domain.SequenceTimelineOverlapException
+import com.alexandr5476.lifetracing.domain.TimelineConflict
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -68,6 +69,7 @@ data class SequenceHistoryMutationState(
     val timelineEdit: SequenceTimelineEdit = SequenceTimelineEdit(),
     val deleted: Boolean = false,
     val draftDetail: SequenceHistoryDetail? = null,
+    val conflict: TimelineConflict? = null,
 )
 
 sealed interface SequenceHistoryMutationAction {
@@ -208,6 +210,7 @@ class SequenceHistoryMutationController internal constructor(
             mutableState.update {
                 it.copy(
                     timelineEdit = edit,
+                    conflict = null,
                     draftDetail = it.draftDetail.takeIf { edit.operations.isNotEmpty() },
                     issue = null,
                 )
@@ -230,6 +233,7 @@ class SequenceHistoryMutationController internal constructor(
                         mutableState.update {
                             it.copy(
                                 timelineEdit = edit,
+                                conflict = null,
                                 draftDetail = projected,
                                 isMutating = false,
                             )
@@ -595,12 +599,13 @@ class SequenceHistoryMutationController internal constructor(
                         clearTransient(HistoryDetailLoad.Loading, SequenceHistoryMutationIssue.STALE, isMutating = true)
                         loadCanonical(SequenceHistoryMutationIssue.STALE)
                     }
-                } catch (_: SequenceTimelineOverlapException) {
+                } catch (failure: SequenceTimelineOverlapException) {
                     if (!closed) {
                         mutableState.update {
                             it.copy(
                                 isMutating = false,
                                 issue = SequenceHistoryMutationIssue.TIMELINE_OVERLAP,
+                                conflict = failure.conflict,
                             )
                         }
                     }

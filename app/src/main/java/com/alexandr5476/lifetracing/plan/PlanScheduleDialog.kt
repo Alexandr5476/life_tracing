@@ -10,12 +10,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,9 +31,6 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -43,7 +38,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
@@ -53,11 +47,12 @@ import androidx.compose.ui.semantics.testTag
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.PlanTrackableKind
-import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
+import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
 import com.alexandr5476.lifetracing.ui.components.TemporalPart
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
+import com.alexandr5476.lifetracing.ui.displayOffset
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 private class ScheduleFocus {
@@ -105,201 +100,177 @@ internal fun PlanScheduleDialog(
 ) {
     val focus = remember { ScheduleFocus() }
     val scroll = rememberScrollState()
-    val context = LocalContext.current
-    val configuration = LocalConfiguration.current
-    val density = LocalDensity.current
-    val present: @Composable (@Composable () -> Unit) -> Unit = { content ->
-        CompositionLocalProvider(
-            LocalContext provides context,
-            LocalConfiguration provides configuration,
-            LocalDensity provides density,
-        ) { LifeTracingAccessibleTargets(content) }
-    }
     val dismiss = { onAction(PlanAction.DismissForm(form.formId)) }
-    AlertDialog(
+    LifeTracingAlertDialog(
         onDismissRequest = dismiss,
         title = {
-            present {
-                Text(
-                    stringResource(if (form.identity == null) R.string.plan_schedule else R.string.plan_reschedule),
-                    Modifier.semantics { heading() },
-                )
-            }
+            Text(
+                stringResource(if (form.identity == null) R.string.plan_schedule else R.string.plan_reschedule),
+                Modifier.semantics { heading() },
+            )
         },
         text = {
-            present {
-                val window = LocalWindowInfo.current
-                val mode = LocalInputModeManager.current.inputMode
-                var landing by remember { mutableStateOf(true) }
-                LaunchedEffect(window.isWindowFocused, mode, landing, focus.removed, isMutating) {
-                    val needsFocus = landing || focus.removed || isMutating
-                    if (window.isWindowFocused && needsFocus) {
-                        if (!isMutating) scroll.scrollTo(0)
-                        withFrameNanos { }
-                        focus.removed = false
-                        focus.owner = null
-                        landing = !(if (isMutating) focus.close else focus.date).requestFocus()
+            val window = LocalWindowInfo.current
+            val mode = LocalInputModeManager.current.inputMode
+            var landing by remember { mutableStateOf(true) }
+            LaunchedEffect(window.isWindowFocused, mode, landing, focus.removed, isMutating) {
+                val needsFocus = landing || focus.removed || isMutating
+                if (window.isWindowFocused && needsFocus) {
+                    if (!isMutating) scroll.scrollTo(0)
+                    withFrameNanos { }
+                    focus.removed = false
+                    focus.owner = null
+                    landing = !(if (isMutating) focus.close else focus.date).requestFocus()
+                }
+            }
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(scroll)
+                    .focusGroup()
+                    .semantics { testTag = "plan-schedule-form" },
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
+            ) {
+                ScheduleContext(form)
+                FlowRow(Modifier.selectableGroup()) {
+                    PlanScheduleKind.entries.forEach { kind ->
+                        LifeTracingChoiceButton(
+                            selected = form.kind == kind,
+                            enabled = !isMutating,
+                            onClick = { onAction(PlanAction.ChangeScheduleKind(kind, form.formId)) },
+                            modifier =
+                                scheduleFocusTarget(focus).semantics {
+                                    role = Role.RadioButton
+                                    selected = form.kind == kind
+                                    testTag = "plan-schedule-kind-$kind"
+                                },
+                        ) { Text(kind.label()) }
                     }
                 }
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(scroll)
-                        .focusGroup()
-                        .semantics { testTag = "plan-schedule-form" },
-                    verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-                ) {
-                    ScheduleContext(form)
-                    FlowRow(Modifier.selectableGroup()) {
-                        PlanScheduleKind.entries.forEach { kind ->
-                            LifeTracingChoiceButton(
-                                selected = form.kind == kind,
-                                enabled = !isMutating,
-                                onClick = { onAction(PlanAction.ChangeScheduleKind(kind, form.formId)) },
-                                modifier =
-                                    scheduleFocusTarget(focus).semantics {
-                                        role = Role.RadioButton
-                                        selected = form.kind == kind
-                                        testTag = "plan-schedule-kind-$kind"
-                                    },
-                            ) { Text(kind.label()) }
-                        }
-                    }
-                    val dateError =
+                val dateError =
+                    form.error
+                        .takeIf {
+                            it == PlanMessage.INVALID_DATE || it == PlanMessage.INVALID_SCHEDULE
+                        }?.label()
+                TemporalInput(
+                    form.date,
+                    { onAction(PlanAction.ChangeScheduleDate(it, form.formId)) },
+                    modifier =
+                        scheduleFocusTarget(focus)
+                            .focusRequester(focus.date)
+                            .scheduleTabTraversal()
+                            .semantics {
+                                testTag = "plan-schedule-date"
+                            },
+                    validation = dateError,
+                    enabled = !isMutating,
+                    part = TemporalPart.DATE,
+                    zone = form.schedulingZoneId,
+                    label = { Text(stringResource(R.string.plan_date)) },
+                )
+                Text(stringResource(R.string.plan_scheduling_zone, form.schedulingZoneId.id))
+                if (form.kind == PlanScheduleKind.EXACT_DAY) {
+                    val timeError =
                         form.error
                             .takeIf {
-                                it == PlanMessage.INVALID_DATE || it == PlanMessage.INVALID_SCHEDULE
+                                it != PlanMessage.INVALID_DATE &&
+                                    it != PlanMessage.INVALID_SCHEDULE &&
+                                    it != PlanMessage.ZONE_CHANGED
                             }?.label()
                     TemporalInput(
-                        form.date,
-                        { onAction(PlanAction.ChangeScheduleDate(it, form.formId)) },
+                        form.time,
+                        { onAction(PlanAction.ChangeScheduleTime(it, form.formId)) },
                         modifier =
-                            scheduleFocusTarget(focus)
-                                .focusRequester(focus.date)
-                                .scheduleTabTraversal()
-                                .semantics {
-                                    testTag = "plan-schedule-date"
-                                    dateError?.let { error(it) }
-                                },
+                            scheduleFocusTarget(focus).scheduleTabTraversal().semantics {
+                                testTag = "plan-schedule-time"
+                            },
+                        validation = timeError,
                         enabled = !isMutating,
-                        part = TemporalPart.DATE,
+                        part = TemporalPart.TIME,
+                        minutePrecision = true,
                         zone = form.schedulingZoneId,
-                        label = { Text(stringResource(R.string.plan_date)) },
+                        label = { Text(stringResource(R.string.plan_time)) },
                     )
-                    Text(stringResource(R.string.plan_scheduling_zone, form.schedulingZoneId.id))
-                    if (form.kind == PlanScheduleKind.EXACT_DAY) {
-                        val timeError =
-                            form.error
-                                .takeIf {
-                                    it != PlanMessage.INVALID_DATE &&
-                                        it != PlanMessage.INVALID_SCHEDULE &&
-                                        it != PlanMessage.ZONE_CHANGED
-                                }?.label()
-                        TemporalInput(
-                            form.time,
-                            { onAction(PlanAction.ChangeScheduleTime(it, form.formId)) },
-                            modifier =
-                                scheduleFocusTarget(focus).scheduleTabTraversal().semantics {
-                                    testTag = "plan-schedule-time"
-                                    timeError?.let { error(it) }
-                                },
-                            enabled = !isMutating,
-                            part = TemporalPart.TIME,
-                            minutePrecision = true,
-                            zone = form.schedulingZoneId,
-                            label = { Text(stringResource(R.string.plan_time)) },
-                        )
-                        Column(Modifier.selectableGroup()) {
-                            form.offsetChoices.forEachIndexed { index, offset ->
-                                val label =
+                    Column(Modifier.selectableGroup()) {
+                        form.offsetChoices.forEachIndexed { index, offset ->
+                            val label =
+                                stringResource(
+                                    if (index ==
+                                        0
+                                    ) {
+                                        R.string.plan_first_occurrence
+                                    } else {
+                                        R.string.plan_second_occurrence
+                                    },
+                                    form.time,
                                     stringResource(
-                                        if (index ==
-                                            0
-                                        ) {
-                                            R.string.plan_first_occurrence
-                                        } else {
-                                            R.string.plan_second_occurrence
-                                        },
-                                        form.time,
-                                        stringResource(
-                                            R.string.plan_utc_offset,
-                                            if (offset.totalSeconds ==
-                                                0
-                                            ) {
-                                                "+00:00"
-                                            } else {
-                                                offset.id
-                                            },
+                                        R.string.plan_utc_offset,
+                                        offset.displayOffset(),
+                                    ),
+                                )
+                            LifeTracingChoiceButton(
+                                selected = form.selectedOffset == offset,
+                                enabled = !isMutating,
+                                onClick = {
+                                    onAction(
+                                        PlanAction.SelectScheduleOffset(
+                                            offset,
+                                            form.date,
+                                            form.time,
+                                            form.schedulingZoneId,
+                                            form.inputRevision,
+                                            form.formId,
                                         ),
                                     )
-                                LifeTracingChoiceButton(
-                                    selected = form.selectedOffset == offset,
-                                    enabled = !isMutating,
-                                    onClick = {
-                                        onAction(
-                                            PlanAction.SelectScheduleOffset(
-                                                offset,
-                                                form.date,
-                                                form.time,
-                                                form.schedulingZoneId,
-                                                form.inputRevision,
-                                                form.formId,
-                                            ),
-                                        )
-                                    },
-                                    modifier =
-                                        scheduleFocusTarget(focus).fillMaxWidth().semantics {
-                                            selected = form.selectedOffset == offset
-                                            role = Role.RadioButton
-                                            contentDescription = label
-                                            testTag = "plan-schedule-offset-$index"
-                                        },
-                                ) { Text(label) }
-                            }
-                        }
-                        if (form.zoneReviewRequired) {
-                            TextButton(
-                                enabled = !isMutating,
-                                modifier =
-                                    scheduleFocusTarget(
-                                        focus,
-                                    ).semantics { testTag = "plan-schedule-zone-review" },
-                                onClick = {
-                                    onAction(PlanAction.RevalidateScheduleZone(form.formId, form.inputRevision))
                                 },
-                            ) { Text(stringResource(R.string.plan_review_current_zone)) }
+                                modifier =
+                                    scheduleFocusTarget(focus).fillMaxWidth().semantics {
+                                        selected = form.selectedOffset == offset
+                                        role = Role.RadioButton
+                                        contentDescription = label
+                                        testTag = "plan-schedule-offset-$index"
+                                    },
+                            ) { Text(label) }
                         }
                     }
-                    form.error?.let {
-                        Text(
-                            it.label(),
-                            Modifier.planFeedback().semantics { testTag = "plan-schedule-error" },
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                    if (form.zoneReviewRequired) {
+                        TextButton(
+                            enabled = !isMutating,
+                            modifier =
+                                scheduleFocusTarget(
+                                    focus,
+                                ).semantics { testTag = "plan-schedule-zone-review" },
+                            onClick = {
+                                onAction(PlanAction.RevalidateScheduleZone(form.formId, form.inputRevision))
+                            },
+                        ) { Text(stringResource(R.string.plan_review_current_zone)) }
                     }
-                    if (isMutating) Text(stringResource(R.string.plan_execution_committing), Modifier.planFeedback())
                 }
+                form.error?.let {
+                    Text(
+                        it.label(),
+                        Modifier.planFeedback().semantics { testTag = "plan-schedule-error" },
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (isMutating) Text(stringResource(R.string.plan_execution_committing), Modifier.planFeedback())
             }
         },
         confirmButton = {
-            present {
-                TextButton(
-                    enabled = !isMutating && form.error == null && !form.zoneReviewRequired,
-                    modifier = scheduleFocusTarget(focus).semantics { testTag = "plan-schedule-save" },
-                    onClick = { onAction(PlanAction.SubmitForm(form.formId, form.inputRevision)) },
-                ) { Text(stringResource(R.string.plan_save)) }
-            }
+            TextButton(
+                enabled = !isMutating && form.error == null && !form.zoneReviewRequired,
+                modifier = scheduleFocusTarget(focus).semantics { testTag = "plan-schedule-save" },
+                onClick = { onAction(PlanAction.SubmitForm(form.formId, form.inputRevision)) },
+            ) { Text(stringResource(R.string.plan_save)) }
         },
         dismissButton = {
-            present {
-                TextButton(
-                    onClick = dismiss,
-                    modifier =
-                        scheduleFocusTarget(focus)
-                            .focusRequester(focus.close)
-                            .semantics { testTag = "plan-schedule-close" },
-                ) { Text(stringResource(R.string.plan_close)) }
-            }
+            TextButton(
+                onClick = dismiss,
+                modifier =
+                    scheduleFocusTarget(focus)
+                        .focusRequester(focus.close)
+                        .semantics { testTag = "plan-schedule-close" },
+            ) { Text(stringResource(R.string.plan_close)) }
         },
     )
 }

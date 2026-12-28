@@ -1,9 +1,11 @@
 package com.alexandr5476.lifetracing.ui
 
+import android.text.format.DateUtils
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import com.alexandr5476.lifetracing.R
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -31,16 +33,16 @@ internal fun historicalTimestampParts(
         }
     return HistoricalTimestamp(
         formatter.withLocale(locale).format(zoned),
-        zoned.offset.id.takeUnless { it == "Z" } ?: "+00:00",
+        zoned.offset.displayOffset(),
         zoneId.id,
     )
 }
 
-/** Exact endpoint in its original zone; preserves every stored fractional digit. */
+/** Presentation only. Commands and saved editor state retain the original Instant. */
 internal fun exactHistoricalTimestamp(
     instant: Instant,
     zoneId: ZoneId,
-): String = DateTimeFormatter.ISO_ZONED_DATE_TIME.format(instant.atZone(zoneId))
+): String = DateTimeFormatter.ISO_ZONED_DATE_TIME.format(instant.atZone(zoneId).withNano(0))
 
 @Composable
 internal fun historicalTimestamp(
@@ -52,16 +54,10 @@ internal fun historicalTimestamp(
     return historicalTimestamp(parts)
 }
 
-internal fun historicalTimestampRangeParts(
-    startedAt: Instant,
-    completedAt: Instant,
-    zoneId: ZoneId,
-    locale: Locale,
-    endZoneId: ZoneId = zoneId,
-): Pair<HistoricalTimestamp, HistoricalTimestamp> {
-    val includeDate = startedAt.atZone(zoneId).toLocalDate() != completedAt.atZone(endZoneId).toLocalDate()
-    return historicalTimestampParts(startedAt, zoneId, locale, includeDate) to
-        historicalTimestampParts(completedAt, endZoneId, locale, includeDate)
+internal fun HistoricalRange.timestampParts(locale: Locale): Pair<HistoricalTimestamp, HistoricalTimestamp> {
+    val start = requireNotNull(first)
+    return historicalTimestampParts(start.toInstant(), start.zone, locale, changesDate) to
+        historicalTimestampParts(last.toInstant(), last.zone, locale, changesDate)
 }
 
 @Composable
@@ -71,15 +67,26 @@ internal fun historicalTimestampRange(
     zoneId: ZoneId,
     endZoneId: ZoneId = zoneId,
 ): String {
-    val (start, end) =
-        historicalTimestampRangeParts(startedAt, completedAt, zoneId, LocalConfiguration.current.locales[0], endZoneId)
-    if (start.zoneId != end.zoneId) {
+    val range = HistoricalRange(startedAt, completedAt, zoneId, endZoneId)
+    val (start, end) = range.timestampParts(LocalConfiguration.current.locales[0])
+    if (range.splitZones) {
         return stringResource(R.string.daily_time_range, historicalTimestamp(start), historicalTimestamp(end))
     }
-    val first = if (start.utcOffset == end.utcOffset) start.localText else "${start.localText} (UTC${start.utcOffset})"
+    val first =
+        if (!range.showOffset(
+                requireNotNull(range.first),
+            )
+        ) {
+            start.localText
+        } else {
+            "${start.localText} (UTC${start.utcOffset})"
+        }
     return stringResource(R.string.daily_time_range, first, historicalTimestamp(end))
 }
 
 @Composable
 private fun historicalTimestamp(parts: HistoricalTimestamp): String =
     stringResource(R.string.history_timestamp_context, parts.localText, parts.utcOffset, parts.zoneId)
+
+/** Elapsed clocks shared by runtime, editing and details. The underlying facts retain milliseconds. */
+internal fun durationText(value: Duration): String = DateUtils.formatElapsedTime(value.seconds.coerceAtLeast(0))

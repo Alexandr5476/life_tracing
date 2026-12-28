@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.domain.ActivityTemplateSourceStatus
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.SequenceNodeId
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
@@ -79,10 +80,11 @@ internal fun StepSourceActions(
         // Preserve the established unavailable-source surface: only Save as New is offered.
         SequenceStepSourceOperation.entries
             .filter {
-                it == SequenceStepSourceOperation.SaveAsNew || source is SequenceEditorStepSource.Active
+                it == SequenceStepSourceOperation.SaveAsNew || source?.isArchived == false
             }.forEach { operation ->
                 key(actions, operation) {
                     val enabled = actions.available(operation)
+                    val label = actionLabel(operation, source?.name, step?.configuration?.name)
                     val availability =
                         stringResource(
                             if (enabled) R.string.sequence_source_available else sourceActionDisabledReason(state),
@@ -94,13 +96,13 @@ internal fun StepSourceActions(
                                 editorFocusTarget(
                                     stringResource(
                                         R.string.sequence_source_context,
-                                        stringResource(sourceOperationLabel(operation)),
+                                        label,
                                         status,
                                         availability,
                                     ),
                                 ).fillMaxWidth().semantics { stateDescription = availability },
                             enabled = enabled,
-                        ) { Text(stringResource(sourceOperationLabel(operation))) }
+                        ) { Text(label) }
                     }
                 }
             }
@@ -108,19 +110,32 @@ internal fun StepSourceActions(
 }
 
 @Composable
+private fun actionLabel(
+    operation: SequenceStepSourceOperation,
+    sourceName: String?,
+    localName: String?,
+): String {
+    val replacement = localName?.takeIf { it.isNotBlank() && it != sourceName }
+    return if (operation == SequenceStepSourceOperation.UpdateSource && sourceName != null && replacement != null) {
+        stringResource(R.string.sequence_source_rename, sourceName, replacement)
+    } else {
+        stringResource(sourceOperationLabel(operation))
+    }
+}
+
+@Composable
 private fun sourceContext(
     unlinked: Boolean,
-    source: SequenceEditorStepSource?,
+    source: ActivityTemplateSourceStatus?,
 ): String =
     when {
         unlinked -> stringResource(R.string.sequence_source_unlinked)
-        source is SequenceEditorStepSource.Active -> stringResource(R.string.sequence_source_active, source.revision)
-        source is SequenceEditorStepSource.Archived ->
+        source?.isArchived == false -> stringResource(R.string.sequence_source_active, source.revision)
+        source?.isArchived == true ->
             stringResource(
                 R.string.sequence_source_archived,
                 source.revision,
             )
-        source is SequenceEditorStepSource.Loading -> stringResource(R.string.sequence_source_loading)
         else -> stringResource(R.string.sequence_source_missing)
     }
 

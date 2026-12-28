@@ -156,7 +156,7 @@ internal class HistoricalActiveV8Fixture(
                         standalone.updatedAt,
                     ),
                     standalone,
-                    activity,
+                    activity.copy(name = "Current activity"),
                 )
             else -> {
                 val execution = expectedSequence()
@@ -174,7 +174,10 @@ internal class HistoricalActiveV8Fixture(
                     ),
                     execution,
                     sequence,
-                    mapOf(activity.id to activity, runtimeAddedActivity.id to runtimeAddedActivity),
+                    mapOf(
+                        activity.id to activity.copy(name = "Current activity"),
+                        runtimeAddedActivity.id to runtimeAddedActivity.copy(name = "Current activity"),
+                    ),
                     currentChild,
                     if (!hasCurrent &&
                         state != HistoricalActiveV8State.WAITING_NEXT

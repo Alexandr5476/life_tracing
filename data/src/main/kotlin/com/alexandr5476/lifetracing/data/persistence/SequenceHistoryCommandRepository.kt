@@ -207,6 +207,9 @@ class SequenceHistoryCommandRepository internal constructor(
                         updatedAt = at,
                         deletedAt = child.execution.deletedAt?.let { previous.deletedAt ?: at },
                     ).also {
+                        if (previous.snapshotId != it.snapshotId) {
+                            database.historyFieldDao().detach(it.id.value)
+                        }
                         database.activityExecutionDao().replaceLiveActivity(it.toEntityAggregate())
                     }
             }
@@ -372,13 +375,14 @@ class SequenceHistoryCommandRepository internal constructor(
 
     private fun historyChildren(rows: List<ActivityExecutionAggregateEntity>): List<SequenceHistoryChildExecution> {
         val snapshots = loadChildSnapshots(rows)
+        val supplements = database.historicalFields(rows.map { it.execution.id })
         return rows.map { row ->
             val execution = row.toDomain()
             val snapshot =
                 requireNotNull(snapshots[execution.snapshotId]) {
                     "Unknown child ActivitySnapshot: ${execution.snapshotId.value}"
                 }
-            SequenceHistoryChildExecution(execution, snapshot)
+            SequenceHistoryChildExecution(execution, supplements.project(execution, snapshot))
         }
     }
 

@@ -2,6 +2,7 @@
 
 package com.alexandr5476.lifetracing.plan
 
+import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
@@ -27,7 +28,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.AnnotatedString
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -59,6 +62,8 @@ import com.alexandr5476.lifetracing.domain.SequenceSnapshotSettings
 import com.alexandr5476.lifetracing.domain.SequenceStepOverrides
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.WallClock
+import com.alexandr5476.lifetracing.launcher.LauncherCommit
+import com.alexandr5476.lifetracing.launcher.PreflightCountdown
 import com.alexandr5476.lifetracing.launcher.PreflightHandle
 import com.alexandr5476.lifetracing.launcher.PreflightScheduler
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
@@ -71,6 +76,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -81,6 +87,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -88,6 +96,43 @@ class PlanExecutionScreenTest {
     @get:Rule val compose = createComposeRule()
 
     @get:Rule val keyboard = KeyboardInputFixture(compose)
+
+    @Test
+    fun unprojectedExactPlanKeepsATimeZoneAndHidesStoragePrecision() {
+        val action =
+            PlanExecutionActionTarget(
+                "Activity",
+                PlanTrackableKind.ACTIVITY,
+                PlanTarget.ExactDay(Instant.parse("2026-04-01T11:22:33.456Z"), null),
+                false,
+                null,
+                null,
+                null,
+            )
+        compose.setContent { Text(action.scheduleDescription()) }
+        val spoken =
+            compose
+                .onNode(hasText("11:22:33", substring = true))
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.Text]
+                .single()
+                .text
+        assertFalse(spoken, ".456" in spoken)
+        assertTrue(spoken, "UTC" in spoken)
+    }
+
+    private fun expectedDateLabel(
+        id: Int,
+        iso: String,
+    ): String {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val format =
+            DateTimeFormatter
+                .ofLocalizedDate(
+                    FormatStyle.FULL,
+                ).withLocale(context.resources.configuration.locales[0])
+        return context.getString(id, format.format(LocalDate.parse(iso)))
+    }
 
     @Test
     fun focusedHeadingAndFrozenSourceContextAreDiscoverable() {
@@ -111,7 +156,7 @@ class PlanExecutionScreenTest {
             compose.onNodeWithText("Plan execution").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
             compose.onNodeWithText("Activity").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
             compose.onNodeWithText("Source unavailable").assertExists()
-            compose.onNodeWithText("Day: 2026-09-15, any time").assertExists()
+            compose.onNodeWithText(expectedDateLabel(R.string.plan_execution_day, "2026-09-15")).assertExists()
             controller.close()
         } finally {
             scope.cancel()
@@ -208,7 +253,7 @@ class PlanExecutionScreenTest {
     }
 
     @Test
-    fun sequenceDoesNotOfferSecondaryTimeEntry() {
+    fun sequenceOffersStartParametersWithoutActivityFieldsOrArbitraryEndTime() {
         val sequenceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         try {
             val action = focusedSequence(activity())
@@ -233,6 +278,15 @@ class PlanExecutionScreenTest {
                 ).assertExists()
             compose.onNode(hasText("Start") and hasClickAction()).assertIsEnabled()
             compose.onNode(hasText("Enter time") and hasClickAction()).assertDoesNotExist()
+            compose.onNodeWithTag("plan-sequence-options").assertIsEnabled().performClick()
+            compose.onNodeWithTag("launcher-options-start").assertExists()
+            compose.onNodeWithTag("launcher-elapsed").assertExists().performTextReplacement("7")
+            compose.onNodeWithTag("plan-time-end").assertDoesNotExist()
+            compose.onNodeWithTag("plan-execution-submit").assertDoesNotExist()
+            compose.onNodeWithTag("launcher-options-save").assertIsEnabled()
+            compose.onNodeWithTag("plan-sequence-cancel").performScrollTo().performClick()
+            compose.onNodeWithTag("launcher-elapsed").assertDoesNotExist()
+            compose.onNodeWithTag("plan-execution-submit").assertIsEnabled()
             controller.close()
         } finally {
             sequenceScope.cancel()
@@ -327,15 +381,54 @@ class PlanExecutionScreenTest {
     }
 
     @Test
+    fun preflightKeepsCancellationVisibleAboveALongPlanComment() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        try {
+            val action =
+                focusedActivity(activity().copy(shortComment = "Длинное описание запланированного дела. ".repeat(50)))
+            val controller = controller(scope, action)
+            val session = PlanExecutionRouteSession(action.identity, PlanExecutionOrigin.DAILY, controller)
+            val duration = Duration.ofSeconds(5)
+            var cancelled = 0
+            compose.setContent {
+                LifeTracingTheme {
+                    PlanExecutionScreen(
+                        PlanExecutionState(
+                            PlanExecutionLoad.Content(PreparedPlanExecution(action, duration, true)),
+                            PlanExecutionCommandState.Preflight(7, duration, now, now.plus(duration)),
+                        ),
+                        session,
+                        { cancelled++ },
+                        {},
+                    )
+                }
+            }
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            compose.onNodeWithText(context.getString(R.string.launcher_cancel)).assertIsDisplayed().performClick()
+            compose.runOnIdle { assertEquals(1, cancelled) }
+            controller.close()
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun countdownIsPassiveAtBeforeExactAndAfterZeroWithoutCommitClaim() {
         val deadline = now.plusSeconds(5)
         val preflight = PlanExecutionCommandState.Preflight(7, Duration.ofSeconds(5), now, deadline)
         val clock = mutableStateOf(now)
-        compose.setContent { LifeTracingTheme { PlanPreflightCountdown(preflight, clock.value) } }
-        compose.onNodeWithContentDescription("Countdown remaining: 0:05").assertExists()
+        compose.setContent { LifeTracingTheme { PreflightCountdown(preflight, clock.value) } }
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        compose
+            .onNodeWithContentDescription(
+                context.getString(R.string.launcher_countdown_remaining, "0:05"),
+            ).assertExists()
         for (instant in listOf(deadline, deadline.plusSeconds(2))) {
             compose.runOnIdle { clock.value = instant }
-            compose.onNodeWithContentDescription("Countdown remaining: 0:00").assertExists()
+            compose
+                .onNodeWithContentDescription(
+                    context.getString(R.string.launcher_countdown_remaining, "0:00"),
+                ).assertExists()
             compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertCountEquals(0)
             compose
                 .onAllNodes(
@@ -352,7 +445,7 @@ class PlanExecutionScreenTest {
             val action = focusedActivity(activity())
             val controller = controller(scope, action)
             val session = PlanExecutionRouteSession(action.identity, PlanExecutionOrigin.DAILY, controller)
-            val commit = PlanExecutionCommit.Activity(ActivityExecutionId("saved"), true)
+            val commit = LauncherCommit.Activity(ActivityExecutionId("saved"), true)
             val command = mutableStateOf<PlanExecutionCommandState>(PlanExecutionCommandState.Idle)
             compose.setContent {
                 LifeTracingTheme {
@@ -497,7 +590,7 @@ class PlanExecutionScreenTest {
                         sourceState = PlanSourceState.ARCHIVED,
                     )
             }
-            compose.onNode(hasText("Week starting 2026-09-14")).assertExists()
+            compose.onNode(hasText(expectedDateLabel(R.string.plan_execution_week, "2026-09-14"))).assertExists()
             compose.onNode(hasText("Source archived")).assertExists()
             controller.close()
         } finally {
@@ -750,7 +843,7 @@ class PlanExecutionScreenTest {
                             } else {
                                 R.string.manual_history_first_occurrence
                             },
-                            if (second) "-05:00" else "-04:00",
+                            if (second) "UTC-05:00" else "UTC-04:00",
                         ),
                     )
                 val start = choice(true, false)

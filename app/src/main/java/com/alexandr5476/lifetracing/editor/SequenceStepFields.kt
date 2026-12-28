@@ -23,8 +23,10 @@ import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldDraft
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
+import com.alexandr5476.lifetracing.ui.components.LabeledCheckbox
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.components.RecordList
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 internal val LocalSequenceStepActions = staticCompositionLocalOf<SequenceStepActions> { error("Step actions missing") }
@@ -52,7 +54,7 @@ internal fun LocalActivityFields(
     activity: ActivitySnapshotDraft,
     controller: SequenceTemplateEditorController,
     editable: Boolean,
-) = SequenceCard {
+) = RecordList {
     val actions = LocalSequenceStepActions.current
     val state by controller.state.collectAsState()
     val stepContext = LocalSequenceStepContext.current
@@ -231,14 +233,13 @@ private fun SnapshotNumberField(
         numberRejected,
         R.string.activity_editor_number_invalid.takeIf { numberRejected },
     ) { text -> actions.numberDefault(field, text) }
-    FlowRow {
-        SequenceMainValueCheckbox(
-            checked = field.isMainValue,
-            onCheckedChange = { if (editable) actions.mainValue(field, it) },
-            modifier = editorFocusTarget(stepControlDescription(R.string.sequence_editor_main_value)),
-            enabled = editable,
-        )
-        Text(stringResource(R.string.sequence_editor_main_value))
+    LabeledCheckbox(
+        label = stringResource(R.string.sequence_editor_main_value),
+        checked = field.isMainValue,
+        modifier = editorFocusTarget(stepControlDescription(R.string.sequence_editor_main_value)).fillMaxWidth(),
+        enabled = editable,
+    ) { checked ->
+        if (editable) actions.mainValue(field, checked)
     }
 }
 

@@ -162,7 +162,7 @@ class StatisticsSeriesDetailScreenTest {
             ).assertIsDisplayed()
         compose
             .scrollToText(
-                compose.activity.getString(R.string.statistics_first_performed, formatted(Instant.EPOCH)),
+                compose.activity.getString(R.string.statistics_last_performed, formatted(Instant.EPOCH)),
             ).assertIsDisplayed()
 
         compose.runOnIdle {
@@ -190,12 +190,12 @@ class StatisticsSeriesDetailScreenTest {
             ).assertIsDisplayed()
         compose
             .scrollToText(
-                compose.activity.getString(R.string.statistics_first_performed, formatted(Instant.EPOCH)),
-            ).assertIsDisplayed()
-        compose
-            .scrollToText(
                 compose.activity.getString(R.string.statistics_last_performed, formatted(Instant.EPOCH)),
             ).assertIsDisplayed()
+        compose
+            .onNodeWithText(
+                compose.activity.getString(R.string.statistics_first_performed, formatted(Instant.EPOCH)),
+            ).assertDoesNotExist()
 
         compose.runOnIdle {
             detailState.value =
@@ -212,12 +212,12 @@ class StatisticsSeriesDetailScreenTest {
                 compose.activity.getString(R.string.statistics_executions, "0"),
             ).assertIsDisplayed()
         compose
-            .scrollToText(
+            .onNodeWithText(
                 compose.activity.getString(
                     R.string.statistics_first_performed,
                     compose.activity.getString(R.string.statistics_unavailable),
                 ),
-            ).assertIsDisplayed()
+            ).assertDoesNotExist()
     }
 
     @Test
@@ -486,19 +486,19 @@ class StatisticsSeriesDetailScreenTest {
             .scrollToText(compose.activity.getString(R.string.statistics_executions, "0"))
             .assertIsDisplayed()
         compose
-            .scrollToText(
+            .onNodeWithText(
                 compose.activity.getString(
                     R.string.statistics_active_duration_total,
                     compose.activity.getString(R.string.statistics_no_duration_samples),
                 ),
-            ).assertIsDisplayed()
+            ).assertDoesNotExist()
         compose
-            .scrollToText(
+            .onNodeWithText(
                 compose.activity.getString(
                     R.string.statistics_first_performed,
                     compose.activity.getString(R.string.statistics_unavailable),
                 ),
-            ).assertIsDisplayed()
+            ).assertDoesNotExist()
     }
 
     @Test

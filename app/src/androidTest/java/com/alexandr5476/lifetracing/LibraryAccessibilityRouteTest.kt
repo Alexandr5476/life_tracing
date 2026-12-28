@@ -53,6 +53,7 @@ import com.alexandr5476.lifetracing.data.persistence.RuntimeRecoveryStore
 import com.alexandr5476.lifetracing.domain.ActivityCategoryOptionDraft
 import com.alexandr5476.lifetracing.domain.ActivityExecutionStatistics
 import com.alexandr5476.lifetracing.domain.ActivityFieldDraft
+import com.alexandr5476.lifetracing.domain.ActivityHistoryActualValue
 import com.alexandr5476.lifetracing.domain.ActivityStep
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
@@ -62,6 +63,7 @@ import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.FolderId
 import com.alexandr5476.lifetracing.domain.LibraryKindFilter
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
+import com.alexandr5476.lifetracing.domain.LibraryTrackable
 import com.alexandr5476.lifetracing.domain.SequenceCategoryOptionDraft
 import com.alexandr5476.lifetracing.domain.SequenceFieldDraft
 import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
@@ -216,7 +218,7 @@ class LibraryAccessibilityRouteTest {
                     assertSame(session, f.host().startActivityRouteSessions.activeSession)
                     assertEquals(preflight, session.controller.state.value.command)
                 }
-                if (index % 2 == 0) f.systemBack() else f.invoke(R.string.launcher_browse_back)
+                if (index % 2 == 0) f.systemBack() else f.invoke(R.string.launcher_cancel)
                 f.libraryLanding()
                 assertNull(f.host().startActivityRouteSessions.activeSession)
                 assertEquals(before, f.store.durableFacts())
@@ -484,24 +486,18 @@ class LibraryAccessibilityRouteTest {
                     .getPinned()
                     .map { it.id }
             f.invoke(R.string.library_filter_activities)
-            f.invoke(R.string.library_reorder_pinned)
-            val moved = original.last()
-            val pinnedContext =
-                f.text(
-                    R.string.library_template_context,
-                    f.text(
-                        if (moved is LibraryTemplateId.Activity) {
-                            R.string.library_activity
-                        } else {
-                            R.string.library_sequence
-                        },
-                    ),
-                    "Shared name",
-                    f.text(R.string.library_pinned),
-                    3,
-                )
-            f.organizationMutation(f.text(R.string.library_pinned_move_up, pinnedContext))
-            val reordered = listOf(original[0], original[2], original[1])
+            val visible = original.filterIsInstance<LibraryTemplateId.Activity>()
+            val moved = visible.last()
+            f.organize(moved)
+            f.organizationMutation(f.text(R.string.library_pinned_move_up, f.templateContext(moved)))
+            val reordered =
+                original.map {
+                    when (it) {
+                        visible.first() -> moved
+                        moved -> visible.first()
+                        else -> it
+                    }
+                }
             assertEquals(
                 reordered,
                 f.store.library
@@ -585,6 +581,7 @@ class LibraryAccessibilityRouteTest {
             f.enterLibrary()
             f.openFolder("Parent")
             val create = f.text(R.string.library_create_folder_here, "Library / Parent")
+            f.openCreationMenu()
             f.nameMutation(create, "Child", R.string.library_create)
             val child =
                 f.store.library
@@ -1125,7 +1122,7 @@ class LibraryAccessibilityRouteTest {
                         .FloatingDay(java.time.LocalDate.of(2026, 10, 24)),
                     f.seedTime.plusSeconds(3),
                 )
-            val history = f.store.history.getActivityDetail(execution.id)
+            val history = requireNotNull(f.store.history.getActivityDetail(execution.id))
             val frozen = f.frozenFacts()
             val pinned = f.store.library.getPinned()
             val recent = f.store.library.getRecent(10)
@@ -1169,6 +1166,19 @@ class LibraryAccessibilityRouteTest {
             assertEquals(before, f.store.durableFacts())
             f.editorInput(R.string.activity_editor_short_comment).performTextReplacement("Changed")
             f.invoke(R.string.activity_editor_done)
+            f.await {
+                f
+                    .host()
+                    .activityTemplateEditorRouteSessions.activeSession
+                    ?.controller
+                    ?.state
+                    ?.value
+                    ?.historyReview !=
+                    null
+            }
+            assertEquals(before, f.store.durableFacts())
+            f.description(f.text(R.string.history_field_choice, "Same", f.text(R.string.history_field_empty)))
+            compose.onNode(hasText(f.text(R.string.creation_save)) and hasAnyAncestor(isDialog())).performClick()
             f.await { f.host().activityTemplateEditorRouteSessions.activeSession == null }
             f.libraryLanding()
             assertSame(retained, f.library)
@@ -1203,7 +1213,17 @@ class LibraryAccessibilityRouteTest {
             assertEquals(folder, saved.folderId)
             assertEquals(setOf(tag), saved.tagIds)
             assertEquals(duplicate, f.store.authoring.getActivityTemplate(duplicate.id))
-            assertEquals(frozen, f.frozenFacts())
+            val afterSave = f.frozenFacts()
+            val extended = requireNotNull(f.store.history.getActivityDetail(execution.id))
+            assertTrue(extended.updatedAt > history.updatedAt)
+            assertEquals(
+                history,
+                extended.copy(updatedAt = history.updatedAt, fields = extended.fields.take(history.fields.size)),
+            )
+            val additions = extended.fields.drop(history.fields.size)
+            assertEquals(2, additions.size)
+            assertTrue(additions.all { it.actualValue == ActivityHistoryActualValue.Missing })
+            assertHistoryExtension(frozen, afterSave, history.updatedAt, extended.updatedAt)
             f
                 .templateAction(
                     id,
@@ -1225,11 +1245,39 @@ class LibraryAccessibilityRouteTest {
                     recent.map { it.id to it.lastUsedAt },
                     library.getRecent(10).map { it.id to it.lastUsedAt },
                 )
-                assertEquals(history, this.history.getActivityDetail(execution.id))
+                assertEquals(extended, this.history.getActivityDetail(execution.id))
                 assertEquals(plan, plans.getPlan(plan.id))
-                assertEquals(frozen, f.frozenFacts())
+                assertEquals(afterSave, f.frozenFacts())
             }
         }
+
+    private fun assertHistoryExtension(
+        before: Map<String, List<List<String?>>>,
+        after: Map<String, List<List<String?>>>,
+        originalVersion: Instant,
+        editedVersion: Instant,
+    ) {
+        val additions =
+            mapOf(
+                "activity_snapshots" to 1,
+                "activity_snapshot_settings" to 1,
+                "activity_snapshot_fields" to 2,
+            )
+        assertEquals(before.keys, after.keys)
+        for ((table, rows) in before) {
+            val actual = after.getValue(table)
+            assertEquals(table, rows.size + (additions[table] ?: 0), actual.size)
+            if (table == "activity_executions") {
+                val changes = rows.single().zip(actual.single()).filter { (a, b) -> a != b }
+                assertEquals(
+                    listOf(originalVersion.toEpochMilli().toString() to editedVersion.toEpochMilli().toString()),
+                    changes,
+                )
+            } else {
+                assertEquals(table, rows, actual.take(rows.size))
+            }
+        }
+    }
 
     @Test
     fun productionConflictRequiresExplicitReloadAndDiscardLeavesNoPartialWriteOnReopen() =
@@ -2185,9 +2233,9 @@ class LibraryAccessibilityRouteTest {
                     f.text(R.string.sequence_manipulation_enter),
                     f.text(R.string.sequence_manipulation_top_step, "Shared name", 1),
                 )
-            val button = compose.onLazyNode(hasContentDescription(entry))
+            val button = compose.onLazyNode(hasLongPressLabel(entry))
             button.performSemanticsAction(SemanticsActions.RequestFocus).awaitKeyboardFocus()
-            keyboard.sendKey(button, KeyEvent.KEYCODE_ENTER)
+            keyboard.sendKey(button, KeyEvent.KEYCODE_MENU)
             compose.waitForIdle()
             val selected = session.controller.state.value.manipulation
             assertEquals(DraftIdentity.Existing(top.id), selected!!.selected)
@@ -2792,15 +2840,16 @@ class LibraryAccessibilityRouteTest {
                         check(operation == R.string.sequence_editor_update_from_source)
                         gatedWriter { f.store.authoring.updateStepFromSourceTemplate(sequence, node, revision, at) }
                     },
-                    updateSource = { sequence, node, revision, sourceRevision, at ->
+                    updateSource = { sequence, node, revision, source, at, decision ->
                         check(operation == R.string.sequence_editor_update_source)
                         gatedWriter {
                             f.store.authoring.updateSourceTemplateFromStep(
                                 sequence,
                                 node,
                                 revision,
-                                sourceRevision,
+                                source,
                                 at,
+                                decision,
                             )
                         }
                     },
@@ -3410,7 +3459,6 @@ class LibraryAccessibilityRouteTest {
                     R.string.library_back,
                     R.string.sequence_editor_back,
                     R.string.activity_editor_back,
-                    R.string.launcher_browse_back,
                 )
             ) {
                 systemBack()
@@ -3456,12 +3504,7 @@ class LibraryAccessibilityRouteTest {
                 library.state.value.query
                     .isNotBlank()
             if (searching) await { library.state.value.search is LibraryLoad.Content }
-            val rows =
-                if (searching) {
-                    (library.state.value.search as LibraryLoad.Content).value
-                } else {
-                    browse.contents.activities + browse.contents.sequences
-                }
+            val (rows, section) = projection(browse, id, searching)
             val index = rows.indexOfFirst { it.id == id }
             check(index >= 0)
             val context =
@@ -3471,7 +3514,7 @@ class LibraryAccessibilityRouteTest {
                         if (id is LibraryTemplateId.Activity) R.string.library_activity else R.string.library_sequence,
                     ),
                     rows[index].name,
-                    text(if (searching) R.string.library_search_results else R.string.library_all),
+                    text(section),
                     index + 1,
                 )
             val label = text(operation, context)
@@ -3606,17 +3649,40 @@ class LibraryAccessibilityRouteTest {
             compose.waitForIdle()
         }
 
+        private fun projection(
+            browse: LibraryBrowse,
+            id: LibraryTemplateId,
+            searching: Boolean,
+        ): Pair<List<LibraryTrackable>, Int> {
+            val state = library.state.value
+            if (searching) return (state.search as LibraryLoad.Content).value to R.string.library_search_results
+            if (browse.folderId != null) {
+                return (browse.contents.activities + browse.contents.sequences) to R.string.catalog_contents
+            }
+            val pins =
+                browse.pinned.filter {
+                    when (state.filter) {
+                        LibraryKindFilter.ACTIVITIES -> it.id is LibraryTemplateId.Activity
+                        LibraryKindFilter.SEQUENCES -> it.id is LibraryTemplateId.Sequence
+                        LibraryKindFilter.ALL -> true
+                    }
+                }
+            if (pins.any { it.id == id }) return pins to R.string.library_pinned
+            return (browse.contents.activities + browse.contents.sequences).filter { it.pinnedRank == null } to
+                R.string.library_all
+        }
+
         fun templateContext(id: LibraryTemplateId): String {
             awaitOrganization()
             val browse = (library.state.value.browse as LibraryLoad.Content<LibraryBrowse>).value
-            val rows = browse.contents.activities + browse.contents.sequences
+            val (rows, section) = projection(browse, id, searching = false)
             val index = rows.indexOfFirst { it.id == id }
             check(index >= 0)
             return text(
                 R.string.library_template_context,
                 text(if (id is LibraryTemplateId.Activity) R.string.library_activity else R.string.library_sequence),
                 rows[index].name,
-                text(R.string.library_all),
+                text(section),
                 index + 1,
             )
         }

@@ -5,13 +5,15 @@ import java.math.RoundingMode
 
 private const val STORAGE_SCALE = 3
 
+internal fun inputPrecision(displayPrecision: Int?): Int = displayPrecision?.coerceIn(0, STORAGE_SCALE) ?: STORAGE_SCALE
+
 internal fun formatLauncherNumber(
     scaledValue: Long?,
     displayPrecision: Int?,
 ): String =
     scaledValue
         ?.let { value ->
-            val precision = displayPrecision?.coerceIn(0, STORAGE_SCALE) ?: STORAGE_SCALE
+            val precision = inputPrecision(displayPrecision)
             BigDecimal
                 .valueOf(value, STORAGE_SCALE)
                 .setScale(precision, RoundingMode.HALF_UP)
@@ -27,7 +29,7 @@ internal fun parseLauncherNumber(
 ): Long? {
     val normalized = text.trim().replace(',', '.')
     if (normalized.isEmpty()) return null
-    val precision = displayPrecision?.coerceIn(0, STORAGE_SCALE) ?: STORAGE_SCALE
+    val precision = inputPrecision(displayPrecision)
     return runCatching {
         val number = BigDecimal(normalized)
         if (number.scale().coerceAtLeast(0) > precision) return null

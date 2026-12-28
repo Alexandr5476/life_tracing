@@ -1,14 +1,21 @@
 package com.alexandr5476.lifetracing.launcher
 
+import android.content.res.Configuration
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -21,6 +28,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -30,8 +38,9 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -43,6 +52,8 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityLaunchMainValue
 import com.alexandr5476.lifetracing.domain.ActivityTemplate
@@ -62,8 +73,11 @@ import com.alexandr5476.lifetracing.domain.SequenceTemplateId
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
+import com.alexandr5476.lifetracing.ui.assertTextFitsLayout
 import com.alexandr5476.lifetracing.ui.onLazyNode
+import com.alexandr5476.lifetracing.ui.renderedTextLayout
 import com.alexandr5476.lifetracing.ui.revealInViewport
+import com.alexandr5476.lifetracing.ui.shortClock
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -75,6 +89,7 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.Locale
 
 @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
 class StartActivityScreenPresentationTest {
@@ -298,9 +313,7 @@ class StartActivityScreenPresentationTest {
             .onLazyNode(hasText(text(R.string.launcher_search_empty)))
             .assertIsDisplayed()
         state = state.copy(searchQuery = "", search = LauncherLoad.Idle)
-        composeTestRule
-            .onLazyNode(hasText(text(R.string.launcher_browse_empty)))
-            .assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.launcher_browse_empty)).assertDoesNotExist()
 
         state = state.copy(search = LauncherLoad.Failure("search"), browse = LauncherLoad.Failure("browse"))
         composeTestRule
@@ -327,11 +340,6 @@ class StartActivityScreenPresentationTest {
             }
         }
 
-        composeTestRule
-            .onLazyNode(
-                hasText(text(com.alexandr5476.lifetracing.R.string.launcher_browse_open)),
-            ).performClick()
-        assertEquals(StartActivityAction.Browse(null), actions.last())
         state = state.copy(browse = LauncherLoad.Content(LibraryContents(listOf(folder), emptyList(), emptyList())))
         composeTestRule.onLazyNode(hasText("Nested")).performClick()
         assertEquals(StartActivityAction.Browse(folder.id), actions.last())
@@ -481,6 +489,40 @@ class StartActivityScreenPresentationTest {
     }
 
     @Test
+    fun filteredPinnedSelectionAndDisclosureSurviveSearchAndRestorationWithoutLosingHiddenSlots() {
+        val first = trackable("Walk")
+        val other = trackable("Morning", sequence = true)
+        val last = trackable("Read")
+        val pinned = listOf(first, other, last)
+        var state by mutableStateOf(homeState(emptyList(), pinned))
+        val actions = mutableListOf<StartActivityAction>()
+        val interaction = StartActivityRouteInteraction()
+        val restoration = StateRestorationTester(composeTestRule)
+        restoration.setContent {
+            LifeTracingTheme { StartActivityScreen(state, actions::add, interaction) }
+        }
+        val activities = composeTestRule.onNodeWithText(text(R.string.library_filter_activities))
+        activities.performClick()
+        composeTestRule.onNodeWithText(other.name).assertDoesNotExist()
+        val heading = composeTestRule.onNodeWithText(text(R.string.library_pinned))
+        heading.performClick()
+        composeTestRule.onNodeWithText(first.name).assertDoesNotExist()
+        composeTestRule.runOnIdle {
+            state = state.copy(searchQuery = "r", search = LauncherLoad.Content(listOf(other, last, last)))
+        }
+        composeTestRule.onNodeWithText(last.name).assertIsDisplayed()
+        composeTestRule.onNodeWithText(other.name).assertDoesNotExist()
+        composeTestRule.runOnIdle { state = state.copy(searchQuery = "", search = LauncherLoad.Idle) }
+        restoration.emulateSavedInstanceStateRestore()
+        activities.assertIsSelected()
+        composeTestRule.onNodeWithText(last.name).assertDoesNotExist()
+        heading.performClick()
+        composeTestRule.onNodeWithText(first.name).performSemanticsAction(SemanticsActions.OnLongClick)
+        composeTestRule.onNodeWithText(text(R.string.library_move_down)).performClick()
+        assertEquals(listOf(StartActivityAction.ReorderPinned(listOf(last.id, other.id, first.id))), actions)
+    }
+
+    @Test
     fun roundedDefaultRemainsEnabledAndPinnedMoveUsesTheCompleteOrder() {
         val actions = mutableListOf<StartActivityAction>()
         val interaction = StartActivityRouteInteraction()
@@ -492,33 +534,34 @@ class StartActivityScreenPresentationTest {
             LifeTracingTheme { StartActivityScreen(state, actions::add, interaction) }
         }
 
-        composeTestRule
-            .onNodeWithContentDescription("Move Pinned sequence down")
-            .assertIsDisplayed()
-            .assertIsEnabled()
-            .performClick()
-        assertEquals(
-            StartActivityAction.ReorderPinned(listOf(pinnedActivity.id, sequence.id)),
-            actions.last(),
-        )
-
-        state = state.copy(organizationInFlight = true)
-        composeTestRule
-            .onLazyNode(hasContentDescription("Move Pinned activity up"))
-            .assertIsDisplayed()
-            .assertIsNotEnabled()
-        state = state.copy(organizationInFlight = false, organizationFailure = "failed")
+        composeTestRule.onNodeWithText(sequence.name).performSemanticsAction(SemanticsActions.OnLongClick)
         composeTestRule
             .onNodeWithText(
-                text(com.alexandr5476.lifetracing.R.string.launcher_pinned_failure),
+                text(R.string.library_move_down),
             ).assertIsDisplayed()
-        composeTestRule.onNodeWithContentDescription("Move Pinned sequence down").assertIsEnabled()
+            .assertIsEnabled()
+            .performClick()
+        assertEquals(StartActivityAction.ReorderPinned(listOf(pinnedActivity.id, sequence.id)), actions.single())
+        state = state.copy(organizationInFlight = true)
+        composeTestRule.onNodeWithText(pinnedActivity.name).assertIsNotEnabled()
+        state = state.copy(organizationInFlight = false, organizationFailure = "failed")
+        composeTestRule.onNodeWithText(text(R.string.launcher_pinned_failure)).assertIsDisplayed()
+        composeTestRule.onNodeWithText(sequence.name).assertIsEnabled()
+        assertEquals(
+            sequence.name,
+            composeTestRule
+                .onAllNodes(hasText(sequence.name) or hasText(pinnedActivity.name))[0]
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.Text]
+                .first()
+                .text,
+        )
         state =
             state.copy(
                 home = LauncherLoad.Content(LauncherHome(listOf(activity), listOf(pinnedActivity, sequence))),
                 organizationFailure = null,
             )
-        composeTestRule.onNodeWithContentDescription("Move Pinned activity down").assertIsEnabled()
+        composeTestRule.onNodeWithText(pinnedActivity.name).assertIsEnabled()
 
         composeTestRule.onNodeWithText("Precise value").performClick()
         state =
@@ -545,55 +588,62 @@ class StartActivityScreenPresentationTest {
     }
 
     @Test
-    fun pointerDragFollowsIdentityAcrossMultipleMovesAndCancellationRestoresOrder() {
+    fun longPressOpensOnlyTheOrderMenuAndDismissalDoesNotWrite() {
         val actions = mutableListOf<StartActivityAction>()
         val interaction = StartActivityRouteInteraction()
-        val sequence = trackable("Drag sequence", sequence = true)
-        val activity = trackable("Drag activity")
-        val third = trackable("Drag third", sequence = true)
+        val first = trackable("Pinned sequence", sequence = true)
+        val other = trackable("Pinned activity")
         composeTestRule.setContent {
             LifeTracingTheme {
-                StartActivityScreen(
-                    homeState(recent = emptyList(), pinned = listOf(sequence, activity, third)),
-                    actions::add,
-                    interaction,
-                )
+                StartActivityScreen(homeState(emptyList(), listOf(first, other)), actions::add, interaction)
             }
         }
+        composeTestRule.onNodeWithText(text(R.string.library_move_down)).assertDoesNotExist()
+        composeTestRule.onNodeWithText(first.name).performTouchInput { longClick() }
+        composeTestRule.onNodeWithText(text(R.string.library_move_down)).assertIsDisplayed()
+        androidx.test.espresso.Espresso
+            .pressBack()
+        composeTestRule.onNodeWithText(text(R.string.library_move_down)).assertDoesNotExist()
+        assertTrue(actions.isEmpty())
+    }
 
-        composeTestRule
-            .onAllNodesWithContentDescription(
-                text(com.alexandr5476.lifetracing.R.string.launcher_drag_handle),
-            )[0]
-            .performTouchInput {
-                down(center)
-                advanceEventTime(1_000)
-                moveBy(Offset(0f, 100f))
-                moveBy(Offset(0f, 100f))
-                cancel()
+    @Test
+    fun russianElapsedLabelClearsTheStartPickerOnANarrowPhone() {
+        val now = Instant.parse("2026-09-15T09:07:00Z")
+        val target = sequenceTarget(LibraryTemplateId.Sequence(SequenceTemplateId("Утренняя зарядка")))
+        val draft = SequenceStartDraft.initial(target, now, ZoneId.of("Europe/Moscow")).withElapsed("7", now)
+        val config =
+            Configuration(composeTestRule.activity.resources.configuration).apply {
+                setLocale(Locale.forLanguageTag("ru"))
+                fontScale = 1.5f
             }
-
-        composeTestRule.runOnIdle {
-            assertFalse(actions.any { it is StartActivityAction.ReorderPinned })
-            assertFalse(actions.any { it is StartActivityAction.Select })
+        val context = composeTestRule.activity.createConfigurationContext(config)
+        val interaction = StartActivityRouteInteraction()
+        composeTestRule.setContent {
+            CompositionLocalProvider(
+                LocalContext provides context,
+                LocalConfiguration provides config,
+                LocalDensity provides Density(2f, config.fontScale),
+            ) {
+                LifeTracingTheme {
+                    Box(Modifier.width(320.dp)) {
+                        StartActivityScreen(StartActivityState(sequenceOptions = draft), {}, interaction)
+                    }
+                }
+            }
         }
-        composeTestRule.onNodeWithContentDescription("Move Drag sequence down").assertIsEnabled()
-
-        composeTestRule
-            .onAllNodesWithContentDescription(
-                text(com.alexandr5476.lifetracing.R.string.launcher_drag_handle),
-            )[0]
-            .performTouchInput {
-                down(center)
-                advanceEventTime(1_000)
-                moveBy(Offset(0f, 100f))
-                moveBy(Offset(0f, 100f))
-                up()
-            }
-        assertEquals(
-            listOf(StartActivityAction.ReorderPinned(listOf(activity.id, third.id, sequence.id))),
-            actions,
-        )
+        val picker = composeTestRule.onNodeWithTag("launcher-options-start").assertIsDisplayed()
+        val elapsed =
+            composeTestRule.onNodeWithText(
+                context.getString(R.string.sequence_elapsed),
+                useUnmergedTree = true,
+            )
+        elapsed.renderedTextLayout().assertTextFitsLayout()
+        val pickerBottom = picker.getUnclippedBoundsInRoot().bottom
+        val labelTop = elapsed.getUnclippedBoundsInRoot().top
+        assertTrue("Elapsed label $labelTop overlaps start picker ending at $pickerBottom", labelTop >= pickerBottom)
+        composeTestRule.onNodeWithTag("launcher-elapsed").assertTextContains("7")
+        composeTestRule.onNodeWithTag("launcher-options-save").assertIsDisplayed()
     }
 
     @Test
@@ -608,7 +658,9 @@ class StartActivityScreenPresentationTest {
         composeTestRule.onNodeWithTag("launcher-options-${activity.id.value}").performClick()
         assertEquals(listOf(StartActivityAction.OpenOptions(ActivityTemplateId(activity.id.value))), actions)
         assertFalse(actions.any { it is StartActivityAction.Launch })
-        composeTestRule.onNodeWithTag("launcher-options-${sequence.id.value}").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("launcher-options-${sequence.id.value}").performClick()
+        assertEquals(StartActivityAction.OpenOptions(sequence.id), actions.last())
+        assertFalse(actions.any { it is StartActivityAction.Launch })
 
         val template =
             ActivityTemplate(
@@ -681,12 +733,12 @@ class StartActivityScreenPresentationTest {
         val firstLabel =
             composeTestRule.activity.getString(
                 com.alexandr5476.lifetracing.R.string.manual_history_first_occurrence,
-                offsets[0].id,
+                "UTC${offsets[0].id}",
             )
         val secondLabel =
             composeTestRule.activity.getString(
                 com.alexandr5476.lifetracing.R.string.manual_history_second_occurrence,
-                offsets[1].id,
+                "UTC${offsets[1].id}",
             )
         composeTestRule.onNodeWithText(secondLabel + " \u2713").revealInViewport().assertIsDisplayed()
         composeTestRule.onNodeWithText(firstLabel).revealInViewport().assertIsDisplayed()
@@ -771,9 +823,13 @@ class StartActivityScreenPresentationTest {
         composeTestRule.onNode(sequenceAction).performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(listOf(StartActivityAction.Select(activity.id), StartActivityAction.Select(sequence.id)), actions)
         val options = composeTestRule.activity.getString(R.string.launcher_options_for, "Same")
+        val sequenceOptions = composeTestRule.activity.getString(R.string.launcher_sequence_options_for, "Same")
         for (unmerged in listOf(false, true)) {
             val primary = hasClickAction() and (hasText("Same") or hasAnyDescendant(hasText("Same")))
             composeTestRule.onAllNodes(primary, useUnmergedTree = unmerged).assertCountEquals(2)
+            composeTestRule
+                .onAllNodes(hasContentDescription(sequenceOptions) and hasClickAction(), useUnmergedTree = unmerged)
+                .assertCountEquals(1)
             composeTestRule
                 .onAllNodes(hasContentDescription(options) and hasClickAction(), useUnmergedTree = unmerged)
                 .assertCountEquals(1)
@@ -804,37 +860,24 @@ class StartActivityScreenPresentationTest {
     }
 
     @Test
-    fun pinnedBoundaryMovesAndDragMetadataDoNotOfferImpossibleCommands() {
+    fun boundaryMovesAreDisabledAndMixedOrderIsSubmittedOnce() {
         val first = trackable("First", sequence = true)
         val middle = trackable("Middle")
         val last = trackable("Last", sequence = true)
         val actions = mutableListOf<StartActivityAction>()
         val interaction = StartActivityRouteInteraction()
-        var state by mutableStateOf(homeState(emptyList(), emptyList()))
+        val state = homeState(emptyList(), listOf(first, middle, last))
         composeTestRule.setContent { LifeTracingTheme { StartActivityScreen(state, actions::add, interaction) } }
-        composeTestRule.onAllNodes(hasContentDescription("Move", substring = true)).assertCountEquals(0)
-        state = homeState(emptyList(), listOf(first))
-        composeTestRule.onLazyNode(hasContentDescription("Move First up")).assertIsNotEnabled()
-        composeTestRule.onLazyNode(hasContentDescription("Move First down")).assertIsNotEnabled()
-        state = homeState(emptyList(), listOf(first, middle, last))
-        composeTestRule.onLazyNode(hasContentDescription("Move First up")).assertIsNotEnabled()
-        composeTestRule.onLazyNode(hasContentDescription("Move Last down")).assertIsNotEnabled()
-        composeTestRule
-            .onLazyNode(hasContentDescription("Move Middle up"))
-            .performSemanticsAction(SemanticsActions.OnClick)
+        composeTestRule.onNodeWithText(text(R.string.library_move_up)).assertDoesNotExist()
+        for ((item, boundary) in listOf(first to R.string.library_move_up, last to R.string.library_move_down)) {
+            composeTestRule.onNodeWithText(item.name).performSemanticsAction(SemanticsActions.OnLongClick)
+            composeTestRule.onNodeWithText(text(boundary)).assertIsNotEnabled()
+            androidx.test.espresso.Espresso
+                .pressBack()
+        }
+        composeTestRule.onNodeWithText(middle.name).performSemanticsAction(SemanticsActions.OnLongClick)
+        composeTestRule.onNodeWithText(text(R.string.library_move_up)).performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(StartActivityAction.ReorderPinned(listOf(middle.id, first.id, last.id)), actions.single())
-        state = state.copy(organizationInFlight = true)
-        composeTestRule.onLazyNode(hasContentDescription("Move Middle down")).assertIsNotEnabled()
-        state = state.copy(organizationInFlight = false, organizationFailure = "failure")
-        composeTestRule.onLazyNode(hasContentDescription("Move First up")).assertIsNotEnabled()
-        state = homeState(emptyList(), listOf(last, middle, first))
-        composeTestRule.onLazyNode(hasContentDescription("Move Last up")).assertIsNotEnabled()
-        composeTestRule
-            .onAllNodesWithContentDescription(text(R.string.launcher_drag_handle))[0]
-            .revealInViewport()
-            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
-            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnLongClick))
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility))
     }
 
     @Test
@@ -893,7 +936,7 @@ class StartActivityScreenPresentationTest {
         composeTestRule.waitUntil { interaction.quickEditor != null }
         composeTestRule.onNodeWithText(text(R.string.launcher_cancel)).performSemanticsAction(SemanticsActions.OnClick)
         state = state.copy(searchQuery = "recomposition")
-        composeTestRule.onNodeWithTag("launcher-heading").assertIsFocused()
+        composeTestRule.onNodeWithTag("launcher-search").assertIsFocused()
         composeTestRule.runOnIdle {
             assertEquals(1, actions.count { it is StartActivityAction.Launch })
             assertEquals(null, interaction.quickEditor)
@@ -942,7 +985,7 @@ class StartActivityScreenPresentationTest {
         val interaction = StartActivityRouteInteraction()
         composeTestRule.setContent { LifeTracingTheme { StartActivityScreen(state, actions::add, interaction) } }
         fields.take(2).forEach { field ->
-            val label = composeTestRule.activity.getString(R.string.launcher_field_actual, field.name)
+            val label = field.name
             composeTestRule
                 .onLazyNode(hasText(label) and hasSetTextAction())
                 .performSemanticsAction(SemanticsActions.SetText) {
@@ -1005,7 +1048,7 @@ class StartActivityScreenPresentationTest {
                         ),
                     ),
             )
-        val numberLabel = composeTestRule.activity.getString(R.string.launcher_field_actual, fields[0].name)
+        val numberLabel = fields[0].name
         composeTestRule
             .onLazyNode(hasText(numberLabel) and hasSetTextAction())
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
@@ -1050,7 +1093,7 @@ class StartActivityScreenPresentationTest {
                         } else {
                             R.string.manual_history_second_occurrence
                         },
-                        offset.id,
+                        "UTC${offset.id}",
                     )
                 val label =
                     composeTestRule.activity.getString(
@@ -1087,7 +1130,7 @@ class StartActivityScreenPresentationTest {
             composeTestRule.activity.getString(
                 R.string.launcher_offset_choice,
                 text(R.string.manual_history_started),
-                composeTestRule.activity.getString(R.string.manual_history_second_occurrence, offsets[1].id),
+                composeTestRule.activity.getString(R.string.manual_history_second_occurrence, "UTC${offsets[1].id}"),
             )
         composeTestRule
             .onLazyNode(hasContentDescription(startSecond))
@@ -1173,6 +1216,14 @@ class StartActivityScreenPresentationTest {
                 SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo),
             ).assertCountEquals(0)
         assertEquals(emptyList<StartActivityAction>(), actions)
+        val previousCancel =
+            requireNotNull(
+                composeTestRule
+                    .onNodeWithText(text(R.string.launcher_cancel))
+                    .fetchSemanticsNode()
+                    .config[SemanticsActions.OnClick]
+                    .action,
+            )
         state =
             state.copy(
                 command =
@@ -1190,6 +1241,7 @@ class StartActivityScreenPresentationTest {
             ).assertIsDisplayed()
         composeTestRule.onNodeWithText(text(R.string.launcher_preflight)).assertIsDisplayed()
         composeTestRule.onNodeWithText(text(R.string.launcher_committed)).assertDoesNotExist()
+        composeTestRule.runOnIdle { previousCancel() }
         assertEquals(emptyList<StartActivityAction>(), actions)
         composeTestRule.onNodeWithText(text(R.string.launcher_cancel)).performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(listOf(StartActivityAction.CancelPreflight), actions)
@@ -1309,7 +1361,7 @@ class StartActivityScreenPresentationTest {
         for (instant in listOf(at.plusSeconds(18), preflight.endsAt, preflight.endsAt.plusSeconds(5))) {
             composeTestRule.runOnIdle { now = instant }
             val remaining = if (instant < preflight.endsAt) "0:12" else "0:00"
-            assertEquals(remaining, formatLauncherCountdown(preflightCountdownRemaining(preflight, instant)))
+            assertEquals(remaining, shortClock(preflight.remainingAt(instant)))
             val visual = composeTestRule.activity.getString(R.string.launcher_countdown, remaining)
             val spoken = composeTestRule.activity.getString(R.string.launcher_countdown_remaining, remaining)
             val timer =
@@ -1330,7 +1382,7 @@ class StartActivityScreenPresentationTest {
     }
 
     @Test
-    fun nativeBackAndToolbarBackShareFolderAndNestedEditorContext() {
+    fun nativeBackReturnsToParentFolderAndClosesNestedEditorsInPlace() {
         val actions = mutableListOf<StartActivityAction>()
         val interaction = StartActivityRouteInteraction()
         var exits = 0
@@ -1458,7 +1510,7 @@ class StartActivityScreenPresentationTest {
                 val cancel = composeTestRule.onLazyNode(hasText(label(R.string.launcher_cancel)) and hasClickAction())
                 assertSeparateTargets(complete, cancel)
                 cancel.performSemanticsAction(SemanticsActions.OnClick)
-                composeTestRule.onNodeWithTag("launcher-heading").assertIsFocused()
+                composeTestRule.onNodeWithTag("launcher-search").assertIsFocused()
 
                 val zone = ZoneId.of("Europe/Berlin")
                 val now = Instant.parse("2026-11-01T12:00:00Z")
@@ -1481,7 +1533,7 @@ class StartActivityScreenPresentationTest {
                     return label(
                         R.string.launcher_offset_choice,
                         label(R.string.manual_history_started),
-                        label(occurrence, offsets[index].id),
+                        label(occurrence, "UTC${offsets[index].id}"),
                     )
                 }
                 val firstOffset = composeTestRule.onLazyNode(hasContentDescription(offsetLabel(0)))
@@ -1507,10 +1559,11 @@ class StartActivityScreenPresentationTest {
                 proceed.performSemanticsAction(SemanticsActions.OnClick)
                 assertEquals(StartActivityAction.ConfirmOptionsOverlap, actions.last())
                 state = homeState(emptyList(), listOf(row, trackable("Scaled Sequence", sequence = true)))
-                val up = composeTestRule.onLazyNode(hasContentDescription(label(R.string.launcher_move_up, row.name)))
+                composeTestRule.onLazyNode(hasText(row.name)).performSemanticsAction(SemanticsActions.OnLongClick)
+                val up = composeTestRule.onNodeWithContentDescription(label(R.string.library_pinned_move_up, row.name))
                 val down =
-                    composeTestRule.onLazyNode(
-                        hasContentDescription(label(R.string.launcher_move_down, row.name)),
+                    composeTestRule.onNodeWithContentDescription(
+                        label(R.string.library_pinned_move_down, row.name),
                     )
                 up.assertIsNotEnabled()
                 assertSeparateTargets(up, down)

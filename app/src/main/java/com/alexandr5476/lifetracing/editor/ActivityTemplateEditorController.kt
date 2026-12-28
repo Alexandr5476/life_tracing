@@ -9,6 +9,9 @@ import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DraftIdentity
+import com.alexandr5476.lifetracing.domain.HistoricalFieldChoiceRequired
+import com.alexandr5476.lifetracing.domain.HistoricalFieldDecision
+import com.alexandr5476.lifetracing.domain.HistoricalFieldReview
 import com.alexandr5476.lifetracing.domain.TemplateAuthoringDraftValidator
 import com.alexandr5476.lifetracing.domain.TemplateLibraryPlacement
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
@@ -70,6 +73,7 @@ data class ActivityTemplateEditorState(
     val timerTargetError: Boolean = false,
     val numberDefaultTexts: Map<String, String> = emptyMap(),
     val invalidNumberFields: Set<String> = emptySet(),
+    val historyReview: HistoricalFieldReview? = null,
 )
 
 class ActivityTemplateEditorController internal constructor(
@@ -83,6 +87,7 @@ class ActivityTemplateEditorController internal constructor(
     private val mutableState = MutableStateFlow(ActivityTemplateEditorState())
     val state: StateFlow<ActivityTemplateEditorState> = mutableState
     private val saving = AtomicBoolean()
+    private var reviewDraft: ActivityTemplateDraft? = null
     private val newIdentity = AtomicLong()
     private val loadGeneration = AtomicLong()
 
@@ -204,6 +209,7 @@ class ActivityTemplateEditorController internal constructor(
         if (closed || saving.get() || mutableState.value.save is ActivityTemplateEditorSave.Committed) return
         val ready = mutableState.value.load as? ActivityTemplateEditorLoad.Ready
         val input = mutableState.value
+        if (input.historyReview != null) return
         val hasUnsavedInput =
             input.invalidNumberFields.isNotEmpty() ||
                 (input.timerTargetError && input.timerTargetText.isNotEmpty())
@@ -227,29 +233,30 @@ class ActivityTemplateEditorController internal constructor(
 
     fun save() = submit(null)
 
-    internal fun submit(onLaunch: ((ActivityTemplateDraft) -> Unit)?) {
+    internal fun resolveHistory(
+        review: HistoricalFieldReview,
+        decision: HistoricalFieldDecision?,
+    ) {
+        if (closed || review !== mutableState.value.historyReview || saving.get()) return
+        require(decision == null || decision.review === review)
+        val submitted = requireNotNull(reviewDraft)
+        reviewDraft = null
+        mutableState.update { it.copy(historyReview = null) }
+        if (decision != null) submitDraft(null, submitted.copy(historyDecision = decision))
+    }
+
+    internal fun submit(onLaunch: ((ActivityTemplateDraft) -> Unit)?) = submitDraft(onLaunch, null)
+
+    private fun submitDraft(
+        onLaunch: ((ActivityTemplateDraft) -> Unit)?,
+        reviewed: ActivityTemplateDraft?,
+    ) {
         val ready = mutableState.value.load as? ActivityTemplateEditorLoad.Ready ?: return
         if (!canStartSave()) return
         if (!saving.compareAndSet(false, true)) return
-        val submittedDraft = ready.submittedDraft()
-        val validationFailure =
-            runCatching {
-                TemplateAuthoringDraftValidator.requireValid(
-                    submittedDraft,
-                )
-            }.exceptionOrNull()
-        if (validationFailure != null) {
+        val submittedDraft = reviewed ?: ready.submittedDraft()
+        if (!validSubmission(submittedDraft)) {
             saving.set(false)
-            mutableState.update {
-                it.copy(
-                    save =
-                        (
-                            validationFailure as? Exception ?: IllegalArgumentException(
-                                validationFailure,
-                            )
-                        ).toSaveFailure(),
-                )
-            }
             return
         }
         if (onLaunch != null) {
@@ -269,6 +276,8 @@ class ActivityTemplateEditorController internal constructor(
                 if (!closed) mutableState.update { it.copy(save = ActivityTemplateEditorSave.Committed) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (required: HistoricalFieldChoiceRequired) {
+                awaitHistoryChoice(required.review, submittedDraft)
             } catch (failure: Exception) {
                 if (!closed) mutableState.update { it.copy(save = failure.toSaveFailure()) }
             } finally {
@@ -277,8 +286,27 @@ class ActivityTemplateEditorController internal constructor(
         }
     }
 
+    private fun awaitHistoryChoice(
+        review: HistoricalFieldReview,
+        submitted: ActivityTemplateDraft,
+    ) {
+        if (closed) return
+        reviewDraft = submitted
+        mutableState.update { it.copy(save = ActivityTemplateEditorSave.Idle, historyReview = review) }
+    }
+
+    private fun validSubmission(draft: ActivityTemplateDraft): Boolean =
+        try {
+            TemplateAuthoringDraftValidator.requireValid(draft)
+            true
+        } catch (failure: IllegalArgumentException) {
+            mutableState.update { it.copy(save = failure.toSaveFailure()) }
+            false
+        }
+
     private fun canStartSave(): Boolean =
         !closed &&
+            mutableState.value.historyReview == null &&
             !mutableState.value.discardConfirmationVisible &&
             mutableState.value.save !is ActivityTemplateEditorSave.Committed &&
             !mutableState.value.timerTargetError &&
@@ -294,6 +322,7 @@ class ActivityTemplateEditorController internal constructor(
     private fun canEdit(): Boolean =
         !closed &&
             !saving.get() &&
+            mutableState.value.historyReview == null &&
             !mutableState.value.discardConfirmationVisible &&
             mutableState.value.save !is ActivityTemplateEditorSave.Committed
 
@@ -411,7 +440,8 @@ class ActivityTemplateEditorController internal constructor(
         val message = message ?: "Unable to save the activity template"
         return ActivityTemplateEditorSave.Failure(
             message,
-            message.contains("revision changed concurrently", ignoreCase = true),
+            this is ConcurrentModificationException ||
+                message.contains("revision changed concurrently", ignoreCase = true),
         )
     }
 }

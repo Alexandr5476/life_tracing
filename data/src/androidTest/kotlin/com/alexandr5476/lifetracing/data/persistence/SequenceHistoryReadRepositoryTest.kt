@@ -155,7 +155,7 @@ class SequenceHistoryReadRepositoryTest {
             SequenceHistoryActualValue.Category(SequenceSnapshotCategoryOptionId("sequence-option"), "Option"),
             detail.fields[1].actualValue,
         )
-        assertEquals(1, queries.count { it.startsWith("select * from activity_snapshots where id in") })
+        assertEquals(1, queries.count { it.readsActivitySnapshotBatch() })
         assertEquals(1, queries.count { "from activity_execution_pauses" in it && " in (" in it })
         assertEquals(1, queries.count { "from activity_execution_field_values" in it && " in (" in it })
         assertFalse(queries.any { it.startsWith("insert") || it.startsWith("update") || it.startsWith("delete") })

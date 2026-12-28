@@ -5,23 +5,18 @@ package com.alexandr5476.lifetracing.history
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,11 +34,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.setText
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
@@ -55,6 +49,7 @@ import com.alexandr5476.lifetracing.domain.CategorySequenceExecutionValue
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.NumberExecutionValue
 import com.alexandr5476.lifetracing.domain.NumberSequenceExecutionValue
+import com.alexandr5476.lifetracing.domain.RecordedTime
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceStatus
 import com.alexandr5476.lifetracing.domain.SequenceExecutionFieldValue
 import com.alexandr5476.lifetracing.domain.SequenceHistoryActualValue
@@ -66,18 +61,26 @@ import com.alexandr5476.lifetracing.domain.SequenceIntervalId
 import com.alexandr5476.lifetracing.domain.SequenceIntervalKind
 import com.alexandr5476.lifetracing.domain.SequenceOccurrenceId
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotCategoryOptionId
+import com.alexandr5476.lifetracing.domain.SequenceTimelineDurations
 import com.alexandr5476.lifetracing.domain.SequenceTimelineEdit
 import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.domain.TextSequenceExecutionValue
+import com.alexandr5476.lifetracing.domain.TimelineConflict
 import com.alexandr5476.lifetracing.domain.TimelineSpan
 import com.alexandr5476.lifetracing.domain.isStepClassification
+import com.alexandr5476.lifetracing.domain.previewTimeline
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
 import com.alexandr5476.lifetracing.launcher.parseLauncherNumber
-import com.alexandr5476.lifetracing.ui.components.CategoryCheckbox
+import com.alexandr5476.lifetracing.ui.HistoricalRange
+import com.alexandr5476.lifetracing.ui.components.CompletedContent
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
+import com.alexandr5476.lifetracing.ui.components.RecordDialog
+import com.alexandr5476.lifetracing.ui.components.RecordList
+import com.alexandr5476.lifetracing.ui.components.RecordedResult
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
-import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
-import com.alexandr5476.lifetracing.ui.components.dialogPresentation
+import com.alexandr5476.lifetracing.ui.durationText
+import com.alexandr5476.lifetracing.ui.occurrenceLabel
+import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -143,6 +146,7 @@ internal fun SequenceDetail(
     showTitle: Boolean = true,
     edit: SequenceTimelineEdit = SequenceTimelineEdit(),
     projected: SequenceHistoryDetail? = null,
+    conflict: TimelineConflict? = null,
     enabled: Boolean = true,
 ) {
     val detail = projected ?: canonical
@@ -156,20 +160,14 @@ internal fun SequenceDetail(
         mutableStateOf<String?>(null)
     }
     val rows = remember(detail, edit.stepTimes, edit.intervalTimes, edit.addedPauses) { rows(detail, edit) }
-    val spanChanged = edit.stepTimes.isNotEmpty() || edit.intervalTimes.isNotEmpty() || edit.addedPauses.isNotEmpty()
-    val displayedSpan =
-        remember(rows, detail.root, spanChanged) {
-            val bounds = if (spanChanged) rows.mapNotNull { it.span } else emptyList()
-            TimelineSpan(
-                bounds.minOfOrNull { it.start } ?: detail.root.startedAt,
-                bounds.maxOfOrNull { it.end } ?: detail.root.completedAt,
-            )
-        }
+    val times = remember(detail, edit.stepTimes, edit.intervalTimes, edit.addedPauses) { detail.previewTimeline(edit) }
+    val displayedSpan = times.span
     val locale = LocalConfiguration.current.locales[0]
     Column(Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth().testTag("sequence-history-detail-list"),
+            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
         ) {
             item("sequence:root") {
                 if (showTitle) Text(detail.root.title, style = MaterialTheme.typography.headlineSmall)
@@ -183,28 +181,22 @@ internal fun SequenceDetail(
                     Modifier.testTag("sequence-history-root"),
                 )
                 key(discardGeneration) {
-                    TimelineRootFields(detail, edit, enabled && actions != null, { id, valid ->
-                        invalidRootFields =
-                            ArrayList(if (valid) invalidRootFields - id else (invalidRootFields + id).distinct())
-                    }) { actions?.change?.invoke(canonical, it) }
+                    TimelineRootFields(
+                        detail,
+                        edit,
+                        times.durations,
+                        enabled && actions != null,
+                        invalidRootFields
+                            .isEmpty(),
+                        { id, valid ->
+                            invalidRootFields =
+                                ArrayList(if (valid) invalidRootFields - id else (invalidRootFields + id).distinct())
+                        },
+                    ) { actions?.change?.invoke(canonical, it) }
                 }
             }
             items(rows, key = { it.key }) { row ->
                 val step = row.step
-                val title =
-                    step?.activity?.title ?: stringResource(intervalKindResource(requireNotNull(row.interval).kind))
-                val startZone = step?.child?.originalZoneId ?: detail.originalZoneId
-                val range =
-                    row.span?.let {
-                        compactHistoryRange(
-                            it.start,
-                            it.end,
-                            startZone,
-                            locale,
-                            endZoneId = step?.child?.endZoneId ?: startZone,
-                            includeDate = it.start.atZone(startZone).toLocalDate() != detail.root.primaryLocalDate,
-                        )
-                    }
                 val tag =
                     if (step !=
                         null
@@ -213,25 +205,36 @@ internal fun SequenceDetail(
                     } else {
                         "history-interval-${row.interval!!.id.value}"
                     }
-                Surface(
+                RecordList(
                     onClick = { selected = row.key },
                     enabled = enabled && invalidRootFields.isEmpty(),
                     modifier = Modifier.fillMaxWidth().testTag(tag),
                 ) {
-                    Column(Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
-                        Text(title, style = MaterialTheme.typography.titleSmall)
-                        val status =
-                            step
-                                ?.takeIf {
-                                    it.status != RuntimeOccurrenceStatus.COMPLETED
-                                }?.let { stringResource(occurrenceStatusResource(it.status)) }
+                    if (step != null) {
+                        StepResult(step, edit, times.performed[step.occurrenceId], row.span, detail.originalZoneId)
+                    } else {
+                        val interval = requireNotNull(row.interval)
+                        val span = row.span
+                        val range =
+                            span?.let {
+                                HistoricalRange(it.start, it.end, detail.originalZoneId).clocks(locale)
+                            }
                         Text(
-                            listOfNotNull(range, status).joinToString(" · "),
+                            listOfNotNull(
+                                stringResource(intervalKindResource(interval.kind)),
+                                range,
+                                interval.comment?.takeIf(String::isNotBlank),
+                            ).joinToString(" · "),
+                            modifier =
+                                Modifier
+                                    .heightIn(
+                                        min = LocalMinimumInteractiveComponentSize.current,
+                                    ).padding(vertical = 12.dp),
                             style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
-                HorizontalDivider()
             }
             if (actions != null) {
                 item("sequence:add-pause") {
@@ -241,14 +244,27 @@ internal fun SequenceDetail(
                 }
             }
         }
-        if (actions?.deleteRoot != null) {
+        if (actions?.deleteRoot != null && !changed) {
             TextButton(onClick = {
                 selected = "delete-sequence"
             }, enabled = enabled, modifier = Modifier.testTag("history-delete-sequence")) {
                 Text(stringResource(R.string.history_delete))
             }
         }
-        issue?.let { SequenceMutationIssue(it) }
+        if (issue == SequenceHistoryMutationIssue.TIMELINE_OVERLAP && conflict != null) {
+            Text(
+                stringResource(
+                    R.string.record_conflict,
+                    conflict.first.display(detail.originalZoneId, locale),
+                    conflict.second.display(detail.originalZoneId, locale),
+                    detail.originalZoneId.id,
+                ),
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = MaterialTheme.colorScheme.error,
+            )
+        } else {
+            issue?.let { SequenceMutationIssue(it) }
+        }
         if ((changed || invalidRootFields.isNotEmpty()) && actions != null) {
             Button(
                 onClick = {
@@ -294,10 +310,10 @@ internal fun SequenceDetail(
             }
             selected == "delete-sequence" -> {
                 val decide = rememberHistoryDialogDecision()
-                AlertDialog(
+                RecordDialog(
                     onDismissRequest = { decide(close) },
-                    title = { Text(stringResource(R.string.history_delete)) },
-                    text = {
+                    title = stringResource(R.string.history_delete),
+                    content = {
                         Text(
                             stringResource(
                                 R.string.history_delete_sequence_count,
@@ -386,6 +402,7 @@ internal fun SequenceDetail(
                     detail,
                     row.step,
                     row.span,
+                    times.performed[row.step.occurrenceId]?.duration,
                     edit,
                     enabled && actions != null,
                     close,
@@ -418,6 +435,63 @@ internal fun SequenceDetail(
     }
 }
 
+@Composable
+private fun StepResult(
+    step: SequenceHistoryOccurrence,
+    edit: SequenceTimelineEdit,
+    time: RecordedTime?,
+    span: TimelineSpan?,
+    zone: ZoneId,
+) {
+    val child = step.child
+    val id = step.occurrenceId
+    val values = edit.stepValues[id] ?: child?.fields.orEmpty().mapNotNull { it.recordedValue() }
+    val actual = values.associateBy { it.snapshotFieldId }
+    val summary =
+        buildList {
+            step.repeatIteration?.let { add(stringResource(R.string.history_repeat_iteration, it)) }
+            if (step.status !=
+                RuntimeOccurrenceStatus.COMPLETED
+            ) {
+                add(stringResource(occurrenceStatusResource(step.status)))
+            }
+            child?.fields?.forEach { field ->
+                val value = actual[field.id]
+                val label =
+                    when (value) {
+                        is CategoryExecutionValue ->
+                            field.categoryOptions
+                                .firstOrNull { it.id == value.optionId }
+                                ?.label
+                        else -> field.input(value)
+                    }
+                if (!label.isNullOrBlank()) {
+                    add(
+                        stringResource(
+                            R.string.history_field_value,
+                            field.name,
+                            listOfNotNull(label, field.unit).joinToString(" "),
+                        ),
+                    )
+                }
+            }
+        }
+    val timing =
+        if (span != null && step.status == RuntimeOccurrenceStatus.DELETED_EXECUTION) {
+            RecordedTime(span.start, span.end, zone, null, null)
+        } else {
+            time
+        }
+    CompletedContent(
+        RecordedResult(
+            step.activity.title,
+            edit.stepComments[id] ?: step.activity.shortComment,
+            timing,
+            summary.joinToString(" · "),
+        ),
+    )
+}
+
 /** A dismissed confirmation cannot authorize a later write, even if its native callback is retained. */
 @Composable
 private fun rememberHistoryDialogDecision(): (() -> Unit) -> Unit {
@@ -436,17 +510,27 @@ private fun <K, V> Map<K, V>.changed(
 private fun TimelineRootFields(
     detail: SequenceHistoryDetail,
     edit: SequenceTimelineEdit,
+    durations: SequenceTimelineDurations?,
     editable: Boolean,
+    canCollapse: Boolean,
     validate: (String, Boolean) -> Unit,
     change: (SequenceTimelineEdit) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(stringResource(sequenceStatusResource(detail.root.status)))
-        Text(stringResource(R.string.history_active_duration, sequenceDurationText(detail.root.activeDuration)))
-        Text(stringResource(R.string.history_pause_duration, sequenceDurationText(detail.root.pauseDuration)))
-        Text(stringResource(R.string.history_wall_duration, sequenceDurationText(detail.root.wallDuration)))
-        if (detail.root.planEntryId != null) Text(stringResource(R.string.history_from_plan))
-        OutlinedTextField(
+        TimelineSummary(detail, durations)
+        var expanded by rememberSaveable(detail.root.executionId.value) { mutableStateOf(false) }
+        val toggle = stringResource(if (expanded) R.string.library_expanded else R.string.library_collapsed)
+        if (!expanded) {
+            (edit.rootComment ?: detail.root.shortComment)?.takeIf(String::isNotBlank)?.let { Text(it) }
+        }
+        if (!editable && detail.fields.isEmpty()) return@Column
+        TextButton(
+            enabled = canCollapse || !expanded,
+            onClick = { expanded = !expanded },
+            modifier = Modifier.semantics { stateDescription = toggle },
+        ) { Text(stringResource(R.string.timeline_root_details)) }
+        if (!expanded) return@Column
+        LifeTracingOutlinedTextField(
             edit.rootComment ?: detail.root.shortComment.orEmpty(),
             { next -> change(edit.copy(rootComment = next.takeIf { it != detail.root.shortComment.orEmpty() })) },
             enabled = editable,
@@ -490,16 +574,6 @@ private fun SequenceHistoryField.parse(text: String): SequenceExecutionFieldValu
         CustomFieldType.TEXT -> TextSequenceExecutionValue(id, text)
     }
 
-private fun fieldPresence(
-    value: String?,
-    type: CustomFieldType,
-): Int =
-    when {
-        value == null -> R.string.manual_history_missing_value
-        value.isEmpty() && type == CustomFieldType.TEXT -> R.string.manual_history_present_empty
-        else -> R.string.manual_history_present_value
-    }
-
 @Composable
 private fun RootFieldInput(
     field: SequenceHistoryField,
@@ -525,31 +599,15 @@ private fun RootFieldInput(
         validate(field.id.value, valid)
         if (valid) change(parsed)
     }
-    val restored =
-        if (field.type == CustomFieldType.CATEGORY) {
-            field.categoryOptions
-                .firstOrNull()
-                ?.id
-                ?.value
-        } else {
-            ""
-        }
-    HistoryFieldInput(
-        field.name + field.unit?.let { " ($it)" }.orEmpty(),
-        field.type,
-        field.categoryOptions.map { it.id.value to it.label },
-        raw,
-        editable,
-        "timeline-root-field-${field.id.value}",
-        stringResource(fieldPresence(raw, field.type)),
-        if (invalid) stringResource(R.string.manual_history_invalid_number) else null,
-        {
-            update(it)
-            true
-        },
-        ::update,
-        { missing -> update(restored.takeUnless { missing }) },
-    )
+    val display =
+        FactInput(
+            fieldCaption(field.name, field.unit),
+            field.type,
+            field.categoryOptions.map { it.id.value to it.label },
+            raw,
+            if (invalid) stringResource(R.string.manual_history_invalid_number) else null,
+        )
+    TimelineFieldControl(display, "timeline-root-field-${field.id.value}", editable, ::update)
 }
 
 @Composable
@@ -559,29 +617,18 @@ private fun TimelineDialog(
     done: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val present = dialogPresentation()
-    AlertDialog(
+    RecordDialog(
+        title = title,
         onDismissRequest = close,
-        title = { present { Text(title) } },
-        text = {
-            present {
-                Column(
-                    Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    content = content,
-                )
-            }
-        },
         confirmButton = {
-            present {
-                TextButton(onClick = done, modifier = Modifier.testTag("timeline-apply")) {
-                    Text(stringResource(R.string.activity_editor_done))
-                }
+            TextButton(onClick = done, modifier = Modifier.testTag("timeline-apply")) {
+                Text(stringResource(R.string.activity_editor_done))
             }
         },
         dismissButton = {
-            present { TextButton(onClick = close) { Text(stringResource(R.string.launcher_cancel)) } }
+            TextButton(onClick = close) { Text(stringResource(R.string.launcher_cancel)) }
         },
+        content = content,
     )
 }
 
@@ -589,6 +636,14 @@ private class TimelineMoment(
     val text: String,
     val offset: ZoneOffset?,
 ) {
+    fun changed(
+        initial: Instant,
+        zone: ZoneId,
+    ): Boolean {
+        val original = initial.toHistoricalLocalDateTime(zone)
+        return text != original.text || offset != original.selectedOffset
+    }
+
     fun resolve(zone: ZoneId): Instant? =
         (
             resolveHistoricalLocalDateTime(
@@ -646,14 +701,14 @@ private fun TimelineMomentInput(
     when (resolution) {
         is HistoricalLocalDateTimeResolution.Ambiguous -> {
             Text(stringResource(R.string.manual_history_ambiguous_time))
-            Row {
-                resolution.offsets.forEach { offset ->
+            androidx.compose.foundation.layout.FlowRow {
+                resolution.offsets.forEachIndexed { index, offset ->
                     FilterChip(
                         selected = offset == current.offset,
                         enabled = editable,
                         modifier = Modifier.testTag("$tag-offset-${offset.id}"),
                         onClick = { moment.value = TimelineMoment(current.text, offset) },
-                        label = { Text(offset.id) },
+                        label = { Text(offset.occurrenceLabel(index)) },
                     )
                 }
             }
@@ -697,10 +752,27 @@ private fun TimelineIntervalDialog(
             }
         },
     ) {
-        TimelineMomentInput(R.string.timeline_start, start, zone, editable, "timeline-start")
-        TimelineMomentInput(R.string.timeline_end, end, zone, editable, "timeline-end")
+        val range =
+            HistoricalRange(start.value.resolve(zone) ?: initial.start, end.value.resolve(zone) ?: initial.end, zone)
+        TimelineMomentInput(
+            R.string.timeline_start,
+            start,
+            zone,
+            editable,
+            "timeline-start",
+            range.endpointLabel(R.string.timeline_start, requireNotNull(range.first)),
+        )
+        TimelineMomentInput(
+            R.string.timeline_end,
+            end,
+            zone,
+            editable,
+            "timeline-end",
+            range.endpointLabel(R.string.timeline_end, range.last),
+        )
+        Text(zone.id, style = MaterialTheme.typography.bodySmall)
         if (interval == null) {
-            OutlinedTextField(
+            LifeTracingOutlinedTextField(
                 comment,
                 { comment = it },
                 label = { Text(stringResource(R.string.history_short_comment)) },
@@ -734,6 +806,7 @@ private fun TimelineStepDialog(
     detail: SequenceHistoryDetail,
     step: SequenceHistoryOccurrence,
     span: TimelineSpan?,
+    activeDuration: java.time.Duration?,
     edit: SequenceTimelineEdit,
     editable: Boolean,
     close: () -> Unit,
@@ -741,8 +814,8 @@ private fun TimelineStepDialog(
     delete: (() -> Unit)?,
     remove: (() -> Unit)?,
 ) {
-    val zone = step.child?.originalZoneId ?: detail.originalZoneId
-    val endZone = step.child?.endZoneId ?: zone
+    val zone = step.startZone(detail.originalZoneId)
+    val endZone = step.endZone(detail.originalZoneId)
     val start = rememberMoment(span?.start ?: detail.root.startedAt, zone)
     val end = rememberMoment(span?.end ?: detail.root.completedAt, endZone)
     val id = step.occurrenceId
@@ -773,7 +846,7 @@ private fun TimelineStepDialog(
                 return@done
             }
             var next = edit.copy(stepComments = edit.stepComments.changed(id, comment, originalComment))
-            if (canTime) {
+            if (canTime && (start.value.changed(span.start, zone) || end.value.changed(span.end, endZone))) {
                 val first = start.value.resolve(zone)
                 val last = end.value.resolve(endZone)
                 if (first == null || last == null) {
@@ -819,15 +892,20 @@ private fun TimelineStepDialog(
         },
     ) {
         if (span != null) {
-            val splitZones = zone != endZone
-            val offsetChanges = zone.rules.getOffset(span.start) != endZone.rules.getOffset(span.end)
+            val range =
+                HistoricalRange(
+                    start.value.resolve(zone) ?: span.start,
+                    end.value.resolve(endZone) ?: span.end,
+                    zone,
+                    endZone,
+                )
             TimelineMomentInput(
                 R.string.timeline_start,
                 start,
                 zone,
                 canTime,
                 "timeline-start",
-                historicalEndpointLabel(R.string.timeline_start, zone, span.start, splitZones, offsetChanges),
+                range.endpointLabel(R.string.timeline_start, requireNotNull(range.first)),
             )
             TimelineMomentInput(
                 R.string.timeline_end,
@@ -835,11 +913,11 @@ private fun TimelineStepDialog(
                 endZone,
                 canTime,
                 "timeline-end",
-                historicalEndpointLabel(R.string.timeline_end, endZone, span.end, splitZones, offsetChanges),
+                range.endpointLabel(R.string.timeline_end, range.last),
             )
-            if (!splitZones) Text(zone.id, style = MaterialTheme.typography.bodySmall)
+            if (!range.splitZones) Text(zone.id, style = MaterialTheme.typography.bodySmall)
         }
-        OutlinedTextField(
+        LifeTracingOutlinedTextField(
             comment,
             { comment = it },
             enabled = editable,
@@ -859,15 +937,7 @@ private fun TimelineStepDialog(
                     stringResource(
                         R.string.history_field_value,
                         field.name,
-                        historyConfigured(
-                            field.configuredValue,
-                            field.categoryOptions.associate {
-                                it.id to
-                                    it.label
-                            },
-                            field.displayPrecision,
-                            field.unit,
-                        ),
+                        field.configuredText(),
                     ),
                 )
             }
@@ -881,14 +951,7 @@ private fun TimelineStepDialog(
             Text(stringResource(R.string.history_deleted_child), Modifier.testTag("sequence-deleted-${id.value}"))
         }
         Text(historyTracking(step.activity.timeTrackingMode, step.activity.timerTarget))
-        step.child?.let { child ->
-            Text(
-                stringResource(
-                    R.string.history_actual_duration,
-                    child.activeDuration?.let(::sequenceDurationText) ?: stringResource(R.string.history_missing_value),
-                ),
-            )
-        }
+        activeDuration?.let { Text(stringResource(R.string.history_actual_duration, durationText(it))) }
         if (step.completionReason in
             setOf(
                 com.alexandr5476.lifetracing.domain.OccurrenceCompletionReason.JUMP,
@@ -917,136 +980,61 @@ private fun TimelineStepDialog(
 }
 
 @Composable
-internal fun HistoryFieldInput(
-    name: String,
-    type: CustomFieldType,
-    options: List<Pair<String, String>>,
-    value: String?,
-    enabled: Boolean,
-    tag: String,
-    presence: String,
-    issue: String?,
-    input: (String) -> Boolean,
-    select: (String) -> Unit,
-    missing: (Boolean) -> Unit,
-    optionTag: (String) -> String = { "$tag-option-$it" },
-) {
-    Column(Modifier.testTag("$tag-group").semantics { issue?.let { error(it) } }) {
-        if (type == CustomFieldType.CATEGORY) {
-            HistoryCategoryChoices(name, options, value, enabled, select, optionTag)
-        } else {
-            LifeTracingOutlinedTextField(
-                value.orEmpty(),
-                { input(it) },
-                enabled = enabled,
-                label = { Text(name) },
-                isError = issue != null,
-                supportingText = issue?.let { { Text(it) } },
-                modifier =
-                    Modifier.then(manualEntryInputTarget(enabled)).fillMaxWidth().testTag(tag).semantics {
-                        stateDescription = presence
-                        issue?.let { error(it) }
-                        setText { enabled && input(it.text) }
-                    },
-            )
-        }
-        val label =
-            stringResource(
-                if (value ==
-                    null
-                ) {
-                    R.string.manual_history_restore_value
-                } else {
-                    R.string.manual_history_set_missing
-                },
-            )
-        TextButton(
-            onClick = { missing(value != null) },
-            enabled = enabled,
-            modifier =
-                Modifier.testTag("$tag-missing").semantics {
-                    contentDescription = "$name · $label"
-                    stateDescription = presence
-                },
-        ) { Text(label) }
-    }
-}
-
-@Composable
-private fun HistoryCategoryChoices(
-    name: String,
-    options: List<Pair<String, String>>,
-    value: String?,
-    enabled: Boolean,
-    select: (String) -> Unit,
-    optionTag: (String) -> String,
-) {
-    Text(name)
-    val binary = options.asCheckboxOptions { it.second }
-    if (binary != null) {
-        CategoryCheckbox(name, value?.let { it == binary.yes.first }, enabled) {
-            select(if (it) binary.yes.first else binary.no.first)
-        }
-    } else {
-        options.forEach { (id, label) ->
-            FilterChip(
-                value == id,
-                { select(id) },
-                enabled = enabled,
-                label = { Text(label) },
-                modifier =
-                    Modifier.testTag(optionTag(id)).semantics {
-                        contentDescription = "$name · $label"
-                        selected =
-                            value == id
-                    },
-            )
-        }
-    }
-}
-
-@Composable
 private fun TimelineField(
     field: ActivityHistoryField,
     value: String?,
     editable: Boolean,
     change: (String?) -> Unit,
 ) {
-    val options = field.categoryOptions.map { it.id.value to it.label }
-    HistoryFieldInput(
-        field.name + field.unit?.let { " ($it)" }.orEmpty(),
-        field.type,
-        options,
-        value,
-        editable,
-        "timeline-field-${field.id.value}",
-        stringResource(
-            if (value ==
-                null
-            ) {
-                R.string.manual_history_missing_value
-            } else {
-                R.string.manual_history_present_value
+    val display =
+        FactInput(
+            fieldCaption(field.name, field.unit),
+            field.type,
+            field.categoryOptions.map { it.id.value to it.label },
+            value,
+            null,
+        )
+    TimelineFieldControl(display, "timeline-field-${field.id.value}", editable, change)
+}
+
+@Composable
+private fun TimelineFieldControl(
+    field: FactInput,
+    tag: String,
+    enabled: Boolean,
+    change: (String?) -> Unit,
+) {
+    val restored = if (field.type == CustomFieldType.CATEGORY) field.options.firstOrNull()?.first else ""
+    FactValueField(
+        field,
+        FieldTargets(tag),
+        EntryFieldActions(
+            enabled,
+            input = {
+                change(it)
+                true
             },
+            choose = change,
+            toggleMissing = { change(if (field.missing) restored else null) },
         ),
-        null,
-        {
-            change(it)
-            true
-        },
-        { change(it) },
-        { missing ->
-            change(
-                if (missing) {
-                    null
-                } else if (field.type ==
-                    CustomFieldType.CATEGORY
-                ) {
-                    options.firstOrNull()?.first
-                } else {
-                    ""
-                },
-            )
-        },
     )
+}
+
+private fun TimelineSpan.display(
+    zone: ZoneId,
+    locale: java.util.Locale,
+): String = HistoricalRange(start, end, zone).conflict(locale)
+
+@Composable
+private fun TimelineSummary(
+    detail: SequenceHistoryDetail,
+    durations: SequenceTimelineDurations?,
+) {
+    Text(stringResource(sequenceStatusResource(detail.root.status)))
+    if (durations != null) {
+        sequenceMetrics(durations.active, durations.pause, durations.wall).forEach { Text(it) }
+    } else {
+        Text(stringResource(R.string.timeline_check_times), color = MaterialTheme.colorScheme.error)
+    }
+    if (detail.root.planEntryId != null) Text(stringResource(R.string.history_from_plan))
 }

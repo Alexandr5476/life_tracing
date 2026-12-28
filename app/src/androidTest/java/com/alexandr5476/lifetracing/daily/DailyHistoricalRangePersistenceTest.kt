@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.test.core.app.ApplicationProvider
 import com.alexandr5476.lifetracing.data.persistence.RuntimeRecoveryStore
@@ -167,11 +168,38 @@ class DailyHistoricalRangePersistenceTest {
                     presentation.value =
                         DailyPresentationState(primaryDate, DailyDateRelation.PAST, DailyLoadState.Content(read))
                 }
-                val offsetChanges = start.atZone(zone).offset != end.atZone(endZone).offset
-                val first = endpoint(start, zone, false, offsetChanges)
-                val last = endpoint(end, endZone, includeDate, offsetChanges)
-                val expected = if (zone == endZone) "$first – $last" else "$first · $zone – $last · $endZone"
-                val rows = compose.onAllNodesWithText(expected)
+                val locale = compose.activity.resources.configuration.locales[0]
+                val clock = DateTimeFormatter.ofPattern("HH:mm", locale)
+                val rows =
+                    compose.onAllNodesWithText(
+                        clock.format(start.atZone(zone)) + "–" + clock.format(end.atZone(endZone)),
+                    )
+                val spoken =
+                    if (includeDate) {
+                        DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+                    } else {
+                        DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
+                    }
+                val local = spoken.withLocale(locale)
+                val split = zone != endZone
+                val change = start.atZone(zone).offset != end.atZone(endZone).offset
+                listOf(start to zone, end to endZone).forEach { (instant, region) ->
+                    val endpoint = instant.atZone(region)
+                    compose
+                        .onAllNodesWithContentDescription(
+                            local.format(endpoint),
+                            substring = true,
+                        ).assertCountEquals(3)
+                    compose.onAllNodesWithContentDescription(region.id, substring = true).assertCountEquals(3)
+                    if (change || split) {
+                        compose
+                            .onAllNodesWithContentDescription(
+                                "UTC" + endpoint.offset.id,
+                                substring = true,
+                            ).assertCountEquals(3)
+                    }
+                }
+                compose.onAllNodesWithText("UTC", substring = true).assertCountEquals(0)
                 rows.assertCountEquals(3)
                 repeat(3) { rows[it].revealInViewport().assertIsDisplayed() }
                 assertEquals(completedActivity, store.activity(activity.id))
@@ -184,19 +212,5 @@ class DailyHistoricalRangePersistenceTest {
             context.deleteDatabase(name)
             TimeZone.setDefault(originalDeviceZone)
         }
-    }
-
-    private fun endpoint(
-        instant: Instant,
-        zone: ZoneId,
-        includeDate: Boolean,
-        showOffset: Boolean,
-    ): String {
-        val local = instant.atZone(zone)
-        val locale = compose.activity.resources.configuration.locales[0]
-        val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).format(local)
-        val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(local)
-        return (if (includeDate) "$date · " else "") + time +
-            (if (showOffset) " (UTC" + local.offset.id + ")" else "")
     }
 }

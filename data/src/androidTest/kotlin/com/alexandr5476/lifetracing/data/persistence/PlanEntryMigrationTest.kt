@@ -120,18 +120,28 @@ class PlanEntryMigrationTest {
     }
 
     @Test
-    fun freshAndMigratedDatabaseKeepV10PlanChronology() {
+    fun v10KeepsOriginalChronologyAndV16AllowsLogicalPastOnlyForSequences() {
         val fresh = LifeTracingDatabase.builder(context, names[2]).allowMainThreadQueries().build()
         val freshDb = fresh.openHelper.readableDatabase
-        assertEquals(HISTORY_ENDPOINT_VERSION.toLong(), freshDb.long("PRAGMA user_version"))
+        assertEquals(HISTORY_FIELDS_VERSION.toLong(), freshDb.long("PRAGMA user_version"))
         val freshSql = freshDb.text("SELECT sql FROM sqlite_master WHERE name = 'plan_entries'")
         assertTrue(freshSql.contains("fulfilled_at_ms") && freshSql.contains("created_at_ms"))
         fresh.close()
 
-        LifeTracingMigrationTestDatabaseFactory.createVersion9(helper, names[5]).close()
+        val v9Sql =
+            LifeTracingMigrationTestDatabaseFactory.createVersion9(helper, names[5]).use {
+                it.text("SELECT sql FROM sqlite_master WHERE name = 'plan_entries'")
+            }
         helper.runMigrationsAndValidate(names[5], 10, true, MIGRATION_9_10).use { migrated ->
             assertEquals(10L, migrated.long("PRAGMA user_version"))
-            assertEquals(freshSql, migrated.text("SELECT sql FROM sqlite_master WHERE name = 'plan_entries'"))
+            assertEquals(v9Sql, migrated.text("SELECT sql FROM sqlite_master WHERE name = 'plan_entries'"))
+            assertEquals(
+                v9Sql.replace(
+                    "OR `fulfilled_at_ms` >= `created_at_ms`",
+                    "OR `fulfilled_at_ms` >= `created_at_ms` OR `trackable_kind` = 'SEQUENCE'",
+                ),
+                freshSql,
+            )
         }
     }
 

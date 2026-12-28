@@ -261,13 +261,14 @@ internal abstract class PlanEntryDao {
     ): Int
 
     @Query(
-        "UPDATE plan_entries SET status = 'FULFILLED', fulfilled_sequence_execution_id = :executionId, fulfilled_activity_execution_id = NULL, fulfilled_at_ms = :atMs, cancelled_at_ms = NULL, updated_at_ms = :atMs WHERE id = :id AND status = 'PLANNED' AND trackable_kind = 'SEQUENCE' AND sequence_plan_snapshot_id = :snapshotId",
+        "UPDATE plan_entries SET status = 'FULFILLED', fulfilled_sequence_execution_id = :executionId, fulfilled_activity_execution_id = NULL, fulfilled_at_ms = :atMs, cancelled_at_ms = NULL, updated_at_ms = MAX(updated_at_ms, :commandAtMs) WHERE id = :id AND status = 'PLANNED' AND trackable_kind = 'SEQUENCE' AND sequence_plan_snapshot_id = :snapshotId",
     )
     abstract fun fulfillSequence(
         id: String,
         snapshotId: String,
         executionId: String,
         atMs: Long,
+        commandAtMs: Long = atMs,
     ): Int
 
     @Query(
@@ -310,7 +311,8 @@ internal abstract class PlanEntryDao {
     @Query(
         "SELECT snapshots.id, snapshots.name, snapshots.short_comment, snapshots.source_template_id, " +
             "snapshots.source_revision, snapshots.time_tracking_mode, snapshots.timer_target_ms " +
-            "FROM activity_snapshots AS snapshots INNER JOIN activity_snapshot_settings AS settings " +
+            "FROM (" + DISPLAY_ACTIVITY_SNAPSHOTS + ") AS snapshots " +
+            "INNER JOIN activity_snapshot_settings AS settings " +
             "ON settings.snapshot_id = snapshots.id WHERE snapshots.id IN (:ids)",
     )
     abstract fun activitySummaries(ids: List<String>): List<PlanActivitySnapshotSummaryRow>

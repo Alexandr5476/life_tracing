@@ -2,6 +2,7 @@
 
 package com.alexandr5476.lifetracing.editor
 
+import com.alexandr5476.lifetracing.domain.ActivityCategoryOptionDraft
 import com.alexandr5476.lifetracing.domain.ActivityFieldDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplate
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
@@ -10,6 +11,9 @@ import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DraftIdentity
+import com.alexandr5476.lifetracing.domain.HistoricalFieldChoiceRequired
+import com.alexandr5476.lifetracing.domain.HistoricalFieldDecision
+import com.alexandr5476.lifetracing.domain.HistoricalFieldReview
 import com.alexandr5476.lifetracing.domain.TemplateLibraryPlacement
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.launcher.parseLauncherNumber
@@ -22,6 +26,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.Instant
@@ -815,6 +820,80 @@ class ActivityTemplateEditorControllerTest {
                 controller.close()
             }
         }
+
+    @Test
+    fun fieldReviewFreezesReplacementIdentitiesAndRejectsDismissedCallbacks() =
+        runBlocking {
+            val original = templateWithField(numberField())
+            val saves = mutableListOf<ActivityTemplateDraft>()
+            val controller =
+                existingController(
+                    load = { original },
+                    save = { id, rev, draft, _ ->
+                        val review = HistoricalFieldReview(id, rev, original.name, draft.fields, 2, "history")
+                        if (draft.historyDecision?.review != review) throw HistoricalFieldChoiceRequired(review)
+                        saves += draft
+                        original
+                    },
+                )
+            controller.awaitReady()
+            controller.updateDraft { it.copy(fields = listOf(it.fields.single().copy(unit = "m"))) }
+
+            suspend fun review(): HistoricalFieldReview {
+                controller.save()
+                return withTimeout(
+                    2_000,
+                ) { requireNotNull(controller.state.first { it.historyReview != null }.historyReview) }
+            }
+
+            fun choice(review: HistoricalFieldReview) =
+                HistoricalFieldDecision(
+                    review,
+                    mapOf((review.defaults.single().identity as DraftIdentity.New).key to false),
+                )
+            val cancelled = review()
+            controller.updateDraft { it.copy(name = "Stale edit") }
+            controller.resolveHistory(cancelled, null)
+            assertTrue(saves.isEmpty())
+            assertEquals(
+                original.name,
+                controller.state.value
+                    .readyDraft()
+                    ?.name,
+            )
+            val confirmed = review()
+            controller.resolveHistory(cancelled, choice(cancelled))
+            assertTrue(saves.isEmpty())
+            assertThrows(IllegalArgumentException::class.java) { HistoricalFieldDecision(confirmed, emptyMap()) }
+            controller.resolveHistory(confirmed, choice(confirmed))
+            controller.resolveHistory(confirmed, choice(confirmed))
+            controller.awaitCommitted()
+            assertEquals(confirmed.addedFields, saves.single().fields)
+            assertEquals(choice(confirmed), saves.single().historyDecision)
+        }
+
+    @Test
+    fun historyReviewShowsZeroUnitTextAndTheCategoryChosenByIdentity() {
+        val number = ActivityFieldDraft(DraftIdentity.New("amount"), 0, "Distance", CustomFieldType.NUMBER, "m", 2, 0L)
+        val text =
+            ActivityFieldDraft(DraftIdentity.New("text"), 1, "When", CustomFieldType.TEXT, defaultText = "Morning")
+        val category =
+            ActivityFieldDraft(
+                DraftIdentity.New("cat"),
+                2,
+                "Place",
+                CustomFieldType.CATEGORY,
+                defaultCategoryOption = DraftIdentity.New("trip"),
+                categoryOptions =
+                    listOf(
+                        ActivityCategoryOptionDraft(DraftIdentity.New("home"), 0, "Home"),
+                        ActivityCategoryOptionDraft(DraftIdentity.New("trip"), 1, "Out"),
+                    ),
+            )
+        assertEquals("0 m", number.historicalDefaultLabel())
+        assertEquals("Morning", text.historicalDefaultLabel())
+        assertEquals("Out", category.historicalDefaultLabel())
+    }
 
     private fun CoroutineScope.controller(
         target: ActivityTemplateEditorTarget = ActivityTemplateEditorTarget.New,

@@ -849,7 +849,7 @@ class PlanEntryDatabaseTest {
         assertEquals(prepared[0].identity, reads.getFocusedAction(created[0].id).identity)
         val changed = live.startActivityFromPlan(prepared[0].identity, instant(4), instant(4), ZoneId.of("UTC"))
         assertEquals(snapshotIds[0], changed.snapshotId)
-        assertEquals("Activity", (live.getActiveRuntime() as ActiveActivityRuntime).snapshot.name)
+        assertEquals("Mutable v2", (live.getActiveRuntime() as ActiveActivityRuntime).snapshot.name)
         assertEquals(4_000L, database.activityTemplateDao().getUserState("activity-template")?.lastUsedAtMs)
         live.completeActiveActivity(instant(5))
 
@@ -857,7 +857,7 @@ class PlanEntryDatabaseTest {
         assertEquals(prepared[1].identity, reads.getFocusedAction(created[1].id).identity)
         val archived = live.startActivityFromPlan(prepared[1].identity, instant(7), instant(7), ZoneId.of("UTC"))
         assertEquals(snapshotIds[1], archived.snapshotId)
-        assertEquals("Activity", (live.getActiveRuntime() as ActiveActivityRuntime).snapshot.name)
+        assertEquals("Mutable v2", (live.getActiveRuntime() as ActiveActivityRuntime).snapshot.name)
         assertEquals(7_000L, database.activityTemplateDao().getUserState("activity-template")?.lastUsedAtMs)
         live.completeActiveActivity(instant(8))
 

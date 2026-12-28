@@ -42,7 +42,7 @@ import com.alexandr5476.lifetracing.domain.StatisticsSeriesDetail
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.TimerZeroBehavior
-import com.alexandr5476.lifetracing.plan.PlanExecutionCommit
+import com.alexandr5476.lifetracing.launcher.LauncherCommit
 import com.alexandr5476.lifetracing.plan.PlanExecutionDurableCommand
 import com.alexandr5476.lifetracing.runtime.AndroidRuntimeCoordinator
 import com.alexandr5476.lifetracing.runtime.AndroidRuntimeDeadlineScheduler
@@ -178,7 +178,7 @@ internal class SequenceAuthorizationJourney(
             executePlanCommand(
                 PlanExecutionDurableCommand(focused.identity, false, emptyList(), start, zone),
                 store.live,
-            ) as PlanExecutionCommit.Sequence
+            ) as LauncherCommit.Sequence
         ).executionId
     private val accepted = runtime()
     private val paused = store.live.pauseActiveSequence(execution, start.plusSeconds(1))

@@ -21,6 +21,7 @@ import java.time.ZoneOffset
 
 enum class StartOptionsIssue {
     INVALID_START,
+    INVALID_ELAPSED,
     INVALID_END,
     NONEXISTENT_START,
     NONEXISTENT_END,

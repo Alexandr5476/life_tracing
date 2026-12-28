@@ -10,25 +10,16 @@
 
 package com.alexandr5476.lifetracing.launcher
 
-import android.os.SystemClock
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -38,24 +29,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
@@ -65,31 +51,49 @@ import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityLaunchMainValue
 import com.alexandr5476.lifetracing.domain.ActivityTemplateField
+import com.alexandr5476.lifetracing.domain.CatalogPrimary
+import com.alexandr5476.lifetracing.domain.CategoryOptionId
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.Folder
+import com.alexandr5476.lifetracing.domain.FolderId
+import com.alexandr5476.lifetracing.domain.LibraryContents
+import com.alexandr5476.lifetracing.domain.LibraryKindFilter
 import com.alexandr5476.lifetracing.domain.LibraryLaunchTarget
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
-import com.alexandr5476.lifetracing.domain.LibraryTrackableKind
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.domain.catalogActions
 import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorRoute
 import com.alexandr5476.lifetracing.editor.LocalLauncherCreation
 import com.alexandr5476.lifetracing.editor.SequenceTemplateEditorRoute
+import com.alexandr5476.lifetracing.history.EntryFieldActions
+import com.alexandr5476.lifetracing.history.TemplateEntryField
 import com.alexandr5476.lifetracing.history.proposedNumber
+import com.alexandr5476.lifetracing.ui.components.CatalogControls
+import com.alexandr5476.lifetracing.ui.components.CatalogItemsSection
+import com.alexandr5476.lifetracing.ui.components.CatalogKindSelector
+import com.alexandr5476.lifetracing.ui.components.CatalogOrderActions
+import com.alexandr5476.lifetracing.ui.components.CatalogOrganizationDialog
+import com.alexandr5476.lifetracing.ui.components.CatalogRow
 import com.alexandr5476.lifetracing.ui.components.CatalogSearchField
-import com.alexandr5476.lifetracing.ui.components.CategoryCheckbox
+import com.alexandr5476.lifetracing.ui.components.CatalogSection
+import com.alexandr5476.lifetracing.ui.components.CatalogSections
+import com.alexandr5476.lifetracing.ui.components.CatalogTap
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
-import com.alexandr5476.lifetracing.ui.components.LifeTracingLinearProgressIndicator
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.PinnedOrder
+import com.alexandr5476.lifetracing.ui.components.RecordList
+import com.alexandr5476.lifetracing.ui.components.RecordStyle
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
-import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
+import com.alexandr5476.lifetracing.ui.components.catalogItems
+import com.alexandr5476.lifetracing.ui.components.catalogMatches
+import com.alexandr5476.lifetracing.ui.components.catalogPagePadding
+import com.alexandr5476.lifetracing.ui.components.startOptionsLabel
+import com.alexandr5476.lifetracing.ui.occurrenceLabel
 import com.alexandr5476.lifetracing.ui.theme.spacing
-import kotlinx.coroutines.delay
-import java.time.Duration
-import java.time.Instant
 
 private val LocalCatalogPin =
     androidx.compose.runtime
@@ -97,22 +101,6 @@ private val LocalCatalogPin =
             null
         }
 private val LocalReplacingActivity = androidx.compose.runtime.staticCompositionLocalOf { false }
-
-private fun <T> LauncherLoad<T>.mapLoaded(change: (T) -> T): LauncherLoad<T> =
-    if (this is LauncherLoad.Content) LauncherLoad.Content(change(value)) else this
-
-private fun StartActivityState.activitiesOnly() =
-    copy(
-        home =
-            home.mapLoaded {
-                it.copy(
-                    recent = it.recent.filter { item -> item.id is LibraryTemplateId.Activity },
-                    pinned = it.pinned.filter { item -> item.id is LibraryTemplateId.Activity },
-                )
-            },
-        search = search.mapLoaded { it.filter { item -> item.id is LibraryTemplateId.Activity } },
-        browse = browse.mapLoaded { it.copy(sequences = emptyList()) },
-    )
 
 @Composable
 internal fun StartActivityRoute(
@@ -124,17 +112,8 @@ internal fun StartActivityRoute(
     isRouteVisible: Boolean = true,
 ) {
     val controller = session.controller
-    val state by controller.state.collectAsState()
-    PendingScreenRead(
-        state.home == LauncherLoad.Loading ||
-            state.browse == LauncherLoad.Loading ||
-            state.search == LauncherLoad.Loading ||
-            state.options == LauncherLoad.Loading ||
-            state.selected == LauncherLoad.Loading ||
-            state.command is LauncherCommandState.Checking ||
-            state.command is LauncherCommandState.Committing ||
-            state.command is LauncherCommandState.Committed,
-    )
+    val state = controller.state.collectAsState().value
+    PendingScreenRead(state.pending())
     val exitPolicy = session.exitPolicy
     val exitRoute = {
         exitPolicy.requestExit(controller::arbitrateRouteExit, onBack, onCommitted)
@@ -147,22 +126,43 @@ internal fun StartActivityRoute(
         return
     }
     val replacing = controller.replaceCommand != null
+    val hasCatalog = (state.home as? LauncherLoad.Content)?.value?.hasBrowseableContents == true
+    LaunchedEffect(controller, hasCatalog, isRouteVisible) {
+        if (isRouteVisible && hasCatalog && controller.state.value.browse == LauncherLoad.Idle) {
+            controller.dispatch(StartActivityAction.Browse(null))
+        }
+    }
     androidx.compose.runtime.CompositionLocalProvider(
         LocalReplacingActivity provides replacing,
         LocalCatalogPin provides if (isRouteVisible && !replacing) controller::changeItemPin else null,
     ) {
         StartActivityScreen(
-            if (replacing) state.activitiesOnly() else state,
-            controller::dispatch,
+            state,
+            { action ->
+                val cancel = action == StartActivityAction.CancelPreflight || action == StartActivityAction.CloseOptions
+                if (session.fromLibrary && cancel) {
+                    if (isRouteVisible && controller.state.value.command === state.command) exitRoute()
+                } else {
+                    controller.dispatch(action)
+                }
+            },
             session.interaction,
             onCreateTemplate = onCreateTemplate,
             onCreateSequence = onCreateSequence,
-            optionsFromLibrary = session.optionsFromLibrary,
+            fromLibrary = session.fromLibrary,
             liveSwitchPreviews = controller.liveSwitchPreviews,
             onRouteBack = exitRoute,
             isRouteVisible = isRouteVisible,
         )
     }
+}
+
+private fun StartActivityState.pending(): Boolean {
+    val reading = listOf(home, browse, search, options, selected).any { it == LauncherLoad.Loading }
+    return reading ||
+        command is LauncherCommandState.Checking ||
+        command is LauncherCommandState.Committing ||
+        command is LauncherCommandState.Committed
 }
 
 @Composable
@@ -221,20 +221,24 @@ internal fun StartActivityScreen(
     onAction: (StartActivityAction) -> Unit,
     interaction: StartActivityRouteInteraction,
     isRouteVisible: Boolean = true,
-    optionsFromLibrary: Boolean = false,
+    fromLibrary: Boolean = false,
     liveSwitchPreviews: kotlinx.coroutines.flow.Flow<LiveSwitchPreview?> = emptyLiveSwitchPreviews,
     onCreateTemplate: () -> Unit = {},
     onCreateSequence: () -> Unit = {},
     onRouteBack: () -> Unit = {},
 ) {
     val replacementMode = LocalReplacingActivity.current
+    var chosenType by rememberSaveable { mutableStateOf(LibraryKindFilter.ALL) }
+    val filter = if (replacementMode) LibraryKindFilter.ACTIVITIES else chosenType
+    val home = (state.home as? LauncherLoad.Content)?.value
+    val order = remember(home?.pinned, filter) { PinnedOrder(home?.pinned.orEmpty(), filter) }
     val selected = state.selected
     val quickEditor = interaction.quickEditor
     val quickTarget =
         ((selected as? LauncherLoad.Content)?.value as? LibraryLaunchTarget.Activity)
             ?.takeIf { it.id == quickEditor?.targetId && it.mainValue?.fieldId == quickEditor.fieldId }
     val options: (LibraryTemplateId) -> Unit = { id ->
-        if (id is LibraryTemplateId.Activity) onAction(StartActivityAction.OpenOptions(id.id))
+        onAction(StartActivityAction.OpenOptions(id))
     }
     val select: (LibraryTemplateId) -> Unit = { id ->
         interaction.select(id)
@@ -245,21 +249,16 @@ internal fun StartActivityScreen(
         val target = (selected as? LauncherLoad.Content)?.value ?: return@LaunchedEffect
         interaction.resolveSelection(target)?.let(onAction)
     }
+    val cancelQuick = if (fromLibrary) onRouteBack else interaction::cancelQuickEditor
     val navigateBack = {
         when {
             state.command is LauncherCommandState.Committing ||
                 state.command is LauncherCommandState.Committed ||
                 state.command is LauncherCommandState.CommittedCoordinationFailure -> onRouteBack()
             state.oneOff != null -> onAction(StartActivityAction.CloseOneOff)
-            state.options != LauncherLoad.Idle ->
-                if (optionsFromLibrary) {
-                    onRouteBack()
-                } else {
-                    onAction(
-                        StartActivityAction.CloseOptions,
-                    )
-                }
+            state.hasOptions -> onAction(StartActivityAction.CloseOptions)
             state.command != LauncherCommandState.Idle -> onRouteBack()
+            quickEditor != null -> cancelQuick()
             interaction.browsePath.isNotEmpty() ->
                 onAction(StartActivityAction.Browse(interaction.browseBack()))
             else -> onRouteBack()
@@ -271,10 +270,10 @@ internal fun StartActivityScreen(
         when {
             quickTarget != null -> "quick"
             state.oneOff != null -> "one-off"
-            state.options != LauncherLoad.Idle -> "options"
+            state.hasOptions -> "options"
             else -> null
         }
-    val backFocus = remember { FocusRequester() }
+    val searchFocus = remember { FocusRequester() }
     var searchHasFocus by remember { mutableStateOf(false) }
     val keyboardNavigation =
         androidx.compose.ui.platform.LocalInputModeManager.current.inputMode ==
@@ -282,7 +281,7 @@ internal fun StartActivityScreen(
     LaunchedEffect(interaction, isRouteVisible, keyboardNavigation) {
         if (isRouteVisible && !searchHasFocus && editorKind == null && state.command == LauncherCommandState.Idle) {
             listState.scrollToItem(0)
-            if (keyboardNavigation) backFocus.requestFocus()
+            if (keyboardNavigation) searchFocus.requestFocus()
         }
     }
     var editorWasOpen by remember { mutableStateOf(false) }
@@ -294,149 +293,148 @@ internal fun StartActivityScreen(
         val returning = (editorWasOpen && editorKind == null) || (preflightWasOpen && !preflightOpen)
         if (editorKind != null || (returning && state.command == LauncherCommandState.Idle)) {
             listState.scrollToItem(0)
-            if (isRouteVisible && editorKind == null && keyboardNavigation) backFocus.requestFocus()
+            if (isRouteVisible && editorKind == null && keyboardNavigation) searchFocus.requestFocus()
         }
         editorWasOpen = editorKind != null
         preflightWasOpen = preflightOpen
     }
     LifeTracingAccessibleTargets {
-        Surface(color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize()) {
-                LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth().semantics { isTraversalGroup = true },
-                    state = listState,
-                    verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-                    contentPadding =
-                        androidx.compose.foundation.layout
-                            .PaddingValues(MaterialTheme.spacing.xLarge),
-                ) {
-                    val showSearch = editorKind == null && !conflictOpen && !preflightOpen
-                    if (showSearch) {
-                        item {
-                            SearchSection(
-                                query = state.searchQuery,
-                                state = state.search,
-                                searchModifier = Modifier.onFocusChanged { searchHasFocus = it.hasFocus },
-                                backModifier = Modifier.testTag("launcher-heading").focusRequester(backFocus),
-                                onBack = navigateBack,
-                                backEnabled = isRouteVisible,
-                                enabled = state.canSelect(quickEditor != null),
-                                onSearch = { onAction(StartActivityAction.Search(it)) },
+        CatalogSections {
+            Surface(color = MaterialTheme.colorScheme.background) {
+                Column(Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxWidth().semantics { isTraversalGroup = true },
+                        state = listState,
+                        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
+                        contentPadding = catalogPagePadding(),
+                    ) {
+                        val showSearch = editorKind == null && !conflictOpen && !preflightOpen
+                        if (showSearch) {
+                            item {
+                                SearchSection(
+                                    query = state.searchQuery,
+                                    state = state.search,
+                                    searchModifier =
+                                        Modifier
+                                            .testTag("launcher-search")
+                                            .focusRequester(searchFocus)
+                                            .onFocusChanged { searchHasFocus = it.hasFocus },
+                                    filter = filter,
+                                    onFilter = if (replacementMode) null else { kind -> chosenType = kind },
+                                    enabled = state.canSelect(quickEditor != null),
+                                    onSearch = { onAction(StartActivityAction.Search(it)) },
+                                    onSelect = select,
+                                    onOptions = options,
+                                    onRetry = { onAction(StartActivityAction.Retry) },
+                                )
+                            }
+                        }
+                        if (interaction.browsePath.isNotEmpty() && state.searchQuery.isBlank() && showSearch) {
+                            item {
+                                Text(
+                                    interaction.browsePath.joinToString(" / ") { it.name },
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                        }
+                        if (state.command != LauncherCommandState.Idle) {
+                            item {
+                                CommandPresentation(
+                                    state.command,
+                                    state.oneOff?.name ?: state.sequenceOptions?.target?.name
+                                        ?: (state.options as? LauncherLoad.Content)?.value?.template?.name
+                                        ?: (selected as? LauncherLoad.Content)?.value?.name,
+                                    liveSwitchPreviews,
+                                    onAction,
+                                    showRetry = state.oneOff == null,
+                                )
+                            }
+                        }
+                        if (conflictOpen || preflightOpen) return@LazyColumn
+                        state.sequenceOptions?.let { draft ->
+                            item { RecordList { SequenceStartForm(draft, state.command, onAction) } }
+                            return@LazyColumn
+                        }
+                        if (state.options != LauncherLoad.Idle) {
+                            item { StartOptionsPanel(state.options, state.command, onAction) }
+                            return@LazyColumn
+                        }
+                        state.oneOff?.let { draft -> item { OneOffPanel(draft, state.command, onAction) } }
+                        if (state.organizationFailure != null) item { OrganizationFailure(state.organizationFailure) }
+                        if (selected == LauncherLoad.Loading || selected is LauncherLoad.Failure) {
+                            item { TargetLoading(selected, onAction) }
+                        }
+                        quickTarget?.let { target ->
+                            item {
+                                QuickMainValueCard(
+                                    target = target,
+                                    editor = requireNotNull(quickEditor),
+                                    onValueChange = interaction::editQuickValue,
+                                    onCancel = cancelQuick,
+                                    onComplete = { interaction.completeQuickEditor(target)?.let(onAction) },
+                                    enabled = state.command == LauncherCommandState.Idle && !state.organizationInFlight,
+                                )
+                            }
+                        }
+                        if (state.searchQuery.isNotBlank() || editorKind != null) return@LazyColumn
+                        val enabled = state.canSelect(quickEditor != null)
+                        val root = interaction.browsePath.isEmpty()
+                        if (root) {
+                            when (state.home) {
+                                LauncherLoad.Loading -> item { LauncherLoading() }
+                                is LauncherLoad.Failure ->
+                                    item {
+                                        LauncherFailure(
+                                            R.string.launcher_home_failure,
+                                            onAction,
+                                        )
+                                    }
+                                else -> Unit
+                            }
+                            if (order.visible.isNotEmpty()) {
+                                item(key = "pinned") {
+                                    TrackableSection(
+                                        title = R.string.library_pinned,
+                                        items = order.visible,
+                                        enabled = enabled,
+                                        onSelect = select,
+                                        onOptions = options,
+                                        order = order,
+                                        onReorder = { onAction(StartActivityAction.ReorderPinned(it)) },
+                                    )
+                                }
+                            }
+                            val recent = home?.recent.orEmpty().catalogMatches(filter)
+                            if (recent.isNotEmpty()) {
+                                item(key = "recent") {
+                                    TrackableSection(R.string.launcher_recent, recent, enabled, select, options)
+                                }
+                            }
+                        }
+                        item(key = "browse") {
+                            BrowseSection(
+                                state = state.browse,
+                                folder = interaction.browsePath.lastOrNull()?.id,
+                                order = order,
+                                enabled = enabled,
+                                onFolder = { folder ->
+                                    interaction.openFolder(folder)
+                                    onAction(StartActivityAction.Browse(folder.id))
+                                },
                                 onSelect = select,
                                 onOptions = options,
                                 onRetry = { onAction(StartActivityAction.Retry) },
                             )
                         }
                     }
-                    if (!showSearch &&
-                        (interaction.browsePath.isNotEmpty() || state.command != LauncherCommandState.Idle)
-                    ) {
-                        item {
-                            TextButton(onClick = navigateBack, enabled = isRouteVisible) {
-                                Text(stringResource(R.string.launcher_browse_back))
-                            }
-                        }
-                    }
-                    if (interaction.browsePath.isNotEmpty()) {
-                        item {
-                            Text(
-                                interaction.browsePath.joinToString(" / ") { it.name },
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
-                    }
-                    item {
-                        CommandPresentation(
-                            state.command,
-                            state.oneOff?.name ?: (state.options as? LauncherLoad.Content)?.value?.template?.name
-                                ?: (selected as? LauncherLoad.Content)?.value?.name,
-                            liveSwitchPreviews,
-                            onAction,
-                            showRetry = state.oneOff == null,
+                    if (editorKind == null && state.command == LauncherCommandState.Idle) {
+                        CreationFooter(
+                            enabled = isRouteVisible && state.canSelect(quickEditor != null),
+                            replacing = replacementMode,
+                            newActivity = onCreateTemplate,
+                            newSequence = onCreateSequence,
                         )
                     }
-                    if (conflictOpen || preflightOpen) return@LazyColumn
-                    if (state.options !=
-                        LauncherLoad.Idle
-                    ) {
-                        item { StartOptionsPanel(state.options, state.command, onAction) }
-                        return@LazyColumn
-                    }
-                    state.oneOff?.let { draft -> item { OneOffPanel(draft, state.command, onAction) } }
-                    item { OrganizationFailure(state.organizationFailure) }
-                    item { TargetLoading(selected, onAction) }
-                    quickTarget?.let { target ->
-                        item {
-                            QuickMainValueCard(
-                                target = target,
-                                editor = requireNotNull(quickEditor),
-                                onValueChange = interaction::editQuickValue,
-                                onCancel = interaction::cancelQuickEditor,
-                                onComplete = { interaction.completeQuickEditor(target)?.let(onAction) },
-                                enabled = state.command == LauncherCommandState.Idle && !state.organizationInFlight,
-                            )
-                        }
-                    }
-                    if (state.searchQuery.isNotBlank() || editorKind != null) return@LazyColumn
-                    when (val home = state.home) {
-                        LauncherLoad.Loading -> item { LauncherLoading() }
-                        is LauncherLoad.Failure -> item { LauncherFailure(R.string.launcher_home_failure, onAction) }
-                        is LauncherLoad.Content -> {
-                            if (home.value.recent.isNotEmpty()) {
-                                item {
-                                    TrackableSection(
-                                        title = R.string.launcher_recent,
-                                        items = home.value.recent,
-                                        enabled = state.canSelect(quickEditor != null),
-                                        onSelect = select,
-                                        onOptions = options,
-                                    )
-                                }
-                            }
-                            if (home.value.pinned.isNotEmpty()) {
-                                item {
-                                    PinnedSection(
-                                        canonical = home.value.pinned,
-                                        organizationInFlight = state.organizationInFlight,
-                                        organizationFailure = state.organizationFailure,
-                                        enabled = state.canSelect(quickEditor != null),
-                                        onSelect = select,
-                                        onOptions = options,
-                                        onReorder = { onAction(StartActivityAction.ReorderPinned(it)) },
-                                    )
-                                }
-                            }
-                        }
-                        LauncherLoad.Idle -> Unit
-                    }
-                    val hasCatalog = (state.home as? LauncherLoad.Content)?.value?.hasBrowseableContents == true
-                    if (!hasCatalog && state.browse == LauncherLoad.Idle) return@LazyColumn
-                    item {
-                        BrowseSection(
-                            state = state.browse,
-                            breadcrumbs = interaction.browsePath,
-                            enabled = state.canSelect(quickEditor != null),
-                            onBrowse = { folder ->
-                                if (folder == null) interaction.openRoot()
-                                onAction(StartActivityAction.Browse(folder))
-                            },
-                            onFolder = { folder ->
-                                interaction.openFolder(folder)
-                                onAction(StartActivityAction.Browse(folder.id))
-                            },
-                            onSelect = select,
-                            onOptions = options,
-                            onRetry = { onAction(StartActivityAction.Retry) },
-                        )
-                    }
-                }
-                if (editorKind == null && state.command == LauncherCommandState.Idle) {
-                    CreationFooter(
-                        enabled = isRouteVisible && state.canSelect(quickEditor != null),
-                        replacing = replacementMode,
-                        newActivity = onCreateTemplate,
-                        newSequence = onCreateSequence,
-                    )
                 }
             }
         }
@@ -452,7 +450,7 @@ private fun CreationFooter(
 ) {
     val spacing = MaterialTheme.spacing
     androidx.compose.foundation.layout.BoxWithConstraints(
-        Modifier.fillMaxWidth().padding(horizontal = spacing.xLarge, vertical = spacing.small),
+        Modifier.fillMaxWidth().padding(catalogPagePadding()),
     ) {
         val first = stringResource(R.string.library_new_activity)
         val second = stringResource(R.string.library_new_sequence)
@@ -487,14 +485,6 @@ private fun CreationFooter(
     }
 }
 
-private fun StartActivityState.canSelect(quickEditorOpen: Boolean): Boolean =
-    !organizationInFlight &&
-        !quickEditorOpen &&
-        options == LauncherLoad.Idle &&
-        oneOff == null &&
-        selected !is LauncherLoad.Loading &&
-        command == LauncherCommandState.Idle
-
 @Composable
 private fun OneOffPanel(
     draft: OneOffDraft,
@@ -506,7 +496,7 @@ private fun OneOffPanel(
             command is LauncherCommandState.Conflict ||
             command is LauncherCommandState.Rejected
     val valid = runCatching { draft.configuration() }.isSuccess
-    LauncherCard {
+    RecordList {
         Text(
             stringResource(R.string.launcher_new_one_off),
             modifier =
@@ -596,13 +586,13 @@ internal fun LauncherStatus(message: String) {
 }
 
 @Composable
-private fun LauncherLoading() = LauncherCard { LauncherStatus(stringResource(R.string.launcher_loading)) }
+private fun LauncherLoading() = RecordList { LauncherStatus(stringResource(R.string.launcher_loading)) }
 
 @Composable
 private fun LauncherFailure(
     message: Int,
     onAction: (StartActivityAction) -> Unit,
-) = LauncherCard(container = MaterialTheme.colorScheme.errorContainer) {
+) = RecordList(style = RecordStyle.ERROR) {
     LauncherStatus(stringResource(message))
     LifeTracingPrimaryButton(onClick = { onAction(StartActivityAction.Retry) }) {
         Text(stringResource(R.string.launcher_retry))
@@ -612,7 +602,7 @@ private fun LauncherFailure(
 @Composable
 private fun OrganizationFailure(failure: String?) {
     if (failure != null) {
-        LauncherCard(container = MaterialTheme.colorScheme.errorContainer) {
+        RecordList(style = RecordStyle.ERROR) {
             LauncherStatus(stringResource(R.string.launcher_pinned_failure))
         }
     }
@@ -624,27 +614,17 @@ private fun TargetLoading(
     onAction: (StartActivityAction) -> Unit,
 ) {
     when (selected) {
-        LauncherLoad.Loading -> LauncherCard { LauncherStatus(stringResource(R.string.launcher_target_loading)) }
+        LauncherLoad.Loading -> RecordList { LauncherStatus(stringResource(R.string.launcher_target_loading)) }
         is LauncherLoad.Failure ->
-            LauncherCard(container = MaterialTheme.colorScheme.errorContainer) {
+            RecordList(style = RecordStyle.ERROR) {
                 LauncherStatus(stringResource(R.string.launcher_target_failure))
                 LifeTracingSecondaryButton(onClick = { onAction(StartActivityAction.Retry) }) {
                     Text(stringResource(R.string.launcher_retry))
                 }
             }
-        is LauncherLoad.Content ->
-            LauncherCard {
-                val kind =
-                    stringResource(
-                        if (selected.value is LibraryLaunchTarget.Activity) {
-                            R.string.launcher_activity
-                        } else {
-                            R.string.launcher_sequence
-                        },
-                    )
-                Text(stringResource(R.string.launcher_target_ready, kind, selected.value.name))
-            }
-        LauncherLoad.Idle -> Unit
+        is LauncherLoad.Content,
+        LauncherLoad.Idle,
+        -> Unit
     }
 }
 
@@ -658,20 +638,23 @@ private fun CommandPresentation(
 ) {
     when (command) {
         LauncherCommandState.Idle -> Unit
-        is LauncherCommandState.Checking -> LauncherCard { LauncherStatus(stringResource(R.string.launcher_checking)) }
+        is LauncherCommandState.Checking -> RecordList { LauncherStatus(stringResource(R.string.launcher_checking)) }
         is LauncherCommandState.Committing ->
-            LauncherCard {
+            RecordList {
                 LauncherStatus(
                     stringResource(R.string.launcher_committing),
                 )
             }
-        is LauncherCommandState.Preflight -> PreflightCard(command, selectedTargetName, onAction)
+        is LauncherCommandState.Preflight ->
+            PreflightCard(command, selectedTargetName) {
+                onAction(StartActivityAction.CancelPreflight)
+            }
         is LauncherCommandState.Conflict ->
             LiveSwitchCard(liveSwitchPreviews, selectedTargetName) {
                 onAction(StartActivityAction.ConfirmSwitch(it))
             }
         is LauncherCommandState.Rejected ->
-            LauncherCard(container = MaterialTheme.colorScheme.errorContainer) {
+            RecordList(style = RecordStyle.ERROR) {
                 LauncherStatus(stringResource(R.string.launcher_rejected))
                 if (showRetry) {
                     LifeTracingSecondaryButton(onClick = { onAction(StartActivityAction.RetryLaunch) }) {
@@ -680,71 +663,16 @@ private fun CommandPresentation(
                 }
             }
         is LauncherCommandState.Committed ->
-            LauncherCard {
+            RecordList {
                 LauncherStatus(
                     stringResource(R.string.launcher_committed),
                 )
             }
         is LauncherCommandState.CommittedCoordinationFailure ->
-            LauncherCard {
+            RecordList {
                 LauncherStatus(stringResource(R.string.launcher_committed_coordination))
             }
     }
-}
-
-@Composable
-private fun PreflightCard(
-    preflight: LauncherCommandState.Preflight,
-    targetName: String?,
-    onAction: (StartActivityAction) -> Unit,
-) {
-    var elapsedNow by remember(preflight.attemptId) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    val elapsedAtStart = remember(preflight.attemptId) { elapsedNow }
-    val wallAtStart = remember(preflight.attemptId) { Instant.now() }
-    LaunchedEffect(preflight.attemptId) {
-        while (true) {
-            delay(250)
-            elapsedNow = SystemClock.elapsedRealtime()
-        }
-    }
-    LauncherCard(container = MaterialTheme.colorScheme.primaryContainer) {
-        targetName?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
-        LauncherStatus(stringResource(R.string.launcher_preflight))
-        PreflightCountdown(preflight, wallAtStart.plusMillis(elapsedNow - elapsedAtStart))
-        LifeTracingSecondaryButton(onClick = { onAction(StartActivityAction.CancelPreflight) }) {
-            Text(stringResource(R.string.launcher_cancel))
-        }
-    }
-}
-
-/** Passive timing presentation; the existing display loop supplies its only clock. */
-@Composable
-internal fun PreflightCountdown(
-    preflight: LauncherCommandState.Preflight,
-    now: Instant,
-) {
-    val remaining = preflightCountdownRemaining(preflight, now)
-    val formatted = formatLauncherCountdown(remaining)
-    val remainingLabel = stringResource(R.string.launcher_countdown_remaining, formatted)
-    Text(
-        stringResource(R.string.launcher_countdown, formatted),
-        modifier = Modifier.semantics { contentDescription = remainingLabel },
-    )
-    val progress = 1f - remaining.toMillis().toFloat() / preflight.duration.toMillis().coerceAtLeast(1L)
-    LifeTracingLinearProgressIndicator(
-        progress = { progress.coerceIn(0f, 1f) },
-        modifier = Modifier.clearAndSetSemantics { hideFromAccessibility() },
-    )
-}
-
-internal fun preflightCountdownRemaining(
-    preflight: LauncherCommandState.Preflight,
-    now: Instant,
-): Duration = Duration.between(now, preflight.endsAt).coerceAtLeast(Duration.ZERO)
-
-internal fun formatLauncherCountdown(value: Duration): String {
-    val seconds = value.seconds.coerceAtLeast(0)
-    return "%d:%02d".format(seconds / 60, seconds % 60)
 }
 
 @Composable
@@ -754,15 +682,13 @@ private fun TrackableSection(
     enabled: Boolean,
     onSelect: (LibraryTemplateId) -> Unit,
     onOptions: (LibraryTemplateId) -> Unit,
+    order: PinnedOrder? = null,
+    onReorder: ((List<LibraryTemplateId>) -> Unit)? = null,
+    location: String? = null,
 ) {
-    LauncherCard {
-        SectionTitle(title)
-        items.forEachIndexed { index, item ->
-            if (index > 0) androidx.compose.material3.HorizontalDivider()
-            key(
-                item.key(),
-            ) { TrackableRow(item, enabled, onSelect = { onSelect(item.id) }, onOptions = { onOptions(item.id) }) }
-        }
+    val section = if (order != null) Modifier.testTag("launcher-pinned") else Modifier
+    CatalogItemsSection(title, items, section, location) { item, _ ->
+        LauncherItem(item, enabled, onSelect, onOptions, order, onReorder)
     }
 }
 
@@ -775,35 +701,23 @@ private fun SearchSection(
     onSelect: (LibraryTemplateId) -> Unit,
     onOptions: (LibraryTemplateId) -> Unit,
     onRetry: () -> Unit,
-    onBack: () -> Unit,
-    backEnabled: Boolean,
+    filter: LibraryKindFilter,
+    onFilter: ((LibraryKindFilter) -> Unit)?,
     searchModifier: Modifier,
-    backModifier: Modifier = Modifier,
 ) {
-    Column {
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            TextButton(onClick = onBack, enabled = backEnabled, modifier = backModifier) {
-                Text(stringResource(R.string.launcher_browse_back))
-            }
-            CatalogSearchField(query, onSearch, modifier = searchModifier.weight(1f), enabled = enabled)
-        }
+    Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
+        CatalogSearchField(query, onSearch, modifier = searchModifier, enabled = enabled)
+        if (onFilter != null) CatalogKindSelector(filter, enabled = enabled, onSelect = onFilter)
         when (state) {
             LauncherLoad.Idle -> Unit
             LauncherLoad.Loading -> LauncherStatus(stringResource(R.string.launcher_search_loading))
             is LauncherLoad.Failure -> LauncherFailure(R.string.launcher_search_failure) { onRetry() }
             is LauncherLoad.Content -> {
-                if (state.value.isEmpty()) LauncherStatus(stringResource(R.string.launcher_search_empty))
-                state.value.forEach { item ->
-                    key(
-                        item.key(),
-                    ) {
-                        TrackableRow(
-                            item,
-                            enabled,
-                            onSelect = { onSelect(item.id) },
-                            onOptions = { onOptions(item.id) },
-                        )
-                    }
+                val results = state.value.catalogMatches(filter)
+                if (results.isEmpty()) {
+                    LauncherStatus(stringResource(R.string.launcher_search_empty))
+                } else {
+                    TrackableSection(R.string.library_search_results, results, enabled, onSelect, onOptions)
                 }
             }
         }
@@ -812,44 +726,44 @@ private fun SearchSection(
 
 @Composable
 private fun BrowseSection(
-    state: LauncherLoad<com.alexandr5476.lifetracing.domain.LibraryContents>,
-    breadcrumbs: List<LauncherBreadcrumb>,
+    state: LauncherLoad<LibraryContents>,
+    folder: FolderId?,
+    order: PinnedOrder,
     enabled: Boolean,
-    onBrowse: (com.alexandr5476.lifetracing.domain.FolderId?) -> Unit,
     onFolder: (Folder) -> Unit,
     onSelect: (LibraryTemplateId) -> Unit,
     onOptions: (LibraryTemplateId) -> Unit,
     onRetry: () -> Unit,
 ) {
-    Column {
-        if (breadcrumbs.isEmpty()) {
-            TextButton(onClick = { onBrowse(null) }, enabled = enabled) {
-                Text(stringResource(R.string.launcher_browse_open))
-            }
-        }
+    Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
         when (state) {
             LauncherLoad.Idle -> Unit
             LauncherLoad.Loading -> LauncherStatus(stringResource(R.string.launcher_browse_loading))
             is LauncherLoad.Failure -> LauncherFailure(R.string.launcher_browse_failure) { onRetry() }
             is LauncherLoad.Content -> {
                 val contents = state.value
-                if (contents.folders.isEmpty() && contents.activities.isEmpty() && contents.sequences.isEmpty()) {
+                val items = contents.catalogItems(folder, order)
+                if (folder != null && contents.folders.isEmpty() && items.isEmpty()) {
                     LauncherStatus(stringResource(R.string.launcher_browse_empty))
                 }
-                contents.folders.forEach { folder ->
-                    TextButton(onClick = { onFolder(folder) }, enabled = enabled) { Text(folder.name) }
-                }
-                (contents.activities + contents.sequences).forEach { item ->
-                    key(
-                        item.key(),
-                    ) {
-                        TrackableRow(
-                            item,
-                            enabled,
-                            onSelect = { onSelect(item.id) },
-                            onOptions = { onOptions(item.id) },
-                        )
+                if (contents.folders.isNotEmpty()) {
+                    CatalogSection(R.string.library_folders, location = folder?.value) {
+                        contents.folders.forEach { child ->
+                            key(child.id) {
+                                TextButton(onClick = { onFolder(child) }, enabled = enabled) { Text(child.name) }
+                            }
+                        }
                     }
+                }
+                if (items.isNotEmpty()) {
+                    TrackableSection(
+                        if (folder == null) R.string.library_all else R.string.catalog_contents,
+                        items,
+                        enabled,
+                        onSelect,
+                        onOptions,
+                        location = folder?.value,
+                    )
                 }
             }
         }
@@ -857,224 +771,76 @@ private fun BrowseSection(
 }
 
 @Composable
-private fun PinnedSection(
-    canonical: List<LibraryTrackable>,
-    organizationInFlight: Boolean,
-    organizationFailure: String?,
+private fun LauncherItem(
+    item: LibraryTrackable,
     enabled: Boolean,
     onSelect: (LibraryTemplateId) -> Unit,
     onOptions: (LibraryTemplateId) -> Unit,
-    onReorder: (List<LibraryTemplateId>) -> Unit,
+    order: PinnedOrder?,
+    onReorder: ((List<LibraryTemplateId>) -> Unit)?,
 ) {
-    var order by remember { mutableStateOf(canonical) }
-    var draggedId by remember { mutableStateOf<LibraryTemplateId?>(null) }
-    var dragStartOrder by remember { mutableStateOf<List<LibraryTrackable>?>(null) }
-    LaunchedEffect(canonical) { order = canonical }
-    LaunchedEffect(organizationFailure) { if (organizationFailure != null) order = canonical }
-    LauncherCard(modifier = Modifier.testTag("launcher-pinned")) {
-        SectionTitle(R.string.launcher_pinned)
-        order.forEachIndexed { index, item ->
-            key(item.key()) {
-                PinnedRow(
-                    item = item,
-                    enabled = enabled && !organizationInFlight,
-                    canMoveUp = index > 0,
-                    canMoveDown = index < order.lastIndex,
-                    onSelect = { onSelect(item.id) },
-                    onOptions = { onOptions(item.id) },
-                    onMove = { delta ->
-                        val next = (index + delta).coerceIn(0, order.lastIndex)
-                        if (next != index) {
-                            order = order.move(index, next)
-                            onReorder(order.map(LibraryTrackable::id))
-                        }
-                    },
-                    onDrag = { delta ->
-                        if (organizationInFlight) return@PinnedRow
-                        val current = order.indexOfFirst { it.id == draggedId }
-                        if (current >= 0) {
-                            val next = (current + if (delta > 0f) 1 else -1).coerceIn(0, order.lastIndex)
-                            if (next != current) order = order.move(current, next)
-                        }
-                    },
-                    onDragStart = {
-                        draggedId = item.id
-                        dragStartOrder = order
-                    },
-                    onDragEnd = {
-                        if (draggedId != null && order != dragStartOrder) {
-                            onReorder(order.map(LibraryTrackable::id))
-                        }
-                        draggedId = null
-                        dragStartOrder = null
-                    },
-                    onDragCancel = {
-                        order = dragStartOrder ?: canonical
-                        draggedId = null
-                        dragStartOrder = null
-                    },
-                )
-            }
-        }
-    }
-}
-
-private fun List<LibraryTrackable>.move(
-    from: Int,
-    to: Int,
-): List<LibraryTrackable> = toMutableList().also { items -> items.add(to, items.removeAt(from)) }
-
-private fun LibraryTrackable.key(): String = "${kind.name}:${id.value}"
-
-@Composable
-private fun PinnedRow(
-    item: LibraryTrackable,
-    enabled: Boolean,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
-    onSelect: () -> Unit,
-    onOptions: () -> Unit,
-    onMove: (Int) -> Unit,
-    onDrag: (Float) -> Unit,
-    onDragStart: () -> Unit,
-    onDragEnd: () -> Unit,
-    onDragCancel: () -> Unit,
-) {
-    val moveUp = stringResource(R.string.launcher_move_up, item.name)
-    val moveDown = stringResource(R.string.launcher_move_down, item.name)
-    Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-        TrackableRow(item, enabled, onSelect, onOptions)
-        if (LocalReplacingActivity.current) return@Column
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-            TextButton(
-                onClick = { onMove(-1) },
-                modifier = Modifier.semantics { contentDescription = moveUp },
-                enabled = enabled && canMoveUp,
-            ) { Text("\u2191") }
-            TextButton(
-                onClick = { onMove(1) },
-                modifier = Modifier.semantics { contentDescription = moveDown },
-                enabled = enabled && canMoveDown,
-            ) { Text("\u2193") }
-            val handle = stringResource(R.string.launcher_drag_handle)
-            Text(
-                "\u2195",
-                modifier =
-                    Modifier
-                        .semantics {
-                            contentDescription = handle
-                            hideFromAccessibility()
-                        }.testTag("launcher-drag-${item.key()}")
-                        .pointerInput(item.id, enabled) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { if (enabled) onDragStart() },
-                                onDrag = { change, amount ->
-                                    if (enabled) {
-                                        change.consume()
-                                        onDrag(amount.y)
-                                    }
-                                },
-                                onDragEnd = { if (enabled) onDragEnd() },
-                                onDragCancel = onDragCancel,
-                            )
-                        },
-            )
-        }
-    }
-}
-
-@Composable
-private fun TrackableRow(
-    item: LibraryTrackable,
-    enabled: Boolean,
-    onSelect: () -> Unit,
-    onOptions: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val shape = MaterialTheme.shapes.small
+    val actions = item.catalogActions(LocalReplacingActivity.current)
     val selectLabel = stringResource(R.string.launcher_select_template, item.name)
-    val optionsLabel = stringResource(R.string.launcher_options_for, item.name)
+    val select = { onSelect(item.id) }
+    val options = item.startOptionsLabel()
     val changePin = LocalCatalogPin.current
     var menuOpen by remember(item.id) { mutableStateOf(false) }
     val menuLabel = stringResource(R.string.library_organize_template, item.name)
-    androidx.compose.foundation.layout.Row(
-        modifier.fillMaxWidth(),
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-    ) {
-        Column(
-            Modifier
-                .weight(1f)
-                .clip(shape)
-                .combinedClickable(
-                    enabled = enabled,
-                    role = Role.Button,
-                    onClickLabel = selectLabel,
-                    onClick = onSelect,
-                    onLongClickLabel = menuLabel.takeIf { changePin != null },
-                    onLongClick = changePin?.let { { menuOpen = true } },
-                ).heightIn(min = LocalMinimumInteractiveComponentSize.current)
-                .padding(vertical = 6.dp),
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Text(item.name, style = MaterialTheme.typography.titleSmall)
-            Text(
-                item.shortComment
-                    ?: stringResource(
-                        if (item.kind ==
-                            LibraryTrackableKind.ACTIVITY
-                        ) {
-                            R.string.launcher_activity
+    val playLabel =
+        when (actions.primary) {
+            CatalogPrimary.REPLACE -> selectLabel
+            CatalogPrimary.MARK -> stringResource(R.string.quick_mark_named, item.name)
+            else -> stringResource(R.string.creation_start_named, item.name)
+        }
+    androidx.compose.foundation.layout.Box {
+        CatalogRow(
+            item,
+            actions,
+            controls =
+                CatalogControls(
+                    open = CatalogTap(selectLabel, select),
+                    play = CatalogTap(playLabel, select),
+                    options =
+                        CatalogTap(
+                            options,
+                            { onOptions(item.id) },
+                            Modifier.testTag("launcher-options-" + item.id.value),
+                        ),
+                    organize =
+                        if (changePin != null || onReorder != null) {
+                            CatalogTap(
+                                menuLabel,
+                                { menuOpen = true },
+                            )
                         } else {
-                            R.string.launcher_sequence
+                            null
                         },
-                    ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        if (menuOpen && changePin != null) {
-            androidx.compose.material3.DropdownMenu(
-                expanded = true,
-                onDismissRequest = { menuOpen = false },
-            ) {
-                val pin = item.pinnedRank == null
-                androidx.compose.material3.DropdownMenuItem(
-                    text = { Text(stringResource(if (pin) R.string.library_pin else R.string.library_unpin)) },
-                    onClick = {
+                ),
+            enabled = enabled,
+        )
+        if (menuOpen && enabled && actions.canOrganize) {
+            CatalogOrganizationDialog(item.name, { menuOpen = false }) {
+                FlowRow {
+                    CatalogOrderActions(order, item.id, item.name) { label, description, ids ->
+                        TextButton(
+                            modifier = Modifier.semantics { contentDescription = description },
+                            enabled = ids != null && onReorder != null,
+                            onClick = {
+                                menuOpen = false
+                                if (ids != null) onReorder?.invoke(ids)
+                            },
+                        ) { Text(label) }
+                    }
+                }
+                if (changePin != null) {
+                    val pin = item.pinnedRank == null && order == null
+                    TextButton(onClick = {
                         menuOpen = false
-                        if (enabled) changePin(item.id, pin)
-                    },
-                )
+                        changePin(item.id, pin)
+                    }) { Text(stringResource(if (pin) R.string.library_pin else R.string.library_unpin)) }
+                }
             }
         }
-        if (item.kind == LibraryTrackableKind.ACTIVITY && !LocalReplacingActivity.current) {
-            androidx.compose.material3.IconButton(
-                onClick = onOptions,
-                enabled = enabled,
-                modifier =
-                    Modifier.semantics { contentDescription = optionsLabel }.testTag(
-                        "launcher-options-${item.id.value}",
-                    ),
-            ) {
-                Text("⋯", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        com.alexandr5476.lifetracing.ui.components
-            .PlayButton(
-                when {
-                    LocalReplacingActivity.current -> selectLabel
-                    item.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING ->
-                        stringResource(
-                            R.string.quick_mark_named,
-                            item.name,
-                        )
-                    else -> stringResource(R.string.creation_start_named, item.name)
-                },
-                onSelect,
-                enabled = enabled,
-                markComplete =
-                    item.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING && !LocalReplacingActivity.current,
-            )
     }
 }
 
@@ -1090,7 +856,7 @@ private fun QuickMainValueCard(
     val mainValue = requireNotNull(target.mainValue)
     val parsed = parseLauncherNumber(editor.text, mainValue.displayPrecision)
     val valid = !editor.changed || editor.text.isBlank() || parsed != null
-    LauncherCard(container = MaterialTheme.colorScheme.secondaryContainer) {
+    RecordList(style = RecordStyle.INFO) {
         Text(target.name, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
         val initialFocus = remember { FocusRequester() }
         LaunchedEffect(Unit) { initialFocus.requestFocus() }
@@ -1119,7 +885,6 @@ private fun QuickMainValueCard(
         LifeTracingSecondaryButton(onClick = { onValueChange("") }, enabled = enabled) {
             Text(stringResource(R.string.manual_history_set_missing))
         }
-        if (!valid) Text(stringResource(R.string.launcher_invalid_number), color = MaterialTheme.colorScheme.error)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
             LifeTracingSecondaryButton(
                 onClick = onCancel,
@@ -1153,34 +918,12 @@ internal fun quickMainValueOverride(
 }
 
 @Composable
-private fun SectionTitle(id: Int) =
-    Text(stringResource(id), modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-
-@Composable
-internal fun LauncherCard(
-    modifier: Modifier = Modifier,
-    container: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surfaceContainerLow,
-    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
-) = Card(
-    modifier = modifier.fillMaxWidth(),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    colors = CardDefaults.cardColors(containerColor = container),
-    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-) {
-    Column(
-        modifier = Modifier.padding(MaterialTheme.spacing.large),
-        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-        content = content,
-    )
-}
-
-@Composable
 private fun StartOptionsPanel(
     options: LauncherLoad<StartOptionsDraft>,
     command: LauncherCommandState,
     onAction: (StartActivityAction) -> Unit,
 ) {
-    LauncherCard {
+    RecordList {
         when (options) {
             LauncherLoad.Idle -> Unit
             LauncherLoad.Loading -> LauncherStatus(stringResource(R.string.launcher_target_loading))
@@ -1196,6 +939,84 @@ private fun StartOptionsPanel(
             is LauncherLoad.Content -> StartOptionsForm(options.value, command, onAction)
         }
     }
+}
+
+@Composable
+private fun SequenceStartForm(
+    draft: CatalogSequenceStart,
+    command: LauncherCommandState,
+    onAction: (StartActivityAction) -> Unit,
+) {
+    val stale = draft.issue == StartOptionsIssue.STALE_TEMPLATE
+    val enabled = command == LauncherCommandState.Idle && !stale
+    Text(draft.target.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+    SequenceStartInputs(
+        draft,
+        enabled,
+        { onAction(StartActivityAction.EditOptionStart(it)) },
+        { onAction(StartActivityAction.EditElapsed(it)) },
+        { onAction(StartActivityAction.ChooseOptionStartOffset(it)) },
+    )
+    OptionsActions(command, stale, R.string.launcher_one_off_start, onAction)
+}
+
+@Composable
+private fun OptionsActions(
+    command: LauncherCommandState,
+    stale: Boolean,
+    confirmLabel: Int,
+    onAction: (StartActivityAction) -> Unit,
+) {
+    val enabled = command == LauncherCommandState.Idle
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
+        LifeTracingSecondaryButton(
+            onClick = { onAction(StartActivityAction.CloseOptions) },
+            enabled = enabled,
+        ) { Text(stringResource(R.string.launcher_cancel)) }
+        if (stale) {
+            LifeTracingSecondaryButton(
+                onClick = { onAction(StartActivityAction.ReviewOptionsTemplate) },
+                enabled = enabled,
+            ) { Text(stringResource(R.string.manual_history_review_current)) }
+        } else {
+            LifeTracingPrimaryButton(
+                onClick = { onAction(StartActivityAction.SaveOptions) },
+                enabled = enabled,
+                modifier = Modifier.testTag("launcher-options-save"),
+            ) { Text(stringResource(confirmLabel)) }
+        }
+    }
+}
+
+@Composable
+internal fun SequenceStartInputs(
+    draft: SequenceStartDraft<*>,
+    enabled: Boolean,
+    onStart: (String) -> Unit,
+    onElapsed: (String) -> Unit,
+    onOffset: (java.time.ZoneOffset) -> Unit,
+) {
+    val initialFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { initialFocus.requestFocus() }
+    TemporalInput(
+        value = draft.startedText,
+        onValueChange = onStart,
+        modifier = Modifier.focusRequester(initialFocus).testTag("launcher-options-start"),
+        enabled = enabled,
+        zone = draft.zone,
+        label = { Text(stringResource(R.string.sequence_start_zone, draft.zone.id)) },
+    )
+    StartOptionsOffsets(R.string.manual_history_started, draft.offsets, draft.startedOffset, enabled, onOffset)
+    LifeTracingOutlinedTextField(
+        value = draft.elapsed.orEmpty(),
+        onValueChange = onElapsed,
+        enabled = enabled,
+        label = { Text(stringResource(R.string.sequence_elapsed)) },
+        supportingText = { Text(stringResource(R.string.sequence_elapsed_format)) },
+        modifier = Modifier.fillMaxWidth().testTag("launcher-elapsed"),
+        singleLine = true,
+    )
+    draft.issue?.let { LauncherStatus(stringResource(it.resource())) }
 }
 
 @Composable
@@ -1262,18 +1083,10 @@ private fun StartOptionsForm(
         modifier = Modifier.fillMaxWidth(),
     )
     draft.template.fields.filter { it.deletedAt == null }.forEach { field ->
-        StartOptionsField(field, draft, enabled, onAction)
+        key(field.id) { StartOptionsField(field, draft, enabled, onAction) }
     }
     draft.issue?.let { issue ->
         LauncherStatus(stringResource(issue.resource()))
-    }
-    if (draft.stale) {
-        LifeTracingSecondaryButton(
-            onClick = { onAction(StartActivityAction.ReviewOptionsTemplate) },
-            enabled = enabled,
-        ) {
-            Text(stringResource(R.string.manual_history_review_current))
-        }
     }
     if (draft.overlap != null) {
         LauncherStatus(stringResource(R.string.manual_history_overlap))
@@ -1291,24 +1104,11 @@ private fun StartOptionsForm(
                 Text(stringResource(R.string.manual_history_proceed))
             }
         }
-    } else if (!draft.stale) {
-        LifeTracingPrimaryButton(
-            onClick = { onAction(StartActivityAction.SaveOptions) },
-            enabled = enabled,
-            modifier = Modifier.testTag("launcher-options-save"),
-        ) {
-            Text(
-                stringResource(
-                    if (draft.completedText.isBlank() &&
-                        draft.template.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING
-                    ) {
-                        R.string.launcher_one_off_start
-                    } else {
-                        R.string.activity_editor_done
-                    },
-                ),
-            )
-        }
+    } else {
+        val start =
+            draft.completedText.isBlank() && draft.template.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING
+        val label = if (start) R.string.launcher_one_off_start else R.string.activity_editor_done
+        OptionsActions(command, draft.stale, label, onAction)
     }
 }
 
@@ -1322,11 +1122,7 @@ private fun StartOptionsOffsets(
 ) {
     offsets.forEachIndexed { index, offset ->
         val context = stringResource(timestampLabel)
-        val occurrence =
-            stringResource(
-                if (index == 0) R.string.manual_history_first_occurrence else R.string.manual_history_second_occurrence,
-                offset.id,
-            )
+        val occurrence = offset.occurrenceLabel(index)
         val accessibleLabel = stringResource(R.string.launcher_offset_choice, context, occurrence)
         LifeTracingSecondaryButton(
             onClick = { choose(offset) },
@@ -1337,15 +1133,7 @@ private fun StartOptionsOffsets(
                     contentDescription = accessibleLabel
                 },
         ) {
-            val label =
-                if (index ==
-                    0
-                ) {
-                    R.string.manual_history_first_occurrence
-                } else {
-                    R.string.manual_history_second_occurrence
-                }
-            Text(stringResource(label, offset.id) + if (selected == offset) " \u2713" else "")
+            Text(occurrence + if (selected == offset) " \u2713" else "")
         }
     }
 }
@@ -1362,119 +1150,29 @@ private fun StartOptionsField(
         field.type == CustomFieldType.NUMBER &&
             !draft.missing &&
             draft.proposedNumber(field.displayPrecision) == null
-    val missingLabel =
-        stringResource(
-            if (draft.missing) R.string.manual_history_restore_value else R.string.manual_history_set_missing,
-        )
-    val missingAction = stringResource(R.string.launcher_field_action, field.name, missingLabel)
-    val valueState =
-        stringResource(if (draft.missing) R.string.launcher_value_missing else R.string.launcher_value_present)
-    if (field.type == CustomFieldType.CATEGORY &&
-        field.categoryOptions.filterNot { it.isArchived }.asCheckboxOptions { it.label } != null
-    ) {
-        FlowRow(verticalArrangement = Arrangement.Center) {
-            StartCategoryOptions(field, draft, enabled, onAction)
-            TextButton(
-                enabled = enabled,
-                onClick = { onAction(StartActivityAction.SetOptionMissing(field.id, !draft.missing)) },
-                modifier = Modifier.semantics { contentDescription = missingAction },
-            ) { Text(missingLabel) }
-        }
-        return
-    }
-    Text(field.name, style = MaterialTheme.typography.titleSmall)
-    when (field.type) {
-        CustomFieldType.NUMBER ->
-            LifeTracingOutlinedTextField(
-                value = draft.numberText,
-                onValueChange = { onAction(StartActivityAction.EditOptionNumber(field.id, it)) },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .semantics { stateDescription = valueState }
-                        .testTag("launcher-options-field-${field.id.value}"),
-                enabled = enabled,
-                isError = invalidNumber,
-                label = { Text(stringResource(R.string.launcher_field_actual, field.name)) },
-            )
-        CustomFieldType.TEXT ->
-            LifeTracingOutlinedTextField(
-                value = draft.text,
-                onValueChange = { onAction(StartActivityAction.EditOptionText(field.id, it)) },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .semantics { stateDescription = valueState }
-                        .testTag("launcher-options-field-${field.id.value}"),
-                enabled = enabled,
-                isError = invalidNumber,
-                label = { Text(stringResource(R.string.launcher_field_actual, field.name)) },
-            )
-        CustomFieldType.CATEGORY -> StartCategoryOptions(field, draft, enabled, onAction)
-    }
-    LifeTracingSecondaryButton(
-        onClick = { onAction(StartActivityAction.SetOptionMissing(field.id, !draft.missing)) },
-        modifier =
-            Modifier.semantics {
-                contentDescription = missingAction
-                stateDescription = valueState
-            },
-        enabled = enabled,
-    ) {
-        Text(
-            stringResource(
-                if (draft.missing) R.string.manual_history_restore_value else R.string.manual_history_set_missing,
-            ),
-        )
-    }
-}
-
-@Composable
-private fun StartCategoryOptions(
-    field: ActivityTemplateField,
-    draft: com.alexandr5476.lifetracing.history.ManualEntryFieldDraft,
-    enabled: Boolean,
-    onAction: (StartActivityAction) -> Unit,
-) {
-    val options = field.categoryOptions.filterNot { it.isArchived }
-    val checkbox = options.asCheckboxOptions { it.label }
-    if (checkbox != null) {
-        val answer = draft.selectedOptionId?.takeUnless { draft.missing }?.let { it == checkbox.yes.id }
-        CategoryCheckbox(field.name, answer, enabled) {
-            onAction(
-                StartActivityAction.ChooseOptionCategory(field.id, if (it) checkbox.yes.id else checkbox.no.id),
-            )
-        }
-    } else {
-        options.forEach { option ->
-            val optionLabel = stringResource(R.string.launcher_field_action, field.name, option.label)
-            TextButton(
-                onClick = { onAction(StartActivityAction.ChooseOptionCategory(field.id, option.id)) },
-                modifier =
-                    Modifier.semantics {
-                        selected = !draft.missing && draft.selectedOptionId == option.id
-                        contentDescription = optionLabel
+    val actions =
+        EntryFieldActions<CategoryOptionId>(
+            enabled,
+            input = { text ->
+                onAction(
+                    if (field.type == CustomFieldType.NUMBER) {
+                        StartActivityAction.EditOptionNumber(field.id, text)
+                    } else {
+                        StartActivityAction.EditOptionText(field.id, text)
                     },
-                enabled = enabled,
-            ) {
-                Text(
-                    option.label +
-                        if (!draft.missing &&
-                            draft.selectedOptionId == option.id
-                        ) {
-                            " \u2713"
-                        } else {
-                            ""
-                        },
                 )
-            }
-        }
-    }
+                true
+            },
+            choose = { onAction(StartActivityAction.ChooseOptionCategory(field.id, it)) },
+            toggleMissing = { onAction(StartActivityAction.SetOptionMissing(field.id, !draft.missing)) },
+        )
+    TemplateEntryField(field, draft, actions, R.string.manual_history_invalid_number.takeIf { invalidNumber })
 }
 
 @Suppress("CyclomaticComplexMethod")
 private fun StartOptionsIssue.resource(): Int =
     when (this) {
+        StartOptionsIssue.INVALID_ELAPSED -> R.string.sequence_elapsed_invalid
         StartOptionsIssue.INVALID_START, StartOptionsIssue.INVALID_END -> R.string.manual_history_invalid_datetime
         StartOptionsIssue.NONEXISTENT_START,
         StartOptionsIssue.NONEXISTENT_END,

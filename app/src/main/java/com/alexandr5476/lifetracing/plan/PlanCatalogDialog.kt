@@ -8,12 +8,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -32,9 +30,6 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -48,7 +43,7 @@ import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.ReusablePlanCatalogItem
 import com.alexandr5476.lifetracing.ui.components.CatalogSearchField
-import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
+import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.util.concurrent.atomic.AtomicLong
@@ -103,111 +98,95 @@ internal fun PlanCatalogDialog(
     val focus = remember { CatalogFocus() }
     val searchEvents = remember(catalog.context) { AtomicLong() }
     val scroll = rememberScrollState()
-    val context = LocalContext.current
-    val configuration = LocalConfiguration.current
-    val density = LocalDensity.current
-    // Android creates another composition root for Dialog, and Material overrides button targets.
-    // Reapply the app presentation inside each slot, keeping the dialog's own native focus locals.
-    val present: @Composable (@Composable () -> Unit) -> Unit = { content ->
-        CompositionLocalProvider(
-            LocalContext provides context,
-            LocalConfiguration provides configuration,
-            LocalDensity provides density,
-        ) { LifeTracingAccessibleTargets(content) }
-    }
-    AlertDialog(
+    LifeTracingAlertDialog(
         onDismissRequest = { onAction(PlanAction.DismissCatalog(catalog.context)) },
-        title = { present { Text(stringResource(R.string.plan_choose_template)) } },
+        title = { Text(stringResource(R.string.plan_choose_template)) },
         text = {
-            present {
-                com.alexandr5476.lifetracing.ui.components
-                    .PendingScreenRead(catalog.loading)
-                val window = LocalWindowInfo.current
-                val mode = LocalInputModeManager.current.inputMode
-                var landing by remember { mutableStateOf(true) }
-                LaunchedEffect(window.isWindowFocused, mode, focus.removed, landing) {
-                    if (window.isWindowFocused && (landing || focus.removed != null)) {
-                        val target = if (focus.removed == true) focus.close else focus.search
-                        if (target === focus.search) scroll.scrollTo(0)
-                        withFrameNanos { }
-                        focus.removed = null
-                        focus.owner = null
-                        landing = !target.requestFocus()
-                    }
+            com.alexandr5476.lifetracing.ui.components
+                .PendingScreenRead(catalog.loading)
+            val window = LocalWindowInfo.current
+            val mode = LocalInputModeManager.current.inputMode
+            var landing by remember { mutableStateOf(true) }
+            LaunchedEffect(window.isWindowFocused, mode, focus.removed, landing) {
+                if (window.isWindowFocused && (landing || focus.removed != null)) {
+                    val target = if (focus.removed == true) focus.close else focus.search
+                    if (target === focus.search) scroll.scrollTo(0)
+                    withFrameNanos { }
+                    focus.removed = null
+                    focus.owner = null
+                    landing = !target.requestFocus()
                 }
-                Column(
-                    Modifier.fillMaxWidth().verticalScroll(scroll).focusGroup(),
-                    verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-                ) {
-                    CatalogSearchField(
-                        catalog.query,
-                        {
-                            onAction(
-                                PlanAction.SearchCatalog(
-                                    it,
-                                    catalog.context,
-                                    editSequence = searchEvents.incrementAndGet(),
-                                ),
-                            )
-                        },
-                        modifier = catalogSearchFocusTarget(focus),
-                    )
-                    Text(
-                        catalogStatus(catalog),
-                        Modifier.semantics {
-                            liveRegion = LiveRegionMode.Polite
-                            testTag = "plan-catalog-status"
-                        },
-                    )
-                    val descriptions = catalogDescriptions(catalog.items)
-                    catalog.items.forEachIndexed { index, item ->
-                        key(item.id) {
-                            TextButton(
-                                modifier =
-                                    catalogFocusTarget(focus).fillMaxWidth().semantics {
-                                        contentDescription = descriptions[index]
-                                        testTag = catalogResultTag(item.id)
-                                    },
-                                onClick = { onAction(PlanAction.SelectCatalogItem(item, catalog.context)) },
-                            ) { Text(descriptions[index]) }
-                        }
-                    }
-                    if (catalog.failure != null || catalog.retrying) {
-                        TextButton(
-                            modifier = catalogFocusTarget(focus).semantics { testTag = "plan-catalog-retry" },
-                            onClick = {
-                                if (!catalog.loading) {
-                                    if (catalog.items.isEmpty()) {
-                                        onAction(PlanAction.SearchCatalog(catalog.query, catalog.context, retry = true))
-                                    } else {
-                                        onAction(PlanAction.LoadMoreCatalog(catalog.context))
-                                    }
-                                }
-                            },
-                        ) { Text(stringResource(R.string.plan_retry)) }
-                    }
-                    if (catalog.hasNextPage) {
+            }
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(scroll).focusGroup(),
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
+            ) {
+                CatalogSearchField(
+                    catalog.query,
+                    {
+                        onAction(
+                            PlanAction.SearchCatalog(
+                                it,
+                                catalog.context,
+                                editSequence = searchEvents.incrementAndGet(),
+                            ),
+                        )
+                    },
+                    modifier = catalogSearchFocusTarget(focus),
+                )
+                Text(
+                    catalogStatus(catalog),
+                    Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                        testTag = "plan-catalog-status"
+                    },
+                )
+                val descriptions = catalogDescriptions(catalog.items)
+                catalog.items.forEachIndexed { index, item ->
+                    key(item.id) {
                         TextButton(
                             modifier =
-                                catalogFocusTarget(focus, fallbackToClose = true)
-                                    .semantics { testTag = "plan-catalog-more" },
-                            onClick = { onAction(PlanAction.LoadMoreCatalog(catalog.context)) },
-                        ) { Text(stringResource(R.string.plan_load_more)) }
+                                catalogFocusTarget(focus).fillMaxWidth().semantics {
+                                    contentDescription = descriptions[index]
+                                    testTag = catalogResultTag(item.id)
+                                },
+                            onClick = { onAction(PlanAction.SelectCatalogItem(item, catalog.context)) },
+                        ) { Text(descriptions[index]) }
                     }
+                }
+                if (catalog.failure != null || catalog.retrying) {
+                    TextButton(
+                        modifier = catalogFocusTarget(focus).semantics { testTag = "plan-catalog-retry" },
+                        onClick = {
+                            if (!catalog.loading) {
+                                if (catalog.items.isEmpty()) {
+                                    onAction(PlanAction.SearchCatalog(catalog.query, catalog.context, retry = true))
+                                } else {
+                                    onAction(PlanAction.LoadMoreCatalog(catalog.context))
+                                }
+                            }
+                        },
+                    ) { Text(stringResource(R.string.plan_retry)) }
+                }
+                if (catalog.hasNextPage) {
+                    TextButton(
+                        modifier =
+                            catalogFocusTarget(focus, fallbackToClose = true)
+                                .semantics { testTag = "plan-catalog-more" },
+                        onClick = { onAction(PlanAction.LoadMoreCatalog(catalog.context)) },
+                    ) { Text(stringResource(R.string.plan_load_more)) }
                 }
             }
         },
         confirmButton = {},
         dismissButton = {
-            present {
-                TextButton(
-                    modifier =
-                        catalogFocusTarget(focus)
-                            .focusRequester(focus.close)
-                            .semantics { testTag = "plan-catalog-close" },
-                    onClick = { onAction(PlanAction.DismissCatalog(catalog.context)) },
-                ) { Text(stringResource(R.string.plan_close)) }
-            }
+            TextButton(
+                modifier =
+                    catalogFocusTarget(focus)
+                        .focusRequester(focus.close)
+                        .semantics { testTag = "plan-catalog-close" },
+                onClick = { onAction(PlanAction.DismissCatalog(catalog.context)) },
+            ) { Text(stringResource(R.string.plan_close)) }
         },
     )
 }

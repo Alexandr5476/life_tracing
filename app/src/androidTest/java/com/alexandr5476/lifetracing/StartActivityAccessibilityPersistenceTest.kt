@@ -13,9 +13,11 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -51,6 +53,7 @@ import com.alexandr5476.lifetracing.launcher.StartActivityController
 import com.alexandr5476.lifetracing.launcher.StartActivityRoute
 import com.alexandr5476.lifetracing.launcher.StartActivityRouteSession
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
+import com.alexandr5476.lifetracing.ui.hasLongPressLabel
 import com.alexandr5476.lifetracing.ui.onLazyNode
 import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
@@ -117,7 +120,6 @@ class StartActivityAccessibilityPersistenceTest {
             fixture.start()
             val title = if (sequence) "Accessible Sequence" else "Accessible Activity"
             if (sequence) {
-                invoke(R.string.launcher_browse_open)
                 compose.waitUntil(10_000) { fixture.controller.state.value.browse is LauncherLoad.Content }
             } else {
                 compose
@@ -349,9 +351,14 @@ class StartActivityAccessibilityPersistenceTest {
             fixture.store.live.completeActiveActivity(fixture.now)
             val before = fixture.store.durableFacts()
             fixture.start()
-            val moveUp = compose.activity.getString(R.string.launcher_move_up, templates[1].name)
+            val label = compose.activity.getString(R.string.library_organize_template, templates[1].name)
             compose
-                .onLazyNode(hasContentDescription(moveUp))
+                .onLazyNode(hasLongPressLabel(label) and hasAnyAncestor(hasTestTag("launcher-pinned")))
+                .performSemanticsAction(SemanticsActions.OnLongClick)
+            val moveUp = compose.activity.getString(R.string.library_pinned_move_up, templates[1].name)
+            compose
+                .onNode(hasContentDescription(moveUp))
+                .revealInViewport()
                 .performSemanticsAction(SemanticsActions.OnClick)
             val expected = listOf(ids[1], ids[0], ids[2])
             compose.waitUntil(10_000) {
@@ -458,7 +465,7 @@ class StartActivityAccessibilityPersistenceTest {
             assertNull(draft().startedOffset)
 
             fun offset(timestamp: Int) {
-                val occurrence = compose.activity.getString(R.string.manual_history_second_occurrence, "+01:00")
+                val occurrence = compose.activity.getString(R.string.manual_history_second_occurrence, "UTC+01:00")
                 val label =
                     compose.activity.getString(
                         R.string.launcher_offset_choice,
@@ -481,7 +488,7 @@ class StartActivityAccessibilityPersistenceTest {
             assertNull(draft().completedOffset)
             offset(R.string.manual_history_completed)
             assertEquals(ZoneOffset.ofHours(1), draft().completedOffset)
-            val label = compose.activity.getString(R.string.launcher_field_actual, "Amount")
+            val label = "Amount"
 
             fun number(value: String) {
                 compose
@@ -562,7 +569,6 @@ class StartActivityAccessibilityPersistenceTest {
             fixture.store.library.createFolder(folder, "Commit folder", null, fixture.now)
             fixture.store.library.moveActivityTemplateToFolder(template.id, folder, fixture.now)
             fixture.start()
-            invoke(R.string.launcher_browse_open)
             compose.waitUntil(10_000) { fixture.controller.state.value.browse is LauncherLoad.Content }
             invoke("Commit folder")
             compose.waitUntil(10_000) {
@@ -591,7 +597,8 @@ class StartActivityAccessibilityPersistenceTest {
             compose.runOnUiThread { fixture.preflightBoundary.get()!!() }
             compose.waitUntil(10_000) { fixture.commitEntered.isCompleted }
             assertTrue(fixture.controller.state.value.command is LauncherCommandState.Committing)
-            invoke(R.string.launcher_browse_back)
+            androidx.test.espresso.Espresso
+                .pressBackUnconditionally()
             compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
             assertEquals(false, fixture.hidden.value)
             assertEquals(0, fixture.backs.get())
@@ -610,7 +617,7 @@ class StartActivityAccessibilityPersistenceTest {
     }
 
     @Test
-    fun nestedToolbarBackCancelsPreflightAndObsoleteCallbackCannotWriteAfterReentry() =
+    fun nestedKeyboardBackCancelsPreflightAndObsoleteCallbackCannotWriteAfterReentry() =
         nestedBackCancellation(system = false, checking = false)
 
     @Test
@@ -618,7 +625,7 @@ class StartActivityAccessibilityPersistenceTest {
         nestedBackCancellation(system = true, checking = false)
 
     @Test
-    fun nestedToolbarBackCancelsCheckingBeforeSchedulerRegistration() =
+    fun nestedKeyboardBackCancelsCheckingBeforeSchedulerRegistration() =
         nestedBackCancellation(system = false, checking = true)
 
     @Test
@@ -663,13 +670,13 @@ class StartActivityAccessibilityPersistenceTest {
                 if (system) {
                     compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
                 } else {
-                    invoke(R.string.launcher_browse_back)
+                    androidx.test.espresso.Espresso
+                        .pressBackUnconditionally()
                 }
                 compose.waitForIdle()
             }
 
             fun enterChild() {
-                invoke(R.string.launcher_browse_open)
                 compose.waitUntil(10_000) { fixture.controller.state.value.browse is LauncherLoad.Content }
                 invoke("Parent folder")
                 compose.waitUntil(10_000) {

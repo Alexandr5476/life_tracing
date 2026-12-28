@@ -6,6 +6,7 @@ import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -264,8 +265,8 @@ class PlanExecutionAccessibilityPersistenceTest {
         Fixture().use { f ->
             f.zone = ZoneId.of("America/New_York")
             val source = f.source()
-            val start = Instant.parse("2026-11-01T05:10:00Z")
-            val end = Instant.parse("2026-11-01T06:50:00Z")
+            val start = Instant.parse("2026-11-01T05:10:00.321Z")
+            val end = Instant.parse("2026-11-01T06:50:00.321Z")
             f.store.activityCommands.addManualTimed(
                 ActivityEntrySource.Template(source.id),
                 start,
@@ -276,8 +277,8 @@ class PlanExecutionAccessibilityPersistenceTest {
             val plan = f.store.plans.createActivityPlanFromTemplate(source.id, f.schedule(), f.now.minusSeconds(86_400))
             f.start(plan, PlanExecutionOrigin.DAILY)
             invoke(R.string.plan_time_entry_action)
-            set(R.string.plan_time_entry_start, "2026-11-01T01:10")
-            set(R.string.plan_time_entry_optional_end, "2026-11-01T01:50")
+            set(R.string.plan_time_entry_start, "2026-11-01T01:10:00.321")
+            set(R.string.plan_time_entry_optional_end, "2026-11-01T01:50:00.321")
             invoke(R.string.plan_time_entry_save)
             assertEquals(PlanTimeEntryIssue.AMBIGUOUS_START, f.session.timeDraft?.issue)
             val first = offsetLabel(true, false, "-04:00")
@@ -299,12 +300,21 @@ class PlanExecutionAccessibilityPersistenceTest {
             assertEquals(start, old.startedAt)
             assertEquals(end, old.completedAt)
             assertTrue(f.writes.isEmpty())
-            compose.onNode(hasText("2026-11-01T01:10-04:00[America/New_York]", substring = true)).assertExists()
+            val warning =
+                compose
+                    .onNode(hasText("01:10", substring = true) and hasText("01:50", substring = true))
+                    .fetchSemanticsNode()
+                    .config[SemanticsProperties.Text]
+                    .single()
+                    .text
+            assertTrue(warning, ".321" !in warning)
+            assertTrue(warning, "01:10:00 (UTC-04:00)" in warning && "01:50:00 (UTC-05:00)" in warning)
+            assertEquals(warning, 1, Regex("America/New_York").findAll(warning).count())
             invoke(R.string.plan_execution_cancel_overlap)
             assertTrue(f.writes.isEmpty())
             invoke(R.string.plan_time_entry_save)
             compose.waitUntil(10_000) { f.controller.state.value.command is PlanExecutionCommandState.Overlap }
-            set(R.string.plan_time_entry_optional_end, "2026-11-01T01:40")
+            set(R.string.plan_time_entry_optional_end, "2026-11-01T01:40:00.321")
             compose.runOnIdle { f.controller.launchTimeEntry(old, confirmOverlap = true) }
             assertTrue(f.writes.isEmpty())
             assertNull(f.session.timeDraft?.completedOffset)
@@ -321,7 +331,7 @@ class PlanExecutionAccessibilityPersistenceTest {
             assertEquals(plan.id, execution.planEntryId)
             assertEquals(plan.activitySnapshotId, execution.snapshotId)
             assertEquals(start, execution.startedAt)
-            assertEquals(Instant.parse("2026-11-01T06:40:00Z"), execution.completedAt)
+            assertEquals(Instant.parse("2026-11-01T06:40:00.321Z"), execution.completedAt)
             assertEquals(f.zone, execution.originalZoneId)
             assertEquals(-240, execution.originalUtcOffsetMinutes)
             assertEquals(Duration.ofMinutes(90), execution.activeDuration)
@@ -352,7 +362,7 @@ class PlanExecutionAccessibilityPersistenceTest {
             val before = f.store.durableFacts()
             invoke(R.string.plan_start_action)
             compose.waitUntil(10_000) { f.boundary.get() != null }
-            invoke(R.string.plan_execution_cancel)
+            invoke(R.string.launcher_cancel)
             compose.runOnIdle { f.boundary.get()!!.invoke() }
             compose.waitForIdle()
             assertEquals(1, f.backs.get())
@@ -459,7 +469,7 @@ class PlanExecutionAccessibilityPersistenceTest {
             ),
             compose.activity.getString(
                 if (second) R.string.manual_history_second_occurrence else R.string.manual_history_first_occurrence,
-                offset,
+                "UTC$offset",
             ),
         )
 

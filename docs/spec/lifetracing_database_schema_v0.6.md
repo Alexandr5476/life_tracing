@@ -1445,7 +1445,7 @@ Do **not** increment for:
 
 Do increment for:
 
-- Template name;
+- SequenceTemplate name (ActivityTemplate name is presentation metadata, see the v16 addendum).
 - Short Comment;
 - timing config;
 - Field type/unit/default/schema changes;
@@ -3136,3 +3136,29 @@ The schema is ready to be translated into Room Entities/DAOs.
 Deferred immediately-post-v1 features remain:
 - parallel live sessions;
 - manual/backdated Sequence with explicit child timeline editing.
+
+### Preview v16 · Execution history field sets
+
+The v15 → v16 migration adds an empty relation `activity_history_field_sets` keyed by
+`(activity_execution_id, snapshot_id)`. Its foreign keys cascade from the execution and restrict
+removal of the referenced supplemental ActivitySnapshot. An inverse snapshot index supports ownership
+checks. The same upgrade rebuilds only the Plan table with its original columns, indices and
+foreign keys. Restore both reciprocal links, including those of running executions, in the same
+migration transaction. Preserve every existing ID and value. The fulfillment chronology check
+continues to require Activity fulfillment at or after Plan creation. For a Sequence it permits
+a logical end before Plan creation (product `45.9). The existing update and cancellation time
+constraints are unchanged.
+
+When fields are introduced on a reusable Activity with linked completed history, persist one immutable
+supplemental snapshot per save, containing only the new fields, their source IDs and immutable option
+IDs. Clear all defaults and main-value flags on the supplement. Attach the set in bulk to eligible
+executions existing at commit time. No link to the supplement changes the execution's original
+`snapshot_id`. A value in `activity_execution_field_values` is valid if the physical field belongs to the
+original snapshot or to a set explicitly linked to that execution. Category options must still belong
+to that exact field. Missing values have no value row. Historical comment replacement remaps the
+original fields only. Replacing a performed step with a different activity removes the previous
+supplement links and their values within the same transaction.
+
+Update the edit versions of the affected executions and their terminal Sequence parents in the same
+transaction. Statistics resolve the same source IDs in either physical schema. No additional
+ownership is inferred from labels, statistics series, timestamps or the current template's defaults.

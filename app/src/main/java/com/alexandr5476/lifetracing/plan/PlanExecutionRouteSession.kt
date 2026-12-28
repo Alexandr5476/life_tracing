@@ -22,6 +22,8 @@ import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.TimerZeroBehavior
 import com.alexandr5476.lifetracing.history.HistoricalLocalDateTimeResolution
 import com.alexandr5476.lifetracing.history.resolveHistoricalLocalDateTime
+import com.alexandr5476.lifetracing.launcher.LauncherCommit
+import com.alexandr5476.lifetracing.launcher.SequenceStartDraft
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
 import com.alexandr5476.lifetracing.launcher.parseLauncherNumber
 import java.time.Instant
@@ -54,7 +56,7 @@ internal class PlanExecutionRouteExitPolicy {
     fun requestExit(
         controller: PlanExecutionController,
         onBack: () -> Unit,
-        onCommitted: (PlanExecutionCommit) -> Unit,
+        onCommitted: (LauncherCommit) -> Unit,
     ) {
         when (controller.arbitrateRouteExit()) {
             PlanExecutionRouteExitDecision.BACK -> onBack()
@@ -68,14 +70,14 @@ internal class PlanExecutionRouteExitPolicy {
 
     fun onCommand(
         command: PlanExecutionCommandState,
-        onCommitted: (PlanExecutionCommit) -> Unit,
+        onCommitted: (LauncherCommit) -> Unit,
     ) {
         command.commitOrNull()?.let { deliver(it, onCommitted) }
     }
 
     private fun deliver(
-        result: PlanExecutionCommit,
-        onCommitted: (PlanExecutionCommit) -> Unit,
+        result: LauncherCommit,
+        onCommitted: (LauncherCommit) -> Unit,
     ) {
         if (delivered) return
         delivered = true
@@ -83,7 +85,7 @@ internal class PlanExecutionRouteExitPolicy {
     }
 }
 
-private fun PlanExecutionCommandState.commitOrNull(): PlanExecutionCommit? =
+private fun PlanExecutionCommandState.commitOrNull(): LauncherCommit? =
     when (this) {
         is PlanExecutionCommandState.Committed -> result
         is PlanExecutionCommandState.CommittedCoordinationFailure -> result
@@ -136,6 +138,46 @@ internal class PlanExecutionRouteSession(
     var timeDraft by mutableStateOf<PlanTimeEntryDraft?>(null)
         private set
 
+    var sequenceDraft by mutableStateOf<SequenceStartDraft<PlanActionIdentity>?>(null)
+        private set
+
+    val editingTime get() = timeDraft != null || sequenceDraft != null
+
+    fun openSequenceOptions() {
+        if (!editingTime && controller.state.value.command == PlanExecutionCommandState.Idle) {
+            sequenceDraft = SequenceStartDraft.initial(expectedIdentity, now(), deviceZone())
+        }
+    }
+
+    fun editSequenceStart(text: String) = editSequence { it.withLocal(text) }
+
+    fun editSequenceElapsed(text: String) = editSequence { it.withElapsed(text, now()) }
+
+    fun chooseSequenceOffset(offset: ZoneOffset) = editSequence { it.choose(offset) }
+
+    private fun editSequence(
+        transform: (SequenceStartDraft<PlanActionIdentity>) -> SequenceStartDraft<PlanActionIdentity>,
+    ) {
+        val current = sequenceDraft ?: return
+        controller.resetTimeEntryIssue()
+        if (controller.state.value.command == PlanExecutionCommandState.Idle) {
+            sequenceDraft = transform(current)
+        }
+    }
+
+    fun submitSequence(draft: SequenceStartDraft<PlanActionIdentity>) {
+        if (draft !== sequenceDraft || draft.target != expectedIdentity) return
+        val zone = deviceZone()
+        val resolved = draft.resolve(now(), zone)
+        if (resolved.issue != null) {
+            controller.resetTimeEntryIssue()
+            sequenceDraft = draft.reviewIssue(resolved, zone)
+            return
+        }
+        val start = requireNotNull(resolved.instant)
+        controller.launchTimeEntry(PlanTimeEntryRequest(start, null, draft.zone, emptyList()))
+    }
+
     fun openTimeEntry(snapshot: ActivityConfigSnapshot) {
         prepareQuickDraft(snapshot)
         if (timeDraft?.snapshotId == snapshot.id) return
@@ -157,6 +199,7 @@ internal class PlanExecutionRouteSession(
     }
 
     fun closeTimeEntry() {
+        sequenceDraft = null
         timeDraft = null
         controller.resetTimeEntryIssue()
     }

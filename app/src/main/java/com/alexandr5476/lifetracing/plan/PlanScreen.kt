@@ -2,8 +2,6 @@
 
 package com.alexandr5476.lifetracing.plan
 
-import android.text.format.DateUtils
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
@@ -16,12 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,12 +27,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -44,17 +39,30 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.domain.DailyPlan
+import com.alexandr5476.lifetracing.domain.DailyPlanSnapshot
 import com.alexandr5476.lifetracing.domain.PlanActionIdentity
+import com.alexandr5476.lifetracing.domain.PlanActivityRowMetadata
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanReadRow
 import com.alexandr5476.lifetracing.domain.PlanSourceState
 import com.alexandr5476.lifetracing.domain.PlanTarget
+import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.ui.components.CalendarDay
+import com.alexandr5476.lifetracing.ui.components.CalendarWeek
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.RecordLabel
+import com.alexandr5476.lifetracing.ui.components.RecordList
+import com.alexandr5476.lifetracing.ui.components.calendarDateLabel
+import com.alexandr5476.lifetracing.ui.components.contextKey
+import com.alexandr5476.lifetracing.ui.durationText
+import com.alexandr5476.lifetracing.ui.listClock
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -171,10 +179,6 @@ fun PlanScreen(
     }
 }
 
-@Composable
-private fun fullPlanDate(date: java.time.LocalDate): String =
-    DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(LocalConfiguration.current.locales[0]).format(date)
-
 private const val PLAN_WEEK_LAST_DAY_OFFSET = 6L
 
 @Composable
@@ -269,57 +273,28 @@ private fun WeekContent(
     onAction: (PlanAction) -> Unit,
     onExecute: (PlanReadRow) -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().selectableGroup()) {
-        read.dayPresence.forEach { day ->
-            key(day.date) {
-                val date = fullPlanDate(day.date)
-                val density = stringResource(R.string.plan_day_density, date, day.count)
+    val locale = LocalConfiguration.current.locales[0]
+    val focus = LocalPlanCalendarFocus.current
+    CalendarWeek(
+        days =
+            read.dayPresence.map { day ->
+                val density = stringResource(R.string.plan_day_density, calendarDateLabel(day.date), day.count)
                 val description =
                     if (day.date == read.temporalContext?.today) {
                         stringResource(R.string.plan_calendar_today, density)
                     } else {
                         density
                     }
-                val focus = LocalPlanCalendarFocus.current
-                val focusModifier =
-                    if (day.date ==
-                        read.selectedDate
-                    ) {
-                        Modifier.focusRequester(focus.selectedDay)
-                    } else {
-                        Modifier
-                    }
-                val active = day.date == read.selectedDate
-                Column(
-                    planCalendarFocusTarget()
-                        .weight(1f)
-                        .then(focusModifier)
-                        .background(
-                            if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-                            MaterialTheme.shapes.medium,
-                        ).selectable(active, role = androidx.compose.ui.semantics.Role.Button, onClick = {
-                            onAction(PlanAction.SelectDate(day.date))
-                        })
-                        .semantics {
-                            testTag = "plan-day-${day.date}"
-                            contentDescription = description
-                        }.heightIn(min = 60.dp)
-                        .padding(vertical = 4.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        day.date.format(DateTimeFormatter.ofPattern("EE", LocalConfiguration.current.locales[0])),
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    Text(day.date.dayOfMonth.toString(), style = MaterialTheme.typography.titleMedium)
-                    if (day.count > 0) Text("•", style = MaterialTheme.typography.labelSmall)
-                }
-            }
-        }
+                CalendarDay(day.date, description, marked = day.count > 0)
+            },
+        selected = read.selectedDate,
+        onSelect = { onAction(PlanAction.SelectDate(it)) },
+    ) { date ->
+        val target = planCalendarFocusTarget().semantics { testTag = "plan-day-$date" }
+        if (date == read.selectedDate) target.focusRequester(focus.selectedDay) else target
     }
     Text(
-        read.selectedDate.format(DateTimeFormatter.ofPattern("EEEE, d", LocalConfiguration.current.locales[0])),
+        read.selectedDate.format(DateTimeFormatter.ofPattern("EEEE, d", locale)),
         style = MaterialTheme.typography.titleMedium,
         modifier =
             Modifier.semantics {
@@ -358,15 +333,36 @@ private fun PlanEmpty(label: Int) {
     }
 }
 
+internal fun DailyPlan.asPlanRow(): PlanReadRow {
+    val activity = (snapshot as? DailyPlanSnapshot.Activity)?.value
+    return PlanReadRow(
+        plan,
+        effectiveLocalDate,
+        exactLocalTime,
+        snapshot.title,
+        snapshot.shortComment,
+        sourceState,
+        engaged,
+        overdue,
+        activity?.let { PlanActivityRowMetadata(it.timeTrackingMode, it.timerTarget) },
+        exactUtcOffset,
+    )
+}
+
 @Composable
-private fun PlanRows(
+internal fun PlanRows(
     rows: List<PlanReadRow>,
     zone: java.time.ZoneId?,
     isMutating: Boolean,
-    onAction: (PlanAction) -> Unit,
+    onAction: ((PlanAction) -> Unit)?,
     onExecute: (PlanReadRow) -> Unit,
 ) {
-    val executable = rows.filter { it.plan.status == PlanEntryStatus.PLANNED && !it.engaged }
+    val executable =
+        rows.filter {
+            it.plan.status == PlanEntryStatus.PLANNED &&
+                !it.engaged &&
+                it.plan.target !is PlanTarget.Month
+        }
     val management =
         disambiguatePlanDescriptions(
             executable.map {
@@ -385,7 +381,13 @@ private fun PlanRows(
         )
     val descriptionById = executable.mapIndexed { index, row -> row.plan.id to descriptions[index] }.toMap()
     if (rows.isEmpty()) return
-    Card(Modifier.fillMaxWidth()) {
+    val repeatedClocks =
+        rows
+            .filter { it.exactLocalTime != null }
+            .groupBy { it.effectiveLocalDate to it.exactLocalTime }
+            .filterValues { same -> same.mapNotNull { it.exactUtcOffset }.distinct().size > 1 }
+            .keys
+    RecordList {
         rows.forEachIndexed { index, row ->
             if (index > 0) HorizontalDivider()
             key(row.plan.id) {
@@ -393,11 +395,7 @@ private fun PlanRows(
                     row.exactLocalTime?.let { time ->
                         row.effectiveLocalDate?.atTime(time)?.let { zone?.rules?.getValidOffsets(it)?.size == 2 }
                     } == true ||
-                        rows.any {
-                            it.effectiveLocalDate == row.effectiveLocalDate &&
-                                it.exactLocalTime == row.exactLocalTime &&
-                                it.exactUtcOffset != row.exactUtcOffset
-                        }
+                        (row.effectiveLocalDate to row.exactLocalTime) in repeatedClocks
                 PlanRow(
                     row,
                     overlap,
@@ -418,12 +416,13 @@ private fun PlanRow(
     row: PlanReadRow,
     showOffset: Boolean,
     isMutating: Boolean,
-    onAction: (PlanAction) -> Unit,
+    onAction: ((PlanAction) -> Unit)?,
     onExecute: (PlanReadRow) -> Unit,
     executionDescription: String?,
     managementContext: String?,
 ) {
-    var details by remember(row.plan.id) { mutableStateOf(false) }
+    var details by rememberSaveable(row.plan.id.value) { mutableStateOf(false) }
+    val disclosure = stringResource(if (details) R.string.library_expanded else R.string.library_collapsed)
     Column(
         Modifier.fillMaxWidth().semantics {
             isTraversalGroup = true
@@ -431,31 +430,25 @@ private fun PlanRow(
         },
     ) {
         Column(
-            Modifier.padding(MaterialTheme.spacing.medium),
+            Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(
                     Modifier
                         .weight(1f)
-                        .semantics { testTag = "plan-details-" + row.plan.id.value }
-                        .combinedClickable(
+                        .heightIn(min = LocalMinimumInteractiveComponentSize.current)
+                        .contextKey(managementContext?.takeIf { onAction != null }?.let { { details = true } })
+                        .semantics {
+                            testTag = "plan-details-" + row.plan.id.value
+                            stateDescription = disclosure
+                        }.combinedClickable(
                             onClick = { details = !details },
                             onLongClickLabel = stringResource(R.string.plan_manage_entry),
-                            onLongClick = managementContext?.let { { details = true } },
+                            onLongClick = managementContext?.takeIf { onAction != null }?.let { { details = true } },
                         ).padding(vertical = 8.dp),
                 ) {
-                    Text(row.title, style = MaterialTheme.typography.titleMedium)
-                    row.shortComment?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                    row.exactLocalTime?.let {
-                        Text(
-                            row.scheduleLabel(showOffset).orEmpty(),
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                    if (row.hasLifecycleLabel()) {
-                        Text(row.lifecycleLabel(), style = MaterialTheme.typography.labelSmall)
-                    }
+                    PlanRecordLabel(row, row.scheduleLabel(showOffset))
                 }
                 if (executionDescription != null) {
                     com.alexandr5476.lifetracing.ui.components.PlayButton(
@@ -463,24 +456,19 @@ private fun PlanRow(
                         { onExecute(row) },
                         markComplete = row.actionTarget().noLive,
                         modifier =
-                            planCalendarFocusTarget().semantics {
-                                testTag =
-                                    "plan-plan-action-${row.plan.id.value}"
+                            if (onAction == null) {
+                                Modifier.semantics { testTag = "daily-plan-action-" + row.plan.id.value }
+                            } else {
+                                planCalendarFocusTarget().semantics {
+                                    testTag = "plan-plan-action-" + row.plan.id.value
+                                }
                             },
                         enabled = !isMutating,
                     )
                 }
             }
-            if (details) {
-                Text(row.actionTarget().kindDescription())
-                if (row.plan.target is PlanTarget.FloatingDay) Text(stringResource(R.string.plan_anytime))
-                Text(row.sourceLabel())
-                row.activityMetadata?.timerTarget?.let {
-                    Text(stringResource(R.string.plan_timer_target, DateUtils.formatElapsedTime(it.seconds)))
-                }
-            }
-            if (details && row.plan.status == PlanEntryStatus.PLANNED && !row.engaged) {
-                requireNotNull(managementContext)
+            if (details) PlanRecordDetails(row)
+            if (details && onAction != null && managementContext != null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
                     val reschedule =
                         stringResource(
@@ -548,23 +536,50 @@ private fun PlanRow(
         PlanScheduleKind.WEEK -> stringResource(R.string.plan_week)
     }
 
+@Composable
+internal fun PlanRecordLabel(
+    row: PlanReadRow,
+    schedule: String,
+) {
+    RecordLabel(row.title, row.shortComment, schedule)
+    if (row.hasLifecycleLabel()) Text(row.lifecycleLabel(), style = MaterialTheme.typography.labelSmall)
+}
+
+@Composable
+internal fun PlanRecordDetails(row: PlanReadRow) {
+    val mode = row.activityMetadata?.timeTrackingMode
+    Text(mode?.let { stringResource(it.planModeLabel()) } ?: row.actionTarget().kindDescription())
+    Text(row.sourceState.sourceLabel())
+    row.activityMetadata?.timerTarget?.let { Text(stringResource(R.string.plan_timer_target, durationText(it))) }
+}
+
+internal fun TimeTrackingMode.planModeLabel(): Int =
+    if (this == TimeTrackingMode.NO_LIVE_TRACKING) R.string.plan_execution_no_live else R.string.plan_execution_timed
+
 private fun PlanReadRow.hasLifecycleLabel() = engaged || overdue || plan.status != PlanEntryStatus.PLANNED
 
-@Composable private fun PlanReadRow.scheduleLabel(showOffset: Boolean): String? =
-    when (plan.target) {
+@Composable
+private fun PlanReadRow.scheduleLabel(showOffset: Boolean): String =
+    when (val target = plan.target) {
         is PlanTarget.FloatingDay -> stringResource(R.string.plan_anytime)
-        is PlanTarget.ExactDay ->
+        is PlanTarget.ExactDay -> {
+            val locale = LocalConfiguration.current.locales[0]
+            val clock = exactLocalTime?.format(listClock(locale))
+            if (clock == null) {
+                stringResource(R.string.daily_exact_time_unavailable)
+            } else {
+                stringResource(R.string.plan_exact_at, planClock(clock, exactUtcOffset.takeIf { showOffset }))
+            }
+        }
+        is PlanTarget.Week ->
             stringResource(
-                R.string.plan_exact_at,
-                exactUtcOffset?.takeIf { showOffset }?.let { offset ->
-                    stringResource(
-                        R.string.calendar_time_with_offset,
-                        requireNotNull(exactLocalTime).format(DateTimeFormatter.ofPattern("HH:mm")),
-                        if (offset.totalSeconds == 0) "+00:00" else offset.id,
-                    )
-                } ?: requireNotNull(exactLocalTime).format(DateTimeFormatter.ofPattern("HH:mm")),
+                R.string.daily_week_of,
+                DateTimeFormatter
+                    .ofLocalizedDate(
+                        FormatStyle.MEDIUM,
+                    ).withLocale(LocalConfiguration.current.locales[0])
+                    .format(target.weekStart),
             )
-        is PlanTarget.Week -> null
         is PlanTarget.Month -> error("Month Plans are not rendered")
     }
 
@@ -594,8 +609,8 @@ private fun PlanReadRow.hasLifecycleLabel() = engaged || overdue || plan.status 
         else -> stringResource(R.string.plan_planned)
     }
 
-@Composable internal fun PlanReadRow.sourceLabel() =
-    when (sourceState) {
+@Composable internal fun PlanSourceState.sourceLabel() =
+    when (this) {
         PlanSourceState.CURRENT -> stringResource(R.string.plan_source_current)
         PlanSourceState.CHANGED -> stringResource(R.string.plan_source_changed)
         PlanSourceState.ARCHIVED -> stringResource(R.string.plan_source_archived)

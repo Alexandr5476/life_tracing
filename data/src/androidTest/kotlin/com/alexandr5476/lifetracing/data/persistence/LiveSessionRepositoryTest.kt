@@ -1550,7 +1550,10 @@ class LiveSessionRepositoryTest {
             database = LifeTracingDatabase.builder(context, name).allowMainThreadQueries().build()
             repository = repository(database, 100)
             val recovered = activeSequence()
-            assertEquals(frozenRuntime, recovered)
+            val snapshot = frozenRuntime.activitySnapshots.getValue(immediate.activitySnapshotId)
+            val sameFacts = frozenRuntime.activitySnapshots + (snapshot.id to snapshot.copy(name = "Changed source"))
+            assertEquals(frozenRuntime.copy(activitySnapshots = sameFacts), recovered)
+            assertEquals(snapshot.name, database.activitySnapshotDao().getById(snapshot.id.value)?.name)
             assertEquals(immediate.id, recovered.execution.currentOccurrenceId)
             assertEquals(childId, recovered.currentChild?.id)
             assertEquals(9L, recovered.activitySnapshots.getValue(immediate.activitySnapshotId).sourceRevision)
@@ -2082,7 +2085,7 @@ class LiveSessionRepositoryTest {
                 reads.filter {
                     it.first.lowercase().startsWith("select id, time_tracking_mode from activity_snapshots")
                 }
-            val hydration = reads.filter { it.first.lowercase().startsWith("select * from activity_snapshots") }
+            val hydration = reads.filter { it.first.readsActivitySnapshotBatch() }
             listOf(modes, hydration).forEach { batch ->
                 assertTrue(batch.size in 2..12)
                 assertTrue(batch.all { it.second.size in 1..900 && " in (" in it.first.lowercase() })
@@ -2249,7 +2252,7 @@ class LiveSessionRepositoryTest {
             assertNull(recovered.execution.occurrences[1].sourceSequenceSnapshotNodeId)
             val batchedSnapshotQueries =
                 snapshotQueries.filter { (sql, _) ->
-                    sql.lowercase().startsWith("select * from activity_snapshots where id in")
+                    sql.readsActivitySnapshotBatch()
                 }
             assertTrue(batchedSnapshotQueries.size in 1..3)
             assertTrue(batchedSnapshotQueries.all { (_, argumentCount) -> argumentCount == 3 })
@@ -2470,7 +2473,7 @@ class LiveSessionRepositoryTest {
             )
             val snapshotReads =
                 queries.filter { (sql, _) ->
-                    sql.lowercase().startsWith("select * from activity_snapshots where id in")
+                    sql.readsActivitySnapshotBatch()
                 }
             assertTrue(snapshotReads.size in 1..12)
             assertTrue(snapshotReads.all { (_, arguments) -> arguments.size <= 3 })

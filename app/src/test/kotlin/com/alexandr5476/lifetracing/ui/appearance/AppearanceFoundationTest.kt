@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import com.alexandr5476.lifetracing.daily.timelineSecondaryColor
+import com.alexandr5476.lifetracing.ui.HistoricalRange
 import com.alexandr5476.lifetracing.ui.theme.AccentPaletteId
 import com.alexandr5476.lifetracing.ui.theme.toAccentPalette
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -24,19 +25,14 @@ class AppearanceFoundationTest {
     }
 
     @Test
-    fun ordinaryDayOmitsZoneAndMidnightRetainsBothDates() {
+    fun detailShowsOneSharedZoneAndMidnightRetainsBothDates() {
         val start = java.time.Instant.parse("2026-11-29T22:15:00Z")
         val utc = java.time.ZoneId.of("UTC")
 
-        fun range(seconds: Long) =
-            com.alexandr5476.lifetracing.history.compactHistoryRange(
-                start,
-                start.plusSeconds(seconds),
-                utc,
-                java.util.Locale.US,
-            )
+        fun range(seconds: Long) = HistoricalRange(start, start.plusSeconds(seconds), utc).details(java.util.Locale.US)
         assertEquals(1, Regex("2026").findAll(range(900)).count())
-        assertEquals(0, Regex("UTC").findAll(range(900)).count())
+        assertEquals(1, Regex("UTC").findAll(range(900)).count())
+        assertEquals(1, Regex("UTC").findAll(range(7200)).count())
         assertEquals(2, Regex("2026").findAll(range(7200)).count())
     }
 

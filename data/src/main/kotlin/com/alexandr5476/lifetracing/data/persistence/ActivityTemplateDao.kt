@@ -28,6 +28,7 @@ internal data class ActivityTemplateSemanticUpdate(
 
 internal data class ActivityTemplateSourceStatusRow(
     val id: String,
+    val name: String,
     val revision: Long,
     @androidx.room.ColumnInfo(name = "deleted_at_ms") val deletedAtMs: Long?,
 )
@@ -49,7 +50,7 @@ internal abstract class ActivityTemplateDao {
     @Query("SELECT * FROM activity_templates WHERE id = :id")
     abstract fun getById(id: String): ActivityTemplateEntity?
 
-    @Query("SELECT id, revision, deleted_at_ms FROM activity_templates WHERE id IN (:ids)")
+    @Query("SELECT id, revision, deleted_at_ms, name FROM activity_templates WHERE id IN (:ids)")
     abstract fun getSourceStatuses(ids: List<String>): List<ActivityTemplateSourceStatusRow>
 
     @Query("SELECT * FROM activity_templates WHERE deleted_at_ms IS NULL ORDER BY name, id")
@@ -174,6 +175,29 @@ internal abstract class ActivityTemplateDao {
         newSeriesId: String,
         updatedAtMs: Long,
     ): Int
+
+    @Query(
+        "UPDATE activity_templates SET name = :name, updated_at_ms = :at " +
+            "WHERE id = :id AND revision = :revision AND updated_at_ms = :before AND deleted_at_ms IS NULL",
+    )
+    protected abstract fun renameCurrent(
+        id: String,
+        revision: Long,
+        before: Long,
+        name: String,
+        at: Long,
+    ): Int
+
+    @Transaction
+    open fun rename(
+        current: ActivityTemplateEntity,
+        name: String,
+        at: Long,
+    ) {
+        require(name.isNotBlank() && at > current.updatedAtMs)
+        check(renameCurrent(current.id, current.revision, current.updatedAtMs, name, at) == 1)
+        check(updateSeriesDisplayName(current.statisticsSeriesId, name) == 1)
+    }
 
     @Query("UPDATE statistics_series SET display_name = :displayName WHERE id = :seriesId")
     protected abstract fun updateSeriesDisplayName(

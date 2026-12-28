@@ -81,6 +81,7 @@ internal class SequenceManipulationSession(
                     sourceActivity.sourceRevision,
                     sourceActivity.statisticsSeriesId,
                     sourceActivity.locallyModified || sourceActivity.configuration != originalConfiguration,
+                    sourceActivity.nameWhenOpened,
                 ),
                 source.overrides,
             )

@@ -10,6 +10,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,7 +56,7 @@ internal fun CatalogSearchField(
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = LocalMinimumInteractiveComponentSize.current)
                     .padding(vertical = 4.dp)
                     .background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.medium)
                     .padding(horizontal = 12.dp, vertical = 8.dp),

@@ -416,7 +416,7 @@ class PlanReadRepository internal constructor(
     private fun loadActivitySnapshots(ids: List<String>): Map<ActivitySnapshotId, ActivityConfigSnapshot> =
         ids
             .chunked(SQLITE_BIND_CHUNK_SIZE)
-            .flatMap(database.activitySnapshotDao()::getAggregates)
+            .flatMap(database.activitySnapshotDao()::displayAggregates)
             .map(ActivitySnapshotAggregateEntity::toDomain)
             .associateBy(ActivityConfigSnapshot::id)
 

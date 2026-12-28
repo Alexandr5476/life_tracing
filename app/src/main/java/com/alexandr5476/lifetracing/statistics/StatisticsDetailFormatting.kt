@@ -1,7 +1,9 @@
 package com.alexandr5476.lifetracing.statistics
 
+import androidx.compose.runtime.Composable
 import com.alexandr5476.lifetracing.domain.CountRatio
 import com.alexandr5476.lifetracing.domain.ExactValue
+import com.alexandr5476.lifetracing.ui.shortDuration
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.math.RoundingMode
@@ -14,8 +16,6 @@ import java.time.format.FormatStyle
 import java.util.Locale
 
 internal const val DETAIL_NUMBER_STORAGE_SCALE = 3
-private const val SECONDS_PER_HOUR = 3600L
-private const val SECONDS_PER_MINUTE = 60L
 private const val RATIO_DISPLAY_SCALE = 4
 private const val MAX_PERCENT_FRACTION_DIGITS = 1
 
@@ -78,22 +78,6 @@ internal fun statisticsPercent(
             .format(decimal)
     }
 
-internal fun statisticsDuration(
-    value: Duration,
-    locale: Locale,
-): String {
-    val seconds = value.seconds
-    val units = if (locale.language == "ru") listOf("ч", "мин", "с") else listOf("h", "min", "s")
-    return listOf(
-        seconds / SECONDS_PER_HOUR,
-        seconds / SECONDS_PER_MINUTE % SECONDS_PER_MINUTE,
-        seconds % SECONDS_PER_MINUTE,
-    ).zip(units)
-        .dropWhile { it.first == 0L }
-        .ifEmpty { listOf(0L to units.last()) }
-        .joinToString(" ") { (number, unit) -> "${statisticsCount(number, locale)} $unit" }
-}
-
 internal fun statisticsCount(
     value: Long,
     locale: Locale,
@@ -110,10 +94,8 @@ internal fun statisticsPeriodDate(
         DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).format(value)
     }
 
-internal fun statisticsAverageDuration(
-    value: ExactValue,
-    locale: Locale,
-): String {
+@Composable
+internal fun statisticsAverageDuration(value: ExactValue): String {
     val milliseconds = BigDecimal(value.numerator).divide(BigDecimal(value.denominator), 0, RoundingMode.HALF_UP)
-    return statisticsDuration(Duration.ofMillis(milliseconds.longValueExact()), locale)
+    return shortDuration(Duration.ofMillis(milliseconds.longValueExact()))
 }

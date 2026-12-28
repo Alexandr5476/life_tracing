@@ -1,8 +1,11 @@
 package com.alexandr5476.lifetracing.plan
 
 import android.content.res.Configuration
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
@@ -31,6 +34,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.alexandr5476.lifetracing.R
@@ -609,6 +613,38 @@ class PlanScreenPresentationTest {
                     FormatStyle.FULL,
                 ).withLocale(Locale.forLanguageTag("ru"))
         assertTrue(refreshed.contains(dateFormat.format(selected.plusWeeks(1))))
+    }
+
+    @Test
+    fun weekOnNarrowWindowsKeepsSevenSeparateFullSizeTouchTargets() {
+        val read =
+            WeekPlanRead(
+                monday,
+                selected,
+                emptyList(),
+                emptyList(),
+                (0L..6L).map { PlanDayPresence(monday.plusDays(it), 1) },
+            )
+        compose.setContent {
+            LifeTracingTheme {
+                Box(Modifier.width(320.dp)) {
+                    PlanScreen(PlanPresentationState(monday, selected, PlanLoad.Content(read)), {}, {})
+                }
+            }
+        }
+        val minimum = 48 * context.resources.displayMetrics.density - 1
+        val targets =
+            read.dayPresence.map {
+                compose
+                    .onNodeWithTag("plan-day-" + it.date)
+                    .assertIsDisplayed()
+                    .fetchSemanticsNode()
+                    .touchBoundsInRoot
+            }
+        targets.forEachIndexed { index, bounds ->
+            assertTrue("Full date target " + bounds, bounds.width >= minimum && bounds.height >= minimum)
+            assertTrue("Independent date targets", targets.drop(index + 1).none { bounds.overlaps(it) })
+        }
     }
 
     @Test

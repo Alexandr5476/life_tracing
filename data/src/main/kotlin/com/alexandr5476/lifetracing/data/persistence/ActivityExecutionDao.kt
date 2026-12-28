@@ -48,9 +48,19 @@ internal data class ActivitySnapshotOptionValueMetadataRow(
     @androidx.room.ColumnInfo(name = "snapshot_field_id") val snapshotFieldId: String,
 )
 
+internal data class CompletedStepTimingRow(
+    val occurrence: String,
+    val started: Long?,
+    val completed: Long,
+    val zone: String,
+    val endZone: String?,
+    val active: Long?,
+)
+
 internal data class SequenceChildValidationScope(
     val snapshots: Map<String, ActivitySnapshotExecutionMetadataRow>,
     val occurrences: Map<String, SequenceOccurrenceLinkRow>,
+    val grants: Set<HistoryFieldSet>,
     val fields: Map<String, ActivitySnapshotFieldValueMetadataRow>,
     val options: Map<String, ActivitySnapshotOptionValueMetadataRow>,
 )
@@ -130,6 +140,14 @@ internal abstract class ActivityExecutionDao {
     protected abstract fun getSequenceChildren(sequenceExecutionId: String): List<ActivityExecutionEntity>
 
     @Query(
+        "SELECT sequence_occurrence_id AS occurrence, started_at_ms AS started, completed_at_ms AS completed, " +
+            "original_zone_id AS zone, end_zone_id AS endZone, active_duration_ms AS active " +
+            "FROM activity_executions WHERE context_type='SEQUENCE_CHILD' AND sequence_execution_id=:sequence " +
+            "AND status='COMPLETED' AND deleted_at_ms IS NULL",
+    )
+    abstract fun completedSteps(sequence: String): List<CompletedStepTimingRow>
+
+    @Query(
         "SELECT * FROM activity_execution_pauses " +
             "WHERE activity_execution_id = :executionId ORDER BY started_at_ms, id",
     )
@@ -185,24 +203,33 @@ internal abstract class ActivityExecutionDao {
         categoryOptionId: String,
     ): Boolean
 
+    // Point reads must be scoped to one owner, including only its explicitly attached historical fields.
     @Query(
         "SELECT id, snapshot_id, field_type FROM activity_snapshot_fields " +
-            "WHERE snapshot_id = :snapshotId AND id IN (:fieldIds)",
+            "WHERE (snapshot_id = :snapshot OR snapshot_id IN (SELECT snapshot_id FROM activity_history_field_sets " +
+            "WHERE activity_execution_id = :execution)) AND id IN (:ids)",
     )
-    protected abstract fun getSnapshotFieldValueMetadata(
-        snapshotId: String,
-        fieldIds: List<String>,
+    protected abstract fun getOwnedFieldMetadata(
+        snapshot: String,
+        execution: String,
+        ids: List<String>,
     ): List<ActivitySnapshotFieldValueMetadataRow>
 
     @Query(
         "SELECT options.id, options.snapshot_field_id FROM activity_snapshot_category_options AS options " +
-            "INNER JOIN activity_snapshot_fields AS fields ON fields.id = options.snapshot_field_id " +
-            "WHERE fields.snapshot_id = :snapshotId AND options.id IN (:optionIds)",
+            "JOIN activity_snapshot_fields AS fields ON fields.id = options.snapshot_field_id " +
+            "WHERE (fields.snapshot_id = :snapshot OR fields.snapshot_id IN " +
+            "(SELECT snapshot_id FROM activity_history_field_sets WHERE activity_execution_id = :execution)) " +
+            "AND options.id IN (:ids)",
     )
-    protected abstract fun getSnapshotOptionValueMetadata(
-        snapshotId: String,
-        optionIds: List<String>,
+    protected abstract fun getOwnedOptionMetadata(
+        snapshot: String,
+        execution: String,
+        ids: List<String>,
     ): List<ActivitySnapshotOptionValueMetadataRow>
+
+    @Query("SELECT * FROM activity_history_field_sets WHERE activity_execution_id IN (:ids)")
+    protected abstract fun historicalGrants(ids: List<String>): List<HistoryFieldSet>
 
     @Query("SELECT id, time_tracking_mode, statistics_series_id FROM activity_snapshots WHERE id = :snapshotId")
     protected abstract fun getSnapshotExecutionMetadata(snapshotId: String): ActivitySnapshotExecutionMetadataRow?
@@ -353,7 +380,7 @@ internal abstract class ActivityExecutionDao {
         completedAtMs: Long,
         activeDurationMs: Long?,
         originalZoneId: String,
-        originalUtcOffsetMinutes: Int,
+        originalUtcOffsetMinutes: Int?,
         primaryLocalDate: String,
         updatedAtMs: Long,
     ): Int
@@ -563,7 +590,22 @@ internal abstract class ActivityExecutionDao {
                 .flatMap { aggregate ->
                     aggregate.values.mapNotNull(ActivityExecutionFieldValueEntity::categoryOptionId)
                 }.distinct()
+        val fields =
+            fieldIds
+                .chunked(SQLITE_BIND_CHUNK_SIZE)
+                .flatMap(::getSnapshotFieldValueMetadataForIds)
+                .associateBy(ActivitySnapshotFieldValueMetadataRow::id)
         return SequenceChildValidationScope(
+            grants =
+                aggregates
+                    .filter { aggregate ->
+                        aggregate.values.any {
+                            fields[it.snapshotFieldId]?.snapshotId != aggregate.execution.snapshotId
+                        }
+                    }.map { it.execution.id }
+                    .chunked(SQLITE_BIND_CHUNK_SIZE)
+                    .flatMap(::historicalGrants)
+                    .toSet(),
             snapshots =
                 snapshotIds.chunked(SQLITE_BIND_CHUNK_SIZE).flatMap(::getSnapshotExecutionMetadataForIds).associateBy {
                     it.id
@@ -574,10 +616,7 @@ internal abstract class ActivityExecutionDao {
                         SQLITE_BIND_CHUNK_SIZE,
                     ).flatMap(::getSequenceOccurrenceLinks)
                     .associateBy { it.id },
-            fields =
-                fieldIds.chunked(SQLITE_BIND_CHUNK_SIZE).flatMap(::getSnapshotFieldValueMetadataForIds).associateBy {
-                    it.id
-                },
+            fields = fields,
             options =
                 optionIds.chunked(SQLITE_BIND_CHUNK_SIZE).flatMap(::getSnapshotOptionValueMetadataForIds).associateBy {
                     it.id
@@ -811,7 +850,7 @@ internal abstract class ActivityExecutionDao {
                 requireNotNull(row.completedAtMs),
                 row.activeDurationMs,
                 row.originalZoneId,
-                requireNotNull(row.originalUtcOffsetMinutes),
+                row.originalUtcOffsetMinutes,
                 row.primaryLocalDate,
                 row.updatedAtMs,
             ) != 1
@@ -864,6 +903,19 @@ internal abstract class ActivityExecutionDao {
         }
     }
 
+    @Query(
+        """UPDATE activity_executions SET updated_at_ms = :at
+        WHERE id = :id AND updated_at_ms = :expected AND sequence_occurrence_id = :occurrence
+        AND snapshot_id = :snapshot AND status = 'COMPLETED' AND deleted_at_ms IS NULL""",
+    )
+    protected abstract fun advanceChildValueVersion(
+        id: String,
+        expected: Long,
+        occurrence: String,
+        snapshot: String,
+        at: Long,
+    ): Int
+
     @Transaction
     open fun correctTimelineChild(
         before: ActivityExecutionAggregateEntity,
@@ -893,7 +945,26 @@ internal abstract class ActivityExecutionDao {
             deleteValuesUnchecked(before.execution.id)
             if (after.values.isNotEmpty()) insertValuesUnchecked(after.values)
         }
-        correctSequenceChildTiming(before.copy(pauses = after.pauses, values = after.values), after, validationScope)
+        val row = after.execution
+        if (before.execution.copy(updatedAtMs = row.updatedAtMs) == row && before.pauses == after.pauses) {
+            requireValidAggregate(after, validationScope)
+            require(row.updatedAtMs > before.execution.updatedAtMs)
+            val updated =
+                advanceChildValueVersion(
+                    row.id,
+                    before.execution.updatedAtMs,
+                    requireNotNull(row.sequenceOccurrenceId),
+                    row.snapshotId,
+                    row.updatedAtMs,
+                )
+            if (updated != 1) throw ConcurrentModificationException("Sequence child history changed concurrently")
+        } else {
+            correctSequenceChildTiming(
+                before.copy(pauses = after.pauses, values = after.values),
+                after,
+                validationScope,
+            )
+        }
     }
 
     @Transaction
@@ -1266,12 +1337,13 @@ internal abstract class ActivityExecutionDao {
         val fieldIds = values.map(ActivityExecutionFieldValueEntity::snapshotFieldId)
         require(fieldIds.distinct().size == fieldIds.size) { "Execution values must target unique snapshot Fields" }
         if (fieldIds.isEmpty()) return
+        val owner = aggregate.execution
         val fields =
             validationScope?.fields
                 ?: fieldIds
                     .distinct()
                     .chunked(SQLITE_BIND_CHUNK_SIZE)
-                    .flatMap { getSnapshotFieldValueMetadata(aggregate.execution.snapshotId, it) }
+                    .flatMap { getOwnedFieldMetadata(owner.snapshotId, owner.id, it) }
                     .associateBy(ActivitySnapshotFieldValueMetadataRow::id)
         require(fieldIds.all(fields::contains)) {
             "Execution value field must belong to its execution snapshot"
@@ -1281,11 +1353,16 @@ internal abstract class ActivityExecutionDao {
             validationScope?.options
                 ?: optionIds
                     .chunked(SQLITE_BIND_CHUNK_SIZE)
-                    .flatMap { getSnapshotOptionValueMetadata(aggregate.execution.snapshotId, it) }
+                    .flatMap { getOwnedOptionMetadata(owner.snapshotId, owner.id, it) }
                     .associateBy(ActivitySnapshotOptionValueMetadataRow::id)
         values.forEach { value ->
-            require(fields.getValue(value.snapshotFieldId).snapshotId == aggregate.execution.snapshotId) {
-                "Execution value field must belong to its execution snapshot"
+            if (validationScope != null) {
+                val snapshotId = fields.getValue(value.snapshotFieldId).snapshotId
+                require(
+                    snapshotId == owner.snapshotId || HistoryFieldSet(owner.id, snapshotId) in validationScope.grants,
+                ) {
+                    "Execution value field must belong to its execution snapshot"
+                }
             }
             requireValidValue(
                 value,

@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -44,6 +43,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -60,7 +60,10 @@ import com.alexandr5476.lifetracing.domain.SequenceHistoryOccurrence
 import com.alexandr5476.lifetracing.domain.SequenceHistoryStructuralRemovalMode
 import com.alexandr5476.lifetracing.domain.SequenceIntervalId
 import com.alexandr5476.lifetracing.domain.SequenceTimelineCalculator
+import com.alexandr5476.lifetracing.ui.HistoricalRange
+import com.alexandr5476.lifetracing.ui.components.LifeTracingDropdownMenu
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
+import com.alexandr5476.lifetracing.ui.durationText
 import com.alexandr5476.lifetracing.ui.exactHistoricalTimestamp
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.Instant
@@ -211,8 +214,13 @@ internal fun ColumnScope.SequenceStructuralSurface(
                         Text(
                             stringResource(
                                 R.string.sequence_structural_target_span,
-                                structuralInterval(target.enteredAt!!, target.completedAt, detail.originalZoneId),
-                                sequenceDurationText(java.time.Duration.between(target.enteredAt, target.completedAt)),
+                                structuralInterval(
+                                    target.enteredAt!!,
+                                    target.completedAt,
+                                    target.startZone(detail.originalZoneId),
+                                    target.endZone(detail.originalZoneId),
+                                ),
+                                durationText(java.time.Duration.between(target.enteredAt, target.completedAt)),
                             ),
                         )
                     }
@@ -508,7 +516,7 @@ private fun StructuralNavigator(
         ) {
             Text(stringResource(R.string.sequence_structural_navigate))
         }
-        DropdownMenu(expanded && lease.isCurrent(), onDismissRequest = { expanded = false }) {
+        LifeTracingDropdownMenu(expanded && lease.isCurrent(), onDismissRequest = { expanded = false }) {
             Text(
                 stringResource(R.string.sequence_structural_navigation_help),
                 Modifier.padding(MaterialTheme.spacing.small),
@@ -580,25 +588,25 @@ private fun StructuralResult(
     Text(
         stringResource(
             R.string.sequence_history_final_root_end,
-            exactHistoricalTimestamp(command.finalEndedAt, detail.originalZoneId),
+            exactHistoricalTimestamp(command.finalEndedAt, detail.root.endZoneId ?: detail.originalZoneId),
         ),
     )
     Text(
         stringResource(
             R.string.sequence_structural_duration,
-            sequenceDurationText(detail.root.activeDuration),
+            durationText(detail.root.activeDuration),
             (
-                durations?.active?.let(::sequenceDurationText)
+                durations?.active?.let(::durationText)
                     ?: stringResource(R.string.history_missing_value)
             ),
-            sequenceDurationText(detail.root.pauseDuration),
+            durationText(detail.root.pauseDuration),
             (
-                durations?.pause?.let(::sequenceDurationText)
+                durations?.pause?.let(::durationText)
                     ?: stringResource(R.string.history_missing_value)
             ),
-            sequenceDurationText(detail.root.wallDuration),
+            durationText(detail.root.wallDuration),
             (
-                durations?.wall?.let(::sequenceDurationText)
+                durations?.wall?.let(::durationText)
                     ?: stringResource(R.string.history_missing_value)
             ),
         ),
@@ -610,9 +618,13 @@ private fun structuralInterval(
     start: Instant,
     end: Instant?,
     zone: ZoneId,
+    endZone: ZoneId? = null,
 ): String =
-    exactHistoricalTimestamp(start, zone) + " \u2013 " +
-        (end?.let { exactHistoricalTimestamp(it, zone) } ?: stringResource(R.string.history_missing_value))
+    if (end == null) {
+        exactHistoricalTimestamp(start, zone) + " \u2013 " + stringResource(R.string.history_missing_value)
+    } else {
+        HistoricalRange(start, end, zone, endZone).details(LocalConfiguration.current.locales[0], seconds = true)
+    }
 
 @Composable
 private fun structuralIntervalEndpointLabel(
@@ -652,17 +664,7 @@ private fun structuralChangeText(
         }.joinToString(". ")
     return when (change) {
         is SequenceHistoryPreviewChange.Timestamp -> {
-            val owner =
-                when (val target = change.target) {
-                    is SequenceHistoryTimestampTarget.OccurrenceEnteredAt -> occurrence(target.occurrenceId)
-                    is SequenceHistoryTimestampTarget.OccurrenceCompletedAt -> occurrence(target.occurrenceId)
-                    is SequenceHistoryTimestampTarget.ChildStartedAt -> occurrence(target.occurrenceId)
-                    is SequenceHistoryTimestampTarget.ChildCompletedAt -> occurrence(target.occurrenceId)
-                    else -> null
-                }
-            val child =
-                change.target is SequenceHistoryTimestampTarget.ChildStartedAt ||
-                    change.target is SequenceHistoryTimestampTarget.ChildCompletedAt
+            val owner = change.target.occurrence()?.let { occurrence(it) }
             val label =
                 when (val target = change.target) {
                     SequenceHistoryTimestampTarget.RootStartedAt ->
@@ -703,7 +705,7 @@ private fun structuralChangeText(
                             R.string.sequence_history_interval_ended,
                         )
                 }
-            val endpointZone = if (child) requireNotNull(owner?.child).originalZoneId else zone
+            val endpointZone = change.target.endpointZone(context.detail, owner)
             stringResource(
                 R.string.sequence_timing_before_after,
                 label,

@@ -119,7 +119,20 @@ object SequenceHistoryTimingCorrectionPolicy {
                                 values = correction.values ?: child.execution.values,
                             ),
                     )
-                child.copy(execution = correctChild(edited, correction.time, correctedAt))
+                val execution = child.execution
+                val unchangedTime =
+                    when (val time = correction.time) {
+                        is ActivityHistoryTimeCorrection.Timed ->
+                            time.startedAt == execution.startedAt && time.completedAt == execution.completedAt
+                        is ActivityHistoryTimeCorrection.NoLive ->
+                            execution.startedAt == null && time.completedAt == execution.completedAt
+                    }
+                if (correction.values != null && correction.pauses == null && unchangedTime) {
+                    require(correctedAt > execution.updatedAt) { "Corrected child mutation time must advance" }
+                    edited.copy(execution = edited.execution.copy(updatedAt = correctedAt))
+                } else {
+                    child.copy(execution = correctChild(edited, correction.time, correctedAt))
+                }
             } ?: child
         }
 

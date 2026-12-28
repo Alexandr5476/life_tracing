@@ -1,8 +1,10 @@
 package com.alexandr5476.lifetracing.statistics
 
+import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.CountRatio
 import com.alexandr5476.lifetracing.domain.ExactValue
 import com.alexandr5476.lifetracing.domain.StatisticsDistributionCalculator
+import com.alexandr5476.lifetracing.ui.durationParts
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -12,10 +14,12 @@ import java.util.Locale
 
 class StatisticsDetailPresentationTest {
     @Test
-    fun overviewShowsWholeSecondsWithLocalizedUnits() {
+    fun durationUsesWholeSecondsAndOnlyNonemptyUnits() {
         val duration = Duration.ofHours(12_345).plusMillis(125)
-        assertEquals("12,345 h 0 min 0 s", statisticsDuration(duration, Locale.US))
-        assertEquals("12\u00a0345 ч 0 мин 0 с", statisticsDuration(duration, Locale.forLanguageTag("ru")))
+        val hours = R.string.record_hours to 12_345L
+        assertEquals(listOf(hours), durationParts(duration))
+        assertEquals(listOf(hours, R.string.record_seconds to 1L), durationParts(duration.plusSeconds(1)))
+        assertEquals(listOf(R.string.record_minutes to 1L), durationParts(Duration.ofMinutes(1)))
     }
 
     @Test
@@ -59,7 +63,7 @@ class StatisticsDetailPresentationTest {
         assertNull(statisticsPercent(CountRatio(0, 0), Locale.US))
         assertEquals("0%", statisticsPercent(CountRatio(0, 3), Locale.US))
         assertEquals("33.3%", statisticsPercent(CountRatio(1, 3), Locale.US))
-        assertEquals("0 s", statisticsDuration(Duration.ZERO, Locale.US))
-        assertEquals("0 s", statisticsDuration(Duration.ofMillis(1), Locale.US))
+        assertEquals(listOf(R.string.record_seconds to 0L), durationParts(Duration.ZERO))
+        assertEquals(listOf(R.string.record_seconds to 0L), durationParts(Duration.ofMillis(1)))
     }
 }

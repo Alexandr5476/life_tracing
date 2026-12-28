@@ -179,7 +179,8 @@ class StatisticsScreenPresentationTest {
                 val integers = NumberFormat.getIntegerInstance(locale)
                 val metrics =
                     mapOf(
-                        R.string.statistics_tracked_time to statisticsDuration(duration, locale),
+                        R.string.statistics_tracked_time to
+                            resources.getString(R.string.record_hours, duration.toHours()),
                         R.string.statistics_top_level_executions to integers.format(count + 2),
                     )
                 metrics.forEach { (label, value) ->
@@ -221,7 +222,10 @@ class StatisticsScreenPresentationTest {
                     .onNodeWithText(resources.getString(R.string.statistics_source_missing), useUnmergedTree = true)
                     .assertTextFullyVisible()
                 series("system").assertHasNoClickAction().assertTextContains(
-                    resources.getString(R.string.statistics_duration_total, statisticsDuration(Duration.ZERO, locale)),
+                    resources.getString(
+                        R.string.statistics_duration_total,
+                        resources.getString(R.string.record_seconds, 0L),
+                    ),
                 )
             }
             compose.runOnIdle {
@@ -318,7 +322,14 @@ class StatisticsScreenPresentationTest {
         state.value = state.value.copy(load = StatisticsLoadState.Empty(overview(zeroSeries)))
         compose.onNodeWithText(compose.activity.getString(R.string.statistics_empty)).assertIsDisplayed()
         series("zero-activity").assertIsDisplayed()
-        series("zero-one-off").assertIsDisplayed()
+        series("zero-one-off").assertIsDisplayed().assertTextContains(
+            compose.activity.getString(R.string.statistics_executions, "0"),
+        )
+        compose
+            .onNodeWithText(
+                compose.activity.getString(R.string.statistics_no_duration_samples),
+                useUnmergedTree = true,
+            ).assertDoesNotExist()
     }
 
     @Test
@@ -514,7 +525,7 @@ class StatisticsScreenPresentationTest {
     fun retainedNativeActionsRespectNavigationAndSameSeriesSessionReplacement() {
         val routes = RouteFixture()
         routes.setContent()
-        val earlyActions = routes.overviewActions() + nativeAction("statistics-retry")
+        val earlyActions = routes.overviewActions()
         val retry = earlyActions.last()
         compose.runOnIdle {
             routes.failOverview = false
@@ -582,7 +593,7 @@ class StatisticsScreenPresentationTest {
             assertTrue(periodChange())
             assertEquals(StatisticsPeriod.AllTime, routes.detailReads.last().second)
         }
-        val refresh = nativeAction("statistics-detail-refresh")
+        val refresh = nativeAction("statistics-detail-retry")
         compose.runOnIdle {
             assertTrue(refresh())
             assertEquals(StatisticsPeriod.AllTime, routes.detailReads.last().second)
@@ -634,7 +645,7 @@ class StatisticsScreenPresentationTest {
         } else {
             val key =
                 when (tag) {
-                    "statistics-refresh" -> StatisticsOverviewItem.HEADER
+                    "statistics-refresh" -> StatisticsOverviewItem.STATUS
                     "statistics-retry", "statistics-loading", "statistics-failure" -> StatisticsOverviewItem.STATUS
                     "statistics-content", "statistics-empty" -> StatisticsOverviewItem.STATUS
                     else -> StatisticsOverviewItem.PERIOD
@@ -648,7 +659,7 @@ class StatisticsScreenPresentationTest {
             if (tag.startsWith("statistics-detail-")) {
                 val anchor =
                     when (tag) {
-                        "statistics-detail-back", "statistics-detail-refresh" -> DetailAnchor.HEADER
+                        "statistics-detail-back", "statistics-detail-refresh" -> DetailAnchor.STATUS
                         "statistics-detail-retry" -> DetailAnchor.STATUS
                         else -> DetailAnchor.PERIOD
                     }
@@ -696,13 +707,12 @@ class StatisticsScreenPresentationTest {
             listOf(
                 "statistics-period-day",
                 "statistics-next",
-                "statistics-refresh",
+                if (failOverview) "statistics-retry" else "statistics-refresh",
             ).map(::nativeAction)
 
         fun detailActions() =
             listOf(
                 "statistics-detail-period-year",
-                "statistics-detail-refresh",
                 "statistics-detail-retry",
             ).map(::nativeAction)
 
@@ -984,15 +994,17 @@ class StatisticsScreenPresentationTest {
             compose.onNodeWithTag("statistics-list").performScrollToKey(StatisticsOverviewItem.GLOBAL)
             val metrics =
                 mapOf(
-                    R.string.statistics_tracked_time to "10 min 0 s",
+                    R.string.statistics_tracked_time to "10 min",
                     R.string.statistics_top_level_executions to "4",
                     R.string.statistics_active_days to "2",
-                    R.string.statistics_average_per_active_day to "5 min 0 s",
-                    R.string.statistics_sequence_pause_idle to "0 s",
+                    R.string.statistics_average_per_active_day to "5 min",
                 )
             metrics.forEach { (resource, value) ->
                 compose.onNodeWithText(compose.activity.getString(resource, value)).assertExists()
             }
+            compose
+                .onNodeWithText(compose.activity.getString(R.string.statistics_sequence_pause_idle, "0 s"))
+                .assertDoesNotExist()
             overviewNode("statistics-next").performClick()
             status("statistics-loading", september)
             compose.runOnIdle { load.complete(StatisticsOverview(global, seriesRows)) }

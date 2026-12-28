@@ -37,12 +37,17 @@ import com.alexandr5476.lifetracing.domain.PlanSourceState
 import com.alexandr5476.lifetracing.domain.PlanSourceStateResolver
 import com.alexandr5476.lifetracing.domain.PlanTarget
 import com.alexandr5476.lifetracing.domain.PlanTrackableKind
+import com.alexandr5476.lifetracing.domain.RecordedTime
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrence
+import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceStatus
+import com.alexandr5476.lifetracing.domain.SequenceOccurrenceId
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotId
 import com.alexandr5476.lifetracing.domain.SequenceTemplateId
 import com.alexandr5476.lifetracing.domain.cursor
 import com.alexandr5476.lifetracing.domain.nextRemainingOccurrence
 import java.time.DayOfWeek
+import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -55,7 +60,10 @@ class DailyReadRepository internal constructor(
 ) {
     private val history = HistoryReadRepository(database)
 
-    fun getActive(): DailyActive? = liveSessionRepository.getActiveRuntime()?.toDailyActive()
+    fun getActive(): DailyActive? =
+        database.runInTransaction(
+            Callable { liveSessionRepository.getActiveRuntimeLocked()?.toDailyActive() },
+        )
 
     fun getDaily(query: DailyQuery): DailyRead =
         database.runInTransaction(
@@ -134,7 +142,7 @@ class DailyReadRepository internal constructor(
         val activitySnapshots =
             activitySnapshotIds
                 .chunked(SQLITE_BIND_CHUNK_SIZE)
-                .flatMap(database.activitySnapshotDao()::getAggregates)
+                .flatMap(database.activitySnapshotDao()::displayAggregates)
                 .map(ActivitySnapshotAggregateEntity::toDomain)
                 .associateBy(ActivityConfigSnapshot::id)
         require(activitySnapshots.keys.map(ActivitySnapshotId::value).toSet() == activitySnapshotIds.toSet()) {
@@ -379,9 +387,24 @@ class DailyReadRepository internal constructor(
                     ActiveSequenceStateResolver.resolve(this),
                     current?.toDailyOccurrence(this),
                     next?.toDailyOccurrence(this),
+                    completedTimes(),
                 )
             }
         }
+
+    private fun ActiveSequenceRuntime.completedTimes(): Map<SequenceOccurrenceId, RecordedTime> {
+        if (execution.occurrences.none { it.status == RuntimeOccurrenceStatus.COMPLETED }) return emptyMap()
+        return database.activityExecutionDao().completedSteps(execution.id.value).associate { row ->
+            SequenceOccurrenceId(row.occurrence) to
+                RecordedTime(
+                    row.started?.let(Instant::ofEpochMilli),
+                    Instant.ofEpochMilli(row.completed),
+                    ZoneId.of(row.zone),
+                    row.endZone?.let(ZoneId::of),
+                    row.active?.let(Duration::ofMillis),
+                )
+        }
+    }
 
     private fun RuntimeOccurrence.toDailyOccurrence(runtime: ActiveSequenceRuntime) =
         DailySequenceOccurrence(

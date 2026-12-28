@@ -121,7 +121,7 @@ internal val REQUIRED_CURRENT_CHECKS =
                 "(precision = 'DAY' AND scheduled_instant_ms IS NOT NULL AND planned_day IS NULL AND planned_week_start IS NULL AND planned_month IS NULL) OR (precision = 'DAY' AND scheduled_instant_ms IS NULL AND planned_day IS NOT NULL AND planned_week_start IS NULL AND planned_month IS NULL AND creation_zone_id IS NULL) OR (precision = 'WEEK' AND planned_week_start IS NOT NULL AND scheduled_instant_ms IS NULL AND planned_day IS NULL AND planned_month IS NULL AND creation_zone_id IS NULL) OR (precision = 'MONTH' AND planned_month IS NOT NULL AND scheduled_instant_ms IS NULL AND planned_day IS NULL AND planned_week_start IS NULL AND creation_zone_id IS NULL)",
                 "(status = 'PLANNED' AND cancelled_at_ms IS NULL AND fulfilled_at_ms IS NULL AND fulfilled_activity_execution_id IS NULL AND fulfilled_sequence_execution_id IS NULL) OR (status = 'CANCELLED' AND cancelled_at_ms IS NOT NULL AND fulfilled_at_ms IS NULL AND fulfilled_activity_execution_id IS NULL AND fulfilled_sequence_execution_id IS NULL) OR (status = 'FULFILLED' AND fulfilled_at_ms IS NOT NULL AND cancelled_at_ms IS NULL)",
                 "fulfilled_activity_execution_id IS NULL OR fulfilled_sequence_execution_id IS NULL",
-                "fulfilled_at_ms IS NULL OR fulfilled_at_ms >= created_at_ms",
+                "fulfilled_at_ms IS NULL OR fulfilled_at_ms >= created_at_ms OR trackable_kind = 'SEQUENCE'",
                 "updated_at_ms >= created_at_ms",
                 "cancelled_at_ms IS NULL OR cancelled_at_ms >= created_at_ms",
             ),

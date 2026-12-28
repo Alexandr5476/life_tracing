@@ -27,6 +27,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -80,6 +81,7 @@ import com.alexandr5476.lifetracing.domain.SequenceSnapshotId
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotNodeId
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotSettings
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.ui.HistoricalRange
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
@@ -1144,23 +1146,20 @@ class HistoryScreenPresentationTest {
                             FormatStyle.MEDIUM,
                         ).withLocale(language)
                         .format(first.atZone(berlin))
-                val time =
-                    DateTimeFormatter
-                        .ofLocalizedTime(
-                            FormatStyle.SHORT,
-                        ).withLocale(language)
-                        .format(first.atZone(berlin))
+                composeTestRule.onAllNodesWithText("02:30").assertCountEquals(2)
+                composeTestRule.onAllNodesWithText("UTC", substring = true).assertCountEquals(0)
                 for (offset in listOf("+02:00", "+01:00")) {
-                    composeTestRule
-                        .onNodeWithText(
-                            date + " · " + time + " · UTC" + offset,
-                        ).revealInViewport()
-                        .assertIsDisplayed()
+                    val spoken = composeTestRule.onNode(hasContentDescription("UTC" + offset, substring = true))
+                    spoken.revealInViewport().assertIsDisplayed()
+                    spoken.assert(hasContentDescription(date, substring = true))
+                    spoken.assert(
+                        hasContentDescription(resources.getString(R.string.history_no_live), substring = true),
+                    )
                 }
                 val missing = resources.getString(R.string.history_missing_value)
                 composeTestRule
                     .onAllNodesWithText(resources.getString(R.string.history_active_duration, missing))
-                    .assertCountEquals(2)
+                    .assertCountEquals(0)
                 composeTestRule
                     .onAllNodesWithText(resources.getString(R.string.history_active_duration, "00:00"))
                     .assertCountEquals(0)
@@ -1168,12 +1167,10 @@ class HistoryScreenPresentationTest {
             composeTestRule.runOnIdle { detailMode.value = true }
             composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("occurrence:performed")
             val childSummary = composeTestRule.onNodeWithTag("history-occurrence-performed")
-            val childDate = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(russian)
-            childSummary.assert(hasText(childDate.format(first.atZone(child.originalZoneId)), substring = true))
-            val clock = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(russian)
-            for (endpoint in listOf(first, second)) {
-                childSummary.assert(hasText(clock.format(endpoint.atZone(child.originalZoneId)), substring = true))
-            }
+            childSummary.assert(hasContentDescription(child.originalZoneId.id, substring = true))
+            val clock = DateTimeFormatter.ofPattern("HH:mm", russian)
+            val range = listOf(first, second).joinToString("–") { clock.format(it.atZone(child.originalZoneId)) }
+            childSummary.assert(hasText(range))
             childSummary.performClick()
             composeTestRule.onNodeWithText(child.originalZoneId.id).revealInViewport().assertIsDisplayed()
             composeTestRule.onNodeWithTag("timeline-start").assertExists()
@@ -1201,12 +1198,8 @@ class HistoryScreenPresentationTest {
 
             composeTestRule
                 .onNodeWithText(
-                    compactHistoryRange(
-                        detail.root.startedAt,
-                        detail.root.completedAt,
-                        zone,
-                        composeTestRule.activity.resources.configuration.locales[0],
-                    ),
+                    HistoricalRange(detail.root.startedAt, detail.root.completedAt, zone)
+                        .details(composeTestRule.activity.resources.configuration.locales[0]),
                     substring = true,
                 ).assertIsDisplayed()
             composeTestRule
@@ -1332,6 +1325,7 @@ class HistoryScreenPresentationTest {
                 emptyList(),
             )
         setSequenceMutationDetail(base.copy(fields = listOf(field)))
+        composeTestRule.onNodeWithText(text(R.string.timeline_root_details)).performClick()
         composeTestRule.onNodeWithTag("timeline-root-field-empty").assert(
             androidx.compose.ui.test.SemanticsMatcher.expectValue(
                 androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
@@ -1614,19 +1608,16 @@ class HistoryScreenPresentationTest {
         }
 
         composeTestRule.onNodeWithText(localDate(suppliedDate)).assertIsDisplayed()
-        composeTestRule.onNodeWithText(text(R.string.history_completed)).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("history-activity-${activity.executionId.value}").assertExists()
-        composeTestRule.onNodeWithTag("history-sequence-${sequence.executionId.value}").assertExists()
-        composeTestRule
-            .onAllNodesWithText(
-                DateTimeFormatter
-                    .ofLocalizedTime(
-                        FormatStyle.SHORT,
-                    ).withLocale(
-                        composeTestRule.activity.resources.configuration.locales[0],
-                    ).format(activity.completedAt.atZone(activity.originalZoneId)),
-                substring = true,
-            ).assertCountEquals(2)
+        val clock = DateTimeFormatter.ofPattern("HH:mm", composeTestRule.activity.resources.configuration.locales[0])
+        val activityRow = composeTestRule.onNodeWithTag("history-activity-" + activity.executionId.value)
+        val sequenceRow = composeTestRule.onNodeWithTag("history-sequence-" + sequence.executionId.value)
+        activityRow.revealInViewport().assertIsDisplayed().assert(
+            hasText(clock.format(activity.completedAt.atZone(activity.originalZoneId)), substring = true),
+        )
+        sequenceRow.revealInViewport().assertIsDisplayed().assert(
+            hasText(clock.format(sequence.completedAt.atZone(sequence.originalZoneId)), substring = true),
+        )
+        sequenceRow.assert(hasContentDescription(text(R.string.history_completed), substring = true))
         assertTrue(activity.completedAt.toString().startsWith("2026"))
     }
 
@@ -1732,21 +1723,15 @@ class HistoryScreenPresentationTest {
             .withLocale(composeTestRule.activity.resources.configuration.locales[0])
             .format(instant.atZone(zoneId))
 
-    private fun mutationPreviewTime(
-        instant: Instant,
-        zoneId: ZoneId,
-    ): String =
-        mutationPreviewInstantText(
-            instant,
-            zoneId,
-            composeTestRule.activity.resources.configuration.locales[0],
-        )
-
     private fun mutationPreviewInterval(
         startedAt: Instant,
         endedAt: Instant,
         zoneId: ZoneId,
-    ): String = "${mutationPreviewTime(startedAt, zoneId)} – ${mutationPreviewTime(endedAt, zoneId)}"
+    ): String =
+        HistoricalRange(startedAt, endedAt, zoneId).details(
+            composeTestRule.activity.resources.configuration.locales[0],
+            seconds = true,
+        )
 
     private fun localDate(date: LocalDate): String =
         DateTimeFormatter

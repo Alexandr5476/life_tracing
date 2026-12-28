@@ -24,7 +24,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -35,11 +34,14 @@ import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityHistoryDetail
 import com.alexandr5476.lifetracing.domain.ActivityHistoryField
 import com.alexandr5476.lifetracing.domain.CustomFieldType
+import com.alexandr5476.lifetracing.ui.HistoricalRange
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
+import com.alexandr5476.lifetracing.ui.durationText
+import com.alexandr5476.lifetracing.ui.occurrenceLabel
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.ZoneOffset
 
@@ -54,21 +56,19 @@ internal fun ActivityCorrectionEditor(
     val recovery = remember { FocusRequester() }
     CorrectionRecoveryTarget(initial)
     CorrectionEditorFocus(state, initial, recovery)
-    val splitZones = draft.eventZoneId != draft.endZoneId
-    if (!splitZones) Text(stringResource(R.string.history_event_zone, draft.eventZoneId.id))
+    val range = draft.displayRange(detail)
+    if (!range.splitZones &&
+        detail.root.planEntryId == null
+    ) {
+        Text(stringResource(R.string.history_event_zone, range.last.zone.id))
+    }
     detail.root.activeDuration?.let { Text(stringResource(R.string.history_active_duration, durationText(it))) }
     if (detail.root.planEntryId == null) {
         draft.startedText?.let { started ->
             CorrectionTimeInput(
                 started,
                 ActivityHistoryMutationAction::EditStarted,
-                endpointLabel(
-                    R.string.history_correction_started,
-                    draft.eventZoneId,
-                    detail.root.startedAt,
-                    detail,
-                    splitZones,
-                ),
+                range.endpointLabel(R.string.history_correction_started, requireNotNull(range.first)),
                 "history-correction-started",
                 draft.eventZoneId,
                 enabled,
@@ -80,13 +80,7 @@ internal fun ActivityCorrectionEditor(
         CorrectionTimeInput(
             draft.completedText,
             ActivityHistoryMutationAction::EditCompleted,
-            endpointLabel(
-                R.string.history_correction_completed,
-                draft.endZoneId,
-                detail.root.completedAt,
-                detail,
-                splitZones,
-            ),
+            range.endpointLabel(R.string.history_correction_completed, range.last),
             "history-correction-completed",
             draft.endZoneId,
             enabled,
@@ -170,40 +164,15 @@ private fun CorrectionEditorFocus(
     }
 }
 
-@Composable
-private fun endpointLabel(
-    label: Int,
-    zone: java.time.ZoneId,
-    at: java.time.Instant?,
-    detail: ActivityHistoryDetail,
-    splitZones: Boolean,
-): String {
-    val start = detail.root.startedAt
-    val endZone = detail.root.endZoneId ?: detail.originalZoneId
-    val offsetChanges =
-        start != null &&
-            detail.originalZoneId.rules.getOffset(start) != endZone.rules.getOffset(detail.root.completedAt)
-    return historicalEndpointLabel(label, zone, at, splitZones, offsetChanges)
-}
-
-@Composable
-internal fun historicalEndpointLabel(
-    label: Int,
-    zone: java.time.ZoneId,
-    at: java.time.Instant?,
-    splitZones: Boolean,
-    offsetChanges: Boolean,
-): String {
-    val context = if (splitZones) zone.id else ""
-    val offset =
-        at?.takeIf { offsetChanges }?.let {
-            "UTC" +
-                zone.rules
-                    .getOffset(it)
-                    .id
-                    .replace("Z", "+00:00")
-        }
-    return listOfNotNull(stringResource(label), context.takeIf(String::isNotEmpty), offset).joinToString(" · ")
+private fun ActivityHistoryCorrectionDraft.displayRange(detail: ActivityHistoryDetail): HistoricalRange {
+    val started = startedText?.let { resolveHistoricalLocalDateTime(it, eventZoneId, startedOffset) }
+    val completed = resolveHistoricalLocalDateTime(completedText, endZoneId, completedOffset)
+    return HistoricalRange(
+        (started as? HistoricalLocalDateTimeResolution.Resolved)?.instant ?: detail.root.startedAt,
+        (completed as? HistoricalLocalDateTimeResolution.Resolved)?.instant ?: detail.root.completedAt,
+        eventZoneId,
+        endZoneId,
+    )
 }
 
 @Composable
@@ -223,9 +192,10 @@ private fun CorrectionTimeInput(
     TemporalInput(
         value,
         { input(it) },
-        focus.testTag(tag).semantics { message?.let { error(it) } },
+        focus.testTag(tag),
         { Text(label) },
         enabled,
+        validation = message,
         supportingText = issue?.let { { MutationIssue(it) } },
         acceptText = input,
         zone = zone,
@@ -267,14 +237,6 @@ private fun CorrectionField(
     state: ActivityHistoryMutationState,
     enabled: Boolean,
 ) {
-    val presence =
-        stringResource(
-            when {
-                draft.missing -> R.string.manual_history_missing_value
-                field.type == CustomFieldType.TEXT && draft.text.isEmpty() -> R.string.manual_history_present_empty
-                else -> R.string.manual_history_present_value
-            },
-        )
     val issue = state.issue.takeIf { state.issueFieldId == field.id }
     val owner = LocalActivityCorrectionAdmission.current
     val input =
@@ -297,22 +259,17 @@ private fun CorrectionField(
             CustomFieldType.NUMBER -> draft.numberText
             CustomFieldType.TEXT -> draft.text
         }.takeUnless { draft.missing }
-    HistoryFieldInput(
-        field.name + field.unit?.let { " ($it)" }.orEmpty(),
-        field.type,
-        field.categoryOptions.map {
-            it.id.value to
-                it.label
-        },
-        value,
-        enabled,
-        "history-correction-field-${field.id.value}",
-        presence,
-        issue?.let { stringResource(it.correctionMessage()) },
-        input,
-        { options[it]?.invoke() },
-        { setMissing() },
-        { "history-correction-option-$it" },
+    FactValueField(
+        FactInput(
+            fieldCaption(field.name, field.unit),
+            field.type,
+            field.categoryOptions.map { it.id.value to it.label },
+            value,
+            issue?.let { stringResource(it.correctionMessage()) },
+            missing = draft.missing,
+        ),
+        FieldTargets("history-correction-field-${field.id.value}") { "history-correction-option-$it" },
+        EntryFieldActions(enabled, input, { options[it]?.invoke() }, { setMissing() }),
     )
 }
 
@@ -328,17 +285,7 @@ private fun CorrectionOffsets(
         stringResource(if (started) R.string.history_correction_started else R.string.history_correction_completed)
     offsets.forEachIndexed { index, offset ->
         key(offset) {
-            val label =
-                stringResource(
-                    if (index ==
-                        0
-                    ) {
-                        R.string.manual_history_first_occurrence
-                    } else {
-                        R.string.manual_history_second_occurrence
-                    },
-                    "UTC${if (offset == ZoneOffset.UTC) "+00:00" else offset.id}",
-                )
+            val label = offset.occurrenceLabel(index)
             CorrectionButton(
                 if (started) {
                     ActivityHistoryMutationAction.SelectStartedOffset(

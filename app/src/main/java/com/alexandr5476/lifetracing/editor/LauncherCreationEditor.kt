@@ -9,6 +9,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,11 +40,16 @@ internal fun SaveToLibrarySwitch(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .minimumInteractiveComponentSize()
                 .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = change),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(stringResource(R.string.creation_save_to_library), style = MaterialTheme.typography.bodyLarge)
+        Text(
+            stringResource(R.string.creation_save_to_library),
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyLarge,
+        )
         Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }

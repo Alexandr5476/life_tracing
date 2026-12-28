@@ -573,7 +573,7 @@ class HistoricalFrozenProductionMigrationTest {
         }
         if (version >= 6) {
             val detail = requireNotNull(history.getActivityDetail(timed.id))
-            assertEquals("Frozen activity", detail.root.title)
+            assertEquals("Current activity", detail.root.title)
             assertEquals("Frozen comment", detail.root.shortComment)
             assertEquals(frozenActivity.settings, detail.settings)
             assertEquals(listOf("Local amount", "Captured effort", "Captured note"), detail.fields.map { it.name })
@@ -689,7 +689,7 @@ class HistoricalFrozenProductionMigrationTest {
             assertEquals(expected.completionReason, occurrence.completionReason)
             assertFalse(occurrence.isRuntimeAdded)
             assertFalse(occurrence.isDeletedFromHistory)
-            assertEquals("Frozen activity", occurrence.activity.title)
+            assertEquals("Current activity", occurrence.activity.title)
             val child = requireNotNull(occurrence.child)
             assertEquals(children[index].id, child.executionId)
             assertEquals(children[index].startedAt, child.startedAt)

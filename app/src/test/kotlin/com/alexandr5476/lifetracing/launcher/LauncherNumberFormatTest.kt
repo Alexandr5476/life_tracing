@@ -4,6 +4,7 @@ import com.alexandr5476.lifetracing.domain.ActivityLaunchMainValue
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
+import com.alexandr5476.lifetracing.ui.shortClock
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -29,8 +30,9 @@ class LauncherNumberFormatTest {
 
     @Test
     fun countdownClampsAtZero() {
-        assertEquals("0:00", formatLauncherCountdown(java.time.Duration.ofSeconds(-1)))
-        assertEquals("1:05", formatLauncherCountdown(java.time.Duration.ofSeconds(65)))
+        assertEquals("0:00", shortClock(java.time.Duration.ofSeconds(-1)))
+        assertEquals("1:05", shortClock(Duration.ofSeconds(65)))
+        assertEquals("1:05:01", shortClock(Duration.ofMillis(3_901_999)))
     }
 
     @Test
@@ -44,9 +46,9 @@ class LauncherNumberFormatTest {
                 at,
                 at.plusSeconds(30),
             )
-        assertEquals(Duration.ofSeconds(12), preflightCountdownRemaining(preflight, at.plusSeconds(18)))
-        assertEquals(Duration.ZERO, preflightCountdownRemaining(preflight, preflight.endsAt))
-        assertEquals(Duration.ZERO, preflightCountdownRemaining(preflight, preflight.endsAt.plusSeconds(5)))
+        assertEquals(Duration.ofSeconds(12), preflight.remainingAt(at.plusSeconds(18)))
+        assertEquals(Duration.ZERO, preflight.remainingAt(preflight.endsAt))
+        assertEquals(Duration.ZERO, preflight.remainingAt(preflight.endsAt.plusSeconds(5)))
     }
 
     @Test

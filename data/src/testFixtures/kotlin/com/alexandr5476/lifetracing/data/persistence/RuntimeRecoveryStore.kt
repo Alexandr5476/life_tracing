@@ -42,6 +42,7 @@ class RuntimeRecoveryStore(
             ),
             { ActivityExecutionId(UUID.randomUUID().toString()) },
         )
+    val preview = PreviewRepository(database)
     val daily: DailyReadRepository = DailyReadRepository(database, CurrentZoneIdProvider(ZoneId::systemDefault))
     val statistics: StatisticsRepository =
         StatisticsRepository(database) { StatisticsSeriesId(UUID.randomUUID().toString()) }

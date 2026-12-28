@@ -75,10 +75,15 @@ data class DailyPresentationState(
     val commandInFlight: Boolean = false,
     val commandFailure: DailyCommandFailure? = null,
     val mayHaveMoreHistory: Boolean = false,
+    val revealGeneration: Long = 0,
 )
 
 sealed interface DailyAction {
-    data object MoreHistory : DailyAction
+    data class MoreHistory(
+        val minimum: Int = 0,
+    ) : DailyAction
+
+    data object HistoryChanged : DailyAction
 
     data object PreviousDay : DailyAction
 
@@ -280,10 +285,16 @@ class DailyController internal constructor(
     fun dispatch(action: DailyAction): Unit =
         synchronized(commandCaptureLock) {
             when (action) {
-                DailyAction.MoreHistory -> {
+                is DailyAction.MoreHistory -> {
                     if (mutableState.value.mayHaveMoreHistory) {
                         historyLimit =
-                            (historyLimit.toLong() + completedHistoryLimit).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                            (
+                                historyLimit.toLong() +
+                                    maxOf(
+                                        completedHistoryLimit,
+                                        action.minimum,
+                                    )
+                            ).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                         refresh(keepCurrentDay = true)
                     }
                 }
@@ -292,6 +303,7 @@ class DailyController internal constructor(
                 is DailyAction.SelectDate -> selectDate(action.date)
                 DailyAction.Today -> selectDate(today())
                 DailyAction.Retry -> refresh()
+                DailyAction.HistoryChanged -> refresh(keepCurrentDay = true)
                 DailyAction.Visible -> onVisible()
                 DailyAction.Hidden -> onHidden()
                 is DailyAction.Runtime -> submitRuntimeCommand(action)
@@ -352,6 +364,13 @@ class DailyController internal constructor(
             invalidationJob.cancel()
             dateBoundaryScheduler.cancel()
         }
+
+    internal fun revealActiveToday() {
+        synchronized(commandCaptureLock) {
+            mutableState.update { it.copy(revealGeneration = it.revealGeneration + 1) }
+            selectDate(today())
+        }
+    }
 
     internal fun selectDate(date: LocalDate): Unit =
         synchronized(commandCaptureLock) {

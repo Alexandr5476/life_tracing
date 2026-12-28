@@ -14,9 +14,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -30,15 +35,19 @@ import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
 import com.alexandr5476.lifetracing.domain.DailyActive
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrence
+import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceStatus
 import com.alexandr5476.lifetracing.domain.SequenceInterval
 import com.alexandr5476.lifetracing.domain.SequenceIntervalKind
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.history.occurrenceStatusResource
+import com.alexandr5476.lifetracing.ui.HistoricalRange
+import com.alexandr5476.lifetracing.ui.components.CompletedContent
+import com.alexandr5476.lifetracing.ui.components.RecordedResult
+import com.alexandr5476.lifetracing.ui.durationText
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 internal fun DailyActive.Sequence.showSeparateWallClock(): Boolean {
     val step = current ?: return true
@@ -46,6 +55,8 @@ internal fun DailyActive.Sequence.showSeparateWallClock(): Boolean {
         step.occurrence.enteredAt != runtime.execution.startedAt ||
         runtime.execution.intervals.any { it.kind != SequenceIntervalKind.ACTIVE_STEP }
 }
+
+private const val RECENT_COUNT = 3
 
 @Composable
 internal fun ActivityPauseTimeline(
@@ -98,37 +109,58 @@ internal fun SequenceDayTimeline(
     val runtime = active.runtime
     val events = remember(runtime.execution) { runtime.execution.dayTimeline() }
     val zone = runtime.execution.originalZoneId
-    events.forEach { event ->
+    val current = active.current?.occurrence
+    if (current != null) {
+        TimelineRow(current = true) {
+            Text(stringResource(R.string.day_current_step), style = MaterialTheme.typography.labelMedium)
+            currentContent()
+            current.enteredAt?.takeIf { it != runtime.execution.startedAt }?.let { TimelineTime(it, null, zone) }
+        }
+    }
+    UpcomingStep(active)
+    val earlier =
+        remember(events, current?.id) {
+            events.filterNot { it is DayTimelineEvent.Step && it.occurrence.id == current?.id }.asReversed()
+        }
+    var all by rememberSaveable(runtime.execution.id.value) { mutableStateOf(false) }
+    for (event in if (all) earlier else earlier.take(RECENT_COUNT)) {
         when (event) {
             is DayTimelineEvent.Interval -> IntervalItem(event.interval, zone, openPauseDuration)
             is DayTimelineEvent.Step -> {
                 val step = event.occurrence
-                val current = step.id == active.current?.occurrence?.id
-                TimelineRow(current) {
-                    if (current) {
-                        Text(stringResource(R.string.day_current_step), style = MaterialTheme.typography.labelMedium)
-                        currentContent()
-                        step.enteredAt?.takeIf { it != runtime.execution.startedAt }?.let {
-                            TimelineTime(
-                                it,
-                                null,
-                                zone,
-                            )
-                        }
-                    } else {
-                        Text(
-                            runtime.activitySnapshots.getValue(step.activitySnapshotId).name,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        val start = step.enteredAt
-                        if (start == null) {
-                            step.completedAt?.let { Text(clock(it, zone), style = MaterialTheme.typography.bodySmall) }
-                        } else {
-                            TimelineTime(start, step.completedAt, zone)
+                val activity = runtime.activitySnapshots.getValue(step.activitySnapshotId)
+                val summary =
+                    buildList {
+                        step.repeatIteration?.let { add(stringResource(R.string.history_repeat_iteration, it)) }
+                        if (step.status != RuntimeOccurrenceStatus.COMPLETED) {
+                            add(stringResource(occurrenceStatusResource(step.status)))
                         }
                     }
+                TimelineRow(false) {
+                    CompletedContent(
+                        RecordedResult(
+                            activity.name,
+                            runtime.stepComments[step.id] ?: activity.shortComment,
+                            active.completedSteps[step.id],
+                            summary.joinToString(" · "),
+                        ),
+                    )
                 }
             }
+        }
+    }
+    if (earlier.size > RECENT_COUNT) {
+        TextButton(onClick = { all = !all }) {
+            Text(
+                if (all) {
+                    stringResource(R.string.day_collapse_earlier)
+                } else {
+                    stringResource(
+                        R.string.day_show_earlier,
+                        earlier.size - RECENT_COUNT,
+                    )
+                },
+            )
         }
     }
 }
@@ -244,37 +276,16 @@ private fun TimelineTime(
     end: Instant?,
     zone: ZoneId,
 ) {
+    val locale = LocalConfiguration.current.locales[0]
     val text =
         if (end == null) {
-            stringResource(R.string.day_started_at, clock(start, zone))
+            stringResource(R.string.day_started_at, HistoricalRange(null, start, zone).clocks(locale))
         } else {
-            val crossesDay = start.atZone(zone).toLocalDate() != end.atZone(zone).toLocalDate()
             stringResource(
-                R.string.day_timeline_bounds,
-                clock(start, zone, crossesDay),
-                clock(end, zone, crossesDay),
+                R.string.day_event_duration,
+                HistoricalRange(start, end, zone).clocks(locale),
                 durationText(Duration.between(start, end)),
             )
         }
     Text(text, color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodySmall)
-}
-
-@Composable
-private fun clock(
-    instant: Instant,
-    zone: ZoneId,
-    includeDate: Boolean = false,
-): String {
-    val locale = LocalConfiguration.current.locales[0]
-    val formatter =
-        remember(zone, locale, includeDate) {
-            val format =
-                if (includeDate) {
-                    DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT, FormatStyle.MEDIUM)
-                } else {
-                    DateTimeFormatter.ofLocalizedTime(FormatStyle.MEDIUM)
-                }
-            format.withLocale(locale).withZone(zone)
-        }
-    return formatter.format(instant)
 }

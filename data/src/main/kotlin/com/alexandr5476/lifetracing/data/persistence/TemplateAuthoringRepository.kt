@@ -38,6 +38,7 @@ import com.alexandr5476.lifetracing.domain.AuthoringSaveKind
 import com.alexandr5476.lifetracing.domain.CategoryOption
 import com.alexandr5476.lifetracing.domain.CategoryOptionId
 import com.alexandr5476.lifetracing.domain.DraftIdentity
+import com.alexandr5476.lifetracing.domain.HistoricalFieldDecision
 import com.alexandr5476.lifetracing.domain.LinkedStepPropagationMode
 import com.alexandr5476.lifetracing.domain.SequenceCategoryOptionDraft
 import com.alexandr5476.lifetracing.domain.SequenceFieldDraft
@@ -91,7 +92,7 @@ class TemplateAuthoringRepository internal constructor(
                     database.activityTemplateDao().getSourceStatuses(chunk.map(ActivityTemplateId::value))
                 }.associate { row ->
                     val id = ActivityTemplateId(row.id)
-                    id to ActivityTemplateSourceStatus(id, row.revision, row.deletedAtMs != null)
+                    id to ActivityTemplateSourceStatus(id, row.revision, row.deletedAtMs != null, row.name)
                 }
         }
 
@@ -119,7 +120,12 @@ class TemplateAuthoringRepository internal constructor(
                 database.sequenceTemplateDao().getAggregate(sequenceTemplateId.value)?.toDomain()
                     ?: return@transaction null
             val step = sequence.findStep(stepId) ?: return@transaction null
-            database.activitySnapshotDao().getAggregate(step.activitySnapshotId.value)?.toDomain()
+            database
+                .activitySnapshotDao()
+                .authoringAggregates(
+                    listOf(step.activitySnapshotId.value),
+                ).singleOrNull()
+                ?.toDomain()
         }
 
     fun createActivityTemplate(
@@ -210,15 +216,26 @@ class TemplateAuthoringRepository internal constructor(
         sequenceTemplateId: SequenceTemplateId,
         stepId: SequenceNodeId,
         expectedSequenceRevision: Long,
-        expectedSourceRevision: Long,
+        expectedSource: ActivityTemplateSourceStatus,
         savedAt: Instant,
+        decision: HistoricalFieldDecision? = null,
     ): ActivityTemplate =
         transaction {
             val (_, _, snapshot) = requireEditableStep(sequenceTemplateId, stepId, expectedSequenceRevision)
             val sourceId = requireNotNull(snapshot.sourceTemplateId) { "Step source is unavailable" }
             val source = requireActiveActivity(sourceId)
-            require(source.revision == expectedSourceRevision) { "ActivityTemplate revision changed concurrently" }
-            saveActivityTemplateLocked(sourceId, expectedSourceRevision, snapshot.toTemplateDraft(source), savedAt)
+            require(
+                source.id == expectedSource.id &&
+                    !expectedSource.isArchived &&
+                    source.revision == expectedSource.revision &&
+                    source.name == expectedSource.name,
+            ) { "ActivityTemplate revision changed concurrently" }
+            saveActivityTemplateLocked(
+                sourceId,
+                expectedSource.revision,
+                snapshot.toTemplateDraft(source).copy(historyDecision = decision),
+                savedAt,
+            )
         }
 
     fun saveStepAsNewActivityTemplate(
@@ -334,6 +351,10 @@ class TemplateAuthoringRepository internal constructor(
         val current = currentAggregate.toDomain()
         require(current.deletedAt == null) { "Archived ActivityTemplate cannot be edited" }
         require(current.revision == expectedRevision) { "ActivityTemplate revision changed concurrently" }
+        if (draft.expectedName != null && current.name != draft.expectedName) {
+            throw ConcurrentModificationException("Activity name changed concurrently")
+        }
+        val historyCount = database.reviewHistoricalFields(current, draft)
         val fields = resolveActivityFields(draft.fields, current.fields, savedAt)
         val proposed =
             current
@@ -356,6 +377,7 @@ class TemplateAuthoringRepository internal constructor(
                 val committed = proposed.copy(revision = current.revision + 1, updatedAt = savedAt)
                 val aggregate = committed.toSemanticUpdate(currentAggregate, expectedRevision)
                 database.activityTemplateDao().updateSemanticAggregate(aggregate)
+                database.applyHistoricalFields(committed, draft, historyCount, activitySnapshotFactory(), savedAt)
                 requireNotNull(database.activityTemplateDao().getAggregate(id.value)).toDomain()
             }
         }
@@ -500,7 +522,8 @@ class TemplateAuthoringRepository internal constructor(
                             "Existing Step snapshot identity changed without an explicit source action"
                         }
                         val oldSnapshot = requireNotNull(currentSnapshots[activity.snapshotId])
-                        val replacement = snapshotFromDraft(activity.configuration, oldSnapshot, true, savedAt)
+                        val configuration = activity.configuration.currentLabel(activity.nameWhenOpened, oldSnapshot)
+                        val replacement = snapshotFromDraft(configuration, oldSnapshot, true, savedAt)
                         if (TemplateAuthoringPolicy.sameConfiguration(oldSnapshot, replacement)) {
                             oldSnapshot.id
                         } else {
@@ -850,12 +873,12 @@ class TemplateAuthoringRepository internal constructor(
                 duplicate.sourceRevision == source.sourceRevision &&
                 duplicate.statisticsSeriesId == source.statisticsSeriesId,
         ) { "Duplicate source lineage must match the canonical source Step" }
-        val locallyModified =
-            source.locallyModified || duplicate.configuration != source.toAuthoringDraft()
+        val captured = duplicate.configuration.currentLabel(duplicate.nameWhenOpened, source)
+        val locallyModified = source.locallyModified || captured != source.toAuthoringDraft()
         require(duplicate.locallyModified == locallyModified) {
             "Duplicate locallyModified must match the captured source evolution"
         }
-        return snapshotFromDraft(duplicate.configuration, source, locallyModified, createdAt)
+        return snapshotFromDraft(captured, source, locallyModified, createdAt)
     }
 
     private fun persistActivityPresentation(
@@ -863,6 +886,9 @@ class TemplateAuthoringRepository internal constructor(
         proposed: ActivityTemplate,
         savedAt: Instant,
     ) {
+        if (current.name != proposed.name) {
+            database.activityTemplateDao().rename(current.toEntity(), proposed.name, savedAt.toEpochMilli())
+        }
         val oldFields = current.fields.associateBy(ActivityTemplateField::id)
         proposed.fields.forEach { field ->
             val old = oldFields[field.id] ?: return@forEach
@@ -927,7 +953,13 @@ class TemplateAuthoringRepository internal constructor(
         require(sequence.revision == expectedRevision) { "SequenceTemplate revision changed concurrently" }
         val step = requireNotNull(sequence.findStep(stepId)) { "Unknown Sequence Step: ${stepId.value}" }
         val snapshot =
-            requireNotNull(database.activitySnapshotDao().getAggregate(step.activitySnapshotId.value)) {
+            requireNotNull(
+                database
+                    .activitySnapshotDao()
+                    .authoringAggregates(
+                        listOf(step.activitySnapshotId.value),
+                    ).singleOrNull(),
+            ) {
                 "Step ActivitySnapshot is missing"
             }.toDomain()
         return EditableStep(sequence, step, snapshot)
@@ -1080,7 +1112,7 @@ class TemplateAuthoringRepository internal constructor(
             .distinct()
             .chunked(
                 SQLITE_SAFE_BIND_COUNT,
-            ).flatMap(database.activitySnapshotDao()::getAggregates)
+            ).flatMap(database.activitySnapshotDao()::authoringAggregates)
             .map { it.toDomain() }
 
     private fun <T> transaction(block: () -> T): T = database.runInTransaction(Callable(block))
@@ -1140,3 +1172,13 @@ private data class EditableStep(
     val step: ActivityStep,
     val snapshot: ActivityConfigSnapshot,
 )
+
+private fun ActivitySnapshotDraft.currentLabel(
+    opened: String?,
+    current: ActivityConfigSnapshot,
+): ActivitySnapshotDraft =
+    if (current.sourceTemplateId != null && !current.locallyModified && name == opened) {
+        copy(name = current.name)
+    } else {
+        this
+    }

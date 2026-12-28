@@ -48,7 +48,7 @@ internal class SequenceStepSourceActions(
             state.stepSourceIds.containsKey(stepId) &&
             state.stepSourceIds[stepId] == sourceId &&
             sourceId?.let(state.sourceStatuses::get) == sourceStatus &&
-            (operation == SequenceStepSourceOperation.SaveAsNew || sourceStatus is SequenceEditorStepSource.Active)
+            (operation == SequenceStepSourceOperation.SaveAsNew || sourceStatus?.isArchived == false)
     }
 
     fun invoke(operation: SequenceStepSourceOperation) =

@@ -21,6 +21,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -32,9 +33,11 @@ import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.alexandr5476.lifetracing.R
@@ -319,8 +322,8 @@ class SequenceStepAccessibilityTest {
         open(step)
         input(R.string.sequence_editor_name, context(step)).performTextReplacement("Edited")
         input(R.string.sequence_editor_short_comment, context(step)).performTextReplacement("Comment")
-        activate(native(R.string.activity_editor_timer))
-        native(R.string.activity_editor_timer).assertIsSelected()
+        activate(trackingOption(R.string.activity_editor_timer))
+        trackingOption(R.string.activity_editor_timer).assertIsSelected()
         for (raw in listOf("bad", "", "0")) {
             val currentTimer = input(R.string.activity_editor_timer_seconds, context(step))
             currentTimer.performTextReplacement(raw)
@@ -346,7 +349,7 @@ class SequenceStepAccessibilityTest {
                 R.string.activity_editor_timer_seconds,
                 context(step),
             ).fetchSemanticsNode().config[SemanticsActions.SetText].action!!
-        activate(native(R.string.activity_editor_stopwatch))
+        activate(trackingOption(R.string.activity_editor_stopwatch))
         compose.runOnIdle {
             staleTimer(AnnotatedString("bad"))
         }
@@ -360,8 +363,8 @@ class SequenceStepAccessibilityTest {
 
         compose.onNodeWithText(text(R.string.sequence_editor_local_timer_sound)).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.sequence_editor_local_timer_vibration)).assertDoesNotExist()
-        activate(native(R.string.activity_editor_none))
-        native(R.string.activity_editor_none).assertIsSelected()
+        activate(trackingOption(R.string.activity_editor_none))
+        trackingOption(R.string.activity_editor_none).assertIsSelected()
         val flags: List<Pair<Int, (ActivityTemplateSettings) -> Boolean>> =
             listOf(
                 R.string.sequence_editor_local_show_seconds to { it.showSeconds },
@@ -373,6 +376,12 @@ class SequenceStepAccessibilityTest {
             activate(target)
             if (expected) target.assertIsOn() else target.assertIsOff()
             assertEquals(expected, value(configuration(controller, step).settings))
+            // Touching the visible label should operate the very same contextual checkbox.
+            compose
+                .onNode(hasText(text(label)) and hasAnyAncestor(isDialog()), useUnmergedTree = true)
+                .performScrollTo()
+                .performTouchInput { click() }
+            compose.runOnIdle { assertEquals(!expected, value(configuration(controller, step).settings)) }
         }
         input(R.string.sequence_editor_local_start_countdown, context(step)).performTextReplacement("3")
         assertEquals(Duration.ofSeconds(3), effective().startCountdown)
@@ -860,6 +869,9 @@ class SequenceStepAccessibilityTest {
         id: Int,
         vararg args: Any,
     ) = (resources ?: compose.activity).getString(id, *args)
+
+    private fun trackingOption(id: Int) =
+        compose.onLazyNode(hasText(text(id)) and hasClickAction() and hasAnyAncestor(isDialog()))
 
     private fun native(id: Int) = compose.onLazyNode(hasText(text(id)) and hasClickAction())
 

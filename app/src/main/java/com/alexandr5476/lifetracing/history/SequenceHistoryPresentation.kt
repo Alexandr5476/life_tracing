@@ -12,9 +12,11 @@ package com.alexandr5476.lifetracing.history
 
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -34,8 +36,8 @@ import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.OccurrenceCompletionReason
 import com.alexandr5476.lifetracing.domain.SequenceHistoryDetail
+import com.alexandr5476.lifetracing.ui.components.RecordList
 import com.alexandr5476.lifetracing.ui.theme.spacing
-import java.time.Duration
 
 /** One bounded vertical scroller for idle content; Back is always attached for recovery. */
 @Composable
@@ -64,66 +66,65 @@ internal fun SequenceHistoryDetailSurface(
         if (load is HistoryDetailLoad.Loading && focus.lazyOwner != null) focus.awaitingRead = true
     }
     Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().padding(MaterialTheme.spacing.large)) {
-            Text(
-                (load as? HistoryDetailLoad.Content)?.value?.root?.title ?: stringResource(R.string.daily_completed),
-                historyFocusTarget(
-                    LocalHistoryFocus.current.back,
-                    backEnabled,
-                ).testTag("history-heading").focusable().semantics {
-                    heading()
-                },
-                style = MaterialTheme.typography.headlineSmall,
-            )
-            if (state.committedMutation != null) {
-                SequenceCommittedStatus(state)
-            }
-            if (load is HistoryDetailLoad.Content &&
-                (state.timingDraft != null || state.timingProposal != null || state.structuralTarget != null)
-            ) {
-                Column(Modifier.weight(1f).fillMaxWidth()) { mutationContent(load.value) }
-            } else if (load is HistoryDetailLoad.Content && !state.hasSequenceTransient()) {
-                SequenceDetail(
-                    load.value,
-                    onDeleteChild = { onAction(SequenceHistoryMutationAction.RequestChildDeletion(it)) },
-                    onRemoveOccurrence = { onAction(SequenceHistoryMutationAction.BeginStructuralRemoval(it)) },
-                    listState = listState,
-                    showTitle = false,
-                    issue = state.issue,
-                    edit = state.timelineEdit,
-                    projected = state.draftDetail,
-                    enabled = backEnabled && !state.isMutating,
-                )
-            } else {
-                Column(
-                    Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
+        BoxWithConstraints(Modifier.fillMaxSize().padding(MaterialTheme.spacing.large)) {
+            val maxHeadingHeight = maxHeight / 3
+            Column(Modifier.fillMaxSize()) {
+                // The keyboard return target must stay attached when the timeline scrolls off its first item.
+                Column(Modifier.heightIn(max = maxHeadingHeight).verticalScroll(rememberScrollState())) {
+                    Text(
+                        (load as? HistoryDetailLoad.Content)?.value?.root?.title
+                            ?: stringResource(R.string.daily_completed),
+                        historyFocusTarget(
+                            LocalHistoryFocus.current.back,
+                            backEnabled,
+                        ).testTag("history-heading").focusable().semantics {
+                            heading()
+                        },
+                        style = MaterialTheme.typography.headlineSmall,
+                    )
+                    if (state.committedMutation != null) {
+                        SequenceCommittedStatus(state)
+                    }
+                }
+                if (load is HistoryDetailLoad.Content &&
+                    (state.timingDraft != null || state.timingProposal != null || state.structuralTarget != null)
                 ) {
-                    when (load) {
-                        HistoryDetailLoad.Loading ->
-                            HistoryCard {
-                                HistoryReadStatus(R.string.history_detail_loading)
-                            }
-                        HistoryDetailLoad.Unavailable ->
-                            HistoryCard {
-                                HistoryReadStatus(R.string.history_unavailable)
-                            }
-                        is HistoryDetailLoad.Failure -> FailureCard(onRetry, retryEnabled)
-                        is HistoryDetailLoad.Content -> mutationContent(load.value)
+                    Column(Modifier.weight(1f).fillMaxWidth()) { mutationContent(load.value) }
+                } else if (load is HistoryDetailLoad.Content && !state.hasSequenceTransient()) {
+                    SequenceDetail(
+                        load.value,
+                        onDeleteChild = { onAction(SequenceHistoryMutationAction.RequestChildDeletion(it)) },
+                        onRemoveOccurrence = { onAction(SequenceHistoryMutationAction.BeginStructuralRemoval(it)) },
+                        listState = listState,
+                        showTitle = false,
+                        issue = state.issue,
+                        edit = state.timelineEdit,
+                        projected = state.draftDetail,
+                        conflict = state.conflict,
+                        enabled = backEnabled && !state.isMutating,
+                    )
+                } else {
+                    Column(
+                        Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
+                    ) {
+                        when (load) {
+                            HistoryDetailLoad.Loading ->
+                                RecordList {
+                                    HistoryReadStatus(R.string.history_detail_loading)
+                                }
+                            HistoryDetailLoad.Unavailable ->
+                                RecordList {
+                                    HistoryReadStatus(R.string.history_unavailable)
+                                }
+                            is HistoryDetailLoad.Failure -> FailureCard(onRetry, retryEnabled)
+                            is HistoryDetailLoad.Content -> mutationContent(load.value)
+                        }
                     }
                 }
             }
         }
     }
-}
-
-internal fun sequenceDurationText(value: Duration): String {
-    val fraction =
-        value.nano
-            .toString()
-            .padStart(9, '0')
-            .trimEnd('0')
-    return durationText(value) + if (value.nano == 0) "" else ".${fraction.padEnd(3, '0')}"
 }
 
 internal fun completionReasonResource(reason: OccurrenceCompletionReason?): Int =

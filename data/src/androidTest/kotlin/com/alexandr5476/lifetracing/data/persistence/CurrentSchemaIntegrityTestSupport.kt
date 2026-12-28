@@ -84,11 +84,11 @@ internal fun SupportSQLiteDatabase.readCurrentIntegrity(): Map<String, CurrentTa
 
 /** Assert each physical database independently, so equality cannot hide a shared omission. */
 internal fun SupportSQLiteDatabase.assertCurrentIntegrity(): Map<String, CurrentTableIntegrity> {
-    assertEquals(HISTORY_ENDPOINT_VERSION, version)
+    assertEquals(HISTORY_FIELDS_VERSION, version)
     assertEquals(listOf(listOf("1")), integrityRows("PRAGMA foreign_keys", "foreign_keys"))
     query("PRAGMA foreign_key_check").use { assertFalse("Foreign-key violations", it.moveToFirst()) }
     val actual = readCurrentIntegrity()
-    val schemaPath = "com.alexandr5476.lifetracing.data.persistence.LifeTracingDatabase/$HISTORY_ENDPOINT_VERSION.json"
+    val schemaPath = "com.alexandr5476.lifetracing.data.persistence.LifeTracingDatabase/$HISTORY_FIELDS_VERSION.json"
     val exported =
         InstrumentationRegistry.getInstrumentation().context.assets.open(schemaPath).bufferedReader().use {
             JSONObject(it.readText()).getJSONObject("database").getJSONArray("entities").objects()

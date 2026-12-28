@@ -22,7 +22,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.alexandr5476.lifetracing.data.persistence.RuntimeRecoveryStore
 import com.alexandr5476.lifetracing.domain.StatisticsOverview
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesDetail
-import com.alexandr5476.lifetracing.history.compactHistoryRange
 import com.alexandr5476.lifetracing.runtime.RuntimeDeadlineIntentCodec
 import com.alexandr5476.lifetracing.runtime.RuntimeIsolationApplication
 import com.alexandr5476.lifetracing.settings.SettingsAppearanceMutations
@@ -30,6 +29,7 @@ import com.alexandr5476.lifetracing.settings.archivedRowKey
 import com.alexandr5476.lifetracing.statistics.StatisticsController
 import com.alexandr5476.lifetracing.statistics.StatisticsLoadState
 import com.alexandr5476.lifetracing.statistics.StatisticsSeriesDetailLoadState
+import com.alexandr5476.lifetracing.ui.HistoricalRange
 import com.alexandr5476.lifetracing.ui.appearance.AppLanguage
 import com.alexandr5476.lifetracing.ui.appearance.AppLanguageController
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
@@ -341,13 +341,8 @@ class MainActivityConfigurationRecoveryTest {
             compose.showHistoryDate(daily, root.primaryLocalDate)
             val row = "daily-history-activity-" + seed.overlapId.value
             val range =
-                compactHistoryRange(
-                    root.startedAt,
-                    root.completedAt,
-                    root.originalZoneId,
-                    locale(scenario),
-                    includeDate = false,
-                )
+                HistoricalRange(root.startedAt, root.completedAt, root.originalZoneId, root.endZoneId)
+                    .clocks(locale(scenario))
             compose.onNodeWithTag(row).revealInViewport().assertIsDisplayed()
             compose.onNodeWithText(range, useUnmergedTree = true).revealInViewport().assertIsDisplayed()
             compose.onNodeWithTag(row).performSemanticsAction(SemanticsActions.OnClick)

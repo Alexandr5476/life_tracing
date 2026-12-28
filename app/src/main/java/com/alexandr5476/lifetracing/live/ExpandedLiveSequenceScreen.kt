@@ -2,12 +2,9 @@
 
 package com.alexandr5476.lifetracing.live
 
-import android.content.Context
-import android.content.res.Configuration
 import android.os.SystemClock
-import android.text.format.DateUtils
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,12 +21,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,16 +39,17 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -65,7 +61,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.LifeTracingRuntimeGraph
 import com.alexandr5476.lifetracing.R
@@ -78,6 +73,7 @@ import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.ExpandedLiveSequence
 import com.alexandr5476.lifetracing.domain.ExpandedLiveSequenceOccurrence
 import com.alexandr5476.lifetracing.domain.NumberExecutionValue
+import com.alexandr5476.lifetracing.domain.RecordedTime
 import com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline
 import com.alexandr5476.lifetracing.domain.RuntimeInsertionPlacement
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceStatus
@@ -90,13 +86,23 @@ import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorTarget
 import com.alexandr5476.lifetracing.editor.EmbeddedActivityEditor
 import com.alexandr5476.lifetracing.editor.SaveToLibrarySwitch
 import com.alexandr5476.lifetracing.ui.components.CategoryCheckbox
+import com.alexandr5476.lifetracing.ui.components.CompletedContent
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
+import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
+import com.alexandr5476.lifetracing.ui.components.LifeTracingDropdownMenu
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.RecordLabel
+import com.alexandr5476.lifetracing.ui.components.RecordList
+import com.alexandr5476.lifetracing.ui.components.RecordStyle
+import com.alexandr5476.lifetracing.ui.components.RecordedResult
 import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
+import com.alexandr5476.lifetracing.ui.components.contextKey
+import com.alexandr5476.lifetracing.ui.durationText
+import com.alexandr5476.lifetracing.ui.spokenDuration
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -133,28 +139,6 @@ internal fun ExpandedLiveSequenceScreen(
         ExpandedSequenceContent(state, controller, onBack, displayElapsedRealtimeMs, isRouteVisible)
     }
 }
-
-// Native windows install their own platform locals. Keep the route's effective
-// locale and appearance while retaining each window's native View and focus owner.
-private class SequenceWindowPresentation(
-    private val context: Context,
-    private val configuration: Configuration,
-    private val density: Density,
-) {
-    @Composable
-    fun Content(content: @Composable () -> Unit) {
-        CompositionLocalProvider(
-            LocalContext provides context,
-            LocalConfiguration provides configuration,
-            LocalDensity provides density,
-            content = content,
-        )
-    }
-}
-
-@Composable
-private fun sequenceWindowPresentation() =
-    SequenceWindowPresentation(LocalContext.current, LocalConfiguration.current, LocalDensity.current)
 
 @Composable
 private fun ExpandedSequenceContent(
@@ -194,14 +178,47 @@ private fun ExpandedSequenceContent(
             return@Surface
         }
         val actions = expandedActions(sequence.state)
+        val earlier = remember(sequence.occurrences) { sequence.earlierCount() }
+        var showEarlier by rememberSaveable(sequence.runtime.execution.id.value) { mutableStateOf(false) }
+        val visible = sequence.visibleRows(earlier, showEarlier)
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
         ) {
             item {
-                SequenceHeader(sequence, state.displayBaseline, elapsedNow, backFocus)
-                EditSequenceComment(sequence.runtime, null, !state.commandInFlight, controller::refresh)
+                var edit by remember(runtime?.execution?.id) { mutableStateOf(false) }
+                SequenceHeader(
+                    sequence,
+                    state.displayBaseline,
+                    elapsedNow,
+                    backFocus,
+                    !state.commandInFlight,
+                    edit = { callbacks.runIfActive { edit = true } },
+                ) {
+                    GlobalActions(
+                        actions,
+                        state.commandInFlight,
+                        onRuntimeAdd = {
+                            controller.loadRuntimeAddCatalog()
+                            ui.runtimeAdd =
+                                RuntimeAddDraft(
+                                    validRuntimePlacements(sequence.state).first(),
+                                    LifeTracingRuntimeGraph
+                                        .from(
+                                            context,
+                                        ).createActivityTemplateEditorController(ActivityTemplateEditorTarget.New),
+                                )
+                        },
+                        onEndEarly = controller::requestEndEarly,
+                    )
+                }
+                if (edit) {
+                    com.alexandr5476.lifetracing.daily.SequenceNote(sequence.runtime) {
+                        edit = false
+                        controller.refresh()
+                    }
+                }
             }
             item { RouteFeedback(state, controller) }
             state.commandFailure?.let { failure ->
@@ -210,26 +227,32 @@ private fun ExpandedSequenceContent(
             item {
                 PrimaryControls(sequence, state.currentValueDraft, state.commandInFlight, controller)
             }
-            item {
-                GlobalActions(
-                    actions,
-                    state.commandInFlight,
-                    onRuntimeAdd = {
-                        controller.loadRuntimeAddCatalog()
-                        ui.runtimeAdd =
-                            RuntimeAddDraft(
-                                validRuntimePlacements(sequence.state).first(),
-                                LifeTracingRuntimeGraph
-                                    .from(
-                                        context,
-                                    ).createActivityTemplateEditorController(ActivityTemplateEditorTarget.New),
-                            )
-                    },
-                    onEndEarly = controller::requestEndEarly,
-                )
+            if (earlier > 1) {
+                item {
+                    val expanded =
+                        stringResource(if (showEarlier) R.string.library_expanded else R.string.library_collapsed)
+                    TextButton(
+                        onClick = { showEarlier = !showEarlier },
+                        modifier =
+                            Modifier.padding(horizontal = MaterialTheme.spacing.xLarge).semantics {
+                                stateDescription =
+                                    expanded
+                            },
+                    ) {
+                        Text(
+                            if (showEarlier) {
+                                stringResource(
+                                    R.string.day_collapse_earlier,
+                                )
+                            } else {
+                                stringResource(R.string.day_show_earlier, earlier)
+                            },
+                        )
+                    }
+                }
             }
             items(
-                sequence.occurrences,
+                visible,
                 key = { it.occurrence.id.value },
                 contentType = { it.occurrence.status },
             ) { row ->
@@ -244,16 +267,16 @@ private fun ExpandedSequenceContent(
                     ui.editorFocus,
                     isSuspended = { suspended },
                 )
-                EditSequenceComment(sequence.runtime, row, !state.commandInFlight, controller::refresh)
             }
         }
     }
     if (sequence != null) ConfirmationDialog(state, sequence, controller)
     val addDraft = ui.runtimeAdd
-    if (addDraft != null && sequence != null && addDraft.placement in validRuntimePlacements(sequence.state)) {
+    val valid = sequence?.state?.let(::validRuntimePlacements).orEmpty()
+    if (addDraft != null && addDraft.placement in valid) {
         RuntimeAddDialog(
             state,
-            validRuntimePlacements(sequence.state),
+            valid,
             controller,
             addDraft,
             isSuspended = { suspended },
@@ -261,6 +284,18 @@ private fun ExpandedSequenceContent(
         )
     }
 }
+
+private fun ExpandedLiveSequence.earlierCount() =
+    occurrences
+        .indexOfFirst {
+            it.occurrence.status == RuntimeOccurrenceStatus.CURRENT ||
+                it.occurrence.status == RuntimeOccurrenceStatus.NOT_STARTED
+        }.coerceAtLeast(0)
+
+private fun ExpandedLiveSequence.visibleRows(
+    earlier: Int,
+    expanded: Boolean,
+) = if (earlier > 1 && !expanded) occurrences.subList(earlier, occurrences.size) else occurrences
 
 @Composable
 private fun SequenceRecoveryContent(
@@ -384,42 +419,39 @@ private fun GlobalActions(
     onRuntimeAdd: () -> Unit,
     onEndEarly: () -> Unit,
 ) {
-    val window = sequenceWindowPresentation()
     var open by remember(actions, inFlight) { mutableStateOf(false) }
     val description = stringResource(R.string.expanded_sequence_global_actions)
     val callbacks = rememberComposedActions()
-    Box(Modifier.fillMaxWidth().padding(horizontal = MaterialTheme.spacing.xLarge)) {
-        TextButton(
+    Box {
+        IconButton(
             enabled = !inFlight,
             onClick = { callbacks.runIfActive { open = true } },
             modifier =
                 Modifier
                     .testTag("expanded-sequence-global-actions")
                     .semantics { contentDescription = description },
-        ) { Text(stringResource(R.string.expanded_sequence_more)) }
-        DropdownMenu(expanded = open && !inFlight, onDismissRequest = { open = false }) {
-            window.Content {
-                if (actions.runtimeAdd) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.expanded_sequence_runtime_add)) },
-                        onClick = {
-                            callbacks.runIfActive {
-                                open = false
-                                onRuntimeAdd()
-                            }
-                        },
-                    )
-                }
+        ) { Icon(painterResource(R.drawable.ic_catalog_more), contentDescription = null) }
+        LifeTracingDropdownMenu(expanded = open && !inFlight, onDismissRequest = { open = false }) {
+            if (actions.runtimeAdd) {
                 DropdownMenuItem(
-                    text = { Text(stringResource(R.string.expanded_sequence_end_early)) },
+                    text = { Text(stringResource(R.string.expanded_sequence_runtime_add)) },
                     onClick = {
                         callbacks.runIfActive {
                             open = false
-                            onEndEarly()
+                            onRuntimeAdd()
                         }
                     },
                 )
             }
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.expanded_sequence_end_early)) },
+                onClick = {
+                    callbacks.runIfActive {
+                        open = false
+                        onEndEarly()
+                    }
+                },
+            )
         }
     }
 }
@@ -430,6 +462,9 @@ private fun SequenceHeader(
     baseline: RuntimeDisplayBaseline?,
     elapsedNow: Long,
     backFocus: FocusRequester,
+    enabled: Boolean,
+    edit: () -> Unit,
+    menu: @Composable () -> Unit,
 ) {
     val runtimeState = sequenceState(sequence.state)
     val completed =
@@ -440,20 +475,35 @@ private fun SequenceHeader(
         Modifier.fillMaxWidth().padding(MaterialTheme.spacing.xLarge),
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
     ) {
-        Text(
-            sequence.runtime.snapshot.name,
-            modifier =
-                Modifier.testTag("expanded-heading").focusRequester(backFocus).focusable().semantics {
-                    heading()
-                    stateDescription = runtimeState
-                },
-            style = MaterialTheme.typography.headlineSmall,
-        )
+        Row(Modifier.fillMaxWidth()) {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = LocalMinimumInteractiveComponentSize.current)
+                    .testTag("expanded-heading")
+                    .focusRequester(backFocus)
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(enabled = enabled, onClickLabel = stringResource(R.string.live_comment), onClick = edit)
+                    .semantics {
+                        heading()
+                        stateDescription = runtimeState
+                    },
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(sequence.runtime.snapshot.name, style = MaterialTheme.typography.headlineSmall)
+                sequence.runtime.snapshot.shortComment
+                    ?.takeIf(String::isNotBlank)
+                    ?.let { Text(it) }
+            }
+            menu()
+        }
         Text(runtimeState, Modifier.testTag("expanded-sequence-state"))
         Text(stringResource(R.string.expanded_sequence_progress, completed, sequence.occurrences.size))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.large)) {
             TimingText(R.string.expanded_sequence_active_time, baseline?.activeElapsed(elapsedNow))
-            TimingText(R.string.expanded_sequence_pause_time, baseline?.pauseElapsed(elapsedNow))
+            baseline?.pauseElapsed(elapsedNow)?.takeUnless { it.isZero }?.let {
+                TimingText(R.string.expanded_sequence_pause_time, it)
+            }
         }
         baseline?.currentPauseElapsed(elapsedNow)?.let { TimingText(R.string.live_pause_clock, it) }
         if (sequence.state == ActiveSequenceState.RUNNING_TRANSITION_COUNTDOWN ||
@@ -510,7 +560,7 @@ private fun PrimaryControls(
         pause?.let {
             var text by remember(it.id, it.comment) { mutableStateOf(it.comment.orEmpty()) }
             Column {
-                androidx.compose.material3.OutlinedTextField(text, { value -> text = value }, label = {
+                LifeTracingOutlinedTextField(text, { value -> text = value }, label = {
                     Text(stringResource(R.string.live_pause_comment))
                 })
                 if (text != it.comment.orEmpty()) {
@@ -542,77 +592,92 @@ private fun OccurrenceRow(
     editorFocus: EphemeralEditorFocus,
     isSuspended: () -> Boolean,
 ) {
-    val identity = occurrenceIdentity(row)
     val current = row.occurrence.status == RuntimeOccurrenceStatus.CURRENT
     val currentDraft = draft?.takeIf { current && it.occurrenceId == row.occurrence.id }
-    val container =
+    val style =
         when (row.occurrence.status) {
-            RuntimeOccurrenceStatus.CURRENT -> MaterialTheme.colorScheme.primaryContainer
-            RuntimeOccurrenceStatus.COMPLETED -> MaterialTheme.colorScheme.surfaceContainerLow
-            RuntimeOccurrenceStatus.DELETED_EXECUTION -> MaterialTheme.colorScheme.errorContainer
-            else -> MaterialTheme.colorScheme.surfaceContainer
+            RuntimeOccurrenceStatus.CURRENT -> RecordStyle.ACTIVE
+            RuntimeOccurrenceStatus.COMPLETED -> RecordStyle.STANDARD
+            RuntimeOccurrenceStatus.DELETED_EXECUTION -> RecordStyle.ERROR
+            else -> RecordStyle.UPCOMING
         }
-    Card(
+    RecordList(
         modifier =
             Modifier
-                .fillMaxWidth()
                 .padding(horizontal = MaterialTheme.spacing.xLarge)
                 .testTag("expanded-sequence-occurrence-${row.occurrence.id.value}"),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        colors = CardDefaults.cardColors(containerColor = container),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        style = style,
     ) {
-        Column(
-            Modifier.fillMaxWidth().padding(MaterialTheme.spacing.large),
-            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
+        OccurrenceMenu(sequence, row, inFlight, controller, editorFocus, isSuspended) {
+            OccurrenceContent(sequence, row, baseline, elapsedNow)
+        }
+        if (row.occurrence.status != RuntimeOccurrenceStatus.DELETED_EXECUTION &&
+            row.occurrence.status != RuntimeOccurrenceStatus.SKIPPED
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        row.activity.name,
-                        modifier =
-                            Modifier.semantics {
-                                heading()
-                                contentDescription = identity
-                            },
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    row.activity.shortComment?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            ValueSummary(row, currentDraft)
+        }
+        if (currentDraft != null &&
+            expandedActions(sequence.state).editCurrentValues &&
+            row.activity.fields.isNotEmpty()
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Column(Modifier.padding(MaterialTheme.spacing.small)) {
+                    CurrentValueEditor(row, currentDraft, inFlight, controller, editorFocus, isSuspended)
                 }
-                OccurrenceMenu(sequence, row, inFlight, controller, editorFocus, isSuspended)
             }
-            Text(stringResource(R.string.expanded_sequence_position, row.occurrence.runtimePosition + 1))
-            Text(occurrenceState(row.occurrence.status), style = MaterialTheme.typography.labelLarge)
-            row.occurrence.repeatIteration?.let {
-                Text(stringResource(R.string.expanded_sequence_repeat_iteration, it))
+        }
+    }
+}
+
+@Composable
+private fun OccurrenceContent(
+    sequence: ExpandedLiveSequence,
+    row: ExpandedLiveSequenceOccurrence,
+    baseline: RuntimeDisplayBaseline?,
+    elapsedNow: Long,
+) {
+    val step = row.occurrence
+    val note = sequence.runtime.stepComments[step.id] ?: row.activity.shortComment
+    val status = occurrenceState(step.status)
+    if (step.status == RuntimeOccurrenceStatus.COMPLETED) {
+        val child = row.childExecution
+        val time =
+            child?.completedAt?.let { end ->
+                RecordedTime(child.startedAt, end, child.originalZoneId, child.endZoneId, child.activeDuration)
             }
-            if (row.occurrence.isRuntimeAdded) Text(stringResource(R.string.expanded_sequence_runtime_added))
+        CompletedContent(RecordedResult(row.activity.name, note, time), modifier = Modifier.semantics { heading() })
+    } else {
+        val identity = occurrenceIdentity(row)
+        val current = step.status == RuntimeOccurrenceStatus.CURRENT
+        RecordLabel(
+            row.activity.name,
+            note,
+            status,
+            Modifier.semantics {
+                if (current) {
+                    heading()
+                    contentDescription = identity
+                }
+            },
+        )
+        if (step.status == RuntimeOccurrenceStatus.CURRENT || step.status == RuntimeOccurrenceStatus.NOT_STARTED) {
             val spokenTiming = activityTimingText(row, baseline, elapsedNow, spoken = true)
             Text(
                 activityTimingText(row, baseline, elapsedNow),
                 modifier = Modifier.semantics { contentDescription = spokenTiming },
-                color =
-                    if (current || row.occurrence.status == RuntimeOccurrenceStatus.DELETED_EXECUTION) {
-                        LocalContentColor.current
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                style = MaterialTheme.typography.bodyMedium,
             )
-            if (row.occurrence.status != RuntimeOccurrenceStatus.DELETED_EXECUTION) {
-                ValueSummary(row, currentDraft)
-            }
-            if (currentDraft != null && expandedActions(sequence.state).editCurrentValues) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
-                    Column(Modifier.padding(MaterialTheme.spacing.small)) {
-                        CurrentValueEditor(row, currentDraft, inFlight, controller, editorFocus, isSuspended)
-                    }
-                }
-            }
         }
+    }
+    step.repeatIteration?.let {
+        Text(stringResource(R.string.history_repeat_iteration, it), style = MaterialTheme.typography.labelMedium)
+    }
+    if (step.isRuntimeAdded) {
+        Text(stringResource(R.string.expanded_sequence_runtime_added), style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -624,68 +689,94 @@ private fun OccurrenceMenu(
     controller: ExpandedLiveSequenceController,
     editorFocus: EphemeralEditorFocus,
     isSuspended: () -> Boolean,
+    content: @Composable () -> Unit,
 ) {
-    val window = sequenceWindowPresentation()
     val actions = expandedActions(sequence.state)
-    val go = actions.goNow && row.occurrence.status == RuntimeOccurrenceStatus.NOT_STARTED
-    val next = actions.makeNext && row.occurrence.status == RuntimeOccurrenceStatus.NOT_STARTED
+    val future = row.occurrence.status == RuntimeOccurrenceStatus.NOT_STARTED
+    val go = actions.goNow && future
+    val next = actions.makeNext && future
     val again = actions.doAgain && row.occurrence.status == RuntimeOccurrenceStatus.COMPLETED
-    if (!go && !next && !again) return
     val callbacks = rememberComposedActions()
     var open by remember(row.occurrence.id, sequence.state, row.occurrence.status, inFlight) { mutableStateOf(false) }
     val actionsDescription = stringResource(R.string.expanded_sequence_row_actions, occurrenceIdentity(row))
+    var edit by remember(sequence.runtime.execution.id, row.occurrence.id) { mutableStateOf(false) }
+    val hasCommands = listOf(go, next, again).any { it }
+    val show = callbacks.wrap { if (hasCommands) open = true else edit = true }
+    val status = occurrenceState(row.occurrence.status)
+    val label = stringResource(if (hasCommands) R.string.expanded_sequence_more else R.string.live_comment)
+    if (edit) {
+        com.alexandr5476.lifetracing.daily.SequenceNote(sequence.runtime, row) {
+            edit = false
+            controller.refresh()
+        }
+    }
     Box {
-        TextButton(
-            enabled = !inFlight,
-            onClick = { callbacks.runIfActive { open = true } },
-            modifier =
-                Modifier
-                    .semantics { contentDescription = actionsDescription }
-                    .restoreEditorFocus(editorFocus, "occurrence-${row.occurrence.id.value}", !inFlight, isSuspended),
-        ) { Text(stringResource(R.string.expanded_sequence_more)) }
-        DropdownMenu(expanded = open && !inFlight, onDismissRequest = { open = false }) {
-            window.Content {
-                if (go) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.expanded_sequence_go_now)) },
-                        onClick = {
-                            callbacks.runIfActive {
-                                open = false
-                                controller.requestGoNow(row.occurrence.id)
-                            }
-                        },
-                    )
-                }
-                if (next) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.expanded_sequence_make_next)) },
-                        onClick = {
-                            callbacks.runIfActive {
-                                open = false
-                                controller.makeNext(row.occurrence.id)
-                            }
-                        },
-                    )
-                }
-                if (again) {
-                    validRuntimePlacements(sequence.state).forEach { placement ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    stringResource(
-                                        R.string.expanded_sequence_do_again_placement,
-                                        placementLabel(placement),
-                                    ),
-                                )
-                            },
-                            onClick = {
-                                callbacks.runIfActive {
-                                    open = false
-                                    controller.doAgain(row.occurrence.id, placement)
-                                }
-                            },
-                        )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = LocalMinimumInteractiveComponentSize.current)
+                .restoreEditorFocus(editorFocus, "occurrence-${row.occurrence.id.value}", !inFlight, isSuspended)
+                .clip(MaterialTheme.shapes.small)
+                .contextKey(show.takeUnless { inFlight })
+                .clickable(enabled = !inFlight, role = Role.Button, onClickLabel = label, onClick = show)
+                .semantics {
+                    if (row.occurrence.status !=
+                        RuntimeOccurrenceStatus.CURRENT
+                    ) {
+                        contentDescription = actionsDescription
                     }
+                    stateDescription = status
+                },
+        ) { content() }
+        LifeTracingDropdownMenu(expanded = open && !inFlight, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.live_comment)) },
+                onClick =
+                    callbacks.wrap {
+                        open = false
+                        edit = true
+                    },
+            )
+            if (go) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.expanded_sequence_go_now)) },
+                    onClick = {
+                        callbacks.runIfActive {
+                            open = false
+                            controller.requestGoNow(row.occurrence.id)
+                        }
+                    },
+                )
+            }
+            if (next) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.expanded_sequence_make_next)) },
+                    onClick = {
+                        callbacks.runIfActive {
+                            open = false
+                            controller.makeNext(row.occurrence.id)
+                        }
+                    },
+                )
+            }
+            if (again) {
+                validRuntimePlacements(sequence.state).forEach { placement ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    R.string.expanded_sequence_do_again_placement,
+                                    placementLabel(placement),
+                                ),
+                            )
+                        },
+                        onClick = {
+                            callbacks.runIfActive {
+                                open = false
+                                controller.doAgain(row.occurrence.id, placement)
+                            }
+                        },
+                    )
                 }
             }
         }
@@ -758,7 +849,6 @@ private fun CategoryEditor(
     inFlight: Boolean,
     controller: ExpandedLiveSequenceController,
 ) {
-    val window = sequenceWindowPresentation()
     val callbacks = rememberComposedActions()
     var open by remember(field.id, inFlight) { mutableStateOf(false) }
     val selected = (value as? CategoryExecutionValue)?.optionId
@@ -788,20 +878,18 @@ private fun CategoryEditor(
                     ?: stringResource(R.string.expanded_sequence_missing),
             )
         }
-        DropdownMenu(expanded = open && !inFlight, onDismissRequest = { open = false }) {
-            window.Content {
-                field.categoryOptions.sortedBy { it.position }.forEach { option ->
-                    DropdownMenuItem(
-                        text = { Text(option.label()) },
-                        modifier = Modifier.semantics { this.selected = option.id == selected },
-                        onClick = {
-                            callbacks.runIfActive {
-                                open = false
-                                controller.editCategory(field.id, option.id)
-                            }
-                        },
-                    )
-                }
+        LifeTracingDropdownMenu(expanded = open && !inFlight, onDismissRequest = { open = false }) {
+            field.categoryOptions.sortedBy { it.position }.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option.label()) },
+                    modifier = Modifier.semantics { this.selected = option.id == selected },
+                    onClick = {
+                        callbacks.runIfActive {
+                            open = false
+                            controller.editCategory(field.id, option.id)
+                        }
+                    },
+                )
             }
         }
     }
@@ -817,14 +905,13 @@ internal fun ValueSummary(
         stringResource(
             when {
                 draft != null -> R.string.expanded_sequence_draft_values
-                row.occurrence.status == RuntimeOccurrenceStatus.COMPLETED -> R.string.expanded_sequence_actual_values
-                row.occurrence.status == RuntimeOccurrenceStatus.CURRENT && row.childExecution != null ->
-                    R.string.expanded_sequence_actual_values
+                row.hasActualValues -> R.string.expanded_sequence_actual_values
                 else -> R.string.expanded_sequence_configured_values
             },
         )
-    if (row.activity.fields.isNotEmpty()) Text(projectionLabel)
+    if (row.activity.fields.isNotEmpty() && draft != null) Text(projectionLabel)
     row.activity.fields.sortedBy(ActivitySnapshotField::position).forEach { field ->
+        if (draft == null && values[field.id] == null) return@forEach
         val fieldName = field.label()
         val type =
             stringResource(
@@ -852,13 +939,19 @@ internal fun ValueSummary(
     }
 }
 
+private val ExpandedLiveSequenceOccurrence.hasActualValues: Boolean
+    get() =
+        occurrence.status == RuntimeOccurrenceStatus.COMPLETED ||
+            occurrence.status == RuntimeOccurrenceStatus.CURRENT &&
+            childExecution != null
+
 private fun ExpandedLiveSequenceOccurrence.displayValues(): Map<ActivitySnapshotFieldId, ActivityExecutionFieldValue?> {
-    val actual = childExecution?.values?.associateBy(ActivityExecutionFieldValue::snapshotFieldId)
-    if (occurrence.status == RuntimeOccurrenceStatus.COMPLETED ||
-        occurrence.status == RuntimeOccurrenceStatus.CURRENT &&
-        childExecution != null
-    ) {
-        return actual.orEmpty()
+    if (hasActualValues) {
+        return childExecution
+            ?.values
+            ?.associateBy(
+                ActivityExecutionFieldValue::snapshotFieldId,
+            ).orEmpty()
     }
     return activity.fields.associate { field ->
         field.id to
@@ -891,9 +984,8 @@ private fun activityTimingText(
     baseline: RuntimeDisplayBaseline?,
     elapsedNow: Long,
     spoken: Boolean = false,
-): String {
-    val completedDuration = row.childExecution?.activeDuration
-    return when {
+): String =
+    when {
         row.occurrence.status == RuntimeOccurrenceStatus.CURRENT &&
             row.activity.timeTrackingMode == TimeTrackingMode.STOPWATCH ->
             stringResource(
@@ -914,12 +1006,6 @@ private fun activityTimingText(
                 )
             }
         }
-        completedDuration != null ->
-            stringResource(
-                R.string.expanded_sequence_actual_duration,
-                modeLabel(row.activity.timeTrackingMode),
-                completedDuration.accessibleDuration(spoken),
-            )
         row.activity.timeTrackingMode == TimeTrackingMode.TIMER ->
             stringResource(
                 R.string.expanded_sequence_timer_target,
@@ -932,7 +1018,6 @@ private fun activityTimingText(
             )
         else -> stringResource(R.string.expanded_sequence_no_live)
     }
-}
 
 @Composable
 private fun SequenceDialogHeading(title: String) {
@@ -950,7 +1035,6 @@ private fun ConfirmationDialog(
     sequence: ExpandedLiveSequence,
     controller: ExpandedLiveSequenceController,
 ) {
-    val window = sequenceWindowPresentation()
     val confirmation = state.confirmation ?: return
     val target =
         if (confirmation is ExpandedSequenceConfirmation.GoNow) {
@@ -979,37 +1063,31 @@ private fun ConfirmationDialog(
         )
     val callbacks = rememberComposedActions()
     val dismiss = callbacks.wrap(controller::dismissConfirmation)
-    AlertDialog(
+    LifeTracingAlertDialog(
         onDismissRequest = dismiss,
         text = {
-            window.Content {
-                // Keep the heading in the weighted, scrollable body so long localized
-                // titles cannot consume the space reserved for both dialog actions.
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
-                ) {
-                    SequenceDialogHeading(title)
-                    Column {
-                        Text(target?.let { occurrenceIdentity(it) } ?: sequence.runtime.snapshot.name)
-                        Text(stringResource(R.string.expanded_sequence_confirm_detail))
-                    }
+            // Keep the heading in the weighted, scrollable body so long localized
+            // titles cannot consume the space reserved for both dialog actions.
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
+            ) {
+                SequenceDialogHeading(title)
+                Column {
+                    Text(target?.let { occurrenceIdentity(it) } ?: sequence.runtime.snapshot.name)
+                    Text(stringResource(R.string.expanded_sequence_confirm_detail))
                 }
             }
         },
         confirmButton = {
-            window.Content {
-                TextButton(
-                    enabled = !state.commandInFlight,
-                    onClick = callbacks.wrap(controller::confirmPending),
-                ) { Text(stringResource(R.string.expanded_sequence_confirm)) }
-            }
+            TextButton(
+                enabled = !state.commandInFlight,
+                onClick = callbacks.wrap(controller::confirmPending),
+            ) { Text(stringResource(R.string.expanded_sequence_confirm)) }
         },
         dismissButton = {
-            window.Content {
-                TextButton(onClick = dismiss) {
-                    Text(stringResource(R.string.expanded_sequence_cancel))
-                }
+            TextButton(onClick = dismiss) {
+                Text(stringResource(R.string.expanded_sequence_cancel))
             }
         },
     )
@@ -1024,7 +1102,6 @@ private fun RuntimeAddDialog(
     isSuspended: () -> Boolean,
     onDismiss: () -> Unit,
 ) {
-    val window = sequenceWindowPresentation()
     var placement by draft::placement
     val canAdd = !state.commandInFlight && placement in placements
     val editorState by draft.editor.state.collectAsState()
@@ -1038,67 +1115,61 @@ private fun RuntimeAddDialog(
         }
     }
     val title = stringResource(R.string.expanded_sequence_runtime_add)
-    AlertDialog(
+    LifeTracingAlertDialog(
         onDismissRequest = dismiss,
         text = {
-            window.Content {
-                Column(
-                    modifier = Modifier.heightIn(max = 420.dp).verticalScroll(draft.scroll),
-                    verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-                ) {
-                    SequenceDialogHeading(title)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-                        placements.forEach { candidate ->
-                            LifeTracingChoiceButton(
-                                selected = candidate == placement,
-                                onClick = { if (callbacks.active) placement = candidate },
-                                enabled = !state.commandInFlight,
-                                modifier =
-                                    Modifier.semantics {
-                                        selected = candidate == placement
-                                        role = Role.RadioButton
-                                    },
-                            ) { Text(placementLabel(candidate)) }
-                        }
+            Column(
+                modifier = Modifier.heightIn(max = 420.dp).verticalScroll(draft.scroll),
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
+            ) {
+                SequenceDialogHeading(title)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
+                    placements.forEach { candidate ->
+                        LifeTracingChoiceButton(
+                            selected = candidate == placement,
+                            onClick = { if (callbacks.active) placement = candidate },
+                            enabled = !state.commandInFlight,
+                            modifier =
+                                Modifier.semantics {
+                                    selected = candidate == placement
+                                    role = Role.RadioButton
+                                },
+                        ) { Text(placementLabel(candidate)) }
                     }
-                    RuntimeAddCatalog(state, canAdd, placement, controller, callbacks, dismiss)
-                    SequenceDialogHeading(stringResource(R.string.library_new_activity))
-                    SaveToLibrarySwitch(draft.saveToLibrary, canAdd) { checked ->
-                        callbacks.runIfActive { draft.saveToLibrary = checked }
-                    }
-                    EmbeddedActivityEditor(editorState, draft.editor, canAdd) { field ->
-                        Modifier.restoreEditorFocus(draft.focus, field, canAdd, isSuspended)
-                    }
+                }
+                RuntimeAddCatalog(state, canAdd, placement, controller, callbacks, dismiss)
+                SequenceDialogHeading(stringResource(R.string.library_new_activity))
+                SaveToLibrarySwitch(draft.saveToLibrary, canAdd) { checked ->
+                    callbacks.runIfActive { draft.saveToLibrary = checked }
+                }
+                EmbeddedActivityEditor(editorState, draft.editor, canAdd) { field ->
+                    Modifier.restoreEditorFocus(draft.focus, field, canAdd, isSuspended)
                 }
             }
         },
         confirmButton = {
-            window.Content {
-                TextButton(
-                    enabled =
-                        canAdd &&
-                            !activity?.name.isNullOrBlank() &&
-                            !editorState.timerTargetError &&
-                            editorState.invalidNumberFields.isEmpty(),
-                    onClick =
-                        callbacks.wrap {
-                            draft.editor.submit { authored ->
-                                controller.runtimeAddAuthored(
-                                    authored,
-                                    draft.saveToLibrary,
-                                    placement,
-                                    state.confirmedSequence,
-                                    dismiss,
-                                )
-                            }
-                        },
-                ) { Text(stringResource(R.string.expanded_sequence_add)) }
-            }
+            TextButton(
+                enabled =
+                    canAdd &&
+                        !activity?.name.isNullOrBlank() &&
+                        !editorState.timerTargetError &&
+                        editorState.invalidNumberFields.isEmpty(),
+                onClick =
+                    callbacks.wrap {
+                        draft.editor.submit { authored ->
+                            controller.runtimeAddAuthored(
+                                authored,
+                                draft.saveToLibrary,
+                                placement,
+                                state.confirmedSequence,
+                                dismiss,
+                            )
+                        }
+                    },
+            ) { Text(stringResource(R.string.expanded_sequence_add)) }
         },
         dismissButton = {
-            window.Content {
-                TextButton(onClick = dismiss) { Text(stringResource(R.string.expanded_sequence_cancel)) }
-            }
+            TextButton(onClick = dismiss) { Text(stringResource(R.string.expanded_sequence_cancel)) }
         },
     )
 }
@@ -1143,8 +1214,6 @@ private fun ActivitySnapshotField.label(): String {
 
 private fun com.alexandr5476.lifetracing.domain.ActivitySnapshotCategoryOption.label(): String =
     localLabelOverride ?: labelAtCreation
-
-private fun Duration.durationText(): String = DateUtils.formatElapsedTime(seconds.coerceAtLeast(0))
 
 @Composable
 private fun CommandFailure(failure: ExpandedSequenceFailure) {
@@ -1311,46 +1380,13 @@ private fun TimingText(
     val unavailable = stringResource(R.string.expanded_sequence_timing_unavailable)
     val description = stringResource(label, duration?.accessibleDuration(spoken = true) ?: unavailable)
     Text(
-        stringResource(label, duration?.durationText() ?: unavailable),
+        stringResource(label, duration?.let(::durationText) ?: unavailable),
         modifier = Modifier.semantics { contentDescription = description },
     )
 }
 
 @Composable
 private fun Duration.accessibleDuration(spoken: Boolean): String {
-    if (!spoken) return durationText()
-    val totalSeconds = seconds.coerceAtLeast(0)
-    return stringResource(
-        R.string.daily_duration_seconds,
-        totalSeconds / 3_600,
-        totalSeconds / 60 % 60,
-        totalSeconds % 60,
-    )
-}
-
-@Composable
-private fun EditSequenceComment(
-    runtime: com.alexandr5476.lifetracing.domain.ActiveSequenceRuntime,
-    step: ExpandedLiveSequenceOccurrence?,
-    enabled: Boolean,
-    refresh: () -> Unit,
-) {
-    var editing by remember(runtime.execution.id, step?.occurrence?.id) { mutableStateOf(false) }
-    val note =
-        if (step ==
-            null
-        ) {
-            runtime.snapshot.shortComment
-        } else {
-            runtime.stepComments[step.occurrence.id] ?: step.activity.shortComment
-        }
-    TextButton(enabled = enabled, onClick = { editing = true }) {
-        Text(note?.takeIf { it.isNotBlank() } ?: stringResource(R.string.live_comment))
-    }
-    if (editing) {
-        com.alexandr5476.lifetracing.daily.SequenceNote(runtime, step) {
-            editing = false
-            refresh()
-        }
-    }
+    if (!spoken) return durationText(this)
+    return spokenDuration(this)
 }

@@ -777,7 +777,7 @@ class SequenceTemplateEditorPersistenceTest {
                 val updatedSource = requireNotNull(repository.getActivityTemplate(source.id))
                 assertEquals(source.id, updatedSource.id)
                 assertEquals(source.statisticsSeriesId, updatedSource.statisticsSeriesId)
-                assertEquals(2L, updatedSource.revision)
+                assertEquals(source.revision, updatedSource.revision)
                 assertEquals("Local source value", updatedSource.name)
                 assertEquals(2L, repository.getSequenceTemplate(created.id)?.revision)
                 assertEquals(localSnapshot.id, repository.getStepSnapshot(created.id, stepId)?.id)
@@ -790,7 +790,7 @@ class SequenceTemplateEditorPersistenceTest {
                 assertEquals(stepId, refreshedStep.id)
                 assertEquals(localStep.overrides, refreshedStep.overrides)
                 assertNotEquals(localSnapshot.id, refreshedSnapshot.id)
-                assertEquals(2L, refreshedSnapshot.sourceRevision)
+                assertEquals(updatedSource.revision, refreshedSnapshot.sourceRevision)
                 assertFalse(refreshedSnapshot.locallyModified)
 
                 controller.saveStepAsNewTemplate(stepId)

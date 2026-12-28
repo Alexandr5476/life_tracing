@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -315,6 +316,11 @@ class StatisticsSeriesDetailAccessibilityTest {
                     text,
                 )
             val detail = if (sequence) sequence(series, fields) else activity(fields, series)
+            if (sequence) {
+                val rows = StatisticsDetailRows(detail)
+                assertFalse(DetailSeriesMetric.PAUSE_TOTAL in rows.metrics)
+                assertFalse(DetailSeriesMetric.PAUSE_AVERAGE in rows.metrics)
+            }
             val state =
                 StatisticsSeriesDetailPresentationState(
                     StatisticsPeriod.AllTime,
@@ -347,7 +353,7 @@ class StatisticsSeriesDetailAccessibilityTest {
                     context.getString(R.string.statistics_period_all_time),
                 )
             node("statistics-detail-content")
-                .assertTextContains(context.getString(R.string.statistics_loaded))
+                .assertTextContains(context.getString(R.string.statistics_detail_title))
                 .assertContext(period)
             scrollTo(DetailAnchor.SERIES)
             node("statistics-detail-series-${id.value}")
@@ -378,13 +384,14 @@ class StatisticsSeriesDetailAccessibilityTest {
             assertMetric(R.string.statistics_last_performed, timestamp.format(Instant.EPOCH.plusSeconds(86_400)))
             if (sequence) {
                 assertMetric(R.string.statistics_active_duration_samples, "1")
-                assertMetric(R.string.statistics_active_duration_total, "0 s")
-                assertMetric(R.string.statistics_active_duration_average, "0 s")
-                assertMetric(R.string.statistics_active_duration_median, "0 s")
-                assertMetric(R.string.statistics_active_duration_minimum, "0 s")
-                assertMetric(R.string.statistics_active_duration_maximum, "0 s")
-                assertMetric(R.string.statistics_total_pause_idle, "0 s")
-                assertMetric(R.string.statistics_average_pause_idle, "0 s")
+                val total = R.string.statistics_active_duration_total
+                val zero = context.getString(R.string.record_seconds, 0L)
+                assertMetric(total, zero)
+                val group = hasParent(hasText(context.getString(total, zero)))
+                val title = context.getString(total, "").trimEnd().trimEnd(':')
+                for (line in listOf(title, zero)) {
+                    compose.onNode(hasText(line) and group, useUnmergedTree = true).assertTextFullyVisible()
+                }
             } else {
                 assertMetric(R.string.statistics_duration_samples, "3")
                 assertMetric(R.string.statistics_duration_total, "1 min 30 s")

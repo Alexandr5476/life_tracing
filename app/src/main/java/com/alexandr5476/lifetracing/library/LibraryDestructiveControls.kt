@@ -8,13 +8,11 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,9 +24,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
@@ -41,7 +36,7 @@ import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.Folder
 import com.alexandr5476.lifetracing.domain.FolderId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
-import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
+import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 internal class LibraryDeletionOrigin(
@@ -451,67 +446,50 @@ private fun LifecycleDialog(
     val cancelFocus = remember { FocusRequester() }
     val cancelDescription = stringResource(R.string.library_cancel_context, context)
     val headingDescription = stringResource(R.string.library_dialog_context, context)
-    // Android Dialog owns a separate Compose view; retain this Library's resource and appearance locals.
-    val libraryContext = LocalContext.current
-    val libraryConfiguration = LocalConfiguration.current
-    val libraryDensity = LocalDensity.current
-    val withLibraryLocals: @Composable (@Composable () -> Unit) -> Unit = { content ->
-        CompositionLocalProvider(
-            LocalContext provides libraryContext,
-            LocalConfiguration provides libraryConfiguration,
-            LocalDensity provides libraryDensity,
-        ) { LifeTracingAccessibleTargets { content() } }
-    }
-    AlertDialog(
+    LifeTracingAlertDialog(
         onDismissRequest = cancel,
         title = {
-            withLibraryLocals {
-                Text(
-                    stringResource(title),
-                    modifier =
-                        Modifier.semantics {
-                            heading()
-                            contentDescription = headingDescription
-                        },
-                )
-            }
+            Text(
+                stringResource(title),
+                modifier =
+                    Modifier.semantics {
+                        heading()
+                        contentDescription = headingDescription
+                    },
+            )
         },
         text = {
-            withLibraryLocals {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text(message)
-                    failure?.let {
-                        Text(
-                            it,
-                            modifier = Modifier.semantics { if (scope.visible()) liveRegion = LiveRegionMode.Polite },
-                        )
-                    }
-                    body()
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(message)
+                failure?.let {
+                    Text(
+                        it,
+                        modifier = Modifier.semantics { if (scope.visible()) liveRegion = LiveRegionMode.Polite },
+                    )
                 }
+                body()
             }
         },
-        confirmButton = { withLibraryLocals { confirm() } },
+        confirmButton = { confirm() },
         dismissButton = {
-            withLibraryLocals {
-                val window = LocalWindowInfo.current
-                val inputMode = LocalInputModeManager.current.inputMode
-                var initialFocusPending by remember(phase) { mutableStateOf(true) }
-                LaunchedEffect(phase, window.isWindowFocused, inputMode, initialFocusPending) {
-                    if (window.isWindowFocused && initialFocusPending) {
-                        withFrameNanos { }
-                        if (scope.visible()) initialFocusPending = !cancelFocus.requestFocus()
-                    }
+            val window = LocalWindowInfo.current
+            val inputMode = LocalInputModeManager.current.inputMode
+            var initialFocusPending by remember(phase) { mutableStateOf(true) }
+            LaunchedEffect(phase, window.isWindowFocused, inputMode, initialFocusPending) {
+                if (window.isWindowFocused && initialFocusPending) {
+                    withFrameNanos { }
+                    if (scope.visible()) initialFocusPending = !cancelFocus.requestFocus()
                 }
-                TextButton(
-                    onClick = cancel,
-                    modifier =
-                        Modifier
-                            .libraryActionSemantics(cancel)
-                            .focusRequester(
-                                cancelFocus,
-                            ).semantics { contentDescription = cancelDescription },
-                ) { Text(stringResource(R.string.library_cancel)) }
             }
+            TextButton(
+                onClick = cancel,
+                modifier =
+                    Modifier
+                        .libraryActionSemantics(cancel)
+                        .focusRequester(
+                            cancelFocus,
+                        ).semantics { contentDescription = cancelDescription },
+            ) { Text(stringResource(R.string.library_cancel)) }
         },
     )
 }

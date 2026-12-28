@@ -18,6 +18,7 @@ import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
 import com.alexandr5476.lifetracing.domain.Tag
 import com.alexandr5476.lifetracing.domain.TagId
+import com.alexandr5476.lifetracing.ui.components.catalogMatches
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -556,7 +557,7 @@ class LibraryController internal constructor(
         val filter = mutableState.value.filter
         scope.launch {
             try {
-                val results = searchLibrary(query, filter).filterNot(LibraryTrackable::isArchived)
+                val results = searchLibrary(query, filter).catalogMatches(filter)
                 if (!closed && generation == searchGeneration.get()) {
                     nextSearchPublicationGate.getAndSet(null)?.invoke()
                     if (!closed && generation == searchGeneration.get()) {

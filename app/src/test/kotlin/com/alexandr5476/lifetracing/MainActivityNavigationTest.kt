@@ -571,13 +571,40 @@ class MainActivityNavigationTest {
     }
 
     @Test
-    fun libraryQuickStartKeepsTheRetainedLibraryEntryUnderTheLauncher() {
+    fun planAndCatalogShareLiveDestinationsButAnInstantCompletionKeepsTheExactOrigin() {
+        val source = PlanExecutionRoot(planIdentity("plan-a").routeIdentity(), PlanExecutionOrigin.PLAN.name)
+        val unrelated = PlanExecutionRoot(planIdentity("plan-b").routeIdentity(), PlanExecutionOrigin.PLAN.name)
+        for (live in listOf(false, true)) {
+            val stack: MutableList<NavKey> = mutableListOf(DailyRoot, PlanRoot, source)
+            var refreshes = 0
+            stack.completeStartActivity(live, unrelated) { refreshes++ }
+            assertEquals(listOf(DailyRoot, PlanRoot, source), stack)
+            repeat(2) { stack.completeStartActivity(live, source) { refreshes++ } }
+            assertEquals(1, refreshes)
+            assertEquals(if (live) listOf(DailyRoot) else listOf(DailyRoot, PlanRoot), stack)
+        }
+    }
+
+    @Test
+    fun confirmedHistoryEntryKeepsItsLibraryOriginAndRefreshesOnlyOnce() {
+        val stack: MutableList<NavKey> = mutableListOf(DailyRoot, LibraryRoot, StartActivityRoot)
+        var refreshes = 0
+        repeat(2) { stack.completeStartActivity(isLive = false) { refreshes++ } }
+        assertEquals(listOf(DailyRoot, LibraryRoot), stack)
+        assertEquals(1, refreshes)
+    }
+
+    @Test
+    fun confirmedLibraryStartReturnsToASingleDayAndRejectsReplayedCompletion() {
         val backStack: MutableList<NavKey> = mutableListOf(DailyRoot, LibraryRoot)
 
         backStack.openStartActivity()
-        backStack.completeStartActivity {}
+        var refreshes = 0
+        backStack.completeStartActivity { refreshes++ }
+        backStack.completeStartActivity { refreshes++ }
 
-        assertEquals(listOf(DailyRoot, LibraryRoot), backStack)
+        assertEquals(listOf(DailyRoot), backStack)
+        assertEquals(1, refreshes)
     }
 
     @Test

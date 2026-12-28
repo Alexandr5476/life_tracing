@@ -3,7 +3,10 @@ package com.alexandr5476.lifetracing.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.selection.triStateToggleable
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
@@ -11,9 +14,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.ui.theme.spacing
 
 internal data class CheckboxOptions<T>(
     val yes: T,
@@ -36,12 +41,6 @@ internal fun CategoryCheckbox(
     enabled: Boolean,
     onChecked: (Boolean) -> Unit,
 ) {
-    val state =
-        when (checked) {
-            true -> ToggleableState.On
-            false -> ToggleableState.Off
-            null -> ToggleableState.Indeterminate
-        }
     val answer =
         stringResource(
             when (checked) {
@@ -50,19 +49,44 @@ internal fun CategoryCheckbox(
                 null -> R.string.field_unanswered
             },
         )
+    LabeledCheckbox("$label · $answer", checked, enabled, Modifier, onChecked)
+}
+
+/** Share one focus, action and touch target between the label and its indicator. */
+@Composable
+@Suppress("FunctionNaming")
+internal fun LabeledCheckbox(
+    label: String,
+    checked: Boolean?,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val state =
+        when (checked) {
+            true -> ToggleableState.On
+            false -> ToggleableState.Off
+            null -> ToggleableState.Indeterminate
+        }
+    // A retained accessibility action requests the value that was presented when it was obtained.
+    val change = { onCheckedChange(checked != true) }
+    val minimum = LocalMinimumInteractiveComponentSize.current
     Row(
-        modifier =
-            Modifier
-                .triStateToggleable(
-                    state,
-                    enabled,
-                    Role.Checkbox,
-                ) { onChecked(checked != true) }
-                .padding(8.dp),
+        modifier
+            .sizeIn(minWidth = minimum, minHeight = minimum)
+            .semantics {
+                if (enabled) {
+                    onClick {
+                        change()
+                        true
+                    }
+                }
+            }.triStateToggleable(state, enabled, Role.Checkbox, onClick = change)
+            .padding(MaterialTheme.spacing.small),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
     ) {
         TriStateCheckbox(state, onClick = null, enabled = enabled)
-        Text("$label · $answer")
+        Text(label)
     }
 }

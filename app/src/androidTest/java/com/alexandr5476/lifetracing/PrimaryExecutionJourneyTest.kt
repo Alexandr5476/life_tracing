@@ -128,12 +128,12 @@ import com.alexandr5476.lifetracing.history.ManualEntryLoad
 import com.alexandr5476.lifetracing.history.SequenceHistoryMutationController
 import com.alexandr5476.lifetracing.history.SequenceHistoryMutationIssue
 import com.alexandr5476.lifetracing.launcher.LauncherCommandState
+import com.alexandr5476.lifetracing.launcher.LauncherCommit
 import com.alexandr5476.lifetracing.launcher.LauncherLoad
 import com.alexandr5476.lifetracing.launcher.PreflightHandle
 import com.alexandr5476.lifetracing.launcher.PreflightScheduler
 import com.alexandr5476.lifetracing.launcher.StartActivityController
 import com.alexandr5476.lifetracing.plan.PlanExecutionCommandState
-import com.alexandr5476.lifetracing.plan.PlanExecutionCommit
 import com.alexandr5476.lifetracing.plan.PlanExecutionController
 import com.alexandr5476.lifetracing.plan.PlanExecutionOrigin
 import com.alexandr5476.lifetracing.runtime.ManifestRuntimeEnvironment
@@ -408,7 +408,7 @@ class PrimaryExecutionJourneyTest {
             }
             assertSafeTop(hasContentDescription(f.text(R.string.daily_previous_day)))
             f.invoke(R.string.daily_start_activity)
-            assertSafeTop(hasTestTag("launcher-heading"))
+            assertSafeTop(hasTestTag("launcher-search"))
         }
 
     @Test
@@ -907,9 +907,9 @@ class PrimaryExecutionJourneyTest {
             val before = f.store.durableFacts()
             repeat(2) { attempt ->
                 f.invoke(R.string.daily_start_activity)
-                compose.onNodeWithTag("launcher-heading").assertIsFocused()
+                compose.onNodeWithTag("launcher-search").assertIsFocused()
                 if (attempt == 0) {
-                    keyboard.sendKey(compose.onNodeWithTag("launcher-heading"), android.view.KeyEvent.KEYCODE_BACK)
+                    keyboard.sendKey(compose.onNodeWithTag("launcher-search"), android.view.KeyEvent.KEYCODE_BACK)
                 } else {
                     f.systemBack()
                 }
@@ -946,7 +946,7 @@ class PrimaryExecutionJourneyTest {
             assertNull(f.host().startActivityRouteSessions.activeSession)
             assertEquals(before, f.store.durableFacts())
             f.invoke(R.string.daily_start_activity)
-            compose.onNodeWithTag("launcher-heading").assertIsFocused()
+            compose.onNodeWithTag("launcher-search").assertIsFocused()
             assertEquals(
                 LauncherCommandState.Idle,
                 f
@@ -1137,7 +1137,7 @@ class PrimaryExecutionJourneyTest {
                 f.systemBack()
                 assertSame(retained, f.host().startActivityRouteSessions.activeSession)
                 f.recreate()
-                f.invoke(R.string.launcher_browse_back)
+                f.systemBack()
                 assertSame(retained, f.host().startActivityRouteSessions.activeSession)
                 assertEquals(0, writes.get())
                 release.complete(Unit)
@@ -2003,7 +2003,7 @@ class PrimaryExecutionJourneyTest {
                             val runtime = checkNotNull(environment.repository.getActiveRuntime())
                             val deadline = checkNotNull(NextRuntimeDeadlineResolver.resolve(runtime))
                             environment.repository.reconcileActiveSession(deadline.at)
-                            PlanExecutionCommit.Activity(execution.id, isLive = true)
+                            LauncherCommit.Activity(execution.id, isLive = true)
                         }
                     },
                     { error("Fixture coordination failure after durable commit") },
@@ -3042,13 +3042,13 @@ class PrimaryExecutionJourneyTest {
             inputHistoryText("manual-history-started", local.minusHours(1).toString().replace('T', ' '))
             inputHistoryText("manual-history-completed", local.toString().replace('T', ' '))
             fields.take(6).forEach { field ->
-                val tag = "manual-history-field-${field.id.value}-missing"
+                val tag = "entry-field-${field.id.value}-missing"
                 f.await { tryInvokeCurrent(hasTestTag(tag), focusBeforeScroll = true) }
                 f.await { tryInvokeCurrent(hasTestTag(tag), focusBeforeScroll = true) }
             }
             if (fromMissing) {
                 fields.slice(1..4).forEach { field ->
-                    val tag = "manual-history-field-${field.id.value}"
+                    val tag = "entry-field-${field.id.value}"
                     f.await { tryInvokeCurrent(hasTestTag("$tag-missing"), focusBeforeScroll = true) }
                     val text =
                         controller.state.value.values
@@ -3072,7 +3072,7 @@ class PrimaryExecutionJourneyTest {
             }
             if (edited) {
                 val field = fields.first()
-                val tag = "manual-history-field-${field.id.value}"
+                val tag = "entry-field-${field.id.value}"
                 if (fromMissing) {
                     f.await { tryInvokeCurrent(hasTestTag("$tag-missing"), focusBeforeScroll = true) }
                 } else {
@@ -3205,7 +3205,7 @@ class PrimaryExecutionJourneyTest {
             val invalidField = fields[1]
             f.await {
                 tryInvokeCurrent(
-                    hasTestTag("manual-history-field-${invalidField.id.value}-missing"),
+                    hasTestTag("entry-field-${invalidField.id.value}-missing"),
                     focusBeforeScroll = true,
                 )
             }
@@ -3226,14 +3226,14 @@ class PrimaryExecutionJourneyTest {
                         ).fetchSemanticsNodes()
                 assertEquals(1, errors.size)
                 assertEquals(
-                    "manual-history-field-${invalidField.id.value}-group",
+                    "entry-field-${invalidField.id.value}-group",
                     errors.single().config[androidx.compose.ui.semantics.SemanticsProperties.TestTag],
                 )
                 fields.forEach { field ->
                     val config =
                         compose
                             .onNodeWithTag(
-                                "manual-history-field-${field.id.value}-group",
+                                "entry-field-${field.id.value}-group",
                                 useUnmergedTree = unmerged,
                             ).fetchSemanticsNode()
                             .config
@@ -3248,7 +3248,7 @@ class PrimaryExecutionJourneyTest {
             val chosen = invalidField.categoryOptions.single()
             f.await {
                 tryInvokeCurrent(
-                    hasTestTag("manual-history-option-${chosen.id.value}"),
+                    hasTestTag("entry-option-${chosen.id.value}"),
                     focusBeforeScroll = true,
                 )
             }
@@ -3258,7 +3258,7 @@ class PrimaryExecutionJourneyTest {
                     assertFalse(
                         compose
                             .onNodeWithTag(
-                                "manual-history-field-${field.id.value}-group",
+                                "entry-field-${field.id.value}-group",
                                 useUnmergedTree = unmerged,
                             ).fetchSemanticsNode()
                             .config
@@ -3481,8 +3481,10 @@ class PrimaryExecutionJourneyTest {
                     (controller.state.value.selected as ManualEntryLoad.Content)
                         .value,
                 )
+                f.await { tryInvokeCurrent(hasTestTag("manual-history-source")) }
                 compose.onNodeWithTag("manual-history-activity-${source.id.value}").assertIsSelected()
                 compose.onNodeWithTag("manual-history-activity-${other.id.value}").assertIsNotSelected()
+                f.await { tryInvokeCurrent(hasTestTag("manual-history-source")) }
 
                 fun input(
                     tag: String,
@@ -3502,7 +3504,7 @@ class PrimaryExecutionJourneyTest {
                 completionInput.performSemanticsAction(SemanticsActions.RequestFocus)
                 completionInput.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Tab) }
                 val fields = source.fields.sortedBy { it.position }
-                compose.onNodeWithTag("manual-history-field-${fields[0].id.value}-actual").assertIsFocused()
+                compose.onNodeWithTag("entry-field-${fields[0].id.value}-actual").assertIsFocused()
                 assertEquals(endLocal.toString().replace('T', ' '), controller.state.value.completedText)
 
                 fun rejectSave(expected: ManualEntryCommand.Invalid) {
@@ -3514,7 +3516,7 @@ class PrimaryExecutionJourneyTest {
                     assertEquals(before, f.store.durableFacts())
                 }
 
-                input("manual-history-field-${fields[0].id.value}-actual", "bad")
+                input("entry-field-${fields[0].id.value}-actual", "bad")
                 if (overlapOffset != null) {
                     // Timestamp admission precedes Field validation, one endpoint at a time.
                     rejectSave(ManualEntryCommand.Invalid(ManualEntryIssue.AMBIGUOUS_LOCAL_TIME))
@@ -3537,25 +3539,25 @@ class PrimaryExecutionJourneyTest {
                     compose.onNodeWithTag("manual-history-started-offset-$overlapOffset").assertIsSelected()
                 }
                 rejectSave(ManualEntryCommand.Invalid(ManualEntryIssue.INVALID_NUMBER, fields[0].id))
-                input("manual-history-field-${fields[0].id.value}-actual", "0")
-                input("manual-history-field-${fields[2].id.value}-actual", "")
+                input("entry-field-${fields[0].id.value}-actual", "0")
+                input("entry-field-${fields[2].id.value}-actual", "")
                 f.await {
                     tryInvokeCurrent(
-                        hasTestTag("manual-history-field-${fields[3].id.value}-missing"),
+                        hasTestTag("entry-field-${fields[3].id.value}-missing"),
                         focusBeforeScroll = true,
                     )
                 }
                 val chosen = fields[1].categoryOptions.last()
                 f.await {
                     tryInvokeCurrent(
-                        hasTestTag("manual-history-option-${chosen.id.value}"),
+                        hasTestTag("entry-option-${chosen.id.value}"),
                         focusBeforeScroll = true,
                     )
                 }
-                compose.onNodeWithTag("manual-history-option-${chosen.id.value}").assertIsSelected()
+                compose.onNodeWithTag("entry-option-${chosen.id.value}").assertIsSelected()
                 compose
                     .onNodeWithTag(
-                        "manual-history-option-${fields[1].categoryOptions.first().id.value}",
+                        "entry-option-${fields[1].categoryOptions.first().id.value}",
                     ).assertIsNotSelected()
                 assertEquals(before, f.store.durableFacts())
                 if (language == "en") {
@@ -3804,6 +3806,7 @@ class PrimaryExecutionJourneyTest {
             f.await { tryInvokeCurrent(hasTestTag("manual-history-source-retry")) }
             f.await { controller.state.value.selected is ManualEntryLoad.Content }
             val firstSource = (controller.state.value.selected as ManualEntryLoad.Content).value
+            f.await { tryInvokeCurrent(hasTestTag("manual-history-source")) }
             val oldSelect =
                 compose
                     .onNodeWithTag("manual-history-activity-${firstPage.last().id.value}")
@@ -5744,7 +5747,6 @@ class PrimaryExecutionJourneyTest {
                     R.string.plan_back,
                     R.string.history_back,
                     R.string.expanded_sequence_back,
-                    R.string.launcher_browse_back,
                 )
             ) {
                 systemBack()
@@ -5845,7 +5847,7 @@ class PrimaryExecutionJourneyTest {
 
         fun selectPinned(name: String) {
             invoke(R.string.daily_start_activity)
-            compose.onNodeWithTag("launcher-heading").assertIsFocused()
+            compose.onNodeWithTag("launcher-search").assertIsFocused()
             await {
                 host()
                     .startActivityRouteSessions.activeSession

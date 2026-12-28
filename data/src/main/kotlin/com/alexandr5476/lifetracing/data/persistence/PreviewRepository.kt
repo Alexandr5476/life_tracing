@@ -10,15 +10,15 @@ import com.alexandr5476.lifetracing.domain.ActivityHistoryCorrection
 import com.alexandr5476.lifetracing.domain.ActivityHistoryItem
 import com.alexandr5476.lifetracing.domain.ActivityHistoryTimeCorrection
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
-import com.alexandr5476.lifetracing.domain.ActivitySnapshotFactory
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.CompletedActivityGroup
 import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.CompletedHistoryQuery
 import com.alexandr5476.lifetracing.domain.CompletedHistoryRoot
+import com.alexandr5476.lifetracing.domain.GroupActivityDraft
+import com.alexandr5476.lifetracing.domain.GroupComposition
 import com.alexandr5476.lifetracing.domain.HistoryDateRange
-import com.alexandr5476.lifetracing.domain.ReusableActivityCatalogItem
 import com.alexandr5476.lifetracing.domain.RuntimeDeadline
 import com.alexandr5476.lifetracing.domain.RuntimeDeadlineKind
 import com.alexandr5476.lifetracing.domain.SequenceExecutionId
@@ -37,6 +37,7 @@ class PreviewRepository internal constructor(
     private val dao = db.previewDao()
     private val live = LiveSessionRepository.create(db)
     private val commands = ActivityCommandRepository.create(db)
+    val groupActivities = GroupActivities(db)
 
     fun measurementEnabled(): Boolean = dao.continuous() != null
 
@@ -162,61 +163,59 @@ class PreviewRepository internal constructor(
         ids: List<ActivityExecutionId>,
         day: LocalDate,
         templateId: ActivityTemplateId? = null,
+    ): ActivityExecutionId {
+        val draft =
+            if (templateId == null) {
+                groupActivities.prepare(ActivityTemplateDraft(name.trim(), null, TimeTrackingMode.STOPWATCH, null))
+            } else {
+                groupActivities.prepare(templateId)
+            }
+        return group(draft, ids, day)
+    }
+
+    fun group(
+        draft: GroupActivityDraft,
+        ids: List<ActivityExecutionId>,
+        day: LocalDate,
     ): ActivityExecutionId =
         db.runInTransaction(
             Callable {
                 val members = contiguousMembers(ids, day)
                 val membership = db.groupMembership(ids.map { it.value })
-                require(membership.values.all { it.size < MAX_GROUP_DEPTH }) { "Groups are limited to three levels" }
-                membership.values.flatten().groupingBy { it }.eachCount().forEach { (group, count) ->
-                    require(count == ids.size || count == group.memberCount) { "Group boundaries cannot cross" }
-                    require(count != ids.size || count != group.memberCount) { "These activities are already grouped" }
-                }
-
+                require(
+                    GroupComposition.restriction(ids.size, membership.values) == null,
+                ) { "Invalid group composition" }
                 val now = Instant.now()
-                val factoryIds = TemplateAuthoringIds.random()
-                val authoring = TemplateAuthoringRepository(db, factoryIds)
-                val template =
-                    if (templateId != null) {
-                        requireNotNull(authoring.getActivityTemplate(templateId)).also { require(it.deletedAt == null) }
-                    } else {
-                        require(name.isNotBlank())
-                        authoring.createActivityTemplate(
-                            ActivityTemplateDraft(name.trim(), null, TimeTrackingMode.STOPWATCH, null),
-                            createdAt = now,
-                        )
-                    }
-                val frozen =
-                    ActivitySnapshotFactory(
-                        factoryIds.nextActivitySnapshotId,
-                        factoryIds.nextActivitySnapshotFieldId,
-                        factoryIds.nextActivitySnapshotCategoryOptionId,
-                    ).fromTemplate(template, now)
-                // A group's elapsed span exists even when its reusable Activity normally records instant completions.
-                val snapshot =
-                    if (frozen.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) {
-                        frozen.copy(timeTrackingMode = TimeTrackingMode.STOPWATCH, locallyModified = true)
-                    } else {
-                        frozen
-                    }
-                val earliest = members.minBy { it.startedAt ?: it.completedAt }
+                val snapshot = groupActivities.freeze(draft, now)
+                val earliest = members.minWith(compareBy({ it.startedAt ?: it.completedAt }, { it.executionId.value }))
+                val latest = members.first()
                 val execution =
-                    ActivityExecutionFactory { ActivityExecutionId(UUID.randomUUID().toString()) }.createManualTimed(
-                        snapshot,
-                        earliest.startedAt ?: earliest.completedAt,
-                        members.maxOf { it.completedAt },
-                        now,
-                        earliest.originalZoneId,
-                    )
+                    ActivityExecutionFactory { ActivityExecutionId(UUID.randomUUID().toString()) }
+                        .createManualTimed(
+                            snapshot,
+                            earliest.startedAt ?: earliest.completedAt,
+                            latest.completedAt,
+                            now,
+                            earliest.originalZoneId,
+                        ).copy(
+                            endZoneId = latest.endZoneId ?: latest.originalZoneId,
+                            values = draft.actualsFor(snapshot),
+                        )
                 val leaves = ids.map { it.value }
                 leaves.chunked(GROUP_QUERY_BATCH).forEach { dao.detachInvalidGroups(it) }
                 // Register the group before its execution so the insertion keeps existing groups contiguous.
-                if (!dao.hasGroups()) installHistoryGroupTriggers(db.openHelper.writableDatabase)
+                if (!dao.hasGroups()) HistoryGroupEndpoints.install(db.openHelper.writableDatabase)
                 dao.insert(HistoryGroupEntity(execution.id.value, snapshot.name))
                 dao.attach(leaves.map { HistoryGroupMember(it, execution.id.value) })
                 db.activitySnapshotDao().insertAggregate(snapshot.toEntityAggregate())
                 db.activityExecutionDao().insertAggregate(execution.toEntityAggregate())
-                check(db.libraryDao().touchActivity(template.id.value, now.toEpochMilli()) == 1)
+                check(
+                    db.libraryDao().touchActivity(
+                        requireNotNull(snapshot.sourceTemplateId).value,
+                        now.toEpochMilli(),
+                    ) ==
+                        1,
+                )
                 execution.id
             },
         )
@@ -240,9 +239,6 @@ class PreviewRepository internal constructor(
         }
         return members
     }
-
-    fun groupTemplates(after: ReusableActivityCatalogItem? = null): List<ReusableActivityCatalogItem> =
-        LibraryRepository.create(db).getReusableActivityCatalog(GROUP_PICKER_PAGE, after)
 
     fun groupDetails(id: ActivityExecutionId): ActivityHistoryItem? =
         commands.getHistory(id)?.takeIf { dao.isGroup(id.value) && it.execution.deletedAt == null }
@@ -317,9 +313,10 @@ private fun LifeTracingDatabase.groupMembership(ids: List<String>): Map<String, 
                 Instant.ofEpochMilli(it.firstMs),
                 Instant.ofEpochMilli(it.lastMs),
                 it.memberCount,
+                java.time.ZoneId.of(it.zoneId),
+                it.endZoneId?.let(java.time.ZoneId::of),
+                it.shortComment,
             )
         }.mapValues { (_, path) -> path.sortedByDescending { it.memberCount } }
 
 private const val GROUP_QUERY_BATCH = 800
-private const val GROUP_PICKER_PAGE = 30
-private const val MAX_GROUP_DEPTH = 3

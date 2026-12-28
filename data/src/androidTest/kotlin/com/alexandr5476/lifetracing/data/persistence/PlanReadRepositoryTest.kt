@@ -391,7 +391,11 @@ class PlanReadRepositoryTest {
         assertEquals(PlanSourceState.CHANGED, byId.getValue("changed").sourceState)
         assertEquals(PlanSourceState.ARCHIVED, byId.getValue("archived").sourceState)
         assertEquals(PlanSourceState.UNAVAILABLE, byId.getValue("unavailable").sourceState)
-        assertEquals("Changed frozen", byId.getValue("changed").title)
+        assertEquals("current-source", byId.getValue("current").title)
+        assertEquals("changed-source", byId.getValue("changed").title)
+        assertEquals("archived-source", byId.getValue("archived").title)
+        assertEquals("Unavailable frozen", byId.getValue("unavailable").title)
+        assertEquals("Changed frozen", database.activitySnapshotDao().getById("changed-snapshot")?.name)
     }
 
     @Test
@@ -666,11 +670,12 @@ class PlanReadRepositoryTest {
         val week = week("2026-08-17", "2026-08-20")
         val cancelled = reads.getCancelledPage(CancelledPlanPageQuery(0, 10)).items.associateBy { it.plan.id.value }
 
-        assertEquals("Activity title", week.selectedDayPlans.single().title)
+        assertEquals("shared-source", week.selectedDayPlans.single().title)
         assertEquals("Sequence title", week.weekPlans.single().title)
         assertEquals(PlanSourceState.CURRENT, week.selectedDayPlans.single().sourceState)
         assertEquals(PlanSourceState.CHANGED, week.weekPlans.single().sourceState)
-        assertEquals("Activity title", cancelled.getValue("cancelled-activity").title)
+        assertEquals("shared-source", cancelled.getValue("cancelled-activity").title)
+        assertEquals("Activity title", database.activitySnapshotDao().getById("collision")?.name)
         assertEquals("Sequence title", cancelled.getValue("cancelled-sequence").title)
         assertEquals(PlanSourceState.CURRENT, cancelled.getValue("cancelled-activity").sourceState)
         assertEquals(PlanSourceState.CHANGED, cancelled.getValue("cancelled-sequence").sourceState)

@@ -1,7 +1,6 @@
 package com.alexandr5476.lifetracing.launcher
 
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -19,6 +18,8 @@ import com.alexandr5476.lifetracing.domain.ActiveSession
 import com.alexandr5476.lifetracing.domain.DailyActive
 import com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
+import com.alexandr5476.lifetracing.ui.components.RecordList
+import com.alexandr5476.lifetracing.ui.components.RecordStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
@@ -46,7 +47,7 @@ internal fun LiveSwitchCard(
             .catch { value = LauncherLoad.Failure(it.message.orEmpty()) }
             .collect()
     }
-    LauncherCard(container = MaterialTheme.colorScheme.primaryContainer) {
+    RecordList(style = RecordStyle.ACTIVE) {
         when (val current = load) {
             LauncherLoad.Idle, LauncherLoad.Loading -> Text(stringResource(R.string.launcher_loading))
             is LauncherLoad.Failure -> {

@@ -2,11 +2,7 @@
 
 package com.alexandr5476.lifetracing.library
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -25,7 +21,6 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
@@ -33,6 +28,7 @@ import com.alexandr5476.lifetracing.domain.Folder
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
 import com.alexandr5476.lifetracing.domain.LibraryTrackableKind
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
+import com.alexandr5476.lifetracing.ui.components.RecordDialog
 
 internal class LibraryOrganizationScope(
     val state: LibraryPresentationState,
@@ -136,6 +132,7 @@ internal fun FolderNameAction(
     isMutating: Boolean,
     context: String,
     requiresOrganization: Boolean = true,
+    trigger: (@Composable (Modifier, Boolean, () -> Unit) -> Unit)? = null,
     onConfirm: (String) -> Unit,
 ) {
     val scope = LocalLibraryOrganization.current
@@ -161,10 +158,10 @@ internal fun FolderNameAction(
                 onConfirm(value.trim())
                 close()
             }
-        AlertDialog(
+        RecordDialog(
             onDismissRequest = close,
-            title = { Text(context, modifier = Modifier.semantics { heading() }) },
-            text = {
+            title = context,
+            content = {
                 val window = LocalWindowInfo.current
                 val inputMode = LocalInputModeManager.current.inputMode
                 var initialFocusPending by remember { mutableStateOf(true) }
@@ -174,17 +171,15 @@ internal fun FolderNameAction(
                         if (scope.visible()) initialFocusPending = !input.requestFocus()
                     }
                 }
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    LifeTracingOutlinedTextField(
-                        value = value,
-                        onValueChange = { value = it },
-                        modifier =
-                            Modifier.fillMaxWidth().focusRequester(input).semantics {
-                                contentDescription = inputDescription
-                            },
-                        label = { Text(stringResource(R.string.library_name)) },
-                    )
-                }
+                LifeTracingOutlinedTextField(
+                    value = value,
+                    onValueChange = { value = it },
+                    modifier =
+                        Modifier.fillMaxWidth().focusRequester(input).semantics {
+                            contentDescription = inputDescription
+                        },
+                    label = { Text(stringResource(R.string.library_name)) },
+                )
             },
             confirmButton = {
                 TextButton(
@@ -207,6 +202,10 @@ internal fun FolderNameAction(
         )
     }
     val openDialog = libraryPresentationCallback(enabled = enabled, consume = false) { open = true }
+    if (trigger != null) {
+        trigger(libraryFocusTarget().focusRequester(handle.requester), enabled, openDialog)
+        return
+    }
     TextButton(
         enabled = enabled,
         onClick = openDialog,
