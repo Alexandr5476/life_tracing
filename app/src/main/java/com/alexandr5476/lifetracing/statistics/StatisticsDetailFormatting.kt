@@ -1,9 +1,7 @@
 package com.alexandr5476.lifetracing.statistics
 
-import androidx.compose.runtime.Composable
 import com.alexandr5476.lifetracing.domain.CountRatio
 import com.alexandr5476.lifetracing.domain.ExactValue
-import com.alexandr5476.lifetracing.ui.shortDuration
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.math.RoundingMode
@@ -94,8 +92,7 @@ internal fun statisticsPeriodDate(
         DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).format(value)
     }
 
-@Composable
-internal fun statisticsAverageDuration(value: ExactValue): String {
+internal fun statisticsAverageDuration(value: ExactValue): Duration {
     val milliseconds = BigDecimal(value.numerator).divide(BigDecimal(value.denominator), 0, RoundingMode.HALF_UP)
-    return shortDuration(Duration.ofMillis(milliseconds.longValueExact()))
+    return Duration.ofMillis(milliseconds.longValueExact())
 }

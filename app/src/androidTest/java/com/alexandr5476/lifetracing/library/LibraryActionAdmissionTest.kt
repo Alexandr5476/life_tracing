@@ -26,6 +26,7 @@ import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
 import com.alexandr5476.lifetracing.domain.SequenceTemplateId
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
+import com.alexandr5476.lifetracing.ui.assertNamedIcon
 import com.alexandr5476.lifetracing.ui.hasLongPressLabel
 import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
@@ -258,6 +259,7 @@ class LibraryActionAdmissionTest {
                         .onNodeWithContentDescription(
                             text(R.string.library_create),
                         ).revealInViewport()
+                        .assertNamedIcon(text(R.string.library_create))
                         .assertIsEnabled()
                 entry.performSemanticsAction(SemanticsActions.RequestFocus)
                 keyboard.awaitFocus(entry)

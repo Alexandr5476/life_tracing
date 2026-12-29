@@ -2,7 +2,6 @@
 
 package com.alexandr5476.lifetracing.daily
 
-import android.os.SystemClock
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,27 +11,26 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -45,9 +43,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -66,53 +61,68 @@ import com.alexandr5476.lifetracing.domain.CompletedSequenceHistoryRoot
 import com.alexandr5476.lifetracing.domain.DailyActive
 import com.alexandr5476.lifetracing.domain.DailyActiveSequenceState
 import com.alexandr5476.lifetracing.domain.DailyPlan
+import com.alexandr5476.lifetracing.domain.DailyRead
 import com.alexandr5476.lifetracing.domain.NumberSequenceExecutionValue
 import com.alexandr5476.lifetracing.domain.PlanActionIdentity
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.SequenceExecutionId
 import com.alexandr5476.lifetracing.domain.TextSequenceExecutionValue
-import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.actionIdentity
-import com.alexandr5476.lifetracing.domain.wallElapsed
+import com.alexandr5476.lifetracing.domain.mainClock
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
+import com.alexandr5476.lifetracing.live.ActivePauseNote
+import com.alexandr5476.lifetracing.live.ActivityClock
+import com.alexandr5476.lifetracing.live.ActivityHeading
+import com.alexandr5476.lifetracing.live.CurrentStep
+import com.alexandr5476.lifetracing.live.DisplayTime
+import com.alexandr5476.lifetracing.live.SequenceHeading
+import com.alexandr5476.lifetracing.live.SequenceStatus
+import com.alexandr5476.lifetracing.live.SequenceTimes
+import com.alexandr5476.lifetracing.live.StepCommands
+import com.alexandr5476.lifetracing.live.StepControls
+import com.alexandr5476.lifetracing.live.UpcomingStep
+import com.alexandr5476.lifetracing.live.rememberDisplayTime
+import com.alexandr5476.lifetracing.live.sequenceStateDescription
 import com.alexandr5476.lifetracing.plan.PlanRows
 import com.alexandr5476.lifetracing.plan.asPlanRow
+import com.alexandr5476.lifetracing.ui.components.AdaptiveActionRow
 import com.alexandr5476.lifetracing.ui.components.CompletedContent
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
+import com.alexandr5476.lifetracing.ui.components.LifeTracingIconButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
-import com.alexandr5476.lifetracing.ui.components.PrimaryTab
-import com.alexandr5476.lifetracing.ui.components.PrimaryTabs
+import com.alexandr5476.lifetracing.ui.components.PeriodButton
+import com.alexandr5476.lifetracing.ui.components.PeriodTitleButton
 import com.alexandr5476.lifetracing.ui.components.RecordList
 import com.alexandr5476.lifetracing.ui.components.RecordStyle
+import com.alexandr5476.lifetracing.ui.components.SectionHeading
 import com.alexandr5476.lifetracing.ui.components.calendarDateLabel
 import com.alexandr5476.lifetracing.ui.components.contextKey
-import com.alexandr5476.lifetracing.ui.durationText
-import com.alexandr5476.lifetracing.ui.spokenDuration
+import com.alexandr5476.lifetracing.ui.components.periodHeading
+import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.theme.spacing
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import java.math.BigDecimal
-import java.time.Duration
 import java.time.LocalDate
-import java.time.LocalTime
 import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 @Composable
 private fun LiveEditorIfOpen(
     runtime: ActiveActivityRuntime?,
+    daily: DailyRead?,
     save: SaveLiveDetails,
+    displayTime: DisplayTime,
     replace: (ActiveActivityRuntime) -> Unit,
     close: () -> Unit,
 ) {
-    runtime?.let {
-        LiveActivityDialog(it, save, {
-            close()
-            replace(it)
-        }, close)
-    }
+    if (runtime == null) return
+    var remembered by retain(runtime.execution) { mutableStateOf<ActiveActivityRuntime?>(runtime) }
+    val latest = if (daily == null) remembered else (daily.active as? DailyActive.Activity)?.runtime
+    SideEffect { remembered = latest }
+    LiveActivityDialog(LiveEditorTarget(runtime, latest), save, {
+        close()
+        replace(it)
+    }, close, displayTime)
 }
 
 internal typealias SaveLiveDetails =
@@ -125,19 +135,14 @@ private val LocalEditActive = staticCompositionLocalOf<(ActiveActivityRuntime) -
 fun DailyRoute(
     controller: DailyController,
     onStartActivity: () -> Unit = {},
-    onLibrary: () -> Unit = {},
-    onPlan: () -> Unit = {},
     onOpenCompleted: (CompletedHistoryRoot) -> Unit = {},
     onSaveLive: SaveLiveDetails = { _, _, _, _ -> },
     onReplace: (ActiveActivityRuntime) -> Unit = {},
-    onStatistics: () -> Unit = {},
-    onSettings: () -> Unit = {},
     onAddRecord: (LocalDate) -> Unit = {},
     onSchedule: (LocalDate) -> Unit = {},
     onExpandSequence: (SequenceExecutionId) -> Unit = {},
     onExecutePlan: (PlanActionIdentity) -> Unit = {},
     isRouteVisible: Boolean = true,
-    settingsModifier: Modifier = Modifier,
     inputAllowed: () -> Boolean = { true },
     inputCovered: Boolean = false,
 ) {
@@ -156,19 +161,14 @@ fun DailyRoute(
         state = state,
         onAction = { action -> admit { controller.dispatch(action) } },
         onStartActivity = { admit(onStartActivity) },
-        onLibrary = { admit(onLibrary) },
-        onPlan = { admit(onPlan) },
         onOpenCompleted = { value -> admit { onOpenCompleted(value) } },
         onSaveLive = onSaveLive,
         onAddRecord = { value -> admit { onAddRecord(value) } },
         onSchedule = { value -> admit { onSchedule(value) } },
         onReplace = { value -> admit { onReplace(value) } },
-        onStatistics = { admit(onStatistics) },
-        onSettings = { admit(onSettings) },
         onExpandSequence = { value -> admit { onExpandSequence(value) } },
         onExecutePlan = { value -> admit { onExecutePlan(value) } },
         isRouteVisible = isRouteVisible && !inputCovered,
-        settingsModifier = settingsModifier,
     )
 }
 
@@ -185,22 +185,17 @@ internal fun DailyScreen(
     onAction: (DailyAction) -> Unit,
     displayElapsedRealtimeMs: Long? = null,
     onStartActivity: () -> Unit = {},
-    onLibrary: () -> Unit = {},
-    onPlan: () -> Unit = {},
     onOpenCompleted: (CompletedHistoryRoot) -> Unit = {},
     onSaveLive: SaveLiveDetails = { _, _, _, _ -> },
     onReplace: (ActiveActivityRuntime) -> Unit = {},
-    onStatistics: () -> Unit = {},
-    onSettings: () -> Unit = {},
     onAddRecord: (LocalDate) -> Unit = {},
     onSchedule: (LocalDate) -> Unit = {},
     onExpandSequence: (SequenceExecutionId) -> Unit = {},
     onExecutePlan: (PlanActionIdentity) -> Unit = {},
     isRouteVisible: Boolean = true,
-    settingsModifier: Modifier = Modifier,
 ) {
-    var editing by remember { mutableStateOf<ActiveActivityRuntime?>(null) }
-    LiveEditorIfOpen(editing, onSaveLive, onReplace) { editing = null }
+    var editing by retain { mutableStateOf<ActiveActivityRuntime?>(null) }
+    val displayTime = rememberDisplayTime(state.runtimeDisplayBaseline, displayElapsedRealtimeMs)
     // Measuring a temporary loading message must not clamp a long day's position to zero.
     val scrollState = androidx.compose.runtime.key(state.selectedDate) { rememberScrollState() }
     val statusScroll = rememberScrollState()
@@ -213,6 +208,7 @@ internal fun DailyScreen(
         }
     }
     val canonical = state.load.dailyOrNull()
+    LiveEditorIfOpen(editing, canonical, onSaveLive, displayTime, onReplace) { editing = null }
     val groups = rememberDayGroups(state.selectedDate)
     androidx.activity.compose.BackHandler(isRouteVisible && groups.selecting, groups::reset)
     val focusRecovery = rememberDailyFocusRecovery(state.selectedDate, isRouteVisible, canonical)
@@ -252,7 +248,7 @@ internal fun DailyScreen(
                                     state,
                                     canonical,
                                     onAction,
-                                    displayElapsedRealtimeMs,
+                                    displayTime,
                                     onExpandSequence,
                                     onExecutePlan,
                                     focusRecovery.runtime,
@@ -269,15 +265,6 @@ internal fun DailyScreen(
                         DailyHistoryActions(state, onAction)
                     }
                     DayMainAction(state, groups, onStartActivity, onAction)
-                    PrimaryTabs(PrimaryTab.DAY, settingsModifier) { tab ->
-                        when (tab) {
-                            PrimaryTab.DAY -> Unit
-                            PrimaryTab.SETTINGS -> onSettings()
-                            PrimaryTab.PLAN -> onPlan()
-                            PrimaryTab.STATISTICS -> onStatistics()
-                            PrimaryTab.LIBRARY -> onLibrary()
-                        }
-                    }
                 }
             }
         }
@@ -306,7 +293,7 @@ private fun DailyHistoryActions(
     onAction: (DailyAction) -> Unit,
 ) {
     if (state.mayHaveMoreHistory) {
-        TextButton(
+        LifeTracingTextButton(
             onClick = { onAction(DailyAction.MoreHistory()) },
         ) { Text(stringResource(R.string.daily_more_records)) }
     }
@@ -337,14 +324,12 @@ private fun DateHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
         ) {
-            IconButton(
+            PeriodButton(
+                previous = true,
+                label = previous,
                 onClick = { onAction(DailyAction.PreviousDay) },
-                modifier =
-                    Modifier.focusRequester(landingFocus).semantics {
-                        contentDescription = previous
-                        traversalIndex = 1f
-                    },
-            ) { Text("\u2039", modifier = Modifier.clearAndSetSemantics {}) }
+                modifier = Modifier.focusRequester(landingFocus).semantics { traversalIndex = 1f },
+            )
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier =
@@ -362,40 +347,33 @@ private fun DateHeader(
                         },
                         calendarDateLabel(selectedDate),
                     )
-                Text(
-                    text =
-                        selectedDate.format(
-                            DateTimeFormatter.ofPattern(
-                                android.text.format.DateFormat.getBestDateTimePattern(
+                PeriodTitleButton(label = chooseDate, onClick = { choosingDate = true }) {
+                    Text(
+                        text =
+                            selectedDate.format(
+                                DateTimeFormatter.ofPattern(
+                                    android.text.format.DateFormat.getBestDateTimePattern(
+                                        LocalConfiguration.current.locales[0],
+                                        if (compact) "EEEMMMd" else "EEEEMMMMd",
+                                    ),
                                     LocalConfiguration.current.locales[0],
-                                    if (compact) "EEEMMMd" else "EEEEMMMMd",
                                 ),
-                                LocalConfiguration.current.locales[0],
                             ),
-                        ),
-                    style = MaterialTheme.typography.titleLarge,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier =
-                        Modifier
-                            .heightIn(min = LocalMinimumInteractiveComponentSize.current)
-                            .clickable(onClickLabel = chooseDate) { choosingDate = true }
-                            .padding(vertical = MaterialTheme.spacing.medium)
-                            .semantics {
-                                heading()
-                                contentDescription = dateContext
-                            },
-                )
+                        style = MaterialTheme.typography.titleLarge,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.periodHeading(dateContext),
+                    )
+                }
             }
-            IconButton(
+            PeriodButton(
+                previous = false,
+                label = next,
                 onClick = { onAction(DailyAction.NextDay) },
-                modifier =
-                    Modifier.semantics {
-                        contentDescription = next
-                        traversalIndex = 2f
-                    },
-            ) { Text("\u203A", modifier = Modifier.clearAndSetSemantics {}) }
+                modifier = Modifier.semantics { traversalIndex = 2f },
+            )
             if (relation != DailyDateRelation.TODAY) {
-                IconButton(onClick = { onAction(DailyAction.Today) }) {
+                LifeTracingIconButton(onClick = { onAction(DailyAction.Today) }) {
                     androidx.compose.material3.Icon(
                         androidx.compose.ui.res
                             .painterResource(R.drawable.ic_today),
@@ -464,9 +442,9 @@ private fun CommandFailure(failure: DailyCommandFailure?) {
 @Composable
 private fun DailyContent(
     state: DailyPresentationState,
-    daily: com.alexandr5476.lifetracing.domain.DailyRead,
+    daily: DailyRead,
     onAction: (DailyAction) -> Unit,
-    displayElapsedRealtimeMs: Long?,
+    displayTime: DisplayTime,
     onExpandSequence: (SequenceExecutionId) -> Unit,
     onExecutePlan: (PlanActionIdentity) -> Unit,
     activeFocusModifier: Modifier,
@@ -479,7 +457,7 @@ private fun DailyContent(
         if (state.dateRelation == DailyDateRelation.TODAY) {
             daily.active?.let {
                 Column(activeFocusModifier, verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.large)) {
-                    ActiveSection(it, state, onAction, displayElapsedRealtimeMs, onExpandSequence)
+                    ActiveSection(it, state, onAction, displayTime, onExpandSequence)
                 }
             }
         }
@@ -501,15 +479,15 @@ private fun DailyContent(
         DailyDateRelation.TODAY -> {
             active()
             if (daily.active == null && plans.isEmpty() && daily.completedHistory.isEmpty()) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        stringResource(R.string.day_empty),
-                        Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    AddRecordButton { onAddRecord(state.selectedDate) }
-                }
+                AdaptiveActionRow(
+                    label = {
+                        Text(
+                            stringResource(R.string.day_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                ) { AddRecordButton { onAddRecord(state.selectedDate) } }
             } else {
                 if (plans.isNotEmpty()) planned()
                 completed()
@@ -517,7 +495,9 @@ private fun DailyContent(
         }
         DailyDateRelation.FUTURE -> {
             planned()
-            TextButton(onClick = { onSchedule(state.selectedDate) }) { Text(stringResource(R.string.plan_add)) }
+            LifeTracingTextButton(
+                onClick = { onSchedule(state.selectedDate) },
+            ) { Text(stringResource(R.string.plan_add)) }
         }
     }
 }
@@ -527,13 +507,13 @@ private fun ActiveSection(
     active: DailyActive,
     state: DailyPresentationState,
     onAction: (DailyAction) -> Unit,
-    displayElapsedRealtimeMs: Long?,
+    displayTime: DisplayTime,
     onExpandSequence: (SequenceExecutionId) -> Unit,
 ) {
     when (active) {
-        is DailyActive.Activity -> ActiveActivityCard(active, state, onAction, displayElapsedRealtimeMs)
+        is DailyActive.Activity -> ActiveActivityCard(active, state, onAction, displayTime)
         is DailyActive.Sequence ->
-            ActiveSequenceCard(active, state, onAction, displayElapsedRealtimeMs, onExpandSequence)
+            ActiveSequenceCard(active, state, onAction, displayTime, onExpandSequence)
     }
 }
 
@@ -542,7 +522,7 @@ private fun ActiveActivityCard(
     active: DailyActive.Activity,
     state: DailyPresentationState,
     onAction: (DailyAction) -> Unit,
-    displayElapsedRealtimeMs: Long?,
+    displayTime: DisplayTime,
 ) {
     val runtime = active.runtime
     val paused = runtime.session.state == ActiveSessionState.PAUSED
@@ -559,19 +539,7 @@ private fun ActiveActivityCard(
                 },
         style = RecordStyle.ACTIVE,
     ) {
-        LiveCardHeader(runtime.snapshot.name, runtime.execution.startedAt, runtime.execution.originalZoneId)
-        if (runtime.snapshot.timeTrackingMode == TimeTrackingMode.STOPWATCH) {
-            Text(stringResource(R.string.day_active_time), style = MaterialTheme.typography.labelMedium)
-        }
-        val baseline = state.runtimeDisplayBaseline
-        val tick = displayTick(baseline, displayElapsedRealtimeMs)
-        LiveActivityValue(runtime.snapshot, baseline, tick)
-        if (runtime.execution.pauses.isNotEmpty()) {
-            baseline?.let {
-                val wall = it.wallElapsed(tick)
-                if (wall != it.activeElapsed(tick)) WallTime(wall)
-            }
-        }
+        LiveActivityTiming(active, displayTime)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
             LifeTracingSecondaryButton(
                 onClick = { onAction(if (paused) DailyAction.ResumeActivity else DailyAction.PauseActivity) },
@@ -582,99 +550,68 @@ private fun ActiveActivityCard(
                 enabled = !state.commandInFlight,
             ) { Text(stringResource(R.string.daily_finish)) }
         }
-        runtime.snapshot.shortComment?.let {
+        runtime.snapshot.shortComment?.takeIf(String::isNotBlank)?.let {
             Text(it, color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodyMedium)
         }
         LiveFieldSummary(runtime)
-        ActivityPauseTimeline(runtime, state.runtimeDisplayBaseline?.currentPauseElapsed(tick))
+        ActivityPauseTimeline(runtime)
     }
 }
 
 @Composable
 internal fun LiveActivityTiming(
     active: DailyActive.Activity,
-    baseline: com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline?,
-    displayElapsedRealtimeMs: Long? = null,
+    displayTime: DisplayTime,
 ) {
     val runtime = active.runtime
-    LiveCardHeader(runtime.snapshot.name, runtime.execution.startedAt, runtime.execution.originalZoneId)
-    if (runtime.session.state == ActiveSessionState.PAUSED) {
-        val now = displayTick(baseline, displayElapsedRealtimeMs)
-        CurrentPauseClock(baseline, now)
-    }
-    LiveActivityValue(
-        runtime.snapshot,
-        baseline,
-        displayElapsedRealtimeMs,
-    )
+    ActivityHeading(runtime)
+    ActivityClock(runtime, displayTime.forRuntime(runtime), displayTime.now)
 }
 
 @Composable
 internal fun LiveSequenceTiming(
     active: DailyActive.Sequence,
-    baseline: com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline?,
-    displayElapsedRealtimeMs: Long? = null,
+    displayTime: DisplayTime,
 ) {
-    val runtime = active.runtime
-    val elapsedNow = displayTick(baseline, displayElapsedRealtimeMs)
-    LiveCardHeader(runtime.snapshot.name, runtime.execution.startedAt, runtime.execution.originalZoneId) {
-        baseline?.wallElapsed(elapsedNow)?.let { duration ->
-            val description = stringResource(R.string.daily_sequence_total, spokenDuration(duration))
-            Text(
-                durationText(duration),
-                Modifier.semantics {
-                    contentDescription = description
-                },
-                style = MaterialTheme.typography.titleMedium,
-            )
-        }
-    }
-    when (active.state) {
-        DailyActiveSequenceState.RUNNING_CURRENT,
-        DailyActiveSequenceState.PAUSED_CURRENT,
-        -> {
-            CurrentSequenceContent(active, baseline, elapsedNow)
-            active.current?.let { current ->
-                (runtime.stepComments[current.occurrence.id] ?: current.activity.shortComment)?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-            NextStep(active)
-        }
-        DailyActiveSequenceState.WAITING_NEXT -> {
-            NextStep(active)
-        }
-        DailyActiveSequenceState.RUNNING_TRANSITION_COUNTDOWN,
-        DailyActiveSequenceState.PAUSED_TRANSITION_COUNTDOWN,
-        -> {
-            TransitionSequenceContent(baseline, elapsedNow)
-            NextStep(active)
-        }
-    }
-    SequencePauseInfo(runtime, baseline, elapsedNow)
+    SequenceReadout(active, displayTime)
+    SequenceTimes(active.runtime, displayTime)
+    CurrentNotes(active)
+    NextStep(active)
 }
 
 @Composable
-private fun LiveActivityValue(
-    snapshot: com.alexandr5476.lifetracing.domain.ActivityConfigSnapshot,
-    baseline: com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline?,
-    displayElapsedRealtimeMs: Long?,
+private fun SequenceReadout(
+    active: DailyActive.Sequence,
+    displayTime: DisplayTime,
+    modifier: Modifier = Modifier,
 ) {
-    val elapsedNow = displayTick(baseline, displayElapsedRealtimeMs)
-    val value =
-        when {
-            baseline == null -> stringResource(R.string.daily_timing_unavailable)
-            snapshot.timeTrackingMode == TimeTrackingMode.STOPWATCH ->
-                stopwatchText(baseline.activeElapsed(elapsedNow), snapshot.settings.showSeconds)
-            else -> timerText(baseline, elapsedNow)
-        }
-    val description = activityTimingDescription(snapshot, baseline, elapsedNow, currentStep = false)
-    Text(
-        text = value,
-        style = MaterialTheme.typography.displaySmall,
-        textAlign = androidx.compose.ui.text.style.TextAlign.Start,
-        modifier = Modifier.fillMaxWidth().semantics { contentDescription = description },
-    )
+    val runtime = active.runtime
+    SequenceHeading(runtime)
+    SequenceStatus(runtime, active.state, displayTime, modifier) {
+        active.next?.let { UpcomingStep(it.occurrence, it.activity.name) }
+    }
+    val current = active.current
+    if (current != null) {
+        CurrentStep(
+            current.occurrence,
+            current.activity,
+            displayTime.forRuntime(runtime)?.mainClock(displayTime.now),
+        )
+    } else if (active.state == DailyActiveSequenceState.RUNNING_CURRENT ||
+        active.state == DailyActiveSequenceState.PAUSED_CURRENT
+    ) {
+        Text(stringResource(R.string.daily_timing_unavailable))
+    }
+}
+
+@Composable
+private fun CurrentNotes(active: DailyActive.Sequence) {
+    val runtime = active.runtime
+    ActivePauseNote(runtime)
+    active.current?.let { current ->
+        val comment = runtime.stepComments[current.occurrence.id] ?: current.activity.shortComment
+        comment?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+    }
 }
 
 @Composable
@@ -682,7 +619,7 @@ private fun ActiveSequenceCard(
     active: DailyActive.Sequence,
     state: DailyPresentationState,
     onAction: (DailyAction) -> Unit,
-    displayElapsedRealtimeMs: Long?,
+    displayTime: DisplayTime,
     onExpandSequence: (SequenceExecutionId) -> Unit,
 ) {
     val runtime = active.runtime
@@ -706,39 +643,29 @@ private fun ActiveSequenceCard(
                 ),
         style = RecordStyle.ACTIVE,
     ) {
-        val baseline = state.runtimeDisplayBaseline
-        val tick = displayTick(baseline, displayElapsedRealtimeMs)
-        LiveCardHeader(runtime.snapshot.name, runtime.execution.startedAt, runtime.execution.originalZoneId)
-        val showTotal = remember(active) { active.showSeparateWallClock() }
-        if (showTotal) {
-            baseline?.wallElapsed(tick)?.let { WallTime(it) }
-        }
-        SequenceControls(active, state.commandInFlight, onAction)
-        if (active.current == null &&
-            (
-                active.state == DailyActiveSequenceState.RUNNING_CURRENT ||
-                    active.state == DailyActiveSequenceState.PAUSED_CURRENT
-            )
-        ) {
-            Text(stringResource(R.string.daily_timing_unavailable))
-        }
-        if (active.state == DailyActiveSequenceState.RUNNING_TRANSITION_COUNTDOWN ||
-            active.state == DailyActiveSequenceState.PAUSED_TRANSITION_COUNTDOWN
-        ) {
-            TransitionSequenceContent(baseline, tick)
-        }
-        SequenceDayTimeline(active, baseline?.currentPauseElapsed(tick)) {
-            CurrentSequenceContent(active, baseline, tick, labelActiveTime = true)
-            active.current?.let { current ->
-                val comment = runtime.stepComments[current.occurrence.id] ?: current.activity.shortComment
-                comment?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                runtime.currentChild?.let {
-                    LiveFieldSummary(
-                        ActiveActivityRuntime(runtime.session, it, current.activity),
-                    )
-                }
+        SequenceReadout(active, displayTime, modifier = Modifier.describedByParent())
+        val current = active.current
+        val id = current?.occurrence?.id
+        StepControls(
+            active.state,
+            id,
+            !state.commandInFlight,
+            StepCommands(
+                pause = { onAction(DailyAction.PauseSequence) },
+                resume = { onAction(DailyAction.ResumeSequence) },
+                next = { onAction(DailyAction.StartNextSequenceStep) },
+                complete = { if (id != null) onAction(DailyAction.CompleteCurrentSequenceStep(id)) },
+            ),
+        )
+        SequenceTimes(runtime, displayTime)
+        CurrentNotes(active)
+        if (current != null) {
+            runtime.currentChild?.let {
+                LiveFieldSummary(ActiveActivityRuntime(runtime.session, it, current.activity))
             }
         }
+        NextStep(active)
+        SequenceDayTimeline(active)
         runtime.snapshot.shortComment
             ?.takeIf(
                 String::isNotBlank,
@@ -748,158 +675,9 @@ private fun ActiveSequenceCard(
 }
 
 @Composable
-private fun WallTime(total: Duration) {
-    val description = stringResource(R.string.daily_sequence_total, spokenDuration(total))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-        Text(stringResource(R.string.day_wall_time), style = MaterialTheme.typography.labelMedium)
-        Text(
-            durationText(total),
-            Modifier.semantics { contentDescription = description },
-            style = MaterialTheme.typography.labelLarge,
-        )
-    }
-}
-
-@Composable
-private fun sequenceStateDescription(state: DailyActiveSequenceState): String =
-    stringResource(
-        when (state) {
-            DailyActiveSequenceState.RUNNING_CURRENT -> R.string.daily_sequence_running_current
-            DailyActiveSequenceState.PAUSED_CURRENT -> R.string.daily_sequence_paused_current
-            DailyActiveSequenceState.WAITING_NEXT -> R.string.daily_waiting
-            DailyActiveSequenceState.RUNNING_TRANSITION_COUNTDOWN -> R.string.daily_sequence_running_transition
-            DailyActiveSequenceState.PAUSED_TRANSITION_COUNTDOWN -> R.string.daily_sequence_paused_transition
-        },
-    )
-
-@Composable
-private fun CurrentSequenceContent(
-    active: DailyActive.Sequence,
-    baseline: com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline?,
-    elapsedNow: Long,
-    labelActiveTime: Boolean = false,
-) {
-    val current = active.current
-    if (current == null) {
-        Text(stringResource(R.string.daily_timing_unavailable), style = MaterialTheme.typography.headlineSmall)
-        return
-    }
-    val currentDescription =
-        stringResource(
-            R.string.daily_current_occurrence,
-            current.occurrence.runtimePosition.toLong() + 1,
-            current.activity.name,
-        )
-    Text(
-        current.activity.name,
-        style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.semantics { contentDescription = currentDescription },
-    )
-
-    if (labelActiveTime && current.activity.timeTrackingMode == TimeTrackingMode.STOPWATCH) {
-        Text(stringResource(R.string.day_active_time), style = MaterialTheme.typography.labelMedium)
-    }
-    val value =
-        when {
-            current.activity.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING ->
-                current.activity.mainValueText() ?: stringResource(R.string.daily_no_live_current_step)
-            baseline == null -> stringResource(R.string.daily_timing_unavailable)
-            current.activity.timeTrackingMode == TimeTrackingMode.STOPWATCH ->
-                baseline.currentStepStopwatchElapsed(elapsedNow)?.let {
-                    stopwatchText(it, current.activity.settings.showSeconds)
-                }
-                    ?: stringResource(R.string.daily_timing_unavailable)
-            active.runtime.currentChild == null -> stringResource(R.string.daily_timing_unavailable)
-            else -> timerText(baseline, elapsedNow)
-        }
-    val description =
-        activityTimingDescription(
-            current.activity,
-            baseline.takeIf {
-                current.activity.timeTrackingMode != TimeTrackingMode.TIMER || active.runtime.currentChild != null
-            },
-            elapsedNow,
-            currentStep = true,
-        )
-    Text(
-        value,
-        style = MaterialTheme.typography.headlineSmall,
-        modifier = Modifier.semantics { contentDescription = description },
-    )
-}
-
-@Composable
-private fun TransitionSequenceContent(
-    baseline: com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline?,
-    elapsedNow: Long,
-) {
-    Text(stringResource(R.string.daily_transition_countdown), style = MaterialTheme.typography.labelLarge)
-    val description =
-        stringResource(
-            R.string.daily_countdown_remaining,
-            baseline?.transitionCountdownRemaining(elapsedNow)?.let { spokenDuration(it) }
-                ?: stringResource(R.string.daily_timing_unavailable),
-        )
-    Text(
-        baseline?.transitionCountdownRemaining(elapsedNow)?.let(::durationText)
-            ?: stringResource(R.string.daily_timing_unavailable),
-        modifier = Modifier.semantics { contentDescription = description },
-        style = MaterialTheme.typography.headlineSmall,
-    )
-}
-
-@Composable
 private fun NextStep(active: DailyActive.Sequence) {
-    active.next?.let {
-        Text(
-            stringResource(R.string.daily_next_step, it.activity.name),
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-    }
-}
-
-@Composable
-private fun SequenceControls(
-    active: DailyActive.Sequence,
-    commandInFlight: Boolean,
-    onAction: (DailyAction) -> Unit,
-) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-        when (active.state) {
-            DailyActiveSequenceState.RUNNING_CURRENT -> {
-                LifeTracingSecondaryButton(
-                    onClick = { onAction(DailyAction.PauseSequence) },
-                    enabled = !commandInFlight,
-                ) { Text(stringResource(R.string.daily_pause)) }
-                active.current?.let { current ->
-                    LifeTracingPrimaryButton(
-                        onClick = {
-                            onAction(DailyAction.CompleteCurrentSequenceStep(current.occurrence.id))
-                        },
-                        enabled = !commandInFlight,
-                    ) { Text(stringResource(R.string.daily_complete_step)) }
-                }
-            }
-            DailyActiveSequenceState.PAUSED_CURRENT,
-            DailyActiveSequenceState.PAUSED_TRANSITION_COUNTDOWN,
-            ->
-                LifeTracingPrimaryButton(
-                    onClick = { onAction(DailyAction.ResumeSequence) },
-                    enabled = !commandInFlight,
-                ) { Text(stringResource(R.string.daily_resume)) }
-            DailyActiveSequenceState.WAITING_NEXT ->
-                LifeTracingPrimaryButton(
-                    onClick = { onAction(DailyAction.StartNextSequenceStep) },
-                    enabled = !commandInFlight,
-                ) { Text(stringResource(R.string.daily_start_next)) }
-            DailyActiveSequenceState.RUNNING_TRANSITION_COUNTDOWN ->
-                LifeTracingSecondaryButton(
-                    onClick = { onAction(DailyAction.PauseSequence) },
-                    enabled = !commandInFlight,
-                ) { Text(stringResource(R.string.daily_pause)) }
-        }
-    }
+    if (active.current == null) return
+    active.next?.let { UpcomingStep(it.occurrence, it.activity.name, afterCurrent = true) }
 }
 
 @Composable
@@ -908,7 +686,7 @@ private fun PlannedSection(
     zone: java.time.ZoneId?,
     onExecute: (PlanActionIdentity) -> Unit,
 ) {
-    SectionTitle(R.string.daily_planned)
+    SectionHeading(stringResource(R.string.daily_planned))
     if (plans.isEmpty()) {
         EmptySection(R.string.daily_no_plans)
     } else {
@@ -928,12 +706,7 @@ private fun CompletedSection(
     onAdd: () -> Unit,
     onMore: (Int) -> Unit,
 ) {
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SectionTitle(R.string.daily_completed)
+    AdaptiveActionRow(label = { SectionHeading(stringResource(R.string.daily_completed)) }) {
         if (!LocalDayGroups.current.selecting) AddRecordButton(onAdd)
     }
     if (completed.isNotEmpty()) {
@@ -947,7 +720,7 @@ private fun CompletedSection(
 
 @Composable
 private fun AddRecordButton(onClick: () -> Unit) {
-    TextButton(onClick) { Text(stringResource(R.string.day_add_record)) }
+    LifeTracingTextButton(onClick) { Text(stringResource(R.string.day_add_record)) }
 }
 
 @Composable
@@ -979,182 +752,12 @@ internal fun CompletedRow(
 }
 
 @Composable
-private fun SectionTitle(id: Int) =
-    Text(
-        text = stringResource(id),
-        style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.semantics { heading() },
-    )
-
-@Composable
 private fun EmptySection(id: Int) =
     Text(
         stringResource(id),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         style = MaterialTheme.typography.bodyMedium,
     )
-
-@Composable
-private fun activityTimingDescription(
-    snapshot: com.alexandr5476.lifetracing.domain.ActivityConfigSnapshot,
-    baseline: com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline?,
-    elapsedNow: Long,
-    currentStep: Boolean,
-): String {
-    val unavailable = stringResource(R.string.daily_timing_unavailable)
-    val value =
-        when (snapshot.timeTrackingMode) {
-            TimeTrackingMode.NO_LIVE_TRACKING ->
-                stringResource(
-                    R.string.daily_no_live_value,
-                    snapshot.mainValueText() ?: stringResource(R.string.daily_no_main_value),
-                )
-            TimeTrackingMode.STOPWATCH -> {
-                val elapsed =
-                    if (currentStep) {
-                        baseline?.currentStepStopwatchElapsed(elapsedNow)
-                    } else {
-                        baseline?.activeElapsed(elapsedNow)
-                    }
-                stringResource(
-                    R.string.daily_stopwatch_elapsed,
-                    elapsed?.let { spokenDuration(it, snapshot.settings.showSeconds) } ?: unavailable,
-                )
-            }
-            TimeTrackingMode.TIMER -> stringResource(R.string.daily_timer_value, spokenTimerValue(baseline, elapsedNow))
-        }
-
-    return if (currentStep) stringResource(R.string.daily_current_step, value) else value
-}
-
-@Composable
-private fun spokenTimerValue(
-    baseline: com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline?,
-    elapsedNow: Long,
-): String {
-    if (baseline == null) return stringResource(R.string.daily_timing_unavailable)
-    val remaining = baseline.timerRemaining(elapsedNow)
-    val overtime = baseline.timerOvertime(elapsedNow)
-    return when {
-        remaining != null && !remaining.isZero ->
-            stringResource(R.string.daily_remaining, spokenDuration(remaining))
-        overtime != null && !overtime.isZero -> stringResource(R.string.daily_overtime, spokenDuration(overtime))
-        remaining == null && overtime == null -> stringResource(R.string.daily_timing_unavailable)
-        else -> stringResource(R.string.daily_timer_complete)
-    }
-}
-
-@Composable
-private fun displayTick(
-    baseline: com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline?,
-    displayElapsedRealtimeMs: Long?,
-): Long {
-    if (displayElapsedRealtimeMs != null) return displayElapsedRealtimeMs
-    var now by remember(baseline) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(baseline) {
-        if (baseline != null) {
-            while (isActive) {
-                delay(1_000)
-                now = SystemClock.elapsedRealtime()
-            }
-        }
-    }
-    return now
-}
-
-@Composable
-private fun timerText(
-    baseline: com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline,
-    elapsedNow: Long,
-): String {
-    val remaining = baseline.timerRemaining(elapsedNow)
-    if (remaining != null && !remaining.isZero) return stringResource(R.string.daily_remaining, durationText(remaining))
-    val overtime = baseline.timerOvertime(elapsedNow)
-    return if (overtime != null && !overtime.isZero) {
-        stringResource(R.string.daily_overtime, durationText(overtime))
-    } else {
-        stringResource(R.string.daily_timer_complete)
-    }
-}
-
-@Composable
-internal fun localizedTime(time: LocalTime): String {
-    val locale = LocalConfiguration.current.locales[0]
-    return remember(time, locale) {
-        DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(time)
-    }
-}
-
-private fun stopwatchText(
-    value: Duration,
-    showSeconds: Boolean,
-): String =
-    if (showSeconds) {
-        durationText(value)
-    } else {
-        val minutes = value.seconds.coerceAtLeast(0) / 60
-        "%d:%02d".format(minutes / 60, minutes % 60)
-    }
-
-private fun com.alexandr5476.lifetracing.domain.ActivityConfigSnapshot.mainValueText(): String? =
-    fields
-        .singleOrNull { it.isMainValue }
-        ?.let { field ->
-            field.defaultNumberScaled?.let { value ->
-                BigDecimal.valueOf(value, 3).stripTrailingZeros().toPlainString() +
-                    field.unit?.let { " $it" }.orEmpty()
-            }
-        }
-
-@Composable
-private fun CurrentPauseClock(
-    baseline: com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline?,
-    now: Long,
-) {
-    baseline?.currentPauseElapsed(now)?.let {
-        Text(stringResource(R.string.live_pause_clock, durationText(it)), style = MaterialTheme.typography.labelLarge)
-    }
-}
-
-@Composable
-private fun SequencePauseInfo(
-    runtime: com.alexandr5476.lifetracing.domain.ActiveSequenceRuntime,
-    baseline: com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline?,
-    elapsedNow: Long,
-) {
-    if (runtime.session.state == ActiveSessionState.PAUSED) {
-        CurrentPauseClock(baseline, elapsedNow)
-        runtime.execution.intervals.singleOrNull { it.endedAt == null }?.comment?.let {
-            Text(stringResource(R.string.live_pause_comment) + " · " + it)
-        }
-    }
-}
-
-@Composable
-private fun LiveCardHeader(
-    title: String,
-    start: java.time.Instant?,
-    zone: java.time.ZoneId,
-    trailing: @Composable () -> Unit = {},
-) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-        trailing()
-    }
-    start?.let {
-        Surface(
-            shape = MaterialTheme.shapes.small,
-            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.09f),
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ) {
-            Text(
-                stringResource(R.string.day_started_at, localizedTime(it.atZone(zone).toLocalTime())),
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                style = MaterialTheme.typography.labelSmall,
-            )
-        }
-    }
-}
 
 @Composable
 private fun SequenceFields(runtime: com.alexandr5476.lifetracing.domain.ActiveSequenceRuntime) {
@@ -1173,7 +776,7 @@ private fun SequenceFields(runtime: com.alexandr5476.lifetracing.domain.ActiveSe
                         it.localLabelOverride
                             ?: it.labelAtCreation
                     }
-                null -> stringResource(R.string.field_unanswered)
+                null -> return@forEach
             }
         Text(
             "${field.localNameOverride ?: field.nameAtCreation} · $display",

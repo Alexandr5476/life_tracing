@@ -3,14 +3,24 @@ package com.alexandr5476.lifetracing.runtime
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActiveRuntime
-import com.alexandr5476.lifetracing.domain.ActiveSessionKind
-import com.alexandr5476.lifetracing.domain.ActiveSessionState
 import com.alexandr5476.lifetracing.domain.RuntimeDeadlineFeedback
+import com.alexandr5476.lifetracing.domain.RuntimeDeadlineKind
+import com.alexandr5476.lifetracing.domain.RuntimeDisplayIdentity
+import com.alexandr5476.lifetracing.domain.availableControls
 import com.alexandr5476.lifetracing.runtime.AndroidRuntimeNotificationPublisher.Companion.CHANNEL_ID
 import com.alexandr5476.lifetracing.runtime.AndroidRuntimeNotificationPublisher.Companion.NOTIFICATION_ID
+import com.alexandr5476.lifetracing.ui.appearance.AppLanguageController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.Instant
 
 interface RuntimeNotificationPublisher {
     fun publish(
@@ -20,9 +30,11 @@ interface RuntimeNotificationPublisher {
 
     fun canPostRuntimeNotifications(): Boolean
 
+    suspend fun awaitDelivery() = Unit
+
     /** Refresh current runtime without replaying completion feedback. */
     fun synchronize(runtime: ActiveRuntime?) {
-        if (runtime != null) publish(runtime, null)
+        publish(runtime, null)
     }
 }
 
@@ -35,7 +47,10 @@ class AndroidRuntimeNotificationPublisher internal constructor(
         runtime: ActiveRuntime?,
         completion: RuntimeDeadlineFeedback?,
     ) {
-        if (!canPostRuntimeNotifications()) return
+        if (!canPostRuntimeNotifications()) {
+            backend.discardPending()
+            return
+        }
         if (runtime == null && completion == null) {
             backend.cancel()
         } else {
@@ -45,13 +60,15 @@ class AndroidRuntimeNotificationPublisher internal constructor(
 
     override fun synchronize(runtime: ActiveRuntime?) {
         if (runtime == null) {
-            backend.cancelOngoing()
+            backend.cancelActive()
         } else {
             publish(runtime, null)
         }
     }
 
     override fun canPostRuntimeNotifications(): Boolean = backend.canPost()
+
+    override suspend fun awaitDelivery() = backend.awaitDelivery()
 
     companion object {
         const val CHANNEL_ID = "active_runtime"
@@ -70,8 +87,23 @@ internal interface RuntimeNotificationBackend {
 
     fun cancel()
 
-    fun cancelOngoing()
+    fun cancelActive()
+
+    fun discardPending() = Unit
+
+    suspend fun awaitDelivery() = Unit
 }
+
+private const val ACTIVE_PROJECTION = "com.alexandr5476.lifetracing.ACTIVE_PROJECTION"
+
+/** Older previews used the ongoing flag. A terminal alert shares the slot without being a control. */
+internal fun NotificationManager.hasRuntimeControls(): Boolean =
+    activeNotifications.any {
+        it.id == NOTIFICATION_ID &&
+            it.tag == null &&
+            it.notification.channelId == CHANNEL_ID &&
+            (it.isOngoing || it.notification.extras.getBoolean(ACTIVE_PROJECTION))
+    }
 
 private class AndroidRuntimeNotificationBackend(
     context: Context,
@@ -81,13 +113,14 @@ private class AndroidRuntimeNotificationBackend(
     private val capabilities = AndroidRuntimeCapabilityReader(applicationContext)
 
     init {
+        val display = AppLanguageController.forBackground(applicationContext)
         manager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_ID,
-                applicationContext.getString(R.string.runtime_notification_channel_name),
+                display.getString(R.string.runtime_notification_channel_name),
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = applicationContext.getString(R.string.runtime_notification_channel_description)
+                description = display.getString(R.string.runtime_notification_channel_description)
                 setSound(null, null)
                 enableVibration(false)
             },
@@ -100,46 +133,78 @@ private class AndroidRuntimeNotificationBackend(
         runtime: ActiveRuntime?,
         completion: RuntimeDeadlineFeedback?,
     ) {
-        val title =
-            if (completion != null) {
-                R.string.runtime_notification_due
-            } else if (runtime?.session?.kind == ActiveSessionKind.SEQUENCE) {
-                R.string.runtime_notification_sequence
-            } else {
-                R.string.runtime_notification_activity
-            }
-        val state =
-            when (runtime?.session?.state) {
-                ActiveSessionState.PAUSED -> R.string.runtime_notification_paused
-                ActiveSessionState.WAITING_NEXT -> R.string.runtime_notification_waiting
-                ActiveSessionState.RUNNING -> R.string.runtime_notification_running
-                null -> R.string.runtime_notification_completed
-            }
-        val notification =
+        val display = AppLanguageController.forBackground(applicationContext)
+        val builder =
             NotificationCompat
-                .Builder(applicationContext, CHANNEL_ID)
+                .Builder(display, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_runtime_notification)
-                .setContentTitle(applicationContext.getString(title))
-                .setContentText(applicationContext.getString(state))
-                .setOngoing(runtime != null)
-                .setOnlyAlertOnce(completion == null)
+                .setOnlyAlertOnce(runtime != null)
                 .setSilent(true)
+                .setShowWhen(false)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
-                .build()
-        manager.notify(NOTIFICATION_ID, notification)
-    }
-
-    override fun cancel() {
-        manager.cancel(NOTIFICATION_ID)
-    }
-
-    override fun cancelOngoing() {
-        // The existing terminal completion is the only non-ongoing projection in this slot.
-        val hasOngoing =
-            manager.activeNotifications.any {
-                it.id == NOTIFICATION_ID && it.tag == null && it.notification.channelId == CHANNEL_ID && it.isOngoing
+                .setContentIntent(RuntimeNotificationIntents.open(applicationContext))
+        if (runtime == null) {
+            builder
+                .setContentTitle(display.getString(R.string.runtime_notification_due))
+                .setContentText(display.getString(R.string.runtime_notification_completed))
+                .setAutoCancel(true)
+        } else {
+            val presentation =
+                display.liveNotification(
+                    runtime,
+                    Instant.ofEpochMilli(System.currentTimeMillis()),
+                )
+            val expanded =
+                when (completion?.deadline?.kind) {
+                    RuntimeDeadlineKind.ACTIVITY_TIMER_ZERO, RuntimeDeadlineKind.SEQUENCE_TIMER_ZERO ->
+                        presentation.detail + "\n" + display.getString(R.string.runtime_notification_due)
+                    else -> presentation.detail
+                }
+            builder
+                .setContentTitle(presentation.title)
+                .setContentText(presentation.detail)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(expanded))
+            presentation.chronometerAt?.let { at ->
+                builder
+                    .setWhen(at.toEpochMilli())
+                    .setShowWhen(true)
+                    .setUsesChronometer(true)
+                    .setChronometerCountDown(presentation.countDown)
             }
-        if (hasOngoing) cancel()
+            val target = RuntimeDisplayIdentity.capture(runtime)
+            builder
+                .addExtras(Bundle().apply { putBoolean(ACTIVE_PROJECTION, true) })
+                .setDeleteIntent(RuntimeNotificationIntents.broadcast(applicationContext, target, null))
+            builder.runtimeActions(display, target, runtime.availableControls())
+        }
+        val notification = builder.build()
+        deliveries.post(active = runtime != null) {
+            if (canPost()) manager.notify(NOTIFICATION_ID, notification)
+        }
+    }
+
+    override suspend fun awaitDelivery() = deliveries.awaitDelivery()
+
+    override fun discardPending() = deliveries.clear(activeOnly = false) {}
+
+    override fun cancel() = deliveries.clear(activeOnly = false) { manager.cancel(NOTIFICATION_ID) }
+
+    override fun cancelActive() =
+        deliveries.clear(activeOnly = true) {
+            if (manager.hasRuntimeControls()) manager.cancel(NOTIFICATION_ID)
+        }
+
+    private companion object {
+        // A package shares one framework quota across receiver and Activity graph lifetimes.
+        // A pending action holds just the application backend and the built notification.
+        val scope = CoroutineScope(Dispatchers.IO)
+        val deliveries =
+            NotificationDelivery(SystemClock::elapsedRealtime) { wait, flush ->
+                scope.launch {
+                    delay(wait)
+                    runtimeEffect("runtime_notification_failed", { Log.w("LifeTracingRuntime", it) }, flush)
+                }
+            }
     }
 }

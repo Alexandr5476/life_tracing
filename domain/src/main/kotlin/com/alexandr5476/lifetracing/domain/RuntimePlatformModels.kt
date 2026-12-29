@@ -157,6 +157,7 @@ object ActiveSequenceStateResolver {
 }
 
 enum class RuntimeDeadlineKind {
+    OVERTIME_DISPLAY,
     CONTINUOUS_IDLE,
     CONTINUOUS_LIMIT,
     ACTIVITY_TIMER_ZERO,
@@ -337,12 +338,14 @@ object TransitionCountdownProgressResolver {
 }
 
 sealed interface RuntimeDisplayIdentity {
+    val sessionState: ActiveSessionState
+
     fun matches(runtime: ActiveRuntime): Boolean
 
     data class Activity(
         val executionId: ActivityExecutionId,
         val executionUpdatedAt: Instant,
-        val sessionState: ActiveSessionState,
+        override val sessionState: ActiveSessionState,
         val sessionUpdatedAt: Instant,
     ) : RuntimeDisplayIdentity {
         override fun matches(runtime: ActiveRuntime): Boolean =
@@ -356,7 +359,7 @@ sealed interface RuntimeDisplayIdentity {
     data class Sequence(
         val executionId: SequenceExecutionId,
         val executionUpdatedAt: Instant,
-        val sessionState: ActiveSessionState,
+        override val sessionState: ActiveSessionState,
         val sessionUpdatedAt: Instant,
         val currentOccurrenceId: SequenceOccurrenceId?,
         val currentChildExecutionId: ActivityExecutionId?,
@@ -385,18 +388,20 @@ sealed interface RuntimeDisplayIdentity {
                         runtime.session.state,
                         runtime.session.updatedAt,
                     )
-                is ActiveSequenceRuntime ->
-                    Sequence(
-                        runtime.execution.id,
-                        runtime.execution.updatedAt,
-                        runtime.session.state,
-                        runtime.session.updatedAt,
-                        runtime.execution.currentOccurrenceId,
-                        runtime.currentChild?.id,
-                        runtime.currentChild?.updatedAt,
-                        runtime.transitionCountdownTargetId,
-                    )
+                is ActiveSequenceRuntime -> capture(runtime)
             }
+
+        fun capture(runtime: ActiveSequenceRuntime): Sequence =
+            Sequence(
+                runtime.execution.id,
+                runtime.execution.updatedAt,
+                runtime.session.state,
+                runtime.session.updatedAt,
+                runtime.execution.currentOccurrenceId,
+                runtime.currentChild?.id,
+                runtime.currentChild?.updatedAt,
+                runtime.transitionCountdownTargetId,
+            )
     }
 }
 
@@ -411,6 +416,7 @@ class RuntimeDisplayBaseline private constructor(
     private val pauseProgresses: Boolean,
     private val currentStepStopwatchElapsedAtAnchor: Duration?,
     private val currentStepStopwatchProgresses: Boolean,
+    internal val showStopwatchSeconds: Boolean,
     private val timerZeroElapsedRealtimeMs: Long?,
     private val timerRemainingAtAnchor: Duration?,
     private val timerOvertimeAtAnchor: Duration?,
@@ -516,7 +522,16 @@ class RuntimeDisplayBaseline private constructor(
                 pauseAtAnchor,
                 !activeProgresses,
                 currentStopwatch?.let { activityElapsed(it, observedWall) },
-                currentStopwatch != null && activeProgresses(runtime),
+                currentStopwatch != null && activeProgresses,
+                when (runtime) {
+                    is ActiveActivityRuntime -> runtime.snapshot.settings.showSeconds
+                    is ActiveSequenceRuntime ->
+                        currentStopwatch?.let {
+                            runtime.activitySnapshots
+                                .getValue(it.snapshotId)
+                                .settings.showSeconds
+                        } ?: true
+                },
                 timerDeadline?.let(anchor::elapsedAt),
                 timer?.target?.minus(requireNotNull(timerElapsed))?.coerceAtLeastZero(),
                 timerElapsed?.minus(requireNotNull(timer).target)?.coerceAtLeastZero(),
@@ -536,6 +551,25 @@ class RuntimeDisplayBaseline private constructor(
                         ?.kind ==
                         SequenceIntervalKind.ACTIVE_STEP
             }
+        }
+
+        /** A presentation boundary only. Overtime never completes an execution or plays a cue. */
+        fun overtimeBoundary(runtime: ActiveRuntime): RuntimeDeadline? {
+            if (runtime.session.state != ActiveSessionState.RUNNING) return null
+            val timer = timerSource(runtime)?.takeIf { it.zeroBehavior == TimerZeroBehavior.OVERTIME } ?: return null
+            val at =
+                TimerDeadlineCalculator.deadline(timer.execution, timer.target, TimerZeroBehavior.FINISH)
+                    ?: return null
+            return RuntimeDeadline(
+                at,
+                RuntimeDeadlineKind.OVERTIME_DISPLAY,
+                runtime.session.kind,
+                when (runtime) {
+                    is ActiveActivityRuntime -> runtime.execution.id.value
+                    is ActiveSequenceRuntime -> runtime.execution.id.value
+                },
+                (runtime as? ActiveSequenceRuntime)?.execution?.currentOccurrenceId,
+            )
         }
 
         private fun timerSource(runtime: ActiveRuntime): TimerSource? =

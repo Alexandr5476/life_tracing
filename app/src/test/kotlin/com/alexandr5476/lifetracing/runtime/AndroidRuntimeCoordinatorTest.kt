@@ -1,5 +1,6 @@
 package com.alexandr5476.lifetracing.runtime
 
+import android.content.Intent
 import com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
 import com.alexandr5476.lifetracing.domain.ActiveRuntime
 import com.alexandr5476.lifetracing.domain.ActiveSequenceRuntime
@@ -574,6 +575,37 @@ class AndroidRuntimeCoordinatorTest {
         }
 
     @Test
+    fun backgroundLanguageChangeRefreshesOnlyTheActiveNotificationEvenAtTheTimerBoundary() =
+        runBlocking {
+            val current = runningTimer()
+            val local = FakeLocalDriver()
+            val alarms = FakeScheduler()
+            val notifications = CapabilityNotifications().apply { allowed = true }
+            val coordinator =
+                coordinator(
+                    load = { current },
+                    reconcile = { error("Changing language does not settle a deadline") },
+                    feedback = { error("Changing language cannot play a signal") },
+                    scheduler = alarms,
+                    local = local,
+                    notifications = AndroidRuntimeNotificationPublisher(notifications),
+                    wallSeconds = 60,
+                )
+            val change = requireNotNull(RuntimeBroadcastOperation.recovery(Intent.ACTION_LOCALE_CHANGED, 35))
+            change.dispatch(coordinator)
+            notifications.allowed = false
+            change.dispatch(coordinator)
+            assertEquals(listOf(current.session), notifications.posted)
+            assertEquals(emptyList<RuntimeDeadlineFeedback>(), notifications.completions)
+            assertEquals(emptyList<RuntimeDeadline>(), alarms.scheduled)
+            assertEquals(0, alarms.cancellations)
+            assertEquals(0, local.armed.size)
+            assertEquals(0, local.cancellations)
+            assertEquals(0L, coordinator.semanticGeneration.value)
+            assertNull(coordinator.displayBaseline)
+        }
+
+    @Test
     fun foregroundRestoresSlotsLostAfterAuthorization() =
         runBlocking {
             val current = runningTimer()
@@ -723,6 +755,38 @@ class AndroidRuntimeCoordinatorTest {
             assertNull(notifications.slot)
             assertEquals(listOf(feedback), notifications.completions)
             assertEquals(1L, coordinator.semanticGeneration.value)
+        }
+
+    @Test
+    fun foregroundAndProcessRecoveryDoNotEraseOrReplayTheLastTimerSignal() =
+        runBlocking {
+            val timer = runningTimer()
+            val deadline = requireNotNull(NextRuntimeDeadlineResolver.resolve(timer))
+            val feedback = RuntimeDeadlineFeedback(deadline, soundEnabled = false, vibrationEnabled = false)
+            val notifications = CapabilityNotifications().apply { allowed = true }
+            var current: ActiveRuntime? = timer
+            val coordinator =
+                coordinator(
+                    load = { current },
+                    reconcile = {
+                        val events = if (current == null) emptyList() else listOf(feedback)
+                        current = null
+                        RuntimeReconciliationResult(null, events)
+                    },
+                    notifications = AndroidRuntimeNotificationPublisher(notifications),
+                    wallSeconds = 60,
+                )
+            coordinator.onDeadlineSignal(deadline)
+            val signal = requireNotNull(notifications.slot)
+            assertEquals(feedback, signal.completion)
+            coordinator.onForeground()
+            assertSame(signal, notifications.slot)
+            coordinator.recoverAndSchedule()
+            assertSame(signal, notifications.slot)
+            notifications.slot = null
+            coordinator.onRuntimeStateChanged()
+            assertNull(notifications.slot)
+            assertEquals(listOf(feedback), notifications.completions)
         }
 
     @Test
@@ -1579,7 +1643,7 @@ class AndroidRuntimeCoordinatorTest {
             slot = null
         }
 
-        override fun cancelOngoing() {
+        override fun cancelActive() {
             if (slot?.session != null) cancel()
         }
     }

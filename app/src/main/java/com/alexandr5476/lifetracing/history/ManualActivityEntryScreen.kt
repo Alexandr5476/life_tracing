@@ -2,7 +2,6 @@
 
 package com.alexandr5476.lifetracing.history
 
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -33,12 +32,8 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -49,15 +44,20 @@ import com.alexandr5476.lifetracing.domain.ActivityTemplateField
 import com.alexandr5476.lifetracing.domain.CategoryOptionId
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.ui.DurationMetric
 import com.alexandr5476.lifetracing.ui.components.DisclosureHeading
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.components.OffsetChoices
+import com.alexandr5476.lifetracing.ui.components.OffsetTarget
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.ScreenHeading
+import com.alexandr5476.lifetracing.ui.components.SectionHeading
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
-import com.alexandr5476.lifetracing.ui.durationText
-import com.alexandr5476.lifetracing.ui.occurrenceLabel
+import com.alexandr5476.lifetracing.ui.components.readingFocus
+import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 @Composable
@@ -150,13 +150,12 @@ private fun EntrySurface(
             Modifier.fillMaxSize().verticalScroll(scroll).padding(MaterialTheme.spacing.large),
             verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
         ) {
-            Text(
+            ScreenHeading(
                 stringResource(R.string.manual_history_title),
-                historyFocusTarget(LocalHistoryFocus.current.back, enabled)
-                    .testTag("manual-entry-heading")
-                    .focusable()
-                    .semantics { heading() },
-                style = MaterialTheme.typography.headlineSmall,
+                historyFocusTarget(
+                    LocalHistoryFocus.current.back,
+                    enabled,
+                ).testTag("manual-entry-heading").readingFocus(),
             )
             if (source != null) {
                 val owner = LocalManualEntryAdmission.current
@@ -195,7 +194,7 @@ private fun EntrySelection(
             }?.name
     if (state.selected !is ManualEntryLoad.Content) {
         selectedName?.let { name ->
-            Text(stringResource(R.string.manual_history_selected, name), Modifier.semantics { heading() })
+            SectionHeading(stringResource(R.string.manual_history_selected, name))
         }
     }
     when (val source = state.selected) {
@@ -263,13 +262,7 @@ private fun Catalog(
     enabled: Boolean,
     collapse: () -> Unit,
 ) {
-    Text(
-        stringResource(R.string.manual_history_choose_activity),
-        Modifier.semantics {
-            heading()
-        },
-        style = MaterialTheme.typography.titleMedium,
-    )
+    SectionHeading(stringResource(R.string.manual_history_choose_activity))
     when (val catalog = state.catalog) {
         ManualEntryLoad.Idle, ManualEntryLoad.Loading ->
             Status(
@@ -337,11 +330,9 @@ private fun EntryForm(
             style = MaterialTheme.typography.bodySmall,
         )
         if (template.timeTrackingMode == TimeTrackingMode.TIMER) {
-            Text(
-                stringResource(
-                    R.string.manual_history_timer_target,
-                    durationText(requireNotNull(template.timerTarget)),
-                ),
+            DurationMetric(
+                R.string.manual_history_timer_target,
+                requireNotNull(template.timerTarget),
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -410,26 +401,23 @@ private fun AmbiguityChoices(
     started: Boolean,
     enabled: Boolean,
 ) {
-    Status(R.string.manual_history_ambiguous_choose)
     val endpoint = stringResource(if (started) R.string.manual_history_started else R.string.manual_history_completed)
-    ambiguity.offsets.forEachIndexed { index, offset ->
-        key(offset) {
-            val label = offset.occurrenceLabel(index)
-            EntryButton(
-                if (started) {
-                    ManualActivityEntryAction.SelectStartedOffset(
-                        offset,
-                    )
-                } else {
-                    ManualActivityEntryAction.SelectCompletedOffset(offset)
-                },
-                label,
-                enabled,
-                tag = "manual-history-${if (started) "started" else "completed"}-offset-$index",
-                description = stringResource(R.string.manual_history_choice_context, endpoint, label),
-                selected = ambiguity.selectedOffset == offset,
-            )
-        }
+    val owner = LocalManualEntryAdmission.current
+    val actionable = enabled && owner.canFocus()
+    OffsetChoices(endpoint, ambiguity.offsets, ambiguity.selectedOffset, actionable) { index, offset, description ->
+        val command =
+            if (started) {
+                ManualActivityEntryAction.SelectStartedOffset(offset)
+            } else {
+                ManualActivityEntryAction.SelectCompletedOffset(offset)
+            }
+        val click = owner.action(command)
+        OffsetTarget(
+            historyFocusTarget(null, actionable)
+                .testTag("manual-history-${if (started) "started" else "completed"}-offset-$index")
+                .historyActionSemantics(click, description),
+            click,
+        )
     }
 }
 
@@ -546,17 +534,14 @@ private fun EntryButton(
             .historyActionSemantics(click, description ?: label)
             .semantics {
                 if (description != null) contentDescription = description
-                if (selected != null) {
-                    this.selected = selected
-                    role = Role.RadioButton
-                }
             }
+    val caption = Modifier.describedByParent(description != null)
     if (selected != null) {
-        LifeTracingChoiceButton(selected, click, modifier, actionable) { Text(label) }
+        LifeTracingChoiceButton(selected, click, modifier, actionable) { Text(label, caption) }
     } else if (primary) {
-        LifeTracingPrimaryButton(click, modifier, actionable) { Text(label) }
+        LifeTracingPrimaryButton(click, modifier, actionable) { Text(label, caption) }
     } else {
-        LifeTracingSecondaryButton(click, modifier, actionable) { Text(label) }
+        LifeTracingSecondaryButton(click, modifier, actionable) { Text(label, caption) }
     }
 }
 

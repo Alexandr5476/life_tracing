@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -33,6 +34,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityExecutionId
+import com.alexandr5476.lifetracing.domain.ActivityExecutionPause
+import com.alexandr5476.lifetracing.domain.ActivityExecutionPauseId
 import com.alexandr5476.lifetracing.domain.ActivityHistoryActualValue
 import com.alexandr5476.lifetracing.domain.ActivityHistoryCategoryOption
 import com.alexandr5476.lifetracing.domain.ActivityHistoryConfiguredValue
@@ -52,8 +55,10 @@ import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
 import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.durationLabel
 import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.setCalendarValue
+import com.alexandr5476.lifetracing.ui.spokenDuration
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -229,8 +234,18 @@ class ActivityHistoryCorrectionAccessibilityTest {
                 .missing,
         )
         click("history-correction-field-number-missing")
-        click("history-correction-field-text-missing")
+        val missingText = compose.onNodeWithTag("history-correction-field-text-missing")
+        missingText.assertDoesNotExist()
+        input("history-correction-field-text", "Undo me")
         input("history-correction-field-text", "")
+        click("history-correction-field-text-missing")
+        assertTrue(
+            controller.state.value.draft!!
+                .values
+                .getValue(ActivitySnapshotFieldId("text"))
+                .missing,
+        )
+        click("history-correction-field-text-missing")
         click("history-correction-option-second")
         compose.onNodeWithTag("history-correction-option-second").assertIsSelected()
         compose.onNodeWithTag("history-correction-option-first").assertIsNotSelected()
@@ -259,6 +274,56 @@ class ActivityHistoryCorrectionAccessibilityTest {
                 ?.shortComment,
         )
         compose.onNodeWithTag("history-correction-save").revealInViewport().assertIsDisplayed()
+    }
+
+    @Test
+    fun editedBoundariesPreviewActiveTimeWithoutWritingOrLosingPauses() {
+        val base = detail()
+        val start = requireNotNull(base.root.startedAt)
+        val pause =
+            ActivityExecutionPause(
+                ActivityExecutionPauseId("pause"),
+                start.plusSeconds(600),
+                start.plusSeconds(900),
+                "Rest",
+            )
+        val source = base.copy(root = base.root.copy(activeDuration = Duration.ofMinutes(55)), pauses = listOf(pause))
+        val writes = AtomicInteger()
+        val controller = controller(source, correct = { writes.incrementAndGet() })
+        show(controller)
+
+        fun duration(minutes: Int) {
+            val value = compose.activity.getString(R.string.record_minutes, minutes)
+            val metric = compose.activity.getString(R.string.history_active_duration, value)
+            val resources = compose.activity.resources
+            val full = resources.spokenDuration(Duration.ofMinutes(minutes.toLong()))
+            compose
+                .onNodeWithText(metric)
+                .revealInViewport()
+                .assertIsDisplayed()
+                .assertContentDescriptionEquals(compose.activity.getString(R.string.history_active_duration, full))
+            val wall = resources.durationLabel(Duration.ofMinutes(minutes + 5L))
+            val paused = resources.durationLabel(Duration.ofMinutes(5))
+            compose
+                .onNodeWithText(
+                    resources.getString(R.string.history_wall_duration, wall),
+                ).revealInViewport()
+                .assertIsDisplayed()
+            compose
+                .onNodeWithText(
+                    resources.getString(R.string.history_pause_duration, paused),
+                ).revealInViewport()
+                .assertIsDisplayed()
+            compose.onNodeWithText("Rest", substring = true).revealInViewport().assertIsDisplayed()
+        }
+        duration(55)
+        input("history-correction-started", "2026-01-15 11:05")
+        duration(50)
+        input("history-correction-completed", "2026-01-15 11:58")
+        duration(48)
+        click("history-correction-cancel")
+        assertEquals(0, writes.get())
+        assertEquals(source, (controller.state.value.load as HistoryDetailLoad.Content).value)
     }
 
     @Test
@@ -297,7 +362,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
         input("history-correction-completed", "2026-03-29 02:30")
         click("history-correction-save")
         assertEquals(ActivityHistoryMutationIssue.NONEXISTENT_LOCAL_TIME, controller.state.value.issue)
-        assertEquals(ActivityCorrectionEndpoint.COMPLETED, controller.state.value.issueEndpoint)
+        assertEquals(RecordBoundary.COMPLETED, controller.state.value.issueEndpoint)
         input("history-correction-completed", "2026-12-02 12:00")
         click("history-correction-save")
         assertEquals(ActivityHistoryMutationIssue.FUTURE_COMPLETION, controller.state.value.issue)
@@ -490,11 +555,14 @@ class ActivityHistoryCorrectionAccessibilityTest {
         assertEquals(0, backs)
         gate.complete(Unit)
         compose.waitUntil(5_000) { controller.state.value.load is HistoryDetailLoad.Failure }
-        compose.onNodeWithText(compose.activity.getString(R.string.history_correction_reload_failure)).assert(
+        val saved = compose.activity.getString(R.string.history_changes_saved)
+        compose.onNodeWithText(compose.activity.getString(R.string.history_correction_reload_failure, saved)).assert(
             SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
         )
+        compose.onNodeWithText(compose.activity.getString(R.string.history_read_failure)).assertDoesNotExist()
         click("history-retry")
         compose.waitUntil(5_000) { controller.state.value.load is HistoryDetailLoad.Content }
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertDoesNotExist()
         assertEquals(1, writes.get())
         assertEquals(3, reads.get())
         assertEquals(1L, controller.state.value.refreshGeneration)
@@ -660,7 +728,12 @@ class ActivityHistoryCorrectionAccessibilityTest {
         val controller = controller(initial, correct = { writes += it })
         show(controller)
         compose.onNodeWithTag("history-correction-save").assertExists()
-        click("history-correction-field-category-missing")
+        compose.onNodeWithTag("history-correction-option-first").revealInViewport().assertExists()
+        compose.onNodeWithTag("history-correction-field-category-missing").assertDoesNotExist()
+        // Exercise a legacy request to restore a category with no retained option. The UI no longer offers it.
+        compose.runOnIdle {
+            controller.dispatch(ActivityHistoryMutationAction.SetMissing(ActivitySnapshotFieldId("category"), false))
+        }
         click("history-correction-save")
         assertEquals(ActivityHistoryMutationIssue.INVALID_CATEGORY, controller.state.value.issue)
         assertEquals(ActivitySnapshotFieldId("category"), controller.state.value.issueFieldId)

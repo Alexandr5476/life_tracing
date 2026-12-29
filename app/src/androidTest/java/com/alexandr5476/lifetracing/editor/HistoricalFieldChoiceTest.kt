@@ -136,7 +136,8 @@ class HistoricalFieldChoiceTest {
         compose.onNodeWithTag("activity-editor-save").performScrollTo().performClick()
         compose.waitUntil(5_000) { editor.state.value.historyReview != null }
         dialogButton(R.string.creation_save).assertIsNotEnabled()
-        val scope = compose.activity.getString(R.string.history_field_scope, "Walk", 1)
+        compose.onNode(hasText("Walk") and hasAnyAncestor(isDialog())).assertExists()
+        val scope = compose.activity.getString(R.string.history_field_scope, 1)
         compose.onNode(hasText(scope) and hasAnyAncestor(isDialog())).assertExists()
     }
 

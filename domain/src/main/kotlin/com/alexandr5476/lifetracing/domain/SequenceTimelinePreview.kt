@@ -44,11 +44,21 @@ fun SequenceHistoryDetail.previewTimeline(edit: SequenceTimelineEdit): SequenceT
     return SequenceTimelinePreview(span, durations, performed)
 }
 
+/** Preview a still-open step dialog against the parent's pending pause edits, without rebuilding other steps. */
+fun SequenceHistoryDetail.previewStepTime(
+    step: SequenceHistoryOccurrence,
+    edit: SequenceTimelineEdit,
+    span: TimelineSpan,
+): RecordedTime? {
+    val changed = span.takeUnless { it.start == step.enteredAt && it.end == step.completedAt }
+    return step.previewTime(edit, TimelineAdjustments(edit, intervals), changed)
+}
+
 private fun SequenceHistoryOccurrence.previewTime(
     edit: SequenceTimelineEdit,
     changes: TimelineAdjustments,
+    replacement: TimelineSpan? = edit.stepTimes[occurrenceId],
 ): RecordedTime? {
-    val replacement = edit.stepTimes[occurrenceId]
     val performed = child
     val end = replacement?.end ?: performed?.completedAt
     if (performed == null || end == null) return null

@@ -21,6 +21,7 @@ import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
 import com.alexandr5476.lifetracing.ui.components.RecordLabel
 import com.alexandr5476.lifetracing.ui.components.RecordList
+import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 @Composable
@@ -58,7 +59,10 @@ internal fun ArchivedRow(
                         if (restoring) stateDescription = pending
                     },
         ) {
-            Text(if (restoring) pending else stringResource(R.string.archived_templates_restore))
+            Text(
+                if (restoring) pending else stringResource(R.string.archived_templates_restore),
+                Modifier.describedByParent(),
+            )
         }
     }
 }

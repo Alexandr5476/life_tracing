@@ -34,16 +34,21 @@ internal fun ActivityHistoryConfiguredValue.differsFrom(actual: ActivityHistoryA
         is ActivityHistoryConfiguredValue.Text -> value != (actual as? ActivityHistoryActualValue.Text)?.value
     }
 
-internal fun ManualEntryFieldDraft.valueText(): String? =
-    if (missing) {
-        null
-    } else {
-        when (type) {
-            CustomFieldType.NUMBER -> numberText
-            CustomFieldType.CATEGORY -> selectedOptionId?.value
-            CustomFieldType.TEXT -> text
-        }
+internal fun ManualEntryFieldDraft.retainedValue(): String? =
+    when (type) {
+        CustomFieldType.NUMBER -> numberText
+        CustomFieldType.CATEGORY -> selectedOptionId?.value
+        CustomFieldType.TEXT -> text
     }
+
+internal fun ManualEntryFieldDraft.valueText(): String? = retainedValue().takeUnless { missing }
+
+/** No value and a previously cleared value have different available actions, even when both look empty. */
+internal fun canRestoreField(
+    type: CustomFieldType,
+    retained: String?,
+    clearedEmptyText: Boolean,
+): Boolean = !retained.isNullOrEmpty() || (type == CustomFieldType.TEXT && clearedEmptyText)
 
 internal fun ActivityTemplateField.hasDifferentDefault(draft: ManualEntryFieldDraft): Boolean =
     when (type) {

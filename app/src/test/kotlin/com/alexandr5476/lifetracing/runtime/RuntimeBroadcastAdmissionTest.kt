@@ -23,6 +23,15 @@ class RuntimeBroadcastAdmissionTest {
                 RuntimeBroadcastOperation.Boot,
                 RuntimeBroadcastOperation.recovery(Intent.ACTION_BOOT_COMPLETED, api),
             )
+            assertEquals(
+                RuntimeBroadcastOperation.Reschedule,
+                RuntimeBroadcastOperation.recovery(Intent.ACTION_MY_PACKAGE_REPLACED, api),
+            )
+            assertEquals(
+                RuntimeBroadcastOperation.LanguageChanged,
+                RuntimeBroadcastOperation.recovery(Intent.ACTION_LOCALE_CHANGED, api),
+            )
+            assertNull(RuntimeBroadcastOperation.recovery(Intent.ACTION_PACKAGE_REPLACED, api))
             for (action in listOf(Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED)) {
                 assertEquals(RuntimeBroadcastOperation.TimeChanged, RuntimeBroadcastOperation.recovery(action, api))
             }

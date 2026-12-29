@@ -1,9 +1,9 @@
 <resources>
-    <string name="history_delete_sequence_count">Удалить «%1$s» и выполненные дела (%2$d) из истории и статистики?</string>
+    <string name="history_delete_sequence_count">Выполненные шаги тоже будут удалены (%1$d).</string>
     <string name="history_step_replace">Заменить другим делом</string>
     <string name="history_step_pause">Превратить в паузу</string>
     <string name="history_step_close">Удалить и сдвинуть следующие шаги</string>
-    <string name="history_step_replace_preview">В это же время будет выполнено дело «%1$s». Его значения можно изменить до сохранения.</string>
+    <string name="history_step_replace_preview">Время шага сохранится. Значения можно изменить до сохранения последовательности.</string>
     <string name="history_step_pause_preview">Сохранить %1$s как паузу. Время следующих шагов останется прежним.</string>
     <string name="history_step_close_preview">Следующие шаги и конец последовательности сдвинутся раньше на %1$s.</string>
     <string name="history_step_no_results">Подходящих дел нет</string>
@@ -11,4 +11,7 @@
     <string name="history_step_overlap">Некоторые интервалы пересекаются. Общее время учитывается один раз.</string>
     <string name="history_action_save">Сохранить</string>
     <string name="history_step_instant_delete_preview">Удалить шаг. Время последовательности сохранится.</string>
+    <string name="history_delete_group_effect">Время групп пересчитается. Группы, в которых останется меньше двух дел, исчезнут.</string>
+    <string name="history_step_number">Шаг %1$d</string>
+    <string name="history_change">%1$s\n%2$s</string>
 </resources>

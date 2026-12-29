@@ -101,7 +101,6 @@ class SequenceStepAccessibilityTest {
             present(SequenceTemplateDraft("Sequence", null, nodes = listOf(SequenceNodeDraft.Repeat(repeat))), {
                 choices
             })
-        keyboard.enter()
         activate(native(R.string.sequence_editor_add_step))
         val choose = compose.onNodeWithTag("step-choose-template")
         val cancelled = choose.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
@@ -797,6 +796,7 @@ class SequenceStepAccessibilityTest {
                 SequenceTemplateDraft("Sequence", null, nodes = listOf(SequenceNodeDraft.Step(step)))
             }
         }
+        compose.enterSequenceForm(keyboard)
         open(step)
         for (language in listOf(Locale.ENGLISH, Locale.forLanguageTag("ru"))) {
             for (scale in listOf(90 to 90, 120 to 130)) {
@@ -857,6 +857,7 @@ class SequenceStepAccessibilityTest {
         }
         ready(controller)
         compose.runOnIdle { controller.updateDraft { draft } }
+        compose.enterSequenceForm(keyboard)
         return controller
     }
 

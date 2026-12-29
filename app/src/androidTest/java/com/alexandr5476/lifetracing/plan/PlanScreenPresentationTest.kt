@@ -2,12 +2,16 @@ package com.alexandr5476.lifetracing.plan
 
 import android.content.res.Configuration
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -22,6 +26,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -34,6 +39,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -59,11 +66,14 @@ import com.alexandr5476.lifetracing.domain.WeekPlanRead
 import com.alexandr5476.lifetracing.domain.actionIdentity
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.PrimaryWorkflowAppearance
+import com.alexandr5476.lifetracing.ui.assertNamedIcon
 import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
 import com.alexandr5476.lifetracing.ui.planControl
+import com.alexandr5476.lifetracing.ui.renderedTextLayout
 import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -90,6 +100,58 @@ class PlanScreenPresentationTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val monday = LocalDate.parse("2026-09-14")
     private val selected = monday.plusDays(1)
+
+    @Test
+    fun planCreationNeverCoversScrolledExecution() {
+        val entries =
+            List(8) {
+                row("walk-$it", PlanTarget.FloatingDay(selected)).copy(
+                    title = "Утренняя прогулка по городу",
+                    shortComment = "Вдоль набережной до старого моста",
+                )
+            }
+        val read =
+            WeekPlanRead(
+                monday,
+                selected,
+                entries,
+                emptyList(),
+                List(7) { PlanDayPresence(monday.plusDays(it.toLong()), if (it == 1) entries.size else 0) },
+            )
+        val actions = mutableListOf<PlanAction>()
+        val opened = mutableListOf<PlanReadRow>()
+        compose.setContent {
+            LifeTracingTheme {
+                Box(Modifier.width(320.dp).height(420.dp)) {
+                    PlanScreen(
+                        PlanPresentationState(monday, selected, PlanLoad.Content(read)),
+                        actions::add,
+                        {},
+                        onExecute = opened::add,
+                    )
+                }
+            }
+        }
+        val add = compose.onNodeWithTag("plan-add")
+        for (target in entries.takeLast(3)) {
+            val play =
+                compose
+                    .onNodeWithTag(
+                        "plan-plan-action-" + target.plan.id.value,
+                    ).revealInViewport()
+                    .assertIsDisplayed()
+            val playBounds = play.fetchSemanticsNode().touchBoundsInRoot
+            val addBounds = add.assertIsDisplayed().fetchSemanticsNode().touchBoundsInRoot
+            assertFalse(
+                "Cannot start a plan under the add action $playBounds $addBounds",
+                playBounds.overlaps(addBounds),
+            )
+            play.performTouchInput { click() }
+        }
+        assertEquals(entries.takeLast(3), opened)
+        add.performTouchInput { click() }
+        assertEquals(listOf(PlanAction.OpenCatalog), actions)
+    }
 
     @Test
     @Suppress("LongMethod")
@@ -142,6 +204,7 @@ class PlanScreenPresentationTest {
         for (mode in PrimaryWorkflowAppearance.entries) {
             compose.runOnIdle { appearance.value = mode }
             val resources = mode.resourcesContext(context)
+            compose.onNodeWithTag("plan-add").assertNamedIcon(resources.getString(R.string.plan_add))
             compose
                 .onNodeWithTag("plan-day-$date")
                 .assertTextFullyVisible()
@@ -263,7 +326,9 @@ class PlanScreenPresentationTest {
                 .assertExists()
         }
         compose.onNodeWithTag("plan-day-$selected").assertIsSelected()
-        compose.onNodeWithTag("plan-week-heading").assertExists()
+        for (tag in listOf("plan-selected-heading", "plan-week-heading")) {
+            compose.onNodeWithTag(tag).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        }
         val entries = listOf(floatingNoLive, exactNoLive, timed, sequence, weekNoLive)
         entries.forEach { row ->
             compose.onNodeWithTag("plan-details-" + row.plan.id.value).revealInViewport().performClick()
@@ -271,7 +336,16 @@ class PlanScreenPresentationTest {
         compose.onAllNodesWithText(context.getString(R.string.plan_anytime)).assertCountEquals(2)
         compose.onNodeWithText(context.getString(R.string.plan_exact_at, "12:30")).assertExists()
         compose.onAllNodesWithText(context.getString(R.string.plan_week_placement)).assertCountEquals(0)
-        compose.onNodeWithText(context.getString(R.string.plan_timer_target, "01:30")).assertExists()
+        compose
+            .onNodeWithText(
+                context.getString(
+                    R.string.plan_timer_target,
+                    context.getString(
+                        R.string.record_minutes,
+                        1,
+                    ) + " " + context.getString(R.string.record_seconds, 30),
+                ),
+            ).assertExists()
         for (row in entries) {
             compose.onNodeWithTag("plan-plan-action-" + row.plan.id.value).assertIsEnabled()
         }
@@ -358,6 +432,7 @@ class PlanScreenPresentationTest {
             .performSemanticsAction(SemanticsActions.OnClick)
 
         assertEquals(row.plan.actionIdentity(), clicked)
+        compose.onNodeWithTag("plan-week-heading").assertDoesNotExist()
     }
 
     @Test
@@ -617,6 +692,7 @@ class PlanScreenPresentationTest {
 
     @Test
     fun weekOnNarrowWindowsKeepsSevenSeparateFullSizeTouchTargets() {
+        val scale = mutableFloatStateOf(1f)
         val read =
             WeekPlanRead(
                 monday,
@@ -626,9 +702,11 @@ class PlanScreenPresentationTest {
                 (0L..6L).map { PlanDayPresence(monday.plusDays(it), 1) },
             )
         compose.setContent {
-            LifeTracingTheme {
-                Box(Modifier.width(320.dp)) {
-                    PlanScreen(PlanPresentationState(monday, selected, PlanLoad.Content(read)), {}, {})
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale.floatValue)) {
+                LifeTracingTheme {
+                    Box(Modifier.width(320.dp)) {
+                        PlanScreen(PlanPresentationState(monday, selected, PlanLoad.Content(read)), {}, {})
+                    }
                 }
             }
         }
@@ -644,6 +722,22 @@ class PlanScreenPresentationTest {
         targets.forEachIndexed { index, bounds ->
             assertTrue("Full date target " + bounds, bounds.width >= minimum && bounds.height >= minimum)
             assertTrue("Independent date targets", targets.drop(index + 1).none { bounds.overlaps(it) })
+        }
+        compose.runOnIdle { scale.floatValue = 2.6f }
+        val week =
+            compose
+                .onNodeWithTag(
+                    "plan-displayed-week",
+                    useUnmergedTree = true,
+                ).assertIsDisplayed()
+                .renderedTextLayout()
+        val range = week.layoutInput.text.text
+        for (line in 1 until week.lineCount) {
+            val offset = week.getLineStart(line)
+            assertFalse(
+                "Week boundary split at $offset in $range",
+                range[offset - 1].isDigit() && range[offset].isDigit(),
+            )
         }
     }
 
@@ -686,15 +780,11 @@ class PlanScreenPresentationTest {
         compose.onNodeWithTag("plan-day-$monday").assertIsSelected()
         compose.onNodeWithTag("plan-day-$selected").assertIsNotSelected()
         compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)).assertCountEquals(1)
-        for (tag in listOf("plan-selected-heading", "plan-week-heading")) {
-            assertTrue(
-                compose
-                    .planControl(tag)
-                    .fetchSemanticsNode()
-                    .config
-                    .contains(SemanticsProperties.Heading),
-            )
-        }
+        compose
+            .onNodeWithTag(
+                "plan-selected-heading",
+            ).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        compose.onNodeWithTag("plan-week-heading").assertDoesNotExist()
         for (unavailable in listOf(PlanLoad.Loading, PlanLoad.Failure(PlanMessage.LOAD_FAILED))) {
             compose.runOnIdle { load.value = unavailable }
             compose
@@ -704,7 +794,7 @@ class PlanScreenPresentationTest {
                     },
                 ).assertCountEquals(0)
             compose.onNodeWithText(context.getString(R.string.plan_empty_day)).assertDoesNotExist()
-            compose.onNodeWithText(context.getString(R.string.plan_empty_week)).assertDoesNotExist()
+            compose.onNodeWithTag("plan-week-heading").assertDoesNotExist()
         }
     }
 
@@ -977,15 +1067,30 @@ class PlanScreenPresentationTest {
                 Triple("plan-next-week", PlanAction.NextWeek, monday.plusWeeks(1)),
             )) {
                 val node = compose.onNodeWithTag(id)
+                val config = node.fetchSemanticsNode().config
+                val direction =
+                    if (action ==
+                        PlanAction.PreviousWeek
+                    ) {
+                        R.string.plan_previous_week
+                    } else {
+                        R.string.plan_next_week
+                    }
+                // Changing the name of a focused arrow announces the destination of the next tap before the result.
+                assertEquals(localized.getString(direction), config[SemanticsProperties.ContentDescription].single())
                 assertTrue(
-                    node.fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single().contains(
-                        range(destination),
-                    ),
+                    "The action must still name the destination",
+                    config[SemanticsActions.OnClick].label.orEmpty().contains(range(destination)),
                 )
                 node.performSemanticsAction(SemanticsActions.OnClick)
                 assertEquals(action, actions.last())
             }
-            compose.onNodeWithTag("plan-displayed-week-action").performSemanticsAction(SemanticsActions.OnClick)
+            val today = compose.onNodeWithTag("plan-displayed-week-action")
+            assertEquals(
+                localized.getString(R.string.plan_go_today),
+                today.fetchSemanticsNode().config[SemanticsActions.OnClick].label,
+            )
+            today.performSemanticsAction(SemanticsActions.OnClick)
             assertEquals(PlanAction.Today, actions.last())
         }
         compose.runOnIdle {
@@ -1008,7 +1113,7 @@ class PlanScreenPresentationTest {
         compose
             .onNodeWithContentDescription(
                 localized.getString(R.string.plan_calendar_displayed_week, range),
-            ).assertExists()
+            ).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         compose.runOnIdle {
             read.value =
                 read.value.copy(
@@ -1030,7 +1135,7 @@ class PlanScreenPresentationTest {
                 localized.getString(R.string.plan_day_density, fullDate(monday, ru), 0),
             ).assertExists()
         compose.onNodeWithText(localized.getString(R.string.plan_empty_day)).assertExists()
-        compose.onNodeWithText(localized.getString(R.string.plan_empty_week)).assertExists()
+        compose.onNodeWithTag("plan-week-heading").assertDoesNotExist()
     }
 
     @Test
@@ -1314,6 +1419,9 @@ class PlanScreenPresentationTest {
         keyboard.awaitFocus(next)
         assertEquals(listOf(PlanAction.NextWeek), actions)
         keyboard.sendKey(next, android.view.KeyEvent.KEYCODE_TAB)
+        val add = compose.onNodeWithTag("plan-add")
+        keyboard.awaitFocus(add)
+        keyboard.sendKey(add, android.view.KeyEvent.KEYCODE_TAB)
         keyboard.awaitFocus(compose.onNodeWithTag("plan-day-${monday.plusWeeks(1)}"))
     }
 

@@ -94,8 +94,9 @@ SDK (currently 36), and no maxSdk. Gradle and the verifier both read the
 target SDK advance updates that setting independently of the permanent package and signer.
 
 The manifest must declare exactly one enabled, explicitly non-exported
-`RuntimeDeadlineReceiver` and `RuntimeRecoveryReceiver`, without a sender
-permission. Recovery must be able to match `BOOT_COMPLETED`, `TIME_SET`,
+`RuntimeDeadlineReceiver`, `RuntimeNotificationReceiver` and `RuntimeRecoveryReceiver`,
+without a sender permission. Recovery must be able to match `BOOT_COMPLETED`,
+`MY_PACKAGE_REPLACED`, `LOCALE_CHANGED`, `TIME_SET`,
 `TIMEZONE_CHANGED`, and `SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED` by
 action on the recovery receiver itself, without a URI or MIME-type constraint.
 The isolated startup manifest disables the recovery receiver.

@@ -492,5 +492,5 @@ private class SequenceAuthorizationNotificationSlot : RuntimeNotificationBackend
 
     override fun cancel() = Unit
 
-    override fun cancelOngoing() = Unit
+    override fun cancelActive() = Unit
 }

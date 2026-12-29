@@ -3,7 +3,6 @@
 package com.alexandr5476.lifetracing.statistics
 
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -19,8 +18,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
-import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import java.lang.ref.WeakReference
 
 internal class StatisticsActionAdmission(
@@ -146,25 +145,6 @@ internal fun StatisticsSecondaryButton(
 }
 
 @Composable
-internal fun StatisticsChoiceButton(
-    admission: StatisticsActionAdmission,
-    selected: Boolean,
-    onClick: () -> Unit,
-    applicable: () -> Boolean,
-    modifier: Modifier = Modifier,
-    content: @Composable RowScope.() -> Unit,
-) {
-    val action = admission.action(applicable = applicable, onClick = onClick)
-    LifeTracingChoiceButton(
-        selected = selected,
-        onClick = { action() },
-        modifier = modifier.statisticsActionSemantics(action),
-        enabled = admission.isCurrent(),
-        content = content,
-    )
-}
-
-@Composable
 internal fun StatisticsTextButton(
     admission: StatisticsActionAdmission,
     onClick: () -> Unit,
@@ -172,7 +152,7 @@ internal fun StatisticsTextButton(
     content: @Composable RowScope.() -> Unit,
 ) {
     val action = admission.action(onClick = onClick)
-    TextButton(
+    LifeTracingTextButton(
         onClick = { action() },
         modifier = modifier.statisticsActionSemantics(action),
         enabled = admission.isCurrent(),

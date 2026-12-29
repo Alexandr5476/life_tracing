@@ -3,7 +3,6 @@
 package com.alexandr5476.lifetracing.ui.components
 
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.alexandr5476.lifetracing.R
@@ -37,7 +36,7 @@ internal fun CatalogOrganizationDialog(
         title = name,
         onDismissRequest = close,
         confirmButton = {
-            TextButton(onClick = close) { Text(stringResource(R.string.library_close_menu)) }
+            LifeTracingTextButton(onClick = close) { Text(stringResource(R.string.library_close_menu)) }
         },
     ) { content() }
 }

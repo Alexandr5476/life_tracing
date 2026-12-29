@@ -10,7 +10,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,8 +35,10 @@ import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanReadRow
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
+import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.RecordList
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
+import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 /** Native keyboard ownership only; focus never carries command authority. */
@@ -117,7 +118,7 @@ internal fun PlanCancelledDialog(
                     state.cancelledRetrying ||
                     state.recoveryFailure != null
                 ) {
-                    TextButton(
+                    LifeTracingTextButton(
                         enabled = state.cancelled !is PlanLoad.Loading,
                         modifier =
                             cancelledFocusTarget(focus, state.cancelled !is PlanLoad.Loading)
@@ -126,7 +127,7 @@ internal fun PlanCancelledDialog(
                     ) { Text(stringResource(R.string.plan_retry)) }
                 }
                 if (state.cancelledHasNextPage && state.cancelled !is PlanLoad.Failure) {
-                    TextButton(
+                    LifeTracingTextButton(
                         enabled = !state.isMutating && state.cancelled !is PlanLoad.Loading,
                         modifier =
                             cancelledFocusTarget(
@@ -140,7 +141,7 @@ internal fun PlanCancelledDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(
+            LifeTracingTextButton(
                 modifier =
                     cancelledFocusTarget(focus)
                         .focusRequester(focus.close)
@@ -167,7 +168,7 @@ private fun CancelledRow(
         PlanRecordLabel(row, row.actionTarget().scheduleDescription())
         PlanRecordDetails(row)
         if (row.plan.status == PlanEntryStatus.CANCELLED) {
-            TextButton(
+            LifeTracingTextButton(
                 enabled = !mutating,
                 modifier =
                     cancelledFocusTarget(focus).semantics {
@@ -175,7 +176,7 @@ private fun CancelledRow(
                         contentDescription = description
                     },
                 onClick = { onAction(PlanAction.Restore(row, authority)) },
-            ) { Text(stringResource(R.string.plan_restore)) }
+            ) { Text(stringResource(R.string.plan_restore), Modifier.describedByParent()) }
         }
     }
 }

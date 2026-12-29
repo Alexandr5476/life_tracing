@@ -2,13 +2,7 @@
 
 package com.alexandr5476.lifetracing.daily
 
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -18,13 +12,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActiveSequenceRuntime
 import com.alexandr5476.lifetracing.runtime.AndroidRuntimeCoordinator
+import com.alexandr5476.lifetracing.ui.components.LabeledSwitch
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
+import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.RecordDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -66,10 +61,10 @@ internal fun SequenceNote(
             if (failed) Text(stringResource(R.string.live_edit_failed))
         },
         dismissButton = {
-            TextButton(enabled = !busy, onClick = close) { Text(stringResource(R.string.launcher_cancel)) }
+            LifeTracingTextButton(enabled = !busy, onClick = close) { Text(stringResource(R.string.launcher_cancel)) }
         },
         confirmButton = {
-            TextButton(enabled = !busy, onClick = {
+            LifeTracingTextButton(enabled = !busy, onClick = {
                 busy = true
                 scope.launch {
                     try {
@@ -96,7 +91,7 @@ internal fun SequenceNote(
 }
 
 @Composable
-internal fun ContinuousSwitch() {
+internal fun ContinuousSwitch(modifier: Modifier = Modifier) {
     val coordinator = LocalPreviewRuntime.current ?: return
     val repo = coordinator.preview ?: return
     val generation by coordinator.semanticGeneration.collectAsState()
@@ -123,17 +118,12 @@ internal fun ContinuousSwitch() {
             }
         }
     }
-    Row(
-        Modifier.fillMaxWidth().minimumInteractiveComponentSize().toggleable(
-            value = enabled == true,
-            enabled = !busy && enabled != null,
-            role = androidx.compose.ui.semantics.Role.Switch,
-            onValueChange = toggle,
-        ),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(stringResource(R.string.measurement_enabled), Modifier.weight(1f))
-        Switch(enabled == true, enabled = !busy && enabled != null, onCheckedChange = null)
-    }
+    LabeledSwitch(
+        stringResource(R.string.measurement_enabled),
+        checked = enabled == true,
+        enabled = !busy && enabled != null,
+        modifier = modifier,
+        change = toggle,
+    )
     if (failed) Text(stringResource(R.string.live_edit_failed))
 }

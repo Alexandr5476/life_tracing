@@ -34,9 +34,10 @@ import com.alexandr5476.lifetracing.domain.CompletedSequenceHistoryRoot
 import com.alexandr5476.lifetracing.domain.RecordedTime
 import com.alexandr5476.lifetracing.domain.SequenceExecutionStatus
 import com.alexandr5476.lifetracing.ui.HistoricalRange
+import com.alexandr5476.lifetracing.ui.describedByParent
+import com.alexandr5476.lifetracing.ui.durationText
 import com.alexandr5476.lifetracing.ui.historicalTimestamp
 import com.alexandr5476.lifetracing.ui.historicalTimestampRange
-import com.alexandr5476.lifetracing.ui.shortDuration
 import com.alexandr5476.lifetracing.ui.spokenDuration
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
@@ -95,17 +96,28 @@ internal fun RecordLabel(
     comment: String?,
     supporting: String? = null,
     titleModifier: Modifier = Modifier,
+    reading: RecordReading = RecordReading.FULL,
 ) {
-    Text(title, titleModifier, style = MaterialTheme.typography.titleSmall)
-    comment?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-    supporting?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
+    val identity = Modifier.describedByParent(reading != RecordReading.FULL)
+    Text(title, identity.then(titleModifier), style = MaterialTheme.typography.titleSmall)
+    comment?.takeIf(String::isNotBlank)?.let {
+        Text(
+            it,
+            Modifier.describedByParent(reading == RecordReading.ON_PARENT),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    supporting?.takeIf(String::isNotBlank)?.let { Text(it, identity, style = MaterialTheme.typography.labelMedium) }
 }
+
+/** A surrounding button may already identify the execution or read the entire record. */
+internal enum class RecordReading { FULL, FACTS_ONLY, ON_PARENT }
 
 @Composable
 internal fun CompletedContent(
     root: CompletedHistoryRoot,
     modifier: Modifier = Modifier,
-    describedByParent: Boolean = false,
+    reading: RecordReading = RecordReading.FULL,
 ) {
     val status =
         if (root is CompletedSequenceHistoryRoot && root.status == SequenceExecutionStatus.ENDED_EARLY) {
@@ -121,7 +133,7 @@ internal fun CompletedContent(
             status,
         ),
         modifier,
-        describedByParent,
+        reading,
     )
 }
 
@@ -139,20 +151,20 @@ internal data class RecordedResult(
 internal fun CompletedContent(
     result: RecordedResult,
     modifier: Modifier = Modifier,
-    describedByParent: Boolean = false,
+    reading: RecordReading = RecordReading.FULL,
 ) {
     val (title, comment, time) = result
     val supporting = result.supporting
     val description =
-        if (describedByParent) {
+        if (reading == RecordReading.ON_PARENT) {
             null
         } else {
             listOfNotNull(
-                title,
+                title.takeIf { reading == RecordReading.FULL },
                 comment,
                 supporting,
                 time?.let { spokenTime(it) },
-            ).filter(String::isNotBlank).joinToString(". ")
+            ).filter(String::isNotBlank).joinToString(". ").takeIf(String::isNotBlank)
         }
     val row = if (description != null) modifier.semantics { contentDescription = description } else modifier
     BoxWithConstraints(
@@ -166,7 +178,7 @@ internal fun CompletedContent(
         val space = MaterialTheme.spacing.small
         if (time == null || maxWidth < sideBySideWidth * LocalDensity.current.fontScale) {
             Column {
-                RecordLabel(title, comment, supporting)
+                RecordLabel(title, comment, supporting, reading = RecordReading.ON_PARENT)
                 if (time != null) {
                     androidx.compose.foundation.layout.FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(space),
@@ -181,7 +193,9 @@ internal fun CompletedContent(
                 horizontalArrangement = Arrangement.spacedBy(space),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f)) { RecordLabel(title, comment, supporting) }
+                Column(
+                    Modifier.weight(1f),
+                ) { RecordLabel(title, comment, supporting, reading = RecordReading.ON_PARENT) }
                 Column(Modifier.widthIn(max = maxTimeWidth), horizontalAlignment = Alignment.End) { TimeContent(time) }
             }
         }
@@ -195,16 +209,17 @@ private fun spokenTime(time: RecordedTime): String {
         time.start?.let { historicalTimestampRange(it, time.end, time.zone, zone) }
             ?: historicalTimestamp(time.end, zone, includeDate = false)
     val spoken = time.duration?.let { spokenDuration(it) } ?: return exact
-    return stringResource(R.string.daily_history_duration, spoken) + ". " + exact
+    return stringResource(R.string.history_active_duration, spoken) + ". " + exact
 }
 
 @Composable
 private fun TimeContent(time: RecordedTime) {
     time.duration?.let { duration ->
-        Text(shortDuration(duration), style = MaterialTheme.typography.labelLarge)
+        Text(durationText(duration), Modifier.describedByParent(), style = MaterialTheme.typography.labelLarge)
     }
     Text(
         HistoricalRange(time.start, time.end, time.zone, time.endZone).clocks(LocalConfiguration.current.locales[0]),
+        Modifier.describedByParent(),
         style = MaterialTheme.typography.labelMedium,
     )
 }

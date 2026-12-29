@@ -507,6 +507,8 @@ class LibraryOrganizationPresentationTest {
         compose.onNodeWithText(text(R.string.library_organization_updated)).assertDoesNotExist()
         state = state.copy(mutationFailure = null, mutationSuccessGeneration = 1)
         compose.onNodeWithText(text(R.string.library_organization_updated)).revealInViewport().assertIsDisplayed()
+        state = state.copy(query = "other", search = LibraryLoad.Content(emptyList()))
+        compose.onNodeWithText(text(R.string.library_organization_updated)).assertDoesNotExist()
         assertTrue(actions.isEmpty())
     }
 

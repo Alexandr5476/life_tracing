@@ -12,7 +12,9 @@ package com.alexandr5476.lifetracing.launcher
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,10 +22,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -41,10 +43,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -79,20 +79,30 @@ import com.alexandr5476.lifetracing.ui.components.CatalogSearchField
 import com.alexandr5476.lifetracing.ui.components.CatalogSection
 import com.alexandr5476.lifetracing.ui.components.CatalogSections
 import com.alexandr5476.lifetracing.ui.components.CatalogTap
+import com.alexandr5476.lifetracing.ui.components.ItemHeading
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
+import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
+import com.alexandr5476.lifetracing.ui.components.OffsetChoices
+import com.alexandr5476.lifetracing.ui.components.OffsetTarget
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
 import com.alexandr5476.lifetracing.ui.components.PinnedOrder
 import com.alexandr5476.lifetracing.ui.components.RecordList
 import com.alexandr5476.lifetracing.ui.components.RecordStyle
+import com.alexandr5476.lifetracing.ui.components.SectionHeading
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
+import com.alexandr5476.lifetracing.ui.components.TimeEntryZone
 import com.alexandr5476.lifetracing.ui.components.catalogItems
 import com.alexandr5476.lifetracing.ui.components.catalogMatches
+import com.alexandr5476.lifetracing.ui.components.catalogNeedsKeyboardSpace
 import com.alexandr5476.lifetracing.ui.components.catalogPagePadding
+import com.alexandr5476.lifetracing.ui.components.clearValueIcon
+import com.alexandr5476.lifetracing.ui.components.fieldKeyboard
 import com.alexandr5476.lifetracing.ui.components.startOptionsLabel
-import com.alexandr5476.lifetracing.ui.occurrenceLabel
+import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 private val LocalCatalogPin =
@@ -301,7 +311,18 @@ internal fun StartActivityScreen(
     LifeTracingAccessibleTargets {
         CatalogSections {
             Surface(color = MaterialTheme.colorScheme.background) {
-                Column(Modifier.fillMaxSize()) {
+                LauncherColumn { compact ->
+                    val showCreation = editorKind == null && state.command == LauncherCommandState.Idle
+                    val inline = compact && state.searchQuery.isNotBlank()
+                    val create: @Composable () -> Unit = {
+                        CreationFooter(
+                            enabled = isRouteVisible && state.canSelect(quickEditor != null),
+                            replacing = replacementMode,
+                            newActivity = onCreateTemplate,
+                            newSequence = onCreateSequence,
+                            modifier = if (inline) Modifier else Modifier.padding(catalogPagePadding()),
+                        )
+                    }
                     LazyColumn(
                         modifier = Modifier.weight(1f).fillMaxWidth().semantics { isTraversalGroup = true },
                         state = listState,
@@ -376,6 +397,7 @@ internal fun StartActivityScreen(
                                 )
                             }
                         }
+                        if (inline && showCreation) item { create() }
                         if (state.searchQuery.isNotBlank() || editorKind != null) return@LazyColumn
                         val enabled = state.canSelect(quickEditor != null)
                         val root = interaction.browsePath.isEmpty()
@@ -427,17 +449,18 @@ internal fun StartActivityScreen(
                             )
                         }
                     }
-                    if (editorKind == null && state.command == LauncherCommandState.Idle) {
-                        CreationFooter(
-                            enabled = isRouteVisible && state.canSelect(quickEditor != null),
-                            replacing = replacementMode,
-                            newActivity = onCreateTemplate,
-                            newSequence = onCreateSequence,
-                        )
-                    }
+                    if (!inline && showCreation) create()
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LauncherColumn(content: @Composable ColumnScope.(Boolean) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compact = catalogNeedsKeyboardSpace(maxHeight)
+        Column(Modifier.fillMaxSize()) { content(compact) }
     }
 }
 
@@ -447,11 +470,10 @@ private fun CreationFooter(
     replacing: Boolean,
     newActivity: () -> Unit,
     newSequence: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val spacing = MaterialTheme.spacing
-    androidx.compose.foundation.layout.BoxWithConstraints(
-        Modifier.fillMaxWidth().padding(catalogPagePadding()),
-    ) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
         val first = stringResource(R.string.library_new_activity)
         val second = stringResource(R.string.library_new_sequence)
         val measurer =
@@ -497,14 +519,7 @@ private fun OneOffPanel(
             command is LauncherCommandState.Rejected
     val valid = runCatching { draft.configuration() }.isSuccess
     RecordList {
-        Text(
-            stringResource(R.string.launcher_new_one_off),
-            modifier =
-                Modifier.semantics {
-                    heading()
-                },
-            style = MaterialTheme.typography.titleLarge,
-        )
+        ItemHeading(stringResource(R.string.launcher_new_one_off))
         val initialFocus = remember { FocusRequester() }
         LaunchedEffect(Unit) { initialFocus.requestFocus() }
         LifeTracingOutlinedTextField(
@@ -522,19 +537,17 @@ private fun OneOffPanel(
             enabled = enabled,
             label = { Text(stringResource(R.string.launcher_one_off_comment)) },
         )
-        Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
+        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
             listOf(
                 TimeTrackingMode.STOPWATCH to R.string.launcher_one_off_stopwatch,
                 TimeTrackingMode.TIMER to R.string.launcher_one_off_timer,
                 TimeTrackingMode.NO_LIVE_TRACKING to R.string.launcher_one_off_no_live,
             ).forEach { (mode, label) ->
-                LifeTracingSecondaryButton(
+                LifeTracingChoiceButton(
+                    selected = draft.mode == mode,
                     onClick = { onAction(StartActivityAction.EditOneOffMode(mode)) },
-                    modifier = Modifier.semantics { selected = draft.mode == mode },
                     enabled = enabled,
-                ) {
-                    Text(stringResource(label) + if (draft.mode == mode) " \u2713" else "")
-                }
+                ) { Text(stringResource(label)) }
             }
         }
         if (draft.mode == TimeTrackingMode.TIMER) {
@@ -687,8 +700,8 @@ private fun TrackableSection(
     location: String? = null,
 ) {
     val section = if (order != null) Modifier.testTag("launcher-pinned") else Modifier
-    CatalogItemsSection(title, items, section, location) { item, _ ->
-        LauncherItem(item, enabled, onSelect, onOptions, order, onReorder)
+    CatalogItemsSection(title, items, section, location) { item, context ->
+        LauncherItem(item, context.placement, enabled, onSelect, onOptions, order, onReorder)
     }
 }
 
@@ -750,7 +763,10 @@ private fun BrowseSection(
                     CatalogSection(R.string.library_folders, location = folder?.value) {
                         contents.folders.forEach { child ->
                             key(child.id) {
-                                TextButton(onClick = { onFolder(child) }, enabled = enabled) { Text(child.name) }
+                                LifeTracingTextButton(
+                                    onClick = { onFolder(child) },
+                                    enabled = enabled,
+                                ) { Text(child.name) }
                             }
                         }
                     }
@@ -773,12 +789,14 @@ private fun BrowseSection(
 @Composable
 private fun LauncherItem(
     item: LibraryTrackable,
+    placement: String,
     enabled: Boolean,
     onSelect: (LibraryTemplateId) -> Unit,
     onOptions: (LibraryTemplateId) -> Unit,
     order: PinnedOrder?,
     onReorder: ((List<LibraryTemplateId>) -> Unit)?,
 ) {
+    val targetContext = Modifier.semantics { stateDescription = placement }
     val actions = item.catalogActions(LocalReplacingActivity.current)
     val selectLabel = stringResource(R.string.launcher_select_template, item.name)
     val select = { onSelect(item.id) }
@@ -798,13 +816,13 @@ private fun LauncherItem(
             actions,
             controls =
                 CatalogControls(
-                    open = CatalogTap(selectLabel, select),
-                    play = CatalogTap(playLabel, select),
+                    open = CatalogTap(selectLabel, select, targetContext),
+                    play = CatalogTap(playLabel, select, targetContext),
                     options =
                         CatalogTap(
                             options,
                             { onOptions(item.id) },
-                            Modifier.testTag("launcher-options-" + item.id.value),
+                            targetContext.testTag("launcher-options-" + item.id.value),
                         ),
                     organize =
                         if (changePin != null || onReorder != null) {
@@ -822,19 +840,19 @@ private fun LauncherItem(
             CatalogOrganizationDialog(item.name, { menuOpen = false }) {
                 FlowRow {
                     CatalogOrderActions(order, item.id, item.name) { label, description, ids ->
-                        TextButton(
+                        LifeTracingTextButton(
                             modifier = Modifier.semantics { contentDescription = description },
                             enabled = ids != null && onReorder != null,
                             onClick = {
                                 menuOpen = false
                                 if (ids != null) onReorder?.invoke(ids)
                             },
-                        ) { Text(label) }
+                        ) { Text(label, Modifier.describedByParent()) }
                     }
                 }
                 if (changePin != null) {
                     val pin = item.pinnedRank == null && order == null
-                    TextButton(onClick = {
+                    LifeTracingTextButton(onClick = {
                         menuOpen = false
                         changePin(item.id, pin)
                     }) { Text(stringResource(if (pin) R.string.library_pin else R.string.library_unpin)) }
@@ -857,7 +875,7 @@ private fun QuickMainValueCard(
     val parsed = parseLauncherNumber(editor.text, mainValue.displayPrecision)
     val valid = !editor.changed || editor.text.isBlank() || parsed != null
     RecordList(style = RecordStyle.INFO) {
-        Text(target.name, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+        SectionHeading(target.name)
         val initialFocus = remember { FocusRequester() }
         LaunchedEffect(Unit) { initialFocus.requestFocus() }
         val valueState =
@@ -881,10 +899,10 @@ private fun QuickMainValueCard(
             enabled = enabled,
             isError = !valid,
             supportingText = { Text(valueState) },
+            singleLine = true,
+            keyboardOptions = fieldKeyboard(true),
+            trailingIcon = clearValueIcon(editor.text.isNotEmpty(), mainValue.label(), enabled) { onValueChange("") },
         )
-        LifeTracingSecondaryButton(onClick = { onValueChange("") }, enabled = enabled) {
-            Text(stringResource(R.string.manual_history_set_missing))
-        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
             LifeTracingSecondaryButton(
                 onClick = onCancel,
@@ -949,7 +967,7 @@ private fun SequenceStartForm(
 ) {
     val stale = draft.issue == StartOptionsIssue.STALE_TEMPLATE
     val enabled = command == LauncherCommandState.Idle && !stale
-    Text(draft.target.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+    ItemHeading(draft.target.name)
     SequenceStartInputs(
         draft,
         enabled,
@@ -996,6 +1014,7 @@ internal fun SequenceStartInputs(
     onElapsed: (String) -> Unit,
     onOffset: (java.time.ZoneOffset) -> Unit,
 ) {
+    TimeEntryZone(draft.zone)
     val initialFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { initialFocus.requestFocus() }
     TemporalInput(
@@ -1004,7 +1023,7 @@ internal fun SequenceStartInputs(
         modifier = Modifier.focusRequester(initialFocus).testTag("launcher-options-start"),
         enabled = enabled,
         zone = draft.zone,
-        label = { Text(stringResource(R.string.sequence_start_zone, draft.zone.id)) },
+        label = { Text(stringResource(R.string.manual_history_started)) },
     )
     StartOptionsOffsets(R.string.manual_history_started, draft.offsets, draft.startedOffset, enabled, onOffset)
     LifeTracingOutlinedTextField(
@@ -1026,12 +1045,14 @@ private fun StartOptionsForm(
     onAction: (StartActivityAction) -> Unit,
 ) {
     val enabled = command == LauncherCommandState.Idle
-    Text(draft.template.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+    ItemHeading(draft.template.name)
+    TimeEntryZone(draft.zoneId)
     val initialFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { initialFocus.requestFocus() }
     if (draft.template.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING) {
         TemporalInput(
             value = draft.startedText,
+            zone = draft.zoneId,
             onValueChange = { onAction(StartActivityAction.EditOptionStart(it)) },
             modifier = Modifier.fillMaxWidth().focusRequester(initialFocus).testTag("launcher-options-start"),
             enabled = enabled,
@@ -1043,6 +1064,7 @@ private fun StartOptionsForm(
     }
     TemporalInput(
         value = draft.completedText,
+        zone = draft.zoneId,
         onValueChange = { onAction(StartActivityAction.EditOptionEnd(it)) },
         modifier =
             Modifier
@@ -1120,21 +1142,8 @@ private fun StartOptionsOffsets(
     enabled: Boolean,
     choose: (java.time.ZoneOffset) -> Unit,
 ) {
-    offsets.forEachIndexed { index, offset ->
-        val context = stringResource(timestampLabel)
-        val occurrence = offset.occurrenceLabel(index)
-        val accessibleLabel = stringResource(R.string.launcher_offset_choice, context, occurrence)
-        LifeTracingSecondaryButton(
-            onClick = { choose(offset) },
-            enabled = enabled,
-            modifier =
-                Modifier.semantics {
-                    this.selected = selected == offset
-                    contentDescription = accessibleLabel
-                },
-        ) {
-            Text(occurrence + if (selected == offset) " \u2713" else "")
-        }
+    OffsetChoices(stringResource(timestampLabel), offsets, selected, enabled) { _, offset, _ ->
+        OffsetTarget(Modifier) { choose(offset) }
     }
 }
 

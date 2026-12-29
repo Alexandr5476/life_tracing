@@ -22,6 +22,7 @@ import com.alexandr5476.lifetracing.domain.NextRuntimeDeadlineResolver
 import com.alexandr5476.lifetracing.domain.NoLiveTimeAccounting
 import com.alexandr5476.lifetracing.domain.NumberExecutionValue
 import com.alexandr5476.lifetracing.domain.ReusableActivityCatalogItem
+import com.alexandr5476.lifetracing.domain.RuntimeDisplayIdentity
 import com.alexandr5476.lifetracing.domain.RuntimeInsertionPlacement
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceMaterializer
 import com.alexandr5476.lifetracing.domain.SequenceConfigSnapshot
@@ -916,7 +917,12 @@ class ExpandedLiveSequenceControllerTest {
                 withTimeout(1_000) { controller.state.first { !it.commandInFlight } }
 
                 assertEquals(
-                    listOf(ExpandedSequenceCommand.Pause(expanded.runtime.execution.id, Instant.EPOCH.plusSeconds(1))),
+                    listOf(
+                        ExpandedSequenceCommand.Pause(
+                            RuntimeDisplayIdentity.capture(expanded.runtime),
+                            Instant.EPOCH.plusSeconds(1),
+                        ),
+                    ),
                     commands,
                 )
                 assertEquals(submitted, controller.state.value.currentValueDraft)
@@ -967,7 +973,10 @@ class ExpandedLiveSequenceControllerTest {
                 releaseDispatcher.countDown()
 
                 assertEquals(
-                    ExpandedSequenceCommand.Pause(expanded.runtime.execution.id, deadline.minusSeconds(1)),
+                    ExpandedSequenceCommand.Pause(
+                        RuntimeDisplayIdentity.capture(expanded.runtime),
+                        deadline.minusSeconds(1),
+                    ),
                     withTimeout(1_000) { writerEntered.await() },
                 )
             } finally {

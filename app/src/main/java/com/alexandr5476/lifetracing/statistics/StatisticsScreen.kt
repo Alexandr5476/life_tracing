@@ -12,11 +12,9 @@ package com.alexandr5476.lifetracing.statistics
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
@@ -37,13 +35,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.text
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.GlobalStatistics
 import com.alexandr5476.lifetracing.domain.LibraryKindFilter
@@ -53,11 +48,16 @@ import com.alexandr5476.lifetracing.domain.StatisticsSeriesKind
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesPeriodSummary
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesSourceState
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesSummary
+import com.alexandr5476.lifetracing.ui.DisplayValue
+import com.alexandr5476.lifetracing.ui.components.AdaptiveActionRow
 import com.alexandr5476.lifetracing.ui.components.CatalogKindSelector
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
 import com.alexandr5476.lifetracing.ui.components.RecordList
-import com.alexandr5476.lifetracing.ui.shortDuration
+import com.alexandr5476.lifetracing.ui.components.SectionHeading
+import com.alexandr5476.lifetracing.ui.components.readingFocus
+import com.alexandr5476.lifetracing.ui.durationValue
+import com.alexandr5476.lifetracing.ui.spokenText
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.io.Serializable
 
@@ -218,23 +218,19 @@ internal fun StatisticsResultStatus(
     action: @Composable () -> Unit,
 ) {
     val failure = message == R.string.statistics_failure
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            stringResource(message),
-            Modifier.weight(1f).then(modifier).semantics {
-                liveRegion = LiveRegionMode.Polite
-                stateDescription = periodDescription
-                heading()
-            },
-            style = MaterialTheme.typography.titleMedium,
-            color = if (failure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onBackground,
-        )
-        action()
-    }
+    AdaptiveActionRow(
+        label = {
+            SectionHeading(
+                stringResource(message),
+                modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    stateDescription = periodDescription
+                },
+                color = if (failure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onBackground,
+            )
+        },
+        actions = action,
+    )
 }
 
 @Composable
@@ -276,7 +272,7 @@ private fun OverviewStatus(
     StatisticsResultStatus(
         label,
         periodDescription,
-        focus.target(StatisticsOverviewFocusAnchor.STATUS).focusable().testTag(tag),
+        focus.target(StatisticsOverviewFocusAnchor.STATUS).readingFocus().testTag(tag),
     ) {
         StatisticsRefresh(
             admission,
@@ -292,16 +288,16 @@ private fun OverviewStatus(
 private fun GlobalMetrics(global: GlobalStatistics) {
     val locale = LocalConfiguration.current.locales[0]
     RecordList(Modifier.testTag("statistics-global")) {
-        Metric(R.string.statistics_tracked_time, shortDuration(global.totalTrackedDuration))
+        Metric(R.string.statistics_tracked_time, durationValue(global.totalTrackedDuration))
         Metric(R.string.statistics_top_level_executions, statisticsCount(global.topLevelExecutionCount, locale))
         Metric(R.string.statistics_active_days, statisticsCount(global.activeDayCount, locale))
         if (global.activeDayCount > 1) {
             global.averageTrackedMillisecondsPerActiveDay?.let {
-                Metric(R.string.statistics_average_per_active_day, statisticsAverageDuration(it))
+                Metric(R.string.statistics_average_per_active_day, durationValue(statisticsAverageDuration(it)))
             }
         }
         if (!global.totalSequencePauseIdleDuration.isZero) {
-            Metric(R.string.statistics_sequence_pause_idle, shortDuration(global.totalSequencePauseIdleDuration))
+            Metric(R.string.statistics_sequence_pause_idle, durationValue(global.totalSequencePauseIdleDuration))
         }
     }
 }
@@ -329,7 +325,7 @@ private fun SeriesRow(
     RecordList(
         modifier =
             if (oneOff) {
-                modifier.focusable()
+                modifier.readingFocus()
             } else {
                 modifier
                     .semantics {
@@ -352,14 +348,14 @@ private fun SeriesRow(
         Metric(
             R.string.statistics_duration_total,
             if (summary.durationSampleCount == 0L) {
-                stringResource(R.string.statistics_no_duration_samples)
+                DisplayValue(stringResource(R.string.statistics_no_duration_samples))
             } else {
-                shortDuration(summary.totalDuration)
+                durationValue(summary.totalDuration)
             },
         )
         if (samples.hasDistribution) {
             summary.averageDurationMilliseconds?.let {
-                Metric(R.string.statistics_duration_average, statisticsAverageDuration(it))
+                Metric(R.string.statistics_duration_average, durationValue(statisticsAverageDuration(it)))
             }
         }
         Metric(R.string.statistics_active_days, statisticsCount(summary.activeDayCount, locale))
@@ -407,26 +403,30 @@ private fun Metric(
     label: Int,
     value: String,
 ) {
+    Metric(label, DisplayValue(value))
+}
+
+@Composable
+private fun Metric(
+    label: Int,
+    value: DisplayValue,
+) {
     StatisticsMetric(stringResource(label, ""), value)
 }
 
 @Composable
 internal fun StatisticsMetric(
     label: String,
-    value: String,
+    value: DisplayValue,
     modifier: Modifier = Modifier,
 ) {
     val name = label.trimEnd().trimEnd(':')
     FlowRow(
-        modifier.fillMaxWidth().clearAndSetSemantics {
-            text =
-                androidx.compose.ui.text
-                    .AnnotatedString("$name: $value")
-        },
+        modifier.fillMaxWidth().spokenText("$name: ${value.spoken}"),
         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         Text(name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.titleMedium)
+        Text(value.visible, style = MaterialTheme.typography.titleMedium)
     }
 }

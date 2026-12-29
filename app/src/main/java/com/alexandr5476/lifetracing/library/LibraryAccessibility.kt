@@ -43,7 +43,10 @@ internal class LibraryRetryFeedback {
 
 @Composable
 internal fun rememberLibraryRetryFeedback(state: LibraryPresentationState): LibraryRetryFeedback {
-    val feedback = remember(state.folderId, state.query, state.filter) { LibraryRetryFeedback() }
+    val feedback =
+        remember(state.folderId, state.query, state.filter, state.isMutating, state.mutationSuccessGeneration) {
+            LibraryRetryFeedback()
+        }
     val browseReady = state.browse is LibraryLoad.Content
     val searchReady = state.search is LibraryLoad.Content
     val organizationReady = state.organization is LibraryLoad.Content

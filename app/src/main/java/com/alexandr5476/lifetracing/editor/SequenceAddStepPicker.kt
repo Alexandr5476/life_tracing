@@ -9,7 +9,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -34,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
+import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 
 /** The dialog owns native focus; the controller's single-use offer owns insertion and pagination. */
 @Composable
@@ -81,15 +81,16 @@ internal fun SequenceAddStepPicker(
                             ->
                             choice.id.value
                         }) { ordinal, choice ->
+                            val fact = choice.compactFact()
                             val description =
                                 stringResource(
                                     R.string.sequence_step_picker_choice,
                                     ordinal + 1,
                                     choice.name,
-                                    choice.compactFact(),
+                                    fact.spoken,
                                     destination,
                                 )
-                            TextButton(
+                            LifeTracingTextButton(
                                 onClick = {
                                     lease.invoke {
                                         controller.chooseStepInsertion(offer, choice.id)
@@ -100,7 +101,7 @@ internal fun SequenceAddStepPicker(
                             ) {
                                 Column(Modifier.fillMaxWidth()) {
                                     Text(choice.name)
-                                    Text(choice.compactFact(), style = MaterialTheme.typography.bodySmall)
+                                    Text(fact.visible, style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
@@ -138,7 +139,7 @@ internal fun SequenceAddStepPicker(
                                             controller.state.value.activityPickerFailed
                                     },
                                 ) {
-                                    TextButton(modifier = editorFocusTarget(), onClick = {
+                                    LifeTracingTextButton(modifier = editorFocusTarget(), onClick = {
                                         lease.invoke {
                                             if (!controller.state.value.activityPickerFailed) return@invoke
                                             if (state.availableActivities.isEmpty()) {
@@ -167,7 +168,7 @@ internal fun SequenceAddStepPicker(
                                                 state.activityPickerLoading
                                         },
                                     ) {
-                                        TextButton(
+                                        LifeTracingTextButton(
                                             onClick = {
                                                 if (!state.activityPickerLoading) {
                                                     lease.invoke {
@@ -211,7 +212,7 @@ private fun PickerCancel(
             }
         }
     }
-    TextButton(onClick = dismiss, modifier = editorFocusTarget().focusRequester(cancelFocus)) {
+    LifeTracingTextButton(onClick = dismiss, modifier = editorFocusTarget().focusRequester(cancelFocus)) {
         Text(stringResource(R.string.sequence_editor_cancel))
     }
 }

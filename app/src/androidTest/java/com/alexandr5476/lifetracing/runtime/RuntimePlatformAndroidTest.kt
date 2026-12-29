@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
@@ -78,7 +79,13 @@ class RuntimePlatformAndroidTest {
         assertFalse(Manifest.permission.ACCESS_NOTIFICATION_POLICY in permissions)
         assertFalse(Manifest.permission.MODIFY_AUDIO_SETTINGS in permissions)
         // Keep the same receiver assertions on both sides of the API-33 overload boundary.
-        for (receiver in listOf(RuntimeDeadlineReceiver::class.java, RuntimeRecoveryReceiver::class.java)) {
+        val receivers =
+            listOf(
+                RuntimeDeadlineReceiver::class.java,
+                RuntimeRecoveryReceiver::class.java,
+                RuntimeNotificationReceiver::class.java,
+            )
+        for (receiver in receivers) {
             val component = ComponentName(context, receiver)
             val receiverInfo =
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -90,6 +97,13 @@ class RuntimePlatformAndroidTest {
             assertNotNull(receiverInfo)
             assertFalse(receiverInfo.exported)
             assertTrue(receiverInfo.enabled)
+        }
+        for (action in listOf(Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_LOCALE_CHANGED)) {
+            val update = Intent(action).setPackage(context.packageName)
+
+            @Suppress("DEPRECATION")
+            val handlers = context.packageManager.queryBroadcastReceivers(update, 0)
+            assertTrue(action, handlers.any { it.activityInfo.name == RuntimeRecoveryReceiver::class.java.name })
         }
         @Suppress("DEPRECATION")
         val legacyPermissions =

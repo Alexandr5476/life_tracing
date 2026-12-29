@@ -77,6 +77,25 @@ Do not alter a shared component's radius, stroke, typography, or other design pr
 
 If a reference suggests a genuinely useful new variant, introduce it deliberately as a named component/variant rather than creating an ad-hoc one-screen exception.
 
+### Shared Compose entry points
+
+| Change | Shared implementation |
+| --- | --- |
+| Action shape, padding and interaction states | `ui/components/LifeTracingControls.kt` owns the styles for each role, including `LifeTracingPrimaryButton` and `AddIconButton`. Screens choose the role and position. |
+| Selection | `LifeTracingChoiceButton` owns the selected state and the choice indicator. `SelectionMark` also marks menu items and chips. `FilterOption` outlines the active filter without moving nearby options. Keep the localized option label stable as selection changes. |
+| List surface, spacing and row layout | `RecordList` and `CompletedContent` in `ui/components/RecordList.kt`. Day and Plan both use `plan/PlanScreen.kt` → `PlanRows`. |
+| Primary navigation | Mount a single `PrimaryTabs` beside the currently displayed destination in `MainActivity`, including Day. Each tab keeps its Android accessibility identity when a new destination replaces the content. In compact mode, measure the selected label and reserve at least one touch target per neighbouring icon. If even the available width cannot hold the word, use a shaped selection indicator with the full spoken label. The same input boundary covers the tabs and the screen while the timer explanation is open. |
+| Titles and actions | `ui/components/Headings.kt` owns screen, item and section headings. `AdaptiveActionRow` keeps full-size actions beside whole words when they fit and wraps controls below the label when space is limited. Catalog rows reserve reading width for long names and keep the launch icons together. |
+| Previous and next dates | The Day header, calendar, Plan and statistics use `PeriodButton` in `ui/components/Disclosure.kt`. Use `PeriodTitleButton` for selectable dates in Day and Plan. It gives the displayed range the full width between the arrows. Use `periodHeading` to announce the new period while the arrows retain focus. The statistics results announce the selected range themselves. Keep Plan creation beside week navigation, outside the scrolling records. `CalendarText` measures the available width before abbreviating a month. `TemporalValue` uses the same display and reading for an editable date and a read-only boundary. Period navigation and disclosure use the same direction-aware vector. Give the action a localized name and keep decorative glyphs out of accessibility text. |
+| Spoken labels | A clickable parent can identify a whole record or supply the name and state. Use `RecordReading` in `RecordList.kt` to keep the remaining facts audible once. `Modifier.describedByParent()` leaves the visible label in place when an accessible parent already gives its full reading. Check both a filled and an empty input with TalkBack. A single text node with a separate accessible name can be read once, while duplicate labels on parent and child may both be spoken. |
+| Active sequence | `SequenceHeading` places progress by the title. `SequenceStatus` and `CurrentStep` show the state and main reading. Place `StepControls` before `SequenceTimes` so wrapped secondary times do not push commands below the first screen. |
+| Display of elapsed time | `ui/DurationLabel.kt` formats both visible and spoken durations from the same units. Spoken forms use localized plurals. The active card, expanded view and notification derive their primary reading from the domain's `LiveClock.kt`. Android drives the running notification chronometer. |
+| Clock ranges, dates and zones | `ui/HistoricalRange.kt` distinguishes compact clocks from details and comparisons. `history/RecordTiming.kt` lays out the same endpoints for viewing and editing. Its `recordMetrics` gives the Activity, Sequence and performed step the same duration block, with extra pause and wall time only when relevant. Use `DurationMetric` for a labeled value that needs full spoken units. `ui/components/TemporalInput.kt` preserves the original instant until the user changes it. |
+| Library and launcher | `ui/components/Catalog.kt` renders sections and rows. Its `catalogNeedsKeyboardSpace` gives the first search result priority in a short window above the software keyboard. The Library tab bar returns when the keyboard closes. Creation actions scroll after the results in the launcher. `CatalogLabels.kt` disambiguates namesakes by type and place. When the parent already names a label, avoid a second reading from its printed text. `CatalogPolicy.kt` handles membership and pin order. The domain's `LibraryLaunchPolicy.kt` determines available actions. |
+| Confirmations and editors | `ui/components/RecordDialog.kt` groups the object, consequences and actions. `editor/TemplateEditorFrame.kt` keeps the editor title, save controls and errors accessible. |
+
+For visual checks, compare the same record and state at the same width. Repeat with long translations, system font scaling, keyboard focus and both themes. Check the actual tap bounds of neighbouring controls, the reading order and the rendered text.
+
 ## Specific reference notes
 
 `activity-editor-full.png` and `activity-editor-collapsible.png` are two exploratory views of the same conceptual Activity editor.
@@ -107,14 +126,18 @@ Layouts should tolerate realistic Russian/English text-length differences instea
 
 ## Scaling
 
-Future Settings implementation will provide app-level scaling preferences:
+A scrollable record dialog starts with the object heading. The keyboard can focus it without activating a text input. Headings, status and other read-only keyboard destinations share the visible `Modifier.readingFocus()` indication. Prefer a dedicated input as the explicit initial target for a task such as a new name or search.
+
+When saving a preference temporarily disables a focused choice, return keyboard focus to it on publication unless the user has navigated since. Moving to the archive or the continuous measurement switch takes precedence over automatic recovery.
+
+Settings provides two app-level scaling preferences.
 
 | Preference | Minimum | Maximum | Step | Default |
 | --- | ---: | ---: | ---: | ---: |
 | Interface size | 90% | 120% | 5% | 100% |
 | Text size | 90% | 130% | 5% | 100% |
 
-These preferences are additive to Android system display and font scaling; app-level text scale must never neutralize or replace system accessibility font scaling. Layouts must reflow without assuming a fixed text height. Design-reference screenshots represent only the 100% / 100% baseline. Implementation is deferred until the Settings feature.
+These preferences are additive to Android system display and font scaling; app-level text scale must never neutralize or replace system accessibility font scaling. Layouts must reflow without assuming a fixed text height. Design-reference screenshots represent only the 100% / 100% baseline.
 
 ## Motion
 

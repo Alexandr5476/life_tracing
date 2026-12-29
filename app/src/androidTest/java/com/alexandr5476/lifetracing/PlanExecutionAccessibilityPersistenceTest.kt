@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -194,7 +195,7 @@ class PlanExecutionAccessibilityPersistenceTest {
                         ).snapshot as FocusedPlanAction.Snapshot.Activity
                 ).value
             val field = snapshot.fields.single()
-            val label = compose.activity.getString(R.string.plan_execution_main_value, "Amount kg")
+            val label = compose.activity.getString(R.string.field_main_value, "Amount kg")
             compose
                 .onNode(hasText(label) and hasSetTextAction())
                 .performSemanticsAction(SemanticsActions.RequestFocus)
@@ -214,7 +215,12 @@ class PlanExecutionAccessibilityPersistenceTest {
                     ).scaledValue,
                 )
                 if (edit.isEmpty()) {
-                    invoke(compose.activity.getString(R.string.plan_execution_field_missing, label))
+                    val clearLabel = compose.activity.getString(R.string.field_clear, label)
+                    compose
+                        .onNode(hasContentDescription(clearLabel) and hasClickAction())
+                        .revealInViewport()
+                        .performSemanticsAction(SemanticsActions.OnClick)
+                    compose.onNode(hasContentDescription(clearLabel)).assertDoesNotExist()
                 } else {
                     set(label, edit)
                 }
@@ -284,14 +290,14 @@ class PlanExecutionAccessibilityPersistenceTest {
             val first = offsetLabel(true, false, "-04:00")
             val second = offsetLabel(false, true, "-05:00")
             compose
-                .onNode(hasText(first) and hasClickAction())
+                .onNode(hasContentDescription(first) and hasClickAction())
                 .assertIsNotSelected()
                 .performSemanticsAction(SemanticsActions.RequestFocus)
             assertNull(f.session.timeDraft?.startedOffset)
-            invoke(first)
-            invoke(second)
-            compose.onNode(hasText(first, substring = true) and hasClickAction()).assertIsSelected()
-            compose.onNode(hasText(second, substring = true) and hasClickAction()).assertIsSelected()
+            choose(first)
+            choose(second)
+            compose.onNode(hasContentDescription(first) and hasClickAction()).assertIsSelected()
+            compose.onNode(hasContentDescription(second) and hasClickAction()).assertIsSelected()
             assertEquals(ZoneOffset.ofHours(-4), f.session.timeDraft?.startedOffset)
             assertEquals(ZoneOffset.ofHours(-5), f.session.timeDraft?.completedOffset)
             invoke(R.string.plan_time_entry_save)
@@ -318,7 +324,7 @@ class PlanExecutionAccessibilityPersistenceTest {
             compose.runOnIdle { f.controller.launchTimeEntry(old, confirmOverlap = true) }
             assertTrue(f.writes.isEmpty())
             assertNull(f.session.timeDraft?.completedOffset)
-            invoke(offsetLabel(false, true, "-05:00"))
+            choose(offsetLabel(false, true, "-05:00"))
             invoke(R.string.plan_time_entry_save)
             compose.waitUntil(10_000) { f.controller.state.value.command is PlanExecutionCommandState.Overlap }
             val current = (f.controller.state.value.command as PlanExecutionCommandState.Overlap).request
@@ -457,13 +463,20 @@ class PlanExecutionAccessibilityPersistenceTest {
         }
     }
 
+    private fun choose(label: String) {
+        compose
+            .onNode(hasContentDescription(label) and hasClickAction())
+            .revealInViewport()
+            .performSemanticsAction(SemanticsActions.OnClick)
+    }
+
     private fun offsetLabel(
         start: Boolean,
         second: Boolean,
         offset: String,
     ): String =
         compose.activity.getString(
-            R.string.plan_execution_offset,
+            R.string.offset_choice,
             compose.activity.getString(
                 if (start) R.string.plan_time_entry_start else R.string.plan_time_entry_completion,
             ),

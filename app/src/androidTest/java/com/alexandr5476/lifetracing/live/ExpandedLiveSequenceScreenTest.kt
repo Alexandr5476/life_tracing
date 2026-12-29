@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
@@ -19,10 +20,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -45,6 +48,8 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.test.platform.app.InstrumentationRegistry
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.controlLabels
+import com.alexandr5476.lifetracing.currentAccessibilityNodes
 import com.alexandr5476.lifetracing.domain.ActiveSequenceRuntime
 import com.alexandr5476.lifetracing.domain.ActiveSequenceState
 import com.alexandr5476.lifetracing.domain.ActiveSession
@@ -54,9 +59,12 @@ import com.alexandr5476.lifetracing.domain.ActivityConfigSnapshot
 import com.alexandr5476.lifetracing.domain.ActivityExecutionFactory
 import com.alexandr5476.lifetracing.domain.ActivityExecutionId
 import com.alexandr5476.lifetracing.domain.ActivityExecutionTransitions
+import com.alexandr5476.lifetracing.domain.ActivitySnapshotCategoryOption
+import com.alexandr5476.lifetracing.domain.ActivitySnapshotCategoryOptionId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotField
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
+import com.alexandr5476.lifetracing.domain.CategoryExecutionValue
 import com.alexandr5476.lifetracing.domain.EffectiveSequenceStepSettings
 import com.alexandr5476.lifetracing.domain.ExpandedLiveSequence
 import com.alexandr5476.lifetracing.domain.ExpandedLiveSequenceOccurrence
@@ -76,6 +84,7 @@ import com.alexandr5476.lifetracing.domain.SequenceOccurrenceId
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotId
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotNodeId
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotSettings
+import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.TimerZeroBehavior
 import com.alexandr5476.lifetracing.ui.PrimaryWorkflowAppearance
@@ -123,11 +132,11 @@ class ExpandedLiveSequenceScreenTest {
         composeRule
             .onNodeWithTag("expanded-sequence-value-occurrence-0-value", useUnmergedTree = true)
             .revealInViewport()
-            .assertTextEquals(string(R.string.expanded_sequence_field_value, "Value", "0"))
+            .assertTextEquals(string(R.string.field_value, "Value", "0"))
             .assertIsDisplayed()
         composeRule.onLazyNode(hasText("Activity 1")).assertIsDisplayed()
         composeRule
-            .onNodeWithText(string(R.string.expanded_sequence_repeat_iteration, 2))
+            .onNodeWithText(string(R.string.history_repeat_iteration, 2))
             .revealInViewport()
             .assertIsDisplayed()
         composeRule
@@ -143,7 +152,7 @@ class ExpandedLiveSequenceScreenTest {
         composeRule
             .onNodeWithTag("expanded-sequence-value-occurrence-2-value", useUnmergedTree = true)
             .revealInViewport()
-            .assertTextEquals(string(R.string.expanded_sequence_field_value, "Value", "5"))
+            .assertTextEquals(string(R.string.field_value, "Value", "5"))
             .assertIsDisplayed()
         composeRule
             .onNode(hasScrollAction())
@@ -245,6 +254,7 @@ class ExpandedLiveSequenceScreenTest {
 
     @Test
     fun currentValueControlsAreDisabledWhileACommandIsInFlight() {
+        val option = ActivitySnapshotCategoryOption(ActivitySnapshotCategoryOptionId("chosen"), null, 0, "Choice")
         val fields =
             listOf(
                 ActivitySnapshotField(
@@ -268,12 +278,21 @@ class ExpandedLiveSequenceScreenTest {
                     2,
                     "Category",
                     type = com.alexandr5476.lifetracing.domain.CustomFieldType.CATEGORY,
-                    categoryOptions = emptyList(),
+                    categoryOptions = listOf(option),
                 ),
             )
         val expanded = expanded(2, fields)
         val current = expanded.occurrences.single { it.occurrence.status == RuntimeOccurrenceStatus.CURRENT }
-        val draft = CurrentValueDraft(current.occurrence.id, emptyMap(), emptyMap())
+        val draft =
+            CurrentValueDraft(
+                current.occurrence.id,
+                mapOf(
+                    fields[0].id to NumberExecutionValue(fields[0].id, 0),
+                    fields[1].id to TextExecutionValue(fields[1].id, ""),
+                    fields[2].id to CategoryExecutionValue(fields[2].id, option.id),
+                ),
+                mapOf(fields[0].id to "0"),
+            )
         composeRule.setContent {
             LifeTracingTheme {
                 ExpandedLiveSequenceScreen(
@@ -294,9 +313,13 @@ class ExpandedLiveSequenceScreenTest {
             composeRule
                 .onLazyNode(hasTestTag("expanded-sequence-current-value-${field.id.value}"))
                 .assertIsNotEnabled()
-            composeRule
-                .onLazyNode(hasTestTag("expanded-sequence-current-missing-${field.id.value}"))
-                .assertIsNotEnabled()
+            if (field.type == com.alexandr5476.lifetracing.domain.CustomFieldType.CATEGORY) {
+                composeRule.onNode(isPopup()).assertDoesNotExist()
+            } else {
+                composeRule
+                    .onLazyNode(hasTestTag("expanded-sequence-current-missing-${field.id.value}"))
+                    .assertIsNotEnabled()
+            }
         }
     }
 
@@ -314,7 +337,7 @@ class ExpandedLiveSequenceScreenTest {
             }
         }
         composeRule.onNodeWithTag("expanded-sequence-global-actions").assertDoesNotExist()
-        composeRule.onNodeWithText(string(R.string.expanded_sequence_complete)).assertDoesNotExist()
+        composeRule.onNodeWithText(string(R.string.daily_complete_step)).assertDoesNotExist()
     }
 
     @Test
@@ -355,41 +378,41 @@ class ExpandedLiveSequenceScreenTest {
     fun runningCurrentHasExplicitStateAndCompleteAndPause() =
         assertState(
             ActiveSequenceState.RUNNING_CURRENT,
-            R.string.expanded_sequence_running_current,
-            R.string.expanded_sequence_complete,
-            R.string.expanded_sequence_pause,
+            R.string.daily_sequence_running_current,
+            R.string.daily_complete_step,
+            R.string.daily_pause,
         )
 
     @Test
     fun pausedCurrentHasExplicitStateAndOnlyResume() =
         assertState(
             ActiveSequenceState.PAUSED_CURRENT,
-            R.string.expanded_sequence_paused_current,
-            R.string.expanded_sequence_resume,
+            R.string.daily_sequence_paused_current,
+            R.string.daily_resume,
         )
 
     @Test
     fun waitingNextHasExplicitNoCurrentStateAndStartNext() =
         assertState(
             ActiveSequenceState.WAITING_NEXT,
-            R.string.expanded_sequence_waiting_next,
-            R.string.expanded_sequence_start_next,
+            R.string.daily_waiting,
+            R.string.daily_start_next,
         )
 
     @Test
     fun runningCountdownHasExplicitNoCurrentStateAndPause() =
         assertState(
             ActiveSequenceState.RUNNING_TRANSITION_COUNTDOWN,
-            R.string.expanded_sequence_running_countdown,
-            R.string.expanded_sequence_pause,
+            R.string.daily_sequence_running_transition,
+            R.string.daily_pause,
         )
 
     @Test
     fun pausedCountdownHasExplicitNoCurrentStateAndResume() =
         assertState(
             ActiveSequenceState.PAUSED_TRANSITION_COUNTDOWN,
-            R.string.expanded_sequence_paused_countdown,
-            R.string.expanded_sequence_resume,
+            R.string.daily_sequence_paused_transition,
+            R.string.daily_resume,
         )
 
     private fun assertState(
@@ -403,13 +426,55 @@ class ExpandedLiveSequenceScreenTest {
         composeRule.setContent {
             LifeTracingTheme { ExpandedLiveSequenceScreen(state.value, controller, {}, 0) }
         }
-        composeRule.onNodeWithTag("expanded-sequence-state").assertTextEquals(string(label))
+        composeRule
+            .onNodeWithTag("expanded-heading")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, string(label)))
+        if (runtimeState == ActiveSequenceState.RUNNING_CURRENT) {
+            composeRule.onNodeWithText(string(label)).assertDoesNotExist()
+            val identity = string(R.string.daily_current_occurrence, 2, "Activity 1")
+            val step =
+                composeRule.currentAccessibilityNodes().single {
+                    it.isClickable && identity in it.controlLabels()
+                }
+            val labels = step.controlLabels()
+            assertEquals(labels.toString(), 1, labels.count { it.startsWith(string(R.string.day_current_step)) })
+            val current = composeRule.onNodeWithText("Activity 1", useUnmergedTree = true).assertIsDisplayed()
+            val finish = composeRule.onNodeWithText(string(R.string.daily_complete_step)).assertIsDisplayed()
+            assertTrue(current.getUnclippedBoundsInRoot().bottom <= finish.getUnclippedBoundsInRoot().top)
+        }
+        if (runtimeState == ActiveSequenceState.PAUSED_CURRENT ||
+            runtimeState == ActiveSequenceState.PAUSED_TRANSITION_COUNTDOWN
+        ) {
+            composeRule.onNodeWithText(string(R.string.daily_paused)).assertIsDisplayed()
+        }
+        if (runtimeState == ActiveSequenceState.WAITING_NEXT) {
+            composeRule.onNodeWithText(string(R.string.daily_waiting)).assertIsDisplayed()
+        }
+        if (!expandedActions(runtimeState).editCurrentValues) {
+            val upcoming = expanded.occurrences.first { it.occurrence.status == RuntimeOccurrenceStatus.NOT_STARTED }
+            val target = composeRule.onNodeWithText(upcoming.activity.name, useUnmergedTree = true).assertIsDisplayed()
+            // A screen reader can identify which step uses the configured stopwatch.
+            composeRule
+                .onNode(hasText(upcoming.activity.name) and hasClickAction())
+                .assert(hasContentDescription(string(R.string.expanded_sequence_stopwatch)))
+            val step =
+                composeRule.currentAccessibilityNodes().single { node ->
+                    node.isClickable && node.controlLabels().any { upcoming.activity.name in it }
+                }
+            val labels = step.controlLabels()
+            assertEquals(labels.toString(), 1, labels.count { upcoming.activity.name in it })
+            val button = composeRule.onNodeWithText(string(controls.first())).assertIsDisplayed()
+            assertTrue(
+                "The next occurrence must be identified once above its command",
+                target.getUnclippedBoundsInRoot().bottom <= button.getUnclippedBoundsInRoot().top,
+            )
+        }
         val primary =
             listOf(
-                R.string.expanded_sequence_complete,
-                R.string.expanded_sequence_pause,
-                R.string.expanded_sequence_resume,
-                R.string.expanded_sequence_start_next,
+                R.string.daily_complete_step,
+                R.string.daily_pause,
+                R.string.daily_resume,
+                R.string.daily_start_next,
             )
         primary.forEach {
             if (it in controls) {
@@ -435,10 +500,10 @@ class ExpandedLiveSequenceScreenTest {
                 )
             }
         }
-        composeRule.onNodeWithText(string(R.string.expanded_sequence_complete)).assertDoesNotExist()
+        composeRule.onNodeWithText(string(R.string.daily_complete_step)).assertDoesNotExist()
         composeRule
             .onNodeWithText(
-                string(R.string.expanded_sequence_active_time, string(R.string.expanded_sequence_timing_unavailable)),
+                string(R.string.daily_timing_unavailable),
             ).assertIsDisplayed()
     }
 
@@ -545,14 +610,15 @@ class ExpandedLiveSequenceScreenTest {
         composeRule
             .onLazyNode(hasTestTag("expanded-sequence-current-value-${field.id.value}"))
             .performTextReplacement("invalid")
-        composeRule.onLazyNode(hasText(string(R.string.expanded_sequence_complete))).assertIsNotEnabled()
+        composeRule.onLazyNode(hasText(string(R.string.daily_complete_step))).assertIsNotEnabled()
         composeRule
             .onLazyNode(hasText(string(R.string.expanded_sequence_save_values)))
             .assertIsNotEnabled()
         assertTrue(commands.isEmpty())
         composeRule
-            .onLazyNode(hasContentDescription(string(R.string.expanded_sequence_missing_field, "Value")))
+            .onLazyNode(hasContentDescription(string(R.string.field_clear, "Value")))
             .performClick()
+        composeRule.onNodeWithTag("expanded-sequence-current-missing-${field.id.value}").assertDoesNotExist()
         assertEquals(
             null,
             controller.state.value.currentValueDraft!!
@@ -653,12 +719,18 @@ class ExpandedLiveSequenceScreenTest {
         assertTrue(commands.isEmpty())
         composeRule.onNode(hasText("Choice") and hasAnyAncestor(isPopup())).performClick()
         composeRule
-            .onLazyNode(hasContentDescription(string(R.string.expanded_sequence_field_value, "Effort", "Choice")))
+            .onLazyNode(hasContentDescription(string(R.string.field_value, "Effort", "Choice")))
             .performClick()
         composeRule.onNode(hasText("Choice") and hasAnyAncestor(isPopup())).assertIsSelected()
         composeRule.onNode(hasText("Choice") and hasAnyAncestor(isPopup())).performClick()
+        composeRule.onLazyNode(hasTestTag("expanded-sequence-current-value-category")).performClick()
         composeRule
-            .onLazyNode(hasContentDescription(string(R.string.expanded_sequence_missing_field, "Effort")))
+            .onNode(
+                hasContentDescription(
+                    string(R.string.field_value, "Effort", string(R.string.manual_history_set_missing)),
+                ) and
+                    hasAnyAncestor(isPopup()),
+            ).assertIsNotSelected()
             .performClick()
         assertEquals(
             null,
@@ -671,7 +743,7 @@ class ExpandedLiveSequenceScreenTest {
             .onLazyNode(hasTestTag("expanded-sequence-current-value-number"))
             .performTextReplacement("0")
         assertTrue(commands.isEmpty())
-        composeRule.onLazyNode(hasText(string(R.string.expanded_sequence_complete))).performClick()
+        composeRule.onLazyNode(hasText(string(R.string.daily_complete_step))).performClick()
         val values = (commands.single() as ExpandedSequenceCommand.Complete).values.associateBy { it.snapshotFieldId }
         assertEquals(
             com.alexandr5476.lifetracing.domain
@@ -722,20 +794,20 @@ class ExpandedLiveSequenceScreenTest {
         val commands = mutableListOf<ExpandedSequenceCommand>()
         val controller = controller(expanded, commands)
         composeRule.setContent { LifeTracingTheme { ExpandedLiveSequenceRoute(controller, {}, {}) } }
-        composeRule.onNodeWithText(string(R.string.expanded_sequence_complete)).assertIsEnabled()
+        composeRule.onNodeWithText(string(R.string.daily_complete_step)).assertIsEnabled()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_save_values)).assertDoesNotExist()
-        composeRule.onLazyNode(hasText(string(R.string.expanded_sequence_no_live))).assertIsDisplayed()
+        composeRule.onLazyNode(hasText(string(R.string.daily_no_live_current_step))).assertIsDisplayed()
         if (withMainValue) {
             composeRule
                 .onLazyNode(hasTestTag("expanded-sequence-current-value-value"))
                 .assertTextContains("6")
-                .assertTextContains(string(R.string.expanded_sequence_main_value_field, "Value"))
+                .assertTextContains(string(R.string.field_main_value, "Value"))
             composeRule
                 .onLazyNode(
                     hasContentDescription(
                         string(
-                            R.string.expanded_sequence_missing_field,
-                            string(R.string.expanded_sequence_main_value_field, "Value"),
+                            R.string.field_clear,
+                            string(R.string.field_main_value, "Value"),
                         ),
                     ),
                 ).assertIsEnabled()
@@ -750,6 +822,15 @@ class ExpandedLiveSequenceScreenTest {
         val commands = mutableListOf<ExpandedSequenceCommand>()
         val controller = controller(base, commands)
         composeRule.setContent { LifeTracingTheme { ExpandedLiveSequenceScreen(state.value, controller, {}, 0) } }
+        val identity = string(R.string.expanded_sequence_occurrence_identity, "Activity 0", 1)
+        composeRule.onLazyNode(hasContentDescription(string(R.string.expanded_sequence_row_actions, identity)))
+        val completed =
+            composeRule.currentAccessibilityNodes().single { node ->
+                node.isClickable && node.controlLabels().any { identity in it }
+            }
+        val labels = completed.controlLabels()
+        assertEquals(labels.toString(), 1, labels.count { "Activity 0" in it })
+        assertTrue(labels.any { "Frozen note" in it })
         for (placement in validRuntimePlacements(ActiveSequenceState.RUNNING_CURRENT)) {
             composeRule
                 .onLazyNode(
@@ -831,13 +912,13 @@ class ExpandedLiveSequenceScreenTest {
         composeRule.runOnIdle { gate.complete(Unit) }
         composeRule.onNodeWithText(string(R.string.expanded_sequence_read_failure)).assertIsDisplayed()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_retry)).performClick()
-        composeRule.onNodeWithTag("expanded-sequence-state").assertExists()
+        composeRule.onNodeWithTag("expanded-heading").assertExists()
         composeRule.runOnIdle {
             stale = true
             controller.refresh()
         }
         composeRule.onNodeWithTag("expanded-sequence-global-actions").assertDoesNotExist()
-        composeRule.onNodeWithText(string(R.string.expanded_sequence_complete)).assertDoesNotExist()
+        composeRule.onNodeWithText(string(R.string.daily_complete_step)).assertDoesNotExist()
         composeRule.runOnIdle { assertEquals(1, exits) }
         assertTrue(commands.isEmpty())
     }
@@ -951,7 +1032,7 @@ class ExpandedLiveSequenceScreenTest {
             val accent = appearance.preferences.accentPaletteId.toAccentPalette()
             val dark = appearance == PrimaryWorkflowAppearance.RussianMaximum
             val colors = if (dark) accent.dark else accent.light
-            val identity = label(R.string.expanded_sequence_occurrence_identity, name, 2)
+            val identity = label(R.string.daily_current_occurrence, 2, name)
             composeRule
                 .onLazyNode(hasContentDescription(identity), useUnmergedTree = true)
                 .assertTextFullyVisible()
@@ -959,27 +1040,25 @@ class ExpandedLiveSequenceScreenTest {
                 composeRule
                     .onLazyNode(
                         hasContentDescription(
-                            label(
-                                R.string.expanded_sequence_stopwatch_elapsed,
-                                label(R.string.expanded_sequence_timing_unavailable),
-                            ),
+                            label(R.string.daily_stopwatch_elapsed, label(R.string.daily_timing_unavailable)),
                         ),
                         useUnmergedTree = true,
                     ).assertTextFullyVisible()
             assertEquals(colors.onPrimaryContainer, timing.layoutInput.style.color)
             composeRule
-                .onLazyNode(hasText(label(R.string.expanded_sequence_field_value, field, "6")))
+                .onLazyNode(hasText(field), useUnmergedTree = true)
                 .assertTextFullyVisible()
+            composeRule.onLazyNode(hasTestTag("expanded-sequence-current-value-value")).assertTextContains("6")
             val missing =
                 composeRule
-                    .onLazyNode(hasText(label(R.string.expanded_sequence_set_missing)) and hasClickAction())
+                    .onLazyNode(hasContentDescription(label(R.string.field_clear, field)) and hasClickAction())
                     .assertIsDisplayed()
                     .assertIsEnabled()
             val image = missing.captureToImage().toPixelMap()
-            // The TextButton is transparent. Its padding shows the surface underneath the label.
+            // The clear icon uses a transparent target. Its padding exposes the field surface.
             assertEquals(if (dark) Color(0xFF171717) else Color(0xFFF1F4F9), image[1, 1])
             composeRule
-                .onLazyNode(hasText(label(R.string.expanded_sequence_complete)) and hasClickAction())
+                .onLazyNode(hasText(label(R.string.daily_complete_step)) and hasClickAction())
                 .assertIsDisplayed()
                 .assertIsEnabled()
             composeRule
@@ -1056,15 +1135,15 @@ class ExpandedLiveSequenceScreenTest {
 
             val complete =
                 composeRule
-                    .onLazyNode(hasText(context.getString(R.string.expanded_sequence_complete)))
+                    .onLazyNode(hasText(context.getString(R.string.daily_complete_step)))
             complete.assertIsDisplayed()
             val pause =
                 composeRule
-                    .onLazyNode(hasText(context.getString(R.string.expanded_sequence_pause)))
+                    .onLazyNode(hasText(context.getString(R.string.daily_pause)))
             pause.assertIsDisplayed()
             val completeBounds = complete.fetchSemanticsNode().touchBoundsInRoot
             val pauseBounds = pause.fetchSemanticsNode().touchBoundsInRoot
-            assertTrue(completeBounds.bottom <= pauseBounds.top || completeBounds.right <= pauseBounds.left)
+            assertTrue("Pause and completion need separate touch targets", !completeBounds.overlaps(pauseBounds))
             composeRule
                 .onLazyNode(hasTestTag("expanded-sequence-global-actions"))
                 .assertIsDisplayed()
@@ -1373,7 +1452,7 @@ class ExpandedLiveSequenceScreenTest {
                     Triple(
                         noLive,
                         CurrentValueDraft(noLive.occurrence.id, mapOf(field.id to null), emptyMap()),
-                        context.getString(R.string.expanded_sequence_missing),
+                        context.getString(R.string.field_missing),
                     ),
                     Triple(
                         noLive,
@@ -1413,7 +1492,7 @@ class ExpandedLiveSequenceScreenTest {
                             .single()
                             .isMainValue
                     ) {
-                        context.getString(R.string.expanded_sequence_main_value_field, "Quantity kg")
+                        context.getString(R.string.field_main_value, "Quantity kg")
                     } else {
                         "Quantity kg"
                     }
@@ -1647,11 +1726,11 @@ class ExpandedLiveSequenceScreenTest {
             when (runtimeState) {
                 ActiveSequenceState.RUNNING_CURRENT,
                 ActiveSequenceState.RUNNING_TRANSITION_COUNTDOWN,
-                -> R.string.expanded_sequence_pause
+                -> R.string.daily_pause
                 ActiveSequenceState.PAUSED_CURRENT,
                 ActiveSequenceState.PAUSED_TRANSITION_COUNTDOWN,
-                -> R.string.expanded_sequence_resume
-                ActiveSequenceState.WAITING_NEXT -> R.string.expanded_sequence_start_next
+                -> R.string.daily_resume
+                ActiveSequenceState.WAITING_NEXT -> R.string.daily_start_next
             }
         val oldClick =
             composeRule
@@ -1713,10 +1792,10 @@ class ExpandedLiveSequenceScreenTest {
                     )
                 if (failed) retry.assertIsEnabled() else retry.assertDoesNotExist()
                 listOf(
-                    R.string.expanded_sequence_pause,
-                    R.string.expanded_sequence_resume,
-                    R.string.expanded_sequence_complete,
-                    R.string.expanded_sequence_start_next,
+                    R.string.daily_pause,
+                    R.string.daily_resume,
+                    R.string.daily_complete_step,
+                    R.string.daily_start_next,
                     R.string.expanded_sequence_make_next,
                     R.string.expanded_sequence_go_now,
                     R.string.expanded_sequence_confirm,
@@ -1761,11 +1840,11 @@ class ExpandedLiveSequenceScreenTest {
         assertOnlyNavigationAndFeedback(false)
         composeRule.runOnIdle { pending!!.complete(ExpandedLiveSequenceRead.Active(recovered)) }
         // Revalidation preserves the occurrence viewport; navigate to the recovered header action.
-        val resume = composeRule.onLazyNode(hasText(string(R.string.expanded_sequence_resume)))
+        val resume = composeRule.onLazyNode(hasText(string(R.string.daily_resume)))
         resume.assertIsEnabled()
-        composeRule.onNodeWithText(string(R.string.expanded_sequence_pause)).assertDoesNotExist()
-        composeRule.onNodeWithText(string(R.string.expanded_sequence_complete)).assertDoesNotExist()
-        composeRule.onNodeWithText(string(R.string.expanded_sequence_start_next)).assertDoesNotExist()
+        composeRule.onNodeWithText(string(R.string.daily_pause)).assertDoesNotExist()
+        composeRule.onNodeWithText(string(R.string.daily_complete_step)).assertDoesNotExist()
+        composeRule.onNodeWithText(string(R.string.daily_start_next)).assertDoesNotExist()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_confirm)).assertDoesNotExist()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_add)).assertDoesNotExist()
         composeRule.runOnIdle {

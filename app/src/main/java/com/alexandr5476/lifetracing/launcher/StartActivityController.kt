@@ -11,7 +11,6 @@
 
 package com.alexandr5476.lifetracing.launcher
 
-import com.alexandr5476.lifetracing.domain.ActiveSession
 import com.alexandr5476.lifetracing.domain.ActivityEntryValue
 import com.alexandr5476.lifetracing.domain.ActivityExecutionId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
@@ -29,6 +28,7 @@ import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
 import com.alexandr5476.lifetracing.domain.LiveSessionConflictException
 import com.alexandr5476.lifetracing.domain.PlanHistoricalOverlapException
+import com.alexandr5476.lifetracing.domain.RuntimeDisplayIdentity
 import com.alexandr5476.lifetracing.domain.SequenceExecutionId
 import com.alexandr5476.lifetracing.domain.StaleLauncherTargetException
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
@@ -248,7 +248,7 @@ sealed interface StartActivityAction {
     data object RetryLaunch : StartActivityAction
 
     data class ConfirmSwitch(
-        val expected: ActiveSession?,
+        val expected: RuntimeDisplayIdentity?,
     ) : StartActivityAction
 
     data class OpenOptions(
@@ -433,7 +433,7 @@ class StartActivityController internal constructor(
     private val readActivityTemplate: suspend (ActivityTemplateId) -> ActivityTemplate? = { null },
     private val overlapsCompletedHistory: suspend (Instant, Instant) -> Boolean = { _, _ -> false },
     internal val liveSwitchPreviews: kotlinx.coroutines.flow.Flow<LiveSwitchPreview?> = emptyLiveSwitchPreviews,
-    private val switchLive: suspend (ActiveSession, LauncherDurableCommand) -> LauncherCommit =
+    private val switchLive: suspend (RuntimeDisplayIdentity, LauncherDurableCommand) -> LauncherCommit =
         { _, _ -> error("Switch unavailable") },
     private val hasBrowseableContents: suspend () -> Boolean = { true },
     private val setPinned: suspend (LibraryTemplateId, Boolean) -> Unit = { _, _ -> error("Pinning unavailable") },
@@ -466,9 +466,9 @@ class StartActivityController internal constructor(
     private var preflightHandle: PreflightHandle? = null
     private var lastOverride: QuickMainValueOverride? = null
 
-    @Volatile private var approvedSwitch: Pair<Long, ActiveSession>? = null
+    @Volatile private var approvedSwitch: Pair<Long, RuntimeDisplayIdentity>? = null
 
-    private fun nextAttempt(expected: ActiveSession?): Long =
+    private fun nextAttempt(expected: RuntimeDisplayIdentity?): Long =
         attemptGeneration.incrementAndGet().also { attempt ->
             approvedSwitch = expected?.let { attempt to it }
         }
@@ -484,7 +484,7 @@ class StartActivityController internal constructor(
     private var pendingCreation: AuthoredLaunch? = null
     internal val creationName: String? get() = pendingCreation?.name
 
-    private fun confirmSwitch(expected: ActiveSession?) {
+    private fun confirmSwitch(expected: RuntimeDisplayIdentity?) {
         synchronized(lifecycleLock) {
             if (closed || !visible) return
             val state = mutableState.value
@@ -853,7 +853,7 @@ class StartActivityController internal constructor(
         }
     }
 
-    private fun executeOneOff(expected: ActiveSession? = null) {
+    private fun executeOneOff(expected: RuntimeDisplayIdentity? = null) {
         synchronized(lifecycleLock) {
             if (closed || !visible || mutableState.value.command != LauncherCommandState.Idle) return
             val draft = mutableState.value.oneOff ?: return
@@ -1053,7 +1053,7 @@ class StartActivityController internal constructor(
 
     private fun submitSequenceOptions(
         draft: CatalogSequenceStart,
-        expected: ActiveSession?,
+        expected: RuntimeDisplayIdentity?,
     ) {
         synchronized(lifecycleLock) {
             val state = mutableState.value
@@ -1131,7 +1131,7 @@ class StartActivityController internal constructor(
 
     private fun submitOptions(
         approvedOverlap: Boolean,
-        expected: ActiveSession? = null,
+        expected: RuntimeDisplayIdentity? = null,
     ) {
         mutableState.value.sequenceOptions?.let {
             submitSequenceOptions(it, expected)
@@ -1233,29 +1233,7 @@ class StartActivityController internal constructor(
             mutableState.update { state ->
                 val draft = (state.options as? LauncherLoad.Content)?.value ?: return@update state
                 state.copy(
-                    options =
-                        LauncherLoad.Content(
-                            draft.copy(
-                                issue = invalid.issue,
-                                stale = draft.stale || invalid.issue == StartOptionsIssue.STALE_TEMPLATE,
-                                startedOffsets =
-                                    if (invalid.issue ==
-                                        StartOptionsIssue.AMBIGUOUS_START
-                                    ) {
-                                        invalid.offsets
-                                    } else {
-                                        draft.startedOffsets
-                                    },
-                                completedOffsets =
-                                    if (invalid.issue ==
-                                        StartOptionsIssue.AMBIGUOUS_END
-                                    ) {
-                                        invalid.offsets
-                                    } else {
-                                        draft.completedOffsets
-                                    },
-                            ),
-                        ),
+                    options = LauncherLoad.Content(draft.reviewIssue(invalid, zoneId)),
                     command = LauncherCommandState.Idle,
                 )
             }
@@ -1351,7 +1329,7 @@ class StartActivityController internal constructor(
 
     internal fun launchCreation(
         creation: AuthoredLaunch,
-        expected: ActiveSession? = null,
+        expected: RuntimeDisplayIdentity? = null,
     ) {
         synchronized(lifecycleLock) {
             if (closed || !visible || mutableState.value.command != LauncherCommandState.Idle) return
@@ -1387,7 +1365,7 @@ class StartActivityController internal constructor(
 
     private fun launch(
         override: QuickMainValueOverride?,
-        expected: ActiveSession? = null,
+        expected: RuntimeDisplayIdentity? = null,
     ) {
         val target = (mutableState.value.selected as? LauncherLoad.Content)?.value ?: return
         synchronized(lifecycleLock) {

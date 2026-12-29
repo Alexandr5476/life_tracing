@@ -11,7 +11,6 @@
 package com.alexandr5476.lifetracing.editor
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,11 +28,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -55,20 +54,20 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.LocalPinnableContainer
+import androidx.compose.ui.layout.PinnableContainer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -85,19 +84,25 @@ import com.alexandr5476.lifetracing.domain.StepActivityDraft
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.TimerZeroBehavior
 import com.alexandr5476.lifetracing.domain.firstEffectiveStep
+import com.alexandr5476.lifetracing.launcher.AuthoredLaunch
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
+import com.alexandr5476.lifetracing.ui.DisplayValue
 import com.alexandr5476.lifetracing.ui.components.LabeledCheckbox
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
+import com.alexandr5476.lifetracing.ui.components.LifeTracingIconButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
 import com.alexandr5476.lifetracing.ui.components.RecordLabel
 import com.alexandr5476.lifetracing.ui.components.RecordList
 import com.alexandr5476.lifetracing.ui.components.RecordStyle
+import com.alexandr5476.lifetracing.ui.components.SectionHeading
 import com.alexandr5476.lifetracing.ui.components.dialogPresentation
-import com.alexandr5476.lifetracing.ui.shortClock
+import com.alexandr5476.lifetracing.ui.components.readingFocus
+import com.alexandr5476.lifetracing.ui.durationValue
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.Duration
 
@@ -194,17 +199,14 @@ internal fun SequenceTemplateEditorScreen(
                             SequenceTemplateEditorLoad.Loading ->
                                 SequenceEditorPage(landingIndex = 0) {
                                     item {
-                                        Text(
-                                            title,
-                                            Modifier.focusRequester(focus.landing).focusable().semantics { heading() },
-                                        )
+                                        SectionHeading(title, Modifier.focusRequester(focus.landing).readingFocus())
                                     }
-                                    item { SequenceEditorStatus(R.string.sequence_editor_loading) }
+                                    item { EditorStatus(R.string.sequence_editor_loading) }
                                 }
                             is SequenceTemplateEditorLoad.Failure ->
                                 SequenceEditorPage(landingIndex = 2) {
-                                    item { SequenceEditorHeading(title) }
-                                    item { SequenceEditorStatus(R.string.sequence_editor_load_failure) }
+                                    item { SectionHeading(title) }
+                                    item { EditorStatus(R.string.sequence_editor_load_failure) }
                                     item {
                                         LifeTracingPrimaryButton(
                                             onClick = { actions.invoke(controller::retry) },
@@ -313,13 +315,7 @@ private fun SequenceEditorForm(
     val listState = rememberLazyListState()
     DisposableEffect(focus, listState, recoveryPending, manipulating) {
         focus.revealLanding = {
-            val index =
-                when {
-                    recoveryPending -> (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-                    manipulating -> 0
-                    else -> 1
-                }
-            listState.scrollToItem(index)
+            if (!recoveryPending) listState.scrollToItem(if (manipulating) 0 else 1)
         }
         onDispose { focus.revealLanding = {} }
     }
@@ -334,265 +330,193 @@ private fun SequenceEditorForm(
         val delta = dropState.autoScroll(pointerY, movementY, awayThreshold, edge, scroll, uptimeMillis)
         if (delta != 0f) listState.dispatchRawDelta(delta)
     }
-    SequenceEditorPage(
-        state = listState,
-        modifier =
-            Modifier
-                .testTag("sequence-editor-page")
-                .onGloballyPositioned { dropState.viewport = it.boundsInRoot() },
+    TemplateEditorFrame(
+        feedback = {
+            if (expandedSteps.value.isEmpty() || recoveryPending) SequenceSaveFailure(state, controller)
+            if (state.save is SequenceTemplateEditorSave.Committed) EditorStatus(R.string.activity_editor_committed)
+        },
+        actions = {
+            // A committed draft awaiting reload must only accept Retry, including retained callbacks.
+            key(actions, recoveryPending) {
+                if (recoveryPending) {
+                    val retry =
+                        rememberSequenceEditorActions(controller, state, available = {
+                            controller.state.value.save === state.save
+                        })
+                    EditorSubmission(
+                        R.string.sequence_editor_retry,
+                        enabled = true,
+                        saving = false,
+                        modifier = Modifier.testTag("sequence-editor-save").focusRequester(focus.landing),
+                    ) { retry.invoke(controller::retry) }
+                } else {
+                    SequenceSubmission(state, draft, controller, editable, formActions)
+                }
+            }
+        },
     ) {
-        item {
-            key(actions) {
-                FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    val manipulation = state.manipulation
-                    if (manipulation == null) {
-                        SequenceEditorHeading(title)
-                    } else {
-                        val cancel = stringResource(R.string.sequence_editor_manipulation_cancel)
-                        TextButton(
-                            onClick = { actions.invoke(controller::discardManipulation) },
-                            modifier = editorFocusTarget().semantics { contentDescription = cancel },
-                            enabled = editable,
-                        ) {
-                            Text("\u00D7")
-                        }
-                        TextButton(
-                            onClick = { actions.invoke { controller.undoManipulation() } },
-                            modifier = editorFocusTarget(),
-                            enabled = editable && manipulation.canUndo,
-                        ) {
-                            Text(stringResource(R.string.sequence_editor_undo))
-                        }
-                        TextButton(
-                            onClick = { actions.invoke { controller.redoManipulation() } },
-                            modifier = editorFocusTarget(),
-                            enabled = editable && manipulation.canRedo,
-                        ) {
-                            Text(stringResource(R.string.sequence_editor_redo))
-                        }
-                        key(recoveryPending) {
-                            TextButton(
-                                onClick = {
-                                    actions.invoke {
-                                        if (recoveryPending) {
-                                            controller.retry()
-                                        } else if (controller.state.value.manipulation != null) {
-                                            if (creation ==
-                                                null
-                                            ) {
-                                                controller.applyManipulation()
-                                            } else {
-                                                controller.stageManipulation()
-                                            }
-                                        }
-                                    }
-                                },
-                                modifier = editorFocusTarget(),
-                                enabled = recoveryPending || editable && !state.hasInvalidInput(draft),
-                            ) {
-                                Text(
-                                    stringResource(
-                                        if (recoveryPending) {
-                                            R.string.sequence_editor_retry
-                                        } else {
-                                            R.string.sequence_editor_apply
-                                        },
-                                    ),
-                                )
-                            }
-                        }
-                        SequenceManipulationControls(state, controller, nodeContexts, editable)
-                    }
-                }
-            }
-        }
-        item {
-            key(formActions) {
-                if (creation != null) {
-                    SaveToLibrarySwitch(creation.saveToLibrary, formEditable) { creation.saveToLibrary = it }
-                }
-                LifeTracingOutlinedTextField(
-                    value = draft.name,
-                    onValueChange = { name -> formActions.update { it.copy(name = name) } },
-                    modifier =
-                        editorInputFocusTarget()
-                            .testTag("sequence-editor-name")
-                            .then(if (recoveryPending) Modifier else Modifier.focusRequester(focus.landing))
-                            .fillMaxWidth(),
-                    label = { Text(stringResource(R.string.sequence_editor_name)) },
-                    enabled = formEditable,
-                )
-                LifeTracingOutlinedTextField(
-                    value = draft.shortComment.orEmpty(),
-                    onValueChange = { value -> formActions.update { it.copy(shortComment = value.ifBlank { null }) } },
-                    modifier = editorInputFocusTarget().fillMaxWidth(),
-                    label = {
-                        Text(stringResource(R.string.sequence_editor_short_comment))
-                    },
-                    enabled = formEditable,
-                )
-            }
-        }
-        item {
-            key(formActions) {
-                val expanded =
-                    stringResource(
-                        if (settingsExpanded.value) {
-                            R.string.sequence_editor_expanded
-                        } else {
-                            R.string.sequence_editor_collapsed
-                        },
-                    )
-                LifeTracingSecondaryButton(
-                    onClick = {
-                        formActions.invoke {
-                            settingsActions.attached = false
-                            focus.observeLogicalTargets()
-                            settingsPresentation++
-                            settingsExpanded.value = !settingsExpanded.value
-                        }
-                    },
-                    modifier = editorFocusTarget().semantics { stateDescription = expanded },
-                    enabled = formEditable,
-                ) { Text(stringResource(R.string.sequence_editor_settings)) }
-            }
-        }
-        if (settingsExpanded.value) {
+        SequenceEditorPage(
+            state = listState,
+            modifier =
+                Modifier
+                    .testTag("sequence-editor-page")
+                    .onGloballyPositioned { dropState.viewport = it.boundsInRoot() },
+        ) {
             item {
-                key(settingsActions) {
-                    CompositionLocalProvider(
-                        LocalSequenceEditorActions provides settingsActions,
-                        LocalEditorTargetExists provides { settingsActions.attached && settingsExpanded.value },
-                    ) { SequenceSettings(draft, state, controller, formEditable) }
-                }
-            }
-        }
-        item { key(formActions) { SequenceFields(draft, controller, formActions, formEditable) } }
-        item { Text(stringResource(R.string.sequence_editor_steps), style = MaterialTheme.typography.titleMedium) }
-        items(rows, key = SequenceEditorRow::key) { row ->
-            val identity =
-                when (row) {
-                    is SequenceEditorRow.Step -> row.step.identity
-                    is SequenceEditorRow.RepeatHeader -> row.repeat.identity
-                    is SequenceEditorRow.RepeatAdd -> row.repeat.identity
-                    is SequenceEditorRow.TopEnd -> null
-                }
-            CompositionLocalProvider(
-                LocalEditorTargetExists provides { identity == null || identity in currentNodeContexts.value },
-            ) {
-                SequenceDropTarget(row, dropState) {
-                    when (row) {
-                        is SequenceEditorRow.Step ->
-                            StepCard(
-                                row.step,
-                                nodeContexts.getValue(row.step.identity),
-                                expandedSteps,
-                                state,
-                                controller,
-                                row.repeat,
-                                row.repeatCount,
-                                choices[row.templateId],
-                                editable,
-                                draft,
-                                dropState,
-                                autoScroll,
-                            )
-                        is SequenceEditorRow.RepeatHeader ->
-                            RepeatHeader(
-                                row.repeat,
-                                nodeContexts.getValue(row.repeat.identity),
-                                state,
-                                controller,
-                                editable,
-                                draft,
-                                dropState,
-                                autoScroll,
-                            )
-                        is SequenceEditorRow.RepeatAdd ->
-                            key(formActions, formEditable) {
-                                AddStepAction(
-                                    row.repeat.repeatCount,
-                                    nodeContexts.getValue(row.repeat.identity),
-                                    formEditable,
-                                ) {
-                                    formActions.invoke {
-                                        beginLocal(row.repeat.identity)
-                                    }
-                                }
+                key(actions) {
+                    FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        val manipulation = state.manipulation
+                        if (manipulation == null) {
+                            SectionHeading(title)
+                        } else {
+                            LifeTracingTextButton(
+                                onClick = { actions.invoke { controller.undoManipulation() } },
+                                modifier = editorFocusTarget(),
+                                enabled = editable && manipulation.canUndo,
+                            ) {
+                                Text(stringResource(R.string.sequence_editor_undo))
                             }
-                        is SequenceEditorRow.TopEnd -> Unit
-                    }
-                }
-            }
-        }
-        item(key = topEnd.key) {
-            SequenceDropTarget(topEnd, dropState) {
-                key(formActions, formEditable) {
-                    AddTopLevel(draft, controller, formEditable) {
-                        formActions.invoke {
-                            beginLocal(null)
+                            LifeTracingTextButton(
+                                onClick = { actions.invoke { controller.redoManipulation() } },
+                                modifier = editorFocusTarget(),
+                                enabled = editable && manipulation.canRedo,
+                            ) {
+                                Text(stringResource(R.string.sequence_editor_redo))
+                            }
+                            SequenceManipulationControls(state, controller, nodeContexts, editable)
                         }
                     }
                 }
             }
-        }
-        item {
-            if (expandedSteps.value.isEmpty()) SequenceSaveFailure(state, controller)
-            if (state.save is SequenceTemplateEditorSave.Committed) {
-                SequenceEditorStatus(
-                    R.string.activity_editor_committed,
-                )
+            item {
+                key(formActions) {
+                    if (creation != null) {
+                        SaveToLibrarySwitch(creation.saveToLibrary, formEditable) { creation.saveToLibrary = it }
+                    }
+                    LifeTracingOutlinedTextField(
+                        value = draft.name,
+                        onValueChange = { name -> formActions.update { it.copy(name = name) } },
+                        modifier =
+                            editorInputFocusTarget()
+                                .testTag("sequence-editor-name")
+                                .then(if (recoveryPending) Modifier else Modifier.focusRequester(focus.landing))
+                                .fillMaxWidth(),
+                        label = { Text(stringResource(R.string.sequence_editor_name)) },
+                        enabled = formEditable,
+                    )
+                    LifeTracingOutlinedTextField(
+                        value = draft.shortComment.orEmpty(),
+                        onValueChange = { value ->
+                            formActions.update { it.copy(shortComment = value.ifBlank { null }) }
+                        },
+                        modifier = editorInputFocusTarget().fillMaxWidth(),
+                        label = {
+                            Text(stringResource(R.string.sequence_editor_short_comment))
+                        },
+                        enabled = formEditable,
+                    )
+                }
             }
-            if (state.save is SequenceTemplateEditorSave.Saving) SequenceEditorStatus(R.string.sequence_editor_saving)
-            if (recoveryPending || state.manipulation == null) {
-                // Save and canonical-read Retry have different authority even in the same load generation.
-                key(actions, recoveryPending) {
-                    LifeTracingPrimaryButton(
-                        onClick = {
-                            if (recoveryPending) {
-                                actions.invoke(
-                                    controller::retry,
-                                )
+            item {
+                key(formActions) {
+                    val expanded =
+                        stringResource(
+                            if (settingsExpanded.value) {
+                                R.string.sequence_editor_expanded
                             } else {
-                                formActions.invoke {
-                                    if (creation == null) {
-                                        controller.save()
-                                    } else {
-                                        controller.submitCreation {
-                                            creation.submit(
-                                                com.alexandr5476.lifetracing.launcher.AuthoredLaunch.Sequence(
-                                                    it,
-                                                    creation.saveToLibrary,
-                                                ),
-                                            )
+                                R.string.sequence_editor_collapsed
+                            },
+                        )
+                    LifeTracingSecondaryButton(
+                        onClick = {
+                            formActions.invoke {
+                                settingsActions.attached = false
+                                focus.observeLogicalTargets()
+                                settingsPresentation++
+                                settingsExpanded.value = !settingsExpanded.value
+                            }
+                        },
+                        modifier = editorFocusTarget().semantics { stateDescription = expanded },
+                        enabled = formEditable,
+                    ) { Text(stringResource(R.string.sequence_editor_settings)) }
+                }
+            }
+            if (settingsExpanded.value) {
+                item {
+                    key(settingsActions) {
+                        CompositionLocalProvider(
+                            LocalSequenceEditorActions provides settingsActions,
+                            LocalEditorTargetExists provides { settingsActions.attached && settingsExpanded.value },
+                        ) { SequenceSettings(draft, state, controller, formEditable) }
+                    }
+                }
+            }
+            item { key(formActions) { SequenceFields(draft, controller, formActions, formEditable) } }
+            item { Text(stringResource(R.string.sequence_editor_steps), style = MaterialTheme.typography.titleMedium) }
+            items(rows, key = SequenceEditorRow::key) { row ->
+                val identity =
+                    when (row) {
+                        is SequenceEditorRow.Step -> row.step.identity
+                        is SequenceEditorRow.RepeatHeader -> row.repeat.identity
+                        is SequenceEditorRow.RepeatAdd -> row.repeat.identity
+                        is SequenceEditorRow.TopEnd -> null
+                    }
+                CompositionLocalProvider(
+                    LocalEditorTargetExists provides { identity == null || identity in currentNodeContexts.value },
+                ) {
+                    SequenceDropTarget(row, dropState) {
+                        when (row) {
+                            is SequenceEditorRow.Step ->
+                                StepCard(
+                                    row.step,
+                                    nodeContexts.getValue(row.step.identity),
+                                    expandedSteps,
+                                    state,
+                                    controller,
+                                    row.repeat,
+                                    row.repeatCount,
+                                    choices[row.templateId],
+                                    editable,
+                                    draft,
+                                    dropState,
+                                    autoScroll,
+                                )
+                            is SequenceEditorRow.RepeatHeader ->
+                                RepeatHeader(
+                                    row.repeat,
+                                    nodeContexts.getValue(row.repeat.identity),
+                                    state,
+                                    controller,
+                                    editable,
+                                    draft,
+                                    dropState,
+                                    autoScroll,
+                                )
+                            is SequenceEditorRow.RepeatAdd ->
+                                key(formActions, formEditable) {
+                                    AddStepAction(
+                                        row.repeat.repeatCount,
+                                        nodeContexts.getValue(row.repeat.identity),
+                                        formEditable,
+                                    ) {
+                                        formActions.invoke {
+                                            beginLocal(row.repeat.identity)
                                         }
                                     }
                                 }
+                            is SequenceEditorRow.TopEnd -> Unit
+                        }
+                    }
+                }
+            }
+            item(key = topEnd.key) {
+                SequenceDropTarget(topEnd, dropState) {
+                    key(formActions, formEditable) {
+                        AddTopLevel(draft, controller, formEditable) {
+                            formActions.invoke {
+                                beginLocal(null)
                             }
-                        },
-                        modifier =
-                            editorFocusTarget()
-                                .testTag("sequence-editor-save")
-                                .then(if (recoveryPending) Modifier.focusRequester(focus.landing) else Modifier)
-                                .fillMaxWidth(),
-                        enabled =
-                            recoveryPending ||
-                                editable &&
-                                state.save !is SequenceTemplateEditorSave.Committed &&
-                                !state.hasInvalidInput(draft) &&
-                                (creation == null || draft.name.isNotBlank() && draft.firstEffectiveStep() != null),
-                    ) {
-                        val label =
-                            when {
-                                recoveryPending -> R.string.sequence_editor_retry
-                                state.save is SequenceTemplateEditorSave.Saving -> R.string.sequence_editor_saving
-                                creation != null -> R.string.launcher_one_off_start
-                                controller.target == SequenceTemplateEditorTarget.New -> R.string.creation_save
-                                else -> R.string.sequence_editor_done
-                            }
-                        Text(
-                            stringResource(label),
-                        )
+                        }
                     }
                 }
             }
@@ -634,7 +558,7 @@ private fun SequenceEditorForm(
                     Column(Modifier.fillMaxWidth().heightIn(max = 640.dp).padding(12.dp)) {
                         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                             if (isNew) {
-                                TextButton(
+                                LifeTracingTextButton(
                                     onClick = {
                                         dialogActions.invoke {
                                             discard()
@@ -667,7 +591,7 @@ private fun SequenceEditorForm(
                             )
                         }
                         val local = row.step.activity as? StepActivityDraft.Local
-                        TextButton(
+                        LifeTracingTextButton(
                             enabled =
                                 (!isNew || !local?.configuration?.name.isNullOrBlank()) &&
                                     state.stepInputsValid(row.step),
@@ -703,6 +627,64 @@ private fun SequenceEditorForm(
 }
 
 @Composable
+private fun SequenceSubmission(
+    state: SequenceTemplateEditorState,
+    draft: SequenceTemplateDraft,
+    controller: SequenceTemplateEditorController,
+    editable: Boolean,
+    formActions: SequenceTemplateEditorActions,
+) {
+    val creation = LocalLauncherCreation.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val valid = editable && !state.hasInvalidInput(draft)
+    val saving = state.save is SequenceTemplateEditorSave.Saving
+    if (state.manipulation != null) {
+        val actions = LocalSequenceEditorActions.current
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            LifeTracingIconButton(
+                onClick = { actions.invoke(controller::discardManipulation) },
+                modifier = editorFocusTarget(),
+                enabled = editable,
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_clear_value),
+                    stringResource(R.string.sequence_editor_manipulation_cancel),
+                )
+            }
+            EditorSubmission(R.string.sequence_editor_apply, valid, saving, Modifier.weight(1f)) {
+                actions.invoke {
+                    if (controller.state.value.manipulation != null) {
+                        if (creation == null) controller.applyManipulation() else controller.stageManipulation()
+                    }
+                }
+            }
+        }
+        return
+    }
+    val label =
+        when {
+            creation != null -> R.string.launcher_one_off_start
+            controller.target == SequenceTemplateEditorTarget.New -> R.string.creation_save
+            else -> R.string.sequence_editor_done
+        }
+    EditorSubmission(
+        label,
+        enabled = valid && (creation == null || draft.name.isNotBlank() && draft.firstEffectiveStep() != null),
+        saving = saving,
+        modifier = Modifier.testTag("sequence-editor-save"),
+    ) {
+        formActions.invoke {
+            keyboard?.hide()
+            if (creation == null) {
+                controller.save()
+            } else {
+                controller.submitCreation { creation.submit(AuthoredLaunch.Sequence(it, creation.saveToLibrary)) }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SequenceSaveFailure(
     state: SequenceTemplateEditorState,
     controller: SequenceTemplateEditorController,
@@ -715,7 +697,7 @@ private fun SequenceSaveFailure(
                 state.save.isConflict -> R.string.sequence_editor_conflict
                 else -> R.string.sequence_editor_save_failure
             }
-        SequenceEditorStatus(
+        EditorStatus(
             if (recoveryPending) R.string.sequence_editor_reload_failure else message,
         )
         if (!recoveryPending && (state.save.isConflict || state.sourceAttempt != null)) {
@@ -742,7 +724,7 @@ private fun SequenceSettings(
     editable: Boolean,
 ) = RecordList {
     val actions = LocalSequenceEditorActions.current
-    SequenceEditorHeading(stringResource(R.string.sequence_editor_settings))
+    SectionHeading(stringResource(R.string.sequence_editor_settings))
     ToggleRow(
         R.string.sequence_editor_no_live_pause,
         draft.noLiveTimeAccounting == NoLiveTimeAccounting.PAUSE,
@@ -992,13 +974,14 @@ private fun StepCard(
                     expandedSteps.value = setOf(stepKey)
                 }
             }
+            val fact = local?.compactFact() ?: choice?.compactFact()
             SequenceNodeHeader(
                 step.identity,
                 context,
                 state,
                 controller,
                 editable,
-                configurationState,
+                listOfNotNull(configurationState, fact?.spoken).joinToString(" · "),
                 edit = edit.takeUnless { pendingDuplicate },
             ) {
                 repeatCount?.let {
@@ -1014,7 +997,7 @@ private fun StepCard(
                 RecordLabel(
                     step.activity.displayName(state.sourceStatuses, choice)
                         ?: stringResource(R.string.sequence_editor_unavailable_activity),
-                    local?.compactFact() ?: choice?.compactFact(),
+                    fact?.visible,
                     configurationState.takeIf { pendingDuplicate },
                     Modifier.semantics { heading() },
                 )
@@ -1208,6 +1191,8 @@ private fun ManipulationHandle(
     commit: (SequenceDropDestination) -> Unit,
 ) {
     val label = stringResource(description)
+    val container = LocalPinnableContainer.current
+    val currentCommit by rememberUpdatedState(commit)
     val currentDraft by rememberUpdatedState(draft)
     var coordinates by remember(identity, duplicate) { mutableStateOf<LayoutCoordinates?>(null) }
     Text(
@@ -1217,32 +1202,47 @@ private fun ManipulationHandle(
                 .testTag("sequence-${if (duplicate) "duplicate" else "move"}-${identity.editorKey()}")
                 .semantics { contentDescription = label }
                 .onGloballyPositioned { coordinates = it }
-                .pointerInput(identity, enabled, duplicate) {
+                .pointerInput(identity, enabled, duplicate, container) {
+                    if (!enabled) return@pointerInput
                     var pointerY = 0f
-                    detectDragGestures(
-                        onDragStart = { position ->
-                            if (enabled) {
+                    var pinned: PinnableContainer.PinnedHandle? = null
+
+                    fun release() {
+                        pinned?.release()
+                        pinned = null
+                    }
+                    try {
+                        detectDragGestures(
+                            onDragStart = { position ->
+                                // The handle owns this pointer even after edge scrolling moves it off screen.
+                                pinned = container?.pin()
                                 select(identity)
                                 dropState.start(currentDraft, identity, duplicate)
                                 coordinates?.localToRoot(position)?.y?.let {
                                     pointerY = it
                                     dropState.update(it)
                                 }
-                            }
-                        },
-                        onDrag = { change, amount ->
-                            if (enabled) {
+                            },
+                            onDrag = { change, amount ->
                                 change.consume()
                                 pointerY += amount.y
                                 dropState.update(pointerY)
                                 autoScroll(pointerY, amount.y, change.uptimeMillis)
-                            }
-                        },
-                        onDragEnd = {
-                            if (enabled) dropState.finish()?.let(commit)
-                        },
-                        onDragCancel = dropState::cancel,
-                    )
+                            },
+                            onDragEnd = {
+                                val target = dropState.finish()
+                                release()
+                                target?.let(currentCommit)
+                            },
+                            onDragCancel = {
+                                dropState.cancel()
+                                release()
+                            },
+                        )
+                    } finally {
+                        if (pinned != null) dropState.cancel()
+                        release()
+                    }
                 }.sizeIn(
                     minWidth = LocalMinimumInteractiveComponentSize.current,
                     minHeight = LocalMinimumInteractiveComponentSize.current,
@@ -1468,8 +1468,6 @@ internal fun ChoiceButton(
     val modifier =
         editorFocusTarget(description).semantics {
             stateDescription = context
-            this.selected = selected
-            role = Role.RadioButton
         }
     LifeTracingChoiceButton(selected, { if (enabled) actions.invoke(onClick) }, modifier, enabled, content)
 }
@@ -1544,7 +1542,7 @@ internal fun ChoiceButton(
         }
     }
     LazyColumn(
-        modifier = modifier.padding(MaterialTheme.spacing.xLarge),
+        modifier = modifier.editorPageInsets(),
         state = state,
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.large),
         content = content,
@@ -1815,7 +1813,7 @@ internal fun SequenceTemplateDraft.insertStep(
     }
 
 @Composable
-private fun ActivitySnapshotDraft.compactFact(): String {
+private fun ActivitySnapshotDraft.compactFact(): DisplayValue {
     val mainValue = fields.singleOrNull { it.isMainValue && it.type == CustomFieldType.NUMBER }
     return compactActivityFact(
         timeTrackingMode,
@@ -1828,7 +1826,7 @@ private fun ActivitySnapshotDraft.compactFact(): String {
 }
 
 @Composable
-internal fun SequenceEditorActivityChoice.compactFact(): String =
+internal fun SequenceEditorActivityChoice.compactFact(): DisplayValue =
     compactActivityFact(
         timeTrackingMode,
         timerTarget,
@@ -1846,17 +1844,17 @@ private fun compactActivityFact(
     mainValueUnit: String?,
     mainValueDisplayPrecision: Int?,
     mainValueDefaultNumberScaled: Long?,
-): String =
+): DisplayValue =
     when {
         mode == TimeTrackingMode.TIMER ->
-            timerTarget?.let(::shortClock)
-                ?: stringResource(R.string.activity_editor_timer)
+            timerTarget?.let { durationValue(it) }
+                ?: DisplayValue(stringResource(R.string.activity_editor_timer))
         mainValueName != null -> {
             val value = formatLauncherNumber(mainValueDefaultNumberScaled, mainValueDisplayPrecision)
-            listOf(value, mainValueUnit ?: mainValueName).filter(String::isNotBlank).joinToString(" ")
+            DisplayValue(listOf(value, mainValueUnit ?: mainValueName).filter(String::isNotBlank).joinToString(" "))
         }
-        mode == TimeTrackingMode.STOPWATCH -> stringResource(R.string.activity_editor_stopwatch)
-        else -> stringResource(R.string.sequence_editor_complete_only)
+        mode == TimeTrackingMode.STOPWATCH -> DisplayValue(stringResource(R.string.activity_editor_stopwatch))
+        else -> DisplayValue(stringResource(R.string.sequence_editor_complete_only))
     }
 
 private fun SequenceTemplateDraft.withRepeat(

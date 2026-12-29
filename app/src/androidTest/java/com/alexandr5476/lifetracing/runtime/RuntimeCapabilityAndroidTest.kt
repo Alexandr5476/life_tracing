@@ -108,18 +108,19 @@ class RuntimeCapabilityAndroidTest {
 
     @Test
     fun realRuntimeAndCompletionNotificationsArePostedReplacedAndCancelled() {
+        val start = Instant.ofEpochMilli(System.currentTimeMillis()).minusSeconds(70)
         val name = "notification-platform-${System.nanoTime()}"
         try {
             RuntimeRecoveryStore(context, name).use { store ->
                 val template =
                     store.authoring.createActivityTemplate(
                         ActivityTemplateDraft("Notification smoke", null, TimeTrackingMode.STOPWATCH, null),
-                        createdAt = deadline.at,
+                        createdAt = start,
                     )
                 store.activityCommands.startLive(
                     ActivityEntrySource.Template(template.id),
-                    deadline.at,
-                    deadline.at,
+                    start,
+                    start,
                     ZoneOffset.UTC,
                 )
                 val runtime = requireNotNull(store.live.getActiveRuntime())
@@ -136,23 +137,39 @@ class RuntimeCapabilityAndroidTest {
                     assertEquals(context.packageName, running.packageName)
                     assertEquals(AndroidRuntimeNotificationPublisher.CHANNEL_ID, running.notification.channelId)
                     assertEquals(
-                        context.getString(R.string.runtime_notification_activity),
+                        template.name,
                         running.notification.extras.getString(Notification.EXTRA_TITLE),
                     )
                     assertEquals(
-                        context.getString(R.string.runtime_notification_running),
+                        context.getString(R.string.history_stopwatch),
                         running.notification.extras.getString(Notification.EXTRA_TEXT),
                     )
-                    assertTrue(running.notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
+                    with(running.notification) {
+                        assertEquals(
+                            0,
+                            flags and
+                                (
+                                    Notification.FLAG_ONGOING_EVENT or Notification.FLAG_NO_CLEAR or
+                                        Notification.FLAG_LOCAL_ONLY
+                                ),
+                        )
+                        assertTrue(extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+                        assertFalse(extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+                        assertEquals(start.toEpochMilli(), `when`)
+                        assertNotNull(contentIntent)
+                        assertNotNull(deleteIntent)
+                        assertEquals(2, actions.size)
+                        assertEquals(context.getString(R.string.daily_finish), actions.first().title.toString())
+                    }
                     assertTrue(running.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
                     assertEquals(Notification.VISIBILITY_PRIVATE, running.notification.visibility)
                     assertEquals(Notification.CATEGORY_STOPWATCH, running.notification.category)
 
                     publisher.synchronize(null)
-                    awaitRuntimeSystemState("obsolete ongoing notification removed") { notification() == null }
+                    awaitRuntimeSystemState("obsolete active notification removed") { notification() == null }
                     publisher.synchronize(runtime)
                     awaitRuntimeSystemState("current runtime notification restored") {
-                        notification()?.isOngoing == true
+                        notification()?.notification?.actions?.size == 2
                     }
 
                     publisher.publish(null, RuntimeDeadlineFeedback(deadline, false, false))
@@ -412,5 +429,5 @@ internal class DeniedCapabilityNotificationBackend : RuntimeNotificationBackend 
 
     override fun cancel() = error("Denied publication must return before delivery work")
 
-    override fun cancelOngoing() = Unit
+    override fun cancelActive() = Unit
 }

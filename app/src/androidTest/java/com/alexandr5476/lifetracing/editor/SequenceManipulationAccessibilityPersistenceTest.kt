@@ -229,7 +229,7 @@ class SequenceManipulationAccessibilityPersistenceTest {
                 }
             }
             compose.waitUntil(5000) { editor.state.value.load is SequenceTemplateEditorLoad.Ready }
-            keyboard.enter()
+            compose.enterSequenceForm(keyboard)
             val entry =
                 text(
                     R.string.activity_editor_control_context,

@@ -22,27 +22,24 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setText
-import androidx.compose.ui.semantics.stateDescription
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.domain.ActivityExecutionDurationCalculator
 import com.alexandr5476.lifetracing.domain.ActivityHistoryDetail
 import com.alexandr5476.lifetracing.domain.ActivityHistoryField
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.ui.HistoricalRange
-import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
-import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
-import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.components.OffsetChoices
+import com.alexandr5476.lifetracing.ui.components.OffsetTarget
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
-import com.alexandr5476.lifetracing.ui.durationText
-import com.alexandr5476.lifetracing.ui.occurrenceLabel
+import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.theme.spacing
+import java.time.Duration
 import java.time.ZoneOffset
 
 @Composable
@@ -56,48 +53,35 @@ internal fun ActivityCorrectionEditor(
     val recovery = remember { FocusRequester() }
     CorrectionRecoveryTarget(initial)
     CorrectionEditorFocus(state, initial, recovery)
-    val range = draft.displayRange(detail)
-    if (!range.splitZones &&
-        detail.root.planEntryId == null
-    ) {
-        Text(stringResource(R.string.history_event_zone, range.last.zone.id))
-    }
-    detail.root.activeDuration?.let { Text(stringResource(R.string.history_active_duration, durationText(it))) }
-    if (detail.root.planEntryId == null) {
-        draft.startedText?.let { started ->
-            CorrectionTimeInput(
-                started,
-                ActivityHistoryMutationAction::EditStarted,
-                range.endpointLabel(R.string.history_correction_started, requireNotNull(range.first)),
-                "history-correction-started",
-                draft.eventZoneId,
-                enabled,
-                state.issue.takeIf { state.issueEndpoint == ActivityCorrectionEndpoint.STARTED },
-                initial,
-            )
-            CorrectionOffsets(draft.startedOffsets, draft.startedOffset, true, enabled)
+    val preview =
+        remember(detail, draft.startedText, draft.completedText, draft.startedOffset, draft.completedOffset) {
+            draft.timePreview(detail)
         }
-        CorrectionTimeInput(
-            draft.completedText,
-            ActivityHistoryMutationAction::EditCompleted,
-            range.endpointLabel(R.string.history_correction_completed, range.last),
-            "history-correction-completed",
-            draft.endZoneId,
-            enabled,
-            state.issue.takeIf { state.issueEndpoint == ActivityCorrectionEndpoint.COMPLETED },
-            initial.takeIf { draft.startedText == null },
-        )
-        CorrectionOffsets(draft.completedOffsets, draft.completedOffset, false, enabled)
+    val metrics = preview.range.activityMetrics(preview.duration, detail.pauses)
+    if (detail.root.planEntryId == null) {
+        RecordTiming(preview.range, metrics) { point, label ->
+            val start = point == RecordBoundary.STARTED
+            CorrectionTimeInput(
+                if (start) requireNotNull(draft.startedText) else draft.completedText,
+                if (start) ActivityHistoryMutationAction::EditStarted else ActivityHistoryMutationAction::EditCompleted,
+                label,
+                if (start) "history-correction-started" else "history-correction-completed",
+                if (start) draft.eventZoneId else draft.endZoneId,
+                enabled,
+                state.issue.takeIf { state.issueEndpoint == point },
+                initial.takeIf { start || draft.startedText == null },
+            )
+            CorrectionOffsets(
+                if (start) draft.startedOffsets else draft.completedOffsets,
+                if (start) draft.startedOffset else draft.completedOffset,
+                start,
+                enabled,
+            )
+        }
     } else {
-        Text(
-            historyRootTimingInZone(
-                detail.root.startedAt,
-                detail.root.completedAt,
-                detail.originalZoneId,
-                detail.root.endZoneId,
-            ),
-        )
+        RecordTiming(preview.range, metrics)
     }
+    detail.PauseComments()
     CorrectionInput(
         draft.shortComment,
         ActivityHistoryMutationAction::EditComment,
@@ -135,7 +119,6 @@ internal fun ActivityCorrectionEditor(
             ),
             "history-correction-save",
             enabled,
-            primary = true,
             requester = recovery,
         )
     }
@@ -164,15 +147,33 @@ private fun CorrectionEditorFocus(
     }
 }
 
-private fun ActivityHistoryCorrectionDraft.displayRange(detail: ActivityHistoryDetail): HistoricalRange {
-    val started = startedText?.let { resolveHistoricalLocalDateTime(it, eventZoneId, startedOffset) }
-    val completed = resolveHistoricalLocalDateTime(completedText, endZoneId, completedOffset)
-    return HistoricalRange(
-        (started as? HistoricalLocalDateTimeResolution.Resolved)?.instant ?: detail.root.startedAt,
-        (completed as? HistoricalLocalDateTimeResolution.Resolved)?.instant ?: detail.root.completedAt,
-        eventZoneId,
-        endZoneId,
-    )
+private data class CorrectionTimePreview(
+    val range: HistoricalRange,
+    val duration: Duration?,
+)
+
+private fun ActivityHistoryCorrectionDraft.timePreview(detail: ActivityHistoryDetail): CorrectionTimePreview {
+    val start = startedText?.let { resolveHistoricalLocalDateTime(it, eventZoneId, startedOffset) }
+    val end = resolveHistoricalLocalDateTime(completedText, endZoneId, completedOffset)
+    val first = (start as? HistoricalLocalDateTimeResolution.Resolved)?.instant
+    val last = (end as? HistoricalLocalDateTimeResolution.Resolved)?.instant
+    val root = detail.root
+    val range = HistoricalRange(first ?: root.startedAt, last ?: root.completedAt, eventZoneId, endZoneId)
+    val duration =
+        when {
+            first == null || last == null || root.activeDuration == null -> null
+            first == root.startedAt && last == root.completedAt -> root.activeDuration
+            else ->
+                try {
+                    ActivityExecutionDurationCalculator.calculate(first, last, detail.pauses)
+                } catch (_: IllegalArgumentException) {
+                    // Editing a boundary can temporarily leave a pause outside the interval.
+                    null
+                } catch (_: ArithmeticException) {
+                    null
+                }
+        }
+    return CorrectionTimePreview(range, duration)
 }
 
 @Composable
@@ -211,7 +212,6 @@ private fun CorrectionInput(
     enabled: Boolean,
     issue: ActivityHistoryMutationIssue? = null,
     requester: FocusRequester? = null,
-    presence: String? = null,
 ) {
     val input = LocalActivityCorrectionAdmission.current.input(action)
     val target = requester?.let { Modifier.focusRequester(it) } ?: Modifier
@@ -220,7 +220,6 @@ private fun CorrectionInput(
         { input(it) },
         modifier =
             target.then(manualEntryInputTarget(enabled)).fillMaxWidth().testTag(tag).semantics {
-                if (presence != null) stateDescription = presence
                 setText { enabled && input(it.text) }
             },
         label = { Text(label) },
@@ -258,15 +257,16 @@ private fun CorrectionField(
             CustomFieldType.CATEGORY -> draft.selectedOptionId?.value
             CustomFieldType.NUMBER -> draft.numberText
             CustomFieldType.TEXT -> draft.text
-        }.takeUnless { draft.missing }
+        }
     FactValueField(
         FactInput(
             fieldCaption(field.name, field.unit),
             field.type,
             field.categoryOptions.map { it.id.value to it.label },
-            value,
+            value.takeUnless { draft.missing },
             issue?.let { stringResource(it.correctionMessage()) },
             missing = draft.missing,
+            retained = value,
         ),
         FieldTargets("history-correction-field-${field.id.value}") { "history-correction-option-$it" },
         EntryFieldActions(enabled, input, { options[it]?.invoke() }, { setMissing() }),
@@ -283,24 +283,22 @@ private fun CorrectionOffsets(
     if (offsets.size != 2) return
     val endpoint =
         stringResource(if (started) R.string.history_correction_started else R.string.history_correction_completed)
-    offsets.forEachIndexed { index, offset ->
-        key(offset) {
-            val label = offset.occurrenceLabel(index)
-            CorrectionButton(
-                if (started) {
-                    ActivityHistoryMutationAction.SelectStartedOffset(
-                        offset,
-                    )
-                } else {
-                    ActivityHistoryMutationAction.SelectCompletedOffset(offset)
-                },
-                label,
-                "history-correction-${if (started) "started" else "completed"}-offset-$index",
-                enabled,
-                selected = offset == selected,
-                description = stringResource(R.string.manual_history_choice_context, endpoint, label),
-            )
-        }
+    val owner = LocalActivityCorrectionAdmission.current
+    val actionable = enabled && owner.canFocus()
+    OffsetChoices(endpoint, offsets, selected, actionable) { index, offset, description ->
+        val command =
+            if (started) {
+                ActivityHistoryMutationAction.SelectStartedOffset(offset)
+            } else {
+                ActivityHistoryMutationAction.SelectCompletedOffset(offset)
+            }
+        val click = owner.action(command)
+        OffsetTarget(
+            historyFocusTarget(null, actionable)
+                .testTag("history-correction-${if (started) "started" else "completed"}-offset-$index")
+                .historyActionSemantics(click, description),
+            click,
+        )
     }
 }
 
@@ -346,7 +344,6 @@ internal fun CorrectionOverlapWarning(state: ActivityHistoryMutationState) {
             stringResource(R.string.history_overlap_proceed),
             "history-overlap-proceed",
             !state.isMutating,
-            primary = true,
         )
     }
 }
@@ -357,10 +354,7 @@ internal fun CorrectionButton(
     label: String,
     tag: String,
     enabled: Boolean = true,
-    primary: Boolean = false,
-    selected: Boolean? = null,
     description: String? = null,
-    presence: String? = null,
     requester: FocusRequester? = null,
 ) {
     val owner = LocalActivityCorrectionAdmission.current
@@ -374,19 +368,21 @@ internal fun CorrectionButton(
                 description ?: label,
             ).semantics {
                 if (description != null) contentDescription = description
-                if (selected != null) {
-                    this.selected = selected
-                    role = Role.RadioButton
-                }
-                if (presence != null) stateDescription = presence
             }
-    if (selected != null) {
-        LifeTracingChoiceButton(selected, click, modifier.fillMaxWidth(), actionable) { Text(label) }
-    } else if (primary) {
-        LifeTracingPrimaryButton(click, modifier, actionable) { Text(label) }
-    } else {
-        LifeTracingSecondaryButton(click, modifier, actionable) { Text(label) }
-    }
+    val role =
+        when (action) {
+            ActivityHistoryMutationAction.ConfirmDelete -> HistoryActionRole.DELETE
+            ActivityHistoryMutationAction.Save,
+            ActivityHistoryMutationAction.ProceedOverlap,
+            -> HistoryActionRole.CONFIRM
+            else -> HistoryActionRole.OTHER
+        }
+    HistoryActionButton(
+        role,
+        click,
+        modifier,
+        actionable,
+    ) { Text(label, Modifier.describedByParent(description != null)) }
 }
 
 @Composable

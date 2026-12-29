@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -427,11 +428,22 @@ class MainActivityRouteSessionTest {
                 composeTestRule.onNodeWithTag("history-occurrence-${occurrence.occurrenceId.value}").performClick()
                 composeTestRule
                     .onNodeWithTag(
+                        "sequence-deleted-${occurrence.occurrenceId.value}",
+                    ).revealInViewport()
+                    .assertIsDisplayed()
+                // A tombstone can still be removed from the timeline, but has no child to delete or replace.
+                composeTestRule
+                    .onNodeWithTag(
                         "sequence-history-delete-child-${occurrence.occurrenceId.value}",
-                    ).assertDoesNotExist()
-                composeTestRule.onNodeWithTag("sequence-deleted-${occurrence.occurrenceId.value}").assertExists()
+                    ).revealInViewport()
+                    .performClick()
+                composeTestRule.onNodeWithTag("sequence-history-confirm-delete-child").assertDoesNotExist()
+                composeTestRule.onNodeWithTag("history-step-replace").assertDoesNotExist()
+                composeTestRule.onNodeWithTag("history-step-pause").revealInViewport().assertIsEnabled()
+                composeTestRule.onNodeWithTag("sequence-history-overlap-cancel").performClick()
+                assertEquals(1, writes.get())
+                assertNull(requireNotNull(history.getSequenceDetail(started.execution.id)).occurrences.single().child)
             }
-            if (childDeletion) composeTestRule.onNodeWithTag("timeline-apply").performClick()
             assertTrue(composeTestRule.activity.sequenceHistoryMutationRouteSessions.activeSession !== session)
             composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:add-pause")
             composeTestRule
@@ -916,7 +928,7 @@ class MainActivityRouteSessionTest {
     }
 
     @Test
-    fun restoredHistoryDetailWithoutRetainedSessionLoadsCanonicalNonEditableState() {
+    fun restoredHistoryDetailWithoutRetainedSessionOpensCleanEditorFromCanonicalFacts() {
         val suffix = System.nanoTime().toString()
         val name = "Recreated history $suffix"
         val now = Instant.now()
@@ -938,6 +950,14 @@ class MainActivityRouteSessionTest {
         composeTestRule.onNodeWithText(name).revealInViewport().performClick()
         composeTestRule.onNodeWithText(name).assertIsDisplayed()
         val released = requireNotNull(composeTestRule.activity.activityHistoryMutationRouteSessions.activeSession)
+        val history = HistoryReadRepository.create(composeTestRule.activity)
+        val before = requireNotNull(history.getActivityDetail(released.executionId))
+        composeTestRule.onNodeWithTag("history-correction-comment").revealInViewport().performTextReplacement("unsaved")
+        assertEquals(
+            "unsaved",
+            released.controller.state.value.draft
+                ?.shortComment,
+        )
         composeTestRule.runOnUiThread {
             composeTestRule.activity.activityHistoryMutationRouteSessions.release(released)
         }
@@ -950,7 +970,15 @@ class MainActivityRouteSessionTest {
         composeTestRule.onNodeWithText(name).assertIsDisplayed()
         val restored = requireNotNull(composeTestRule.activity.activityHistoryMutationRouteSessions.activeSession)
         assertNotSame(released, restored)
-        assertNull(restored.controller.state.value.draft)
+        val fresh = restored.controller.state.value
+        assertTrue(fresh.directEditor)
+        val clean = requireNotNull(fresh.draft)
+        assertEquals(before.root.executionId, clean.executionId)
+        assertEquals(before.updatedAt, clean.expectedUpdatedAt)
+        assertEquals(before.root.shortComment.orEmpty(), clean.shortComment)
+        assertFalse(clean.shortCommentWasEdited)
+        assertNull(clean.startedText)
+        assertEquals(before, history.getActivityDetail(released.executionId))
         composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
         composeTestRule.onNodeWithTag("primary-tab-day").assertIsSelected()
         composeTestRule.onNodeWithTag("primary-tab-library").assertIsDisplayed()
@@ -1384,12 +1412,12 @@ class MainActivityRouteSessionTest {
         composeTestRule.onNodeWithTag("plan-value-${category.id.value}").revealInViewport().performClick()
         val easyLabel =
             composeTestRule.activity.getString(
-                R.string.plan_execution_category_value,
+                R.string.field_value,
                 category.nameAtCreation,
                 easy.labelAtCreation,
             )
         composeTestRule
-            .onNode(hasText(easyLabel) and hasClickAction())
+            .onNode(hasContentDescription(easyLabel) and hasClickAction())
             .assertIsNotSelected()
             .performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(
@@ -1891,10 +1919,15 @@ class MainActivityRouteSessionTest {
                 live.getActiveRuntime(),
             ) as com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
         assertEquals(sourcePlan.id, active.execution.planEntryId)
-        assertEquals(originalSnapshot.id, active.snapshot.id)
-        assertEquals(originalSnapshot.name, active.snapshot.name)
+        val renamed = originalSnapshot.copy(name = "Changed source $suffix")
+        assertEquals(renamed, active.snapshot)
         val retained = (reads.getFocusedAction(sourcePlan.id).snapshot as FocusedPlanAction.Snapshot.Activity).value
-        assertEquals(originalSnapshot, retained)
+        assertEquals(renamed, retained)
+        assertEquals(1, planExecutionCount(sourcePlan.id.value))
+        composeTestRule.waitUntil(5_000) {
+            composeTestRule.onAllNodesWithText(renamed.name).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText(renamed.name).assertIsDisplayed()
         clearLiveSession(live)
     }
 
@@ -2213,11 +2246,11 @@ class MainActivityRouteSessionTest {
         composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
         composeTestRule
             .onNodeWithText(
-                composeTestRule.activity.getString(R.string.sequence_editor_discard_title),
+                composeTestRule.activity.getString(R.string.editor_discard_title),
             ).assertIsDisplayed()
         composeTestRule
             .onNodeWithText(
-                composeTestRule.activity.getString(R.string.sequence_editor_discard),
+                composeTestRule.activity.getString(R.string.editor_discard),
             ).performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.sequenceTemplateEditorRouteSessions.activeSession == null
@@ -2358,7 +2391,7 @@ class MainActivityRouteSessionTest {
         composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
         composeTestRule
             .onNodeWithText(
-                composeTestRule.activity.getString(R.string.sequence_editor_discard),
+                composeTestRule.activity.getString(R.string.editor_discard),
             ).performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.sequenceTemplateEditorRouteSessions.activeSession == null
@@ -2444,6 +2477,8 @@ class MainActivityRouteSessionTest {
         composeTestRule
             .onNode(hasText(composeTestRule.activity.getString(R.string.activity_editor_name)) and hasSetTextAction())
             .performTextInput(name)
+        // Capture the accepted text without waiting for a Compose frame before the recreation.
+        val submitted = controller.state.value
 
         recreateActivity()
         composeTestRule.waitForIdle()
@@ -2455,13 +2490,17 @@ class MainActivityRouteSessionTest {
         )
         val retainedState = controller.state.value
         val retainedDraft = retainedState.readyDraft()
-        assertEquals(name, retainedDraft?.name)
+        assertEquals("The edit must reach the controller before recreation", name, submitted.readyDraft()?.name)
+        assertTrue(submitted.dirty)
+        assertEquals("The new window must not clear an accepted edit", name, retainedDraft?.name)
+        assertTrue(retainedState.dirty)
+        composeTestRule.onNode(hasText(name) and hasSetTextAction()).assertIsDisplayed()
         composeTestRule.runOnUiThread {
             composeTestRule.activity.onBackPressedDispatcher.onBackPressed()
         }
         assertSame(session, composeTestRule.activity.activityTemplateEditorRouteSessions.activeSession)
         composeTestRule
-            .onNodeWithText(composeTestRule.activity.getString(R.string.activity_editor_discard))
+            .onNodeWithText(composeTestRule.activity.getString(R.string.editor_discard))
             .performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.activity.activityTemplateEditorRouteSessions.activeSession == null
@@ -2622,6 +2661,56 @@ class MainActivityRouteSessionTest {
             composeTestRule.activityRule.scenario.recreate()
             composeTestRule.runOnUiThread { retained() }
             verify()
+        } finally {
+            clearLiveSession(live)
+        }
+    }
+
+    @Test
+    fun replacingActiveActivityHasOneChoiceAndKeepsTheSameExecutionAndStart() {
+        val fixture = returnFixture(countdown = Duration.ofSeconds(30), withMainValue = false)
+        val live = LiveSessionRepository.create(composeTestRule.activity)
+        clearLiveSession(live)
+        val now = Instant.now()
+        val existing =
+            fixture.authoring.createActivityTemplate(
+                ActivityTemplateDraft("Original ${System.nanoTime()}", null, TimeTrackingMode.STOPWATCH, null),
+                createdAt = now,
+            )
+        val running = fixture.library.startActivityFromTemplate(existing.id, now, now, ZoneId.systemDefault())
+        try {
+            refreshToday()
+            composeTestRule.waitUntil(5_000) {
+                composeTestRule.onAllNodesWithText(existing.name).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeTestRule.onNodeWithText(existing.name).revealInViewport().performClick()
+            composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.live_replace)).performClick()
+            composeTestRule.onNodeWithTag("launcher-search").performTextReplacement(fixture.query)
+            composeTestRule.waitUntil(5_000) {
+                composeTestRule.onAllNodesWithText(fixture.activity.name).fetchSemanticsNodes().isNotEmpty() &&
+                    composeTestRule.activity.startActivityRouteSessions.activeSession
+                        ?.controller
+                        ?.state
+                        ?.value
+                        ?.search is com.alexandr5476.lifetracing.launcher.LauncherLoad.Content
+            }
+            val select = composeTestRule.activity.getString(R.string.launcher_select_template, fixture.activity.name)
+            val options = composeTestRule.activity.getString(R.string.launcher_options_for, fixture.activity.name)
+            composeTestRule.onNodeWithText("${fixture.query} sequence").assertDoesNotExist()
+            composeTestRule.onNodeWithContentDescription(options).assertDoesNotExist()
+            composeTestRule.onAllNodesWithContentDescription(select).assertCountEquals(1)
+            composeTestRule.onNodeWithContentDescription(select).revealInViewport().performClick()
+            composeTestRule.waitUntil(5_000) {
+                composeTestRule.activity.startActivityRouteSessions.activeSession == null &&
+                    composeTestRule.onAllNodesWithText(fixture.activity.name).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeTestRule.onNodeWithText(fixture.activity.name).assertIsDisplayed()
+            val updated = live.getActiveRuntime() as com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
+            assertEquals(running.id, updated.execution.id)
+            assertEquals(running.startedAt, updated.execution.startedAt)
+            assertEquals(fixture.activity.name, updated.snapshot.name)
+            assertEquals(1, durableCount("activity_executions", fixture.activity.id.value))
+            assertEquals(0, durableCount("activity_executions", existing.id.value))
         } finally {
             clearLiveSession(live)
         }

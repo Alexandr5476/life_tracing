@@ -29,7 +29,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -37,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.dateRangeOrNull
+import com.alexandr5476.lifetracing.ui.components.FilterOption
+import com.alexandr5476.lifetracing.ui.components.PeriodButton
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
 import com.alexandr5476.lifetracing.ui.components.TemporalPart
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
@@ -303,21 +304,10 @@ private fun PeriodKindButtons(
                     }
                     editor.select(kind, onSelectPeriod)
                 }
-            androidx.compose.material3.TextButton(
-                onClick = { select() },
+            FilterOption(
+                label = stringResource(kind.label),
+                selected = isEditing,
                 enabled = admission.isCurrent(),
-                colors =
-                    androidx.compose.material3.ButtonDefaults.textButtonColors(
-                        containerColor =
-                            if (isEditing) {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            } else {
-                                androidx.compose.ui.graphics.Color.Transparent
-                            },
-                    ),
-                contentPadding =
-                    androidx.compose.foundation.layout
-                        .PaddingValues(horizontal = 8.dp),
                 modifier =
                     Modifier
                         .focusRequester(focus.kindButtons.getValue(kind))
@@ -325,10 +315,9 @@ private fun PeriodKindButtons(
                             if (it.isFocused) {
                                 focus.owner = kind
                             }
-                        }.semantics { selected = isEditing }
-                        .testTag("$tag-period-${kind.name.lowercase(Locale.ROOT)}")
+                        }.testTag("$tag-period-${kind.name.lowercase(Locale.ROOT)}")
                         .statisticsActionSemantics(select),
-            ) { Text(stringResource(kind.label)) }
+            ) { select() }
         }
     }
 }
@@ -429,19 +418,17 @@ private fun PeriodNavigation(
     val previous = direction < 0
     val label = stringResource(if (previous) R.string.statistics_previous else R.string.statistics_next)
     val move = admission.action(applicable = applicable) { onSelectPeriod(target) }
-    androidx.compose.material3.IconButton(
+    PeriodButton(
+        previous = previous,
+        label = label,
         onClick = { move() },
         enabled = admission.isCurrent(),
         modifier =
             focus
                 .recoverOnRemoval()
                 .testTag(if (previous) "$tag-previous" else "$tag-next")
-                .semantics {
-                    contentDescription = label
-                }.statisticsActionSemantics(move),
-    ) {
-        Text(if (previous) "‹" else "›", style = MaterialTheme.typography.headlineSmall)
-    }
+                .statisticsActionSemantics(move),
+    )
 }
 
 @Composable

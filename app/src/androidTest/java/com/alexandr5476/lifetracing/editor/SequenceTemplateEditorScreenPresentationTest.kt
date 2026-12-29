@@ -31,10 +31,12 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isFocused
@@ -87,11 +89,13 @@ import com.alexandr5476.lifetracing.domain.TimerZeroBehavior
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
+import com.alexandr5476.lifetracing.ui.durationLabel
 import com.alexandr5476.lifetracing.ui.hasClickLabel
 import com.alexandr5476.lifetracing.ui.hasLongPressLabel
 import com.alexandr5476.lifetracing.ui.nativeFailureReport
 import com.alexandr5476.lifetracing.ui.onLazyNode
 import com.alexandr5476.lifetracing.ui.revealInViewport
+import com.alexandr5476.lifetracing.ui.spokenDuration
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -113,6 +117,38 @@ class SequenceTemplateEditorScreenPresentationTest {
     val composeTestRule = createAndroidComposeRule<ComponentActivity>()
 
     @get:Rule val keyboard = KeyboardInputFixture(composeTestRule)
+
+    @Test
+    fun submissionStaysInReachAtTheTitleOfALongSequence() {
+        val controller = existingController(manipulationAuthoring())
+        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        awaitReady(controller)
+        sequenceInput(R.string.sequence_editor_name).performTextReplacement("Long sequence")
+        composeTestRule.onNodeWithTag("sequence-editor-save").assertIsDisplayed().assertIsEnabled()
+        controller.close()
+    }
+
+    @Test
+    fun applyAndDiscardStayInReachWhenOrganisingALaterStep() {
+        val controller = existingController(manipulationAuthoring())
+        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        awaitReady(controller)
+        nativeManipulationNode(controller, "c", enter = true).performSemanticsAction(SemanticsActions.OnLongClick)
+        val row = nativeManipulationNode(controller, "c").assertIsDisplayed()
+        val apply = composeTestRule.onNodeWithText(text(R.string.sequence_editor_apply)).assertIsDisplayed()
+        val cancel =
+            composeTestRule
+                .onNodeWithContentDescription(
+                    text(R.string.sequence_editor_manipulation_cancel),
+                ).assertIsDisplayed()
+        val step = row.fetchSemanticsNode().touchBoundsInRoot
+        assertFalse(step.overlaps(apply.fetchSemanticsNode().touchBoundsInRoot))
+        assertFalse(step.overlaps(cancel.fetchSemanticsNode().touchBoundsInRoot))
+        cancel.performClick()
+        assertNull(controller.state.value.manipulation)
+        composeTestRule.onNodeWithTag("sequence-editor-save").assertIsDisplayed()
+        controller.close()
+    }
 
     @Test
     fun sourceActionsRemainVisibleAcrossCanonicalReloadsAndNewSourceRelink() {
@@ -331,7 +367,15 @@ class SequenceTemplateEditorScreenPresentationTest {
             }
         }
         composeTestRule.onNodeWithText("Rest").assertIsDisplayed()
-        composeTestRule.onNodeWithText("1:30").assertIsDisplayed()
+        composeTestRule
+            .onNodeWithText(composeTestRule.activity.resources.durationLabel(Duration.ofSeconds(90)))
+            .assertIsDisplayed()
+        val spoken = composeTestRule.activity.resources.spokenDuration(Duration.ofSeconds(90))
+        composeTestRule.onNodeWithText("Rest").assert(
+            SemanticsMatcher("Step reports the timer along with its source") {
+                it.config.getOrNull(SemanticsProperties.StateDescription)?.contains(spoken) == true
+            },
+        )
 
         showPending(controller, "stretch", "stretch-step")
         composeTestRule.onNodeWithText("Stretch").assertIsDisplayed()
@@ -488,6 +532,8 @@ class SequenceTemplateEditorScreenPresentationTest {
         composeTestRule.onNodeWithText(text(R.string.sequence_editor_settings)).performClick()
         composeTestRule
             .onNode(hasText(countdown) and hasSetTextAction())
+            .revealInViewport()
+            .assertIsDisplayed()
             .performTextReplacement("-1")
         composeTestRule.onNodeWithText("-1").assertIsDisplayed()
         composeTestRule.onNodeWithText(text(R.string.sequence_editor_invalid_number)).assertIsDisplayed()
@@ -1114,7 +1160,11 @@ class SequenceTemplateEditorScreenPresentationTest {
                         ),
                     ),
                 ),
-                SequenceRepeatBlock(SequenceNodeId("r2"), 1, 3, emptyList()),
+                // Keep the drop target genuinely offscreen even with compact single-line rows.
+                ActivityStep(SequenceNodeId("d"), 1, ActivitySnapshotId("snapshot-d")),
+                ActivityStep(SequenceNodeId("e"), 2, ActivitySnapshotId("snapshot-e")),
+                ActivityStep(SequenceNodeId("f"), 3, ActivitySnapshotId("snapshot-f")),
+                SequenceRepeatBlock(SequenceNodeId("r2"), 4, 3, emptyList()),
             ).let { state ->
                 val id = ActivitySnapshotId("snapshot-c")
                 val frozen =
@@ -1124,7 +1174,12 @@ class SequenceTemplateEditorScreenPresentationTest {
                         statisticsSeriesId = StatisticsSeriesId("frozen-series"),
                         locallyModified = true,
                     )
-                state.copy(activitySnapshots = state.activitySnapshots + (id to frozen))
+                val between =
+                    listOf("d", "e", "f").associate { key ->
+                        val snapshotId = ActivitySnapshotId("snapshot-" + key)
+                        snapshotId to snapshot(snapshotId, "Between " + key)
+                    }
+                state.copy(activitySnapshots = state.activitySnapshots + between + (id to frozen))
             }
         val controller = existingController(authoring)
         composeTestRule.setContent {
@@ -1193,15 +1248,16 @@ class SequenceTemplateEditorScreenPresentationTest {
         try {
             composeTestRule.runOnIdle {
                 val first = before.nodes[0] as SequenceNodeDraft.Repeat
-                val second = before.nodes[1] as SequenceNodeDraft.Repeat
+                val second = before.nodes.last() as SequenceNodeDraft.Repeat
                 val child = first.value.children.last()
                 val expected =
                     before.copy(
                         nodes =
-                            listOf(
-                                first.copy(value = first.value.copy(children = first.value.children.dropLast(1))),
-                                second.copy(value = second.value.copy(children = listOf(child.copy(position = 0)))),
-                            ),
+                            buildList {
+                                add(first.copy(value = first.value.copy(children = first.value.children.dropLast(1))))
+                                addAll(before.nodes.drop(1).dropLast(1))
+                                add(second.copy(value = second.value.copy(children = listOf(child.copy(position = 0)))))
+                            },
                     )
                 // Full equality includes Step/snapshot IDs, frozen configuration, source revision,
                 // StatisticsSeries, local-modification flag, explicit overrides, container and order.
@@ -1967,24 +2023,25 @@ class SequenceTemplateEditorScreenPresentationTest {
                 .performSemanticsAction(SemanticsActions.RequestFocus)
                 .apply { keyboard.awaitFocus(this) }
         composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeTestRule.onNode(hasText("Dirty") and hasAnyAncestor(isDialog())).assertIsDisplayed()
         val keep =
             composeTestRule
                 .onNodeWithText(
-                    text(R.string.sequence_editor_continue),
+                    text(R.string.editor_continue),
                 ).apply { keyboard.awaitFocus(this) }
         val discard =
             composeTestRule
-                .onNodeWithText(text(R.string.sequence_editor_discard))
+                .onNodeWithText(text(R.string.editor_discard))
                 .fetchSemanticsNode()
                 .config[SemanticsActions.OnClick]
                 .action!!
         keep.performKeyInput { pressKey(Key.Enter) }
         back.apply { keyboard.awaitFocus(this) }
         composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
-        composeTestRule.onNodeWithText(text(R.string.sequence_editor_continue)).apply { keyboard.awaitFocus(this) }
+        composeTestRule.onNodeWithText(text(R.string.editor_continue)).apply { keyboard.awaitFocus(this) }
         composeTestRule.runOnIdle { discard() }
         assertTrue(controller.state.value.discardConfirmationVisible)
-        val currentKeep = composeTestRule.onNodeWithText(text(R.string.sequence_editor_continue))
+        val currentKeep = composeTestRule.onNodeWithText(text(R.string.editor_continue))
         keyboard.closeKeyboard(currentKeep)
         keyboard.sendKey(currentKeep, android.view.KeyEvent.KEYCODE_BACK)
         composeTestRule.waitUntil { !controller.state.value.discardConfirmationVisible }
@@ -2556,7 +2613,7 @@ class SequenceTemplateEditorScreenPresentationTest {
         val controller = existingController(manipulationAuthoring())
         composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
-        keyboard.enter()
+        composeTestRule.enterSequenceForm(keyboard)
         activateNative(nativeManipulationNode(controller, "a", enter = true), structure = true)
         nativeMove("r2", 0)
         // The preserved lazy row now belongs to r2; its drag scope must use that container.
@@ -2576,7 +2633,7 @@ class SequenceTemplateEditorScreenPresentationTest {
         val controller = existingController(manipulationAuthoring())
         composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
-        keyboard.enter()
+        composeTestRule.enterSequenceForm(keyboard)
         activateNative(nativeManipulationNode(controller, "r1", enter = true), structure = true)
         nativeManipulationNode(controller, "r1").assertIsSelected()
         composeTestRule.onLazyNode(hasText(text(R.string.sequence_manipulation_duplicate))).assertIsNotEnabled()
@@ -2627,7 +2684,7 @@ class SequenceTemplateEditorScreenPresentationTest {
             }
         }
         awaitReady(controller)
-        keyboard.enter()
+        composeTestRule.enterSequenceForm(keyboard)
         activateNative(nativeManipulationNode(controller, "a", enter = true), structure = true)
 
         fun open(): () -> Boolean {
@@ -2671,6 +2728,9 @@ class SequenceTemplateEditorScreenPresentationTest {
         composeTestRule.runOnIdle { discard() }
         composeTestRule.waitForIdle()
         rejected(discarded)
+        // Discard may keep a surviving control focused. It must not strand focus in the removed toolbar.
+        composeTestRule.waitUntil { composeTestRule.onAllNodes(isFocused()).fetchSemanticsNodes().size == 1 }
+        composeTestRule.onNode(isFocused()).assertIsEnabled().assertIsDisplayed()
         activateNative(nativeManipulationNode(controller, "a", enter = true), structure = true)
         val hidden = open()
         composeTestRule.runOnIdle { visible.value = false }
@@ -2687,7 +2747,7 @@ class SequenceTemplateEditorScreenPresentationTest {
         assertNull(controller.state.value.manipulation)
         // Controller Ready precedes the deferred canonical focus landing. Observe
         // production recovery before scrolling away and requesting another control.
-        keyboard.awaitFocus(sequenceInput(R.string.sequence_editor_name))
+        composeTestRule.awaitSequenceFormLanding(keyboard)
         activateNative(nativeManipulationNode(controller, "a", enter = true), structure = true)
         val disposed = open()
         composeTestRule.runOnIdle { shown.value = false }
@@ -2709,7 +2769,7 @@ class SequenceTemplateEditorScreenPresentationTest {
         val controller = existingController(authoring)
         composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
-        keyboard.enter()
+        composeTestRule.enterSequenceForm(keyboard)
         activateNative(nativeManipulationNode(controller, "row-0", enter = true), structure = true)
         activateNative(composeTestRule.onLazyNode(hasText(text(R.string.sequence_manipulation_move))))
         val first = composeTestRule.onNodeWithTag("sequence-destination-top-0")
@@ -3075,12 +3135,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                         SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick),
                     ).fetchSemanticsNodes()
             val minimum = 48 * context.resources.displayMetrics.density
-            val visibleBounds = targets.map { it.touchBoundsInRoot }.filter { it.width > 0 && it.height > 0 }
-            visibleBounds.forEachIndexed { index, bounds ->
-                visibleBounds.drop(index + 1).forEach { other ->
-                    assertFalse("Interactive targets overlap", bounds.overlaps(other))
-                }
-            }
+            assertEditorTargetsSeparate(targets, scale)
             targets.forEach { target ->
                 val description = target.config.getOrNull(SemanticsProperties.ContentDescription)?.singleOrNull()
                 val matcher =
@@ -3106,7 +3161,7 @@ class SequenceTemplateEditorScreenPresentationTest {
         composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
         val keep =
             composeTestRule
-                .onNodeWithText(context.getString(R.string.sequence_editor_continue))
+                .onNodeWithText(context.getString(R.string.editor_continue))
                 .apply { keyboard.awaitFocus(this) }
         val minimum = 48 * context.resources.displayMetrics.density
         assertTrue(keep.fetchSemanticsNode().touchBoundsInRoot.height >= minimum - 1)

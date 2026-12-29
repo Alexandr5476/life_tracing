@@ -10,7 +10,6 @@
 
 package com.alexandr5476.lifetracing.plan
 
-import com.alexandr5476.lifetracing.domain.ActiveSession
 import com.alexandr5476.lifetracing.domain.ActivityExecutionValueOverride
 import com.alexandr5476.lifetracing.domain.EffectiveSequenceStepSettingsResolver
 import com.alexandr5476.lifetracing.domain.ExpiredFinishTimerStartException
@@ -22,6 +21,7 @@ import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanHistoricalOverlapException
 import com.alexandr5476.lifetracing.domain.PlanTarget
 import com.alexandr5476.lifetracing.domain.PlanTrackableKind
+import com.alexandr5476.lifetracing.domain.RuntimeDisplayIdentity
 import com.alexandr5476.lifetracing.domain.StalePlanActionException
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.WallClock
@@ -151,7 +151,7 @@ class PlanExecutionController internal constructor(
     private val mutationGate: RuntimeMutationGate = RuntimeMutationGate(),
     private val overlapsCompletedHistory: suspend (Instant, Instant) -> Boolean = { _, _ -> false },
     internal val liveSwitchPreviews: kotlinx.coroutines.flow.Flow<LiveSwitchPreview?> = emptyLiveSwitchPreviews,
-    private val switchLive: suspend (ActiveSession, PlanExecutionDurableCommand) -> LauncherCommit =
+    private val switchLive: suspend (RuntimeDisplayIdentity, PlanExecutionDurableCommand) -> LauncherCommit =
         { _, _ -> error("Switch unavailable") },
 ) {
     private val lock = Any()
@@ -164,11 +164,11 @@ class PlanExecutionController internal constructor(
     private var job: Job? = null
     private var preflight: PreflightHandle? = null
 
-    @Volatile private var approvedSwitch: Pair<Long, ActiveSession>? = null
+    @Volatile private var approvedSwitch: Pair<Long, RuntimeDisplayIdentity>? = null
 
     private fun expectedSession(attempt: Long) = approvedSwitch?.takeIf { it.first == attempt }?.second
 
-    fun confirmSwitch(expected: ActiveSession?) {
+    fun confirmSwitch(expected: RuntimeDisplayIdentity?) {
         synchronized(lock) {
             if (closed || !visible) return
             val state = mutableState.value

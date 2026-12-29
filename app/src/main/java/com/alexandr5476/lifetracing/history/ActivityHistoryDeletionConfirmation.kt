@@ -20,7 +20,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
@@ -69,19 +68,8 @@ internal fun ActivityDeletionConfirmation(
         withFrameNanos { }
         if (admission.canFocus() && window.isWindowFocused && !current.isMutating) recovery.requestFocus()
     }
-    Text(
-        stringResource(R.string.history_delete_title),
-        Modifier.semantics { heading() },
-        style = MaterialTheme.typography.headlineSmall,
-    )
     val target = deletionTarget(detail)
-    val message = stringResource(R.string.history_delete_message, target)
-    val template = stringResource(R.string.history_delete_template_preserved)
-    val plan = if (detail.root.planEntryId != null) stringResource(R.string.history_delete_plan_preserved) else ""
-    Text(
-        listOf(message, template, plan).filter(String::isNotEmpty).joinToString("\n"),
-        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-    )
+    HistoryDeletionReview(detail.root)
     state.issue?.let { MutationIssue(it) }
     if (state.isMutating) {
         Text(stringResource(R.string.history_deleting), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -99,7 +87,6 @@ internal fun ActivityDeletionConfirmation(
             stringResource(if (failed) R.string.history_delete_retry else R.string.history_delete),
             "history-delete-confirm",
             state.canConfirmActivityDeletion(detail.root.executionId),
-            primary = true,
             description = stringResource(R.string.history_delete_confirm_action, target),
             requester = retry,
         )

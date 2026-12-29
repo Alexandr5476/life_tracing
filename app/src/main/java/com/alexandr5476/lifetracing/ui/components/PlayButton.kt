@@ -3,7 +3,6 @@
 package com.alexandr5476.lifetracing.ui.components
 
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -19,7 +18,8 @@ internal fun PlayButton(
     enabled: Boolean = true,
     markComplete: Boolean = false,
 ) {
-    FilledIconButton(
+    LifeTracingIconButton(
+        filled = true,
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.semantics { contentDescription = label },

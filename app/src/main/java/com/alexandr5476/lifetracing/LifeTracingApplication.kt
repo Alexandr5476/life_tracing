@@ -17,14 +17,15 @@ import com.alexandr5476.lifetracing.data.persistence.LibraryRepository
 import com.alexandr5476.lifetracing.data.persistence.LifeTracingRepositories
 import com.alexandr5476.lifetracing.data.persistence.LiveSessionRepository
 import com.alexandr5476.lifetracing.data.persistence.PlanRepository
-import com.alexandr5476.lifetracing.domain.ActiveSession
 import com.alexandr5476.lifetracing.domain.ActivityEntryFieldReference
 import com.alexandr5476.lifetracing.domain.ActivityEntrySource
 import com.alexandr5476.lifetracing.domain.ActivityEntryValueOverride
 import com.alexandr5476.lifetracing.domain.ActivityExecution
 import com.alexandr5476.lifetracing.domain.ActivityExecutionPauseId
+import com.alexandr5476.lifetracing.domain.ActivityTemplate
 import com.alexandr5476.lifetracing.domain.PlanActionIdentity
 import com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline
+import com.alexandr5476.lifetracing.domain.RuntimeDisplayIdentity
 import com.alexandr5476.lifetracing.domain.SequenceExecutionId
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
@@ -52,6 +53,7 @@ import com.alexandr5476.lifetracing.library.LibraryMutation
 import com.alexandr5476.lifetracing.library.LibraryOrganization
 import com.alexandr5476.lifetracing.live.ExpandedLiveSequenceController
 import com.alexandr5476.lifetracing.live.ExpandedSequenceCommand
+import com.alexandr5476.lifetracing.live.forRuntime
 import com.alexandr5476.lifetracing.plan.PlanController
 import com.alexandr5476.lifetracing.plan.PlanExecutionController
 import com.alexandr5476.lifetracing.plan.PlanExecutionDurableCommand
@@ -66,12 +68,14 @@ import com.alexandr5476.lifetracing.runtime.AndroidWallClock
 import com.alexandr5476.lifetracing.runtime.CoroutineInProcessRuntimeDeadlineDriver
 import com.alexandr5476.lifetracing.runtime.NotificationRequestHistory
 import com.alexandr5476.lifetracing.runtime.RuntimeAuthorizationController
+import com.alexandr5476.lifetracing.runtime.RuntimeCommands
 import com.alexandr5476.lifetracing.runtime.RuntimeNotificationCue
 import com.alexandr5476.lifetracing.runtime.TimerNotificationOpportunity
 import com.alexandr5476.lifetracing.settings.ArchivedRestoreCoordinator
 import com.alexandr5476.lifetracing.settings.SettingsAppearanceMutations
 import com.alexandr5476.lifetracing.statistics.StatisticsController
 import com.alexandr5476.lifetracing.statistics.StatisticsSeriesDetailController
+import com.alexandr5476.lifetracing.ui.appearance.AppLanguageController
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -313,6 +317,19 @@ class LifeTracingRuntimeGraph internal constructor(
             val statisticsRepository = repositories.statistics
             val coordinator = runtimeCoordinator(context, repositories, scope, wallClock, notificationCue)
             val liveSwitchPreviews = repositories.liveSwitchPreviews(coordinator, wallClock)
+
+            fun editActivitySource(
+                previousName: String?,
+                write: () -> ActivityTemplate,
+            ): ActivityTemplate {
+                val committed = write()
+                // A notification refresh may fail independently after the authoring transaction committed.
+                if (committed.name != previousName) {
+                    scope.launch { coordinator.onActivityRenamed(committed.id) }
+                }
+                return committed
+            }
+
             // Statistics uses the runtime Room owner. Its reads must drain before that owner closes.
             val statisticsScope =
                 kotlinx.coroutines.CoroutineScope(
@@ -332,21 +349,23 @@ class LifeTracingRuntimeGraph internal constructor(
                         },
                         { command ->
                             withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                when (command) {
-                                    is DailyRuntimeCommand.PauseActivity ->
-                                        repository.pauseActiveActivity(command.pauseId, command.at)
-                                    is DailyRuntimeCommand.ResumeActivity ->
-                                        repository.resumeActiveActivity(command.at)
-                                    is DailyRuntimeCommand.FinishActivity ->
-                                        repository.completeActiveActivity(command.at)
-                                    is DailyRuntimeCommand.PauseSequence ->
-                                        repository.pauseActiveSequence(command.at)
-                                    is DailyRuntimeCommand.ResumeSequence ->
-                                        repository.resumeActiveSequence(command.at)
-                                    is DailyRuntimeCommand.StartNextSequenceStep ->
-                                        repository.startNextSequenceStep(command.at)
-                                    is DailyRuntimeCommand.CompleteCurrentSequenceStep ->
-                                        repository.completeCurrentSequenceStep(command.occurrenceId, command.at)
+                                repository.withCurrentRuntime(command.expected) {
+                                    when (command) {
+                                        is DailyRuntimeCommand.PauseActivity ->
+                                            repository.pauseActiveActivity(command.pauseId, command.at)
+                                        is DailyRuntimeCommand.ResumeActivity ->
+                                            repository.resumeActiveActivity(command.at)
+                                        is DailyRuntimeCommand.FinishActivity ->
+                                            repository.completeActiveActivity(command.at)
+                                        is DailyRuntimeCommand.PauseSequence ->
+                                            repository.pauseActiveSequence(command.at)
+                                        is DailyRuntimeCommand.ResumeSequence ->
+                                            repository.resumeActiveSequence(command.at)
+                                        is DailyRuntimeCommand.StartNextSequenceStep ->
+                                            repository.startNextSequenceStep(command.at)
+                                        is DailyRuntimeCommand.CompleteCurrentSequenceStep ->
+                                            repository.completeCurrentSequenceStep(command.occurrenceId, command.at)
+                                    }
                                 }
                             }
                         },
@@ -429,7 +448,9 @@ class LifeTracingRuntimeGraph internal constructor(
                         },
                         { id, expectedRevision, draft, at ->
                             withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                templateAuthoringRepository.saveActivityTemplate(id, expectedRevision, draft, at)
+                                editActivitySource(draft.expectedName) {
+                                    templateAuthoringRepository.saveActivityTemplate(id, expectedRevision, draft, at)
+                                }
                             }
                         },
                         java.time.Instant::now,
@@ -490,14 +511,16 @@ class LifeTracingRuntimeGraph internal constructor(
                         },
                         { sequenceId, stepId, sequenceRevision, source, at, decision ->
                             withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                templateAuthoringRepository.updateSourceTemplateFromStep(
-                                    sequenceId,
-                                    stepId,
-                                    sequenceRevision,
-                                    source,
-                                    at,
-                                    decision,
-                                )
+                                editActivitySource(source.name) {
+                                    templateAuthoringRepository.updateSourceTemplateFromStep(
+                                        sequenceId,
+                                        stepId,
+                                        sequenceRevision,
+                                        source,
+                                        at,
+                                        decision,
+                                    )
+                                }
                             }
                         },
                         { sequenceId, stepId, revision, at ->
@@ -833,7 +856,7 @@ private fun LifeTracingRepositories.liveSwitchPreviews(
         daily.getActive()?.let { active ->
             val elapsed = AndroidMonotonicClock.elapsedRealtimeMillis()
             val baseline =
-                coordinator.displayBaseline?.takeIf { it.matches(active.runtime) }
+                coordinator.displayBaseline.forRuntime(active.runtime)
                     ?: RuntimeDisplayBaseline.capture(
                         active.runtime,
                         WallMonotonicAnchor(wallClock.now(), elapsed),
@@ -844,7 +867,7 @@ private fun LifeTracingRepositories.liveSwitchPreviews(
     }.flowOn(kotlinx.coroutines.Dispatchers.IO)
 
 private suspend fun LifeTracingRepositories.switchPlan(
-    expected: ActiveSession,
+    expected: RuntimeDisplayIdentity,
     command: PlanExecutionDurableCommand,
 ): LauncherCommit =
     withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -970,6 +993,15 @@ private fun executePlanTimeEntry(
 }
 
 internal fun executeExpandedSequenceCommand(
+    command: ExpandedSequenceCommand,
+    repository: LiveSessionRepository,
+) {
+    repository.withCurrentRuntime(command.expected) {
+        applyExpandedSequenceCommand(command, repository)
+    }
+}
+
+private fun applyExpandedSequenceCommand(
     command: ExpandedSequenceCommand,
     repository: LiveSessionRepository,
 ) {
@@ -1285,7 +1317,7 @@ private fun runtimeCoordinator(
         CoroutineInProcessRuntimeDeadlineDriver(scope, AndroidMonotonicClock),
         AndroidRuntimeFeedbackDispatcher.create(context, scope, notificationCue),
         AndroidRuntimeNotificationPublisher(context),
-    ).also {
-        it.preview = repositories.preview
-        it.lossTitle = { context.getString(R.string.continuous_loss) }
-    }
+        RuntimeCommands(repositories.preview) {
+            AppLanguageController.forBackground(context).getString(R.string.continuous_loss)
+        },
+    )

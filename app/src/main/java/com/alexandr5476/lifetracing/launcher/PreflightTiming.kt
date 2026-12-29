@@ -27,7 +27,7 @@ import com.alexandr5476.lifetracing.ui.components.LifeTracingLinearProgressIndic
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.RecordList
 import com.alexandr5476.lifetracing.ui.components.RecordStyle
-import com.alexandr5476.lifetracing.ui.shortClock
+import com.alexandr5476.lifetracing.ui.durationValue
 import kotlinx.coroutines.delay
 import java.time.Duration
 import java.time.Instant
@@ -92,10 +92,10 @@ internal fun PreflightCountdown(
     now: Instant,
 ) {
     val remaining = preflight.remainingAt(now)
-    val formatted = shortClock(remaining)
-    val description = stringResource(R.string.launcher_countdown_remaining, formatted)
+    val formatted = durationValue(remaining)
+    val description = stringResource(R.string.launcher_countdown_remaining, formatted.spoken)
     Text(
-        stringResource(R.string.launcher_countdown, formatted),
+        stringResource(R.string.launcher_countdown, formatted.visible),
         modifier = Modifier.semantics { contentDescription = description },
     )
     val progress = 1f - remaining.toMillis().toFloat() / preflight.duration.toMillis().coerceAtLeast(1L)

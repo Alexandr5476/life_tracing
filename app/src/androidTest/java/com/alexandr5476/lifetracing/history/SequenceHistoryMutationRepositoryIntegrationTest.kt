@@ -1,9 +1,18 @@
 package com.alexandr5476.lifetracing.history
 
 import android.content.Context
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -26,15 +35,12 @@ import com.alexandr5476.lifetracing.data.persistence.SequenceHistoryCommandRepos
 import com.alexandr5476.lifetracing.data.persistence.StatisticsRepository
 import com.alexandr5476.lifetracing.data.persistence.TemplateAuthoringRepository
 import com.alexandr5476.lifetracing.domain.ActiveSessionKind
-import com.alexandr5476.lifetracing.domain.ActivityFieldDraft
 import com.alexandr5476.lifetracing.domain.ActivityHistoryActualValue
 import com.alexandr5476.lifetracing.domain.ActivityHistoryTimeCorrection
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
-import com.alexandr5476.lifetracing.domain.ActivityTemplate
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.CompletedHistoryQuery
 import com.alexandr5476.lifetracing.domain.CompletedSequenceHistoryRoot
-import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DailyQuery
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.HistoryDateRange
@@ -47,8 +53,6 @@ import com.alexandr5476.lifetracing.domain.SequenceHistoryDetail
 import com.alexandr5476.lifetracing.domain.SequenceHistoryStructuralRemovalMode
 import com.alexandr5476.lifetracing.domain.SequenceHistoryTimingCorrection
 import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
-import com.alexandr5476.lifetracing.domain.SequenceRepeatBlockDraft
-import com.alexandr5476.lifetracing.domain.SequenceTemplate
 import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
 import com.alexandr5476.lifetracing.domain.SequenceTimelineEdit
 import com.alexandr5476.lifetracing.domain.StatisticsFieldId
@@ -74,11 +78,74 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.TimeZone
 
 @RunWith(AndroidJUnit4::class)
 class SequenceHistoryMutationRepositoryIntegrationTest {
     @get:Rule
     val composeTestRule = createAndroidComposeRule<MainActivity>()
+
+    private val berlin = ZoneId.of("Europe/Berlin")
+
+    // The ending boundary uses the device zone at completion, independently of the start zone.
+    private fun sequenceEndingInBerlinOverlap(
+        context: Context,
+        suffix: String,
+        start: Instant,
+        startZone: ZoneId,
+    ): com.alexandr5476.lifetracing.domain.SequenceExecutionId {
+        val previous = TimeZone.getDefault()
+        return try {
+            TimeZone.setDefault(TimeZone.getTimeZone(berlin.id))
+            completedSequence(context, suffix, start, listOf(600L), zoneId = startZone)
+        } finally {
+            TimeZone.setDefault(previous)
+        }
+    }
+
+    @Test
+    fun overlapChoicesIdentifyEachBoundaryAndDoNotRoundAnUntouchedStep() {
+        val context = composeTestRule.activity
+        clearActiveSession(context)
+        val id =
+            sequenceEndingInBerlinOverlap(
+                context,
+                "offset-dialog-${System.nanoTime()}",
+                Instant.parse("2025-10-26T00:20:00.327Z"),
+                berlin,
+            )
+        val history = HistoryReadRepository.create(context)
+        val before = requireNotNull(history.getSequenceDetail(id))
+        val recorded = requireNotNull(before.occurrences.single().child)
+        assertEquals(berlin, recorded.originalZoneId)
+        assertEquals(berlin, recorded.endZoneId)
+        openSequence(id)
+        scrollToHistoryOccurrence(
+            before.occurrences
+                .single()
+                .occurrenceId.value,
+        )
+
+        fun choice(
+            endpoint: Int,
+            utc: String,
+        ) = composeTestRule
+            .onNode(
+                hasContentDescription(context.getString(endpoint), substring = true) and
+                    hasContentDescription(utc, substring = true),
+            ).revealInViewport()
+            .assertIsDisplayed()
+        val start = R.string.history_correction_started
+        val end = R.string.history_correction_completed
+        choice(start, "UTC+02:00").assertIsSelected()
+        choice(end, "UTC+01:00").assertIsNotSelected().performSemanticsAction(SemanticsActions.OnClick)
+        choice(end, "UTC+01:00").assertIsSelected()
+        choice(start, "UTC+02:00").assertIsSelected()
+        choice(end, "UTC+02:00").performSemanticsAction(SemanticsActions.OnClick)
+        composeTestRule.onNodeWithTag("timeline-apply").performClick()
+        assertEquals(SequenceTimelineEdit(), activeController().state.value.timelineEdit)
+        assertEquals(before, history.getSequenceDetail(id))
+    }
 
     @Test
     fun selectedFallBackOccurrencePersistsAndReloadsAsTheSameInstant() =
@@ -86,13 +153,13 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
             val context = composeTestRule.activity
             clearActiveSession(context)
             val suffix = System.nanoTime().toString()
+            val startZone = ZoneId.of("Europe/Moscow")
             val execution =
-                completedSequence(
+                sequenceEndingInBerlinOverlap(
                     context,
                     "$suffix-dst-review",
                     Instant.parse("2025-10-26T00:20:00Z"),
-                    listOf(600),
-                    zoneId = ZoneId.of("Europe/Berlin"),
+                    startZone,
                 )
             val history = HistoryReadRepository.create(context)
             val controller = LifeTracingRuntimeGraph.from(context).createSequenceHistoryDetailController(execution)
@@ -101,7 +168,10 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
             controller.dispatch(SequenceHistoryMutationAction.BeginTiming)
             val draft = requireNotNull(controller.state.value.timingDraft).timestamps.getValue(target)
 
+            assertEquals(startZone, before.originalZoneId)
+            assertEquals(berlin, before.root.endZoneId)
             assertEquals(Instant.parse("2025-10-26T00:30:00Z"), before.root.completedAt)
+            assertEquals(ZoneOffset.ofHours(2), draft.selectedOffset)
             assertEquals(listOf(ZoneOffset.ofHours(2), ZoneOffset.ofHours(1)), draft.validOffsets)
             controller.dispatch(
                 SequenceHistoryMutationAction.SelectTimestampOffset(target, ZoneOffset.ofHours(1)),
@@ -122,6 +192,8 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
                     throw AssertionError("Correction did not reload: ${controller.state.value}", failure)
                 }
 
+            assertEquals(startZone, after.originalZoneId)
+            assertEquals(berlin, after.root.endZoneId)
             assertEquals(Instant.parse("2025-10-26T01:30:00Z"), after.root.completedAt)
             assertEquals(after, history.getSequenceDetail(execution))
             controller.close()
@@ -334,8 +406,13 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         openSequence(execution)
         composeTestRule.onNodeWithTag("history-delete-sequence").revealInViewport().performClick()
         composeTestRule
+            .onNode(
+                hasText(original.root.title) and hasAnyAncestor(isDialog()),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+        composeTestRule
             .onNodeWithText(
-                context.getString(R.string.history_delete_sequence_count, original.root.title, 2),
+                context.getString(R.string.history_delete_sequence_count, 2),
             ).assertIsDisplayed()
         val confirm = composeTestRule.onNodeWithTag("history-delete-sequence-confirm")
         val retired =
@@ -387,15 +464,19 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
                 5_000,
             ) { composeTestRule.onAllNodesWithTag(choice).fetchSemanticsNodes().isNotEmpty() }
             composeTestRule.onNodeWithTag(choice).performClick()
-            val preview = context.getString(R.string.history_step_replace_preview, title)
+            val replacement = hasText(title) and hasAnyAncestor(isDialog())
             composeTestRule.waitUntil(5_000) {
                 composeTestRule
                     .onAllNodes(
-                        androidx.compose.ui.test
-                            .hasText(preview),
+                        hasTestTag("sequence-history-confirm-structural") and isEnabled(),
                     ).fetchSemanticsNodes()
                     .isNotEmpty()
             }
+            composeTestRule.onNode(replacement).revealInViewport().assertIsDisplayed()
+            composeTestRule
+                .onNode(hasText("replacement note") and hasAnyAncestor(isDialog()))
+                .revealInViewport()
+                .assertIsDisplayed()
             composeTestRule.onNodeWithTag("sequence-history-confirm-structural").performClick()
             composeTestRule.waitUntil(5_000) {
                 activeController()
@@ -515,6 +596,8 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
                 SequenceHistoryMutationIssue.TIMELINE_OVERLAP
         }
         assertEquals(overlapBefore, history.getSequenceDetail(overlap))
+        assertSameConflictBeforeStructuralChange(later)
+        assertEquals(overlapBefore, history.getSequenceDetail(overlap))
         stageStep(
             later,
             start = requireNotNull(later.enteredAt),
@@ -552,6 +635,27 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
             previousDayBefore + 1,
             statistics.global(StatisticsPeriod.Day(utcDate.minusDays(1))).topLevelExecutionCount,
         )
+    }
+
+    private fun assertSameConflictBeforeStructuralChange(
+        step: com.alexandr5476.lifetracing.domain.SequenceHistoryOccurrence,
+    ) {
+        val controller = activeController()
+        val conflict = requireNotNull(controller.state.value.conflict)
+        val edit = controller.state.value.timelineEdit
+        scrollToHistoryOccurrence(step.occurrenceId.value)
+        composeTestRule
+            .onNodeWithTag("sequence-history-delete-child-${step.occurrenceId.value}", useUnmergedTree = true)
+            .revealInViewport()
+            .performClick()
+        composeTestRule.waitUntil(5_000) { !controller.state.value.isMutating }
+        val state = controller.state.value
+        assertEquals(SequenceHistoryMutationIssue.TIMELINE_OVERLAP, state.issue)
+        assertEquals(conflict, state.conflict)
+        assertEquals(edit, state.timelineEdit)
+        assertNull(state.draftDetail)
+        composeTestRule.onNodeWithTag("sequence-history-overlap-cancel").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("timeline-save").assertIsDisplayed()
     }
 
     @Test
@@ -649,36 +753,12 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
     fun onlySecondRepeatedValueChangesAcrossRecreationAndSaveAtAnAmbiguousMillisecondBoundary() {
         val context = composeTestRule.activity
         clearActiveSession(context)
-        val start = Instant.parse("2025-10-26T00:59:40.123Z")
-        val zone = ZoneId.of("Europe/Berlin")
-        val (activity, sequence) = repeatWithMeasurement(context, start)
-        val plans = PlanRepository.create(context)
-        val plan =
-            plans.createSequencePlanFromTemplate(
-                sequence.id,
-                PlanSchedule.FloatingDay(start.atZone(zone).toLocalDate()),
-                start.minusSeconds(1),
-            )
-        val live = LiveSessionRepository.create(context)
-        val first =
-            live.startSequenceFromPlan(
-                PlanReadRepository.create(context).getFocusedAction(plan.id).identity,
-                start,
-                start,
-                zone,
-            )
-        val id = first.execution.id
-        val boundary = start.plusMillis(20_204)
-        val second = live.completeCurrentSequenceStep(requireNotNull(first.execution.currentOccurrenceId), boundary)
-        live.pauseActiveSequence(id, boundary.plusSeconds(4))
-        live.resumeActiveSequence(id, boundary.plusSeconds(9))
-        live.completeCurrentSequenceStep(requireNotNull(second.execution.currentOccurrenceId), boundary.plusSeconds(14))
+        val fixture = createMeasuredRepeat(context)
+        val id = fixture.id
+        val activity = fixture.activity
+        val boundary = fixture.boundary
 
-        val fulfilled = requireNotNull(plans.getPlan(plan.id))
-        assertEquals(id, fulfilled.fulfilledSequenceExecutionId)
-        val history = HistoryReadRepository.create(context)
-
-        fun read() = requireNotNull(history.getSequenceDetail(id))
+        fun read() = fixture.read()
         val before = read()
         val target = before.occurrences.single { it.repeatIteration == 2 }
         val child = requireNotNull(target.child)
@@ -700,6 +780,13 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         scrollToHistoryOccurrence(target.occurrenceId.value)
         val input = "timeline-field-" + field.id.value
         composeTestRule.onNodeWithTag(input).revealInViewport().performTextReplacement("0")
+        composeTestRule.activityRule.scenario.recreate()
+        composeTestRule.waitUntil(5_000) {
+            composeTestRule.onAllNodesWithTag(input).fetchSemanticsNodes().size == 1
+        }
+        composeTestRule.onNodeWithTag(input).revealInViewport().assertTextContains("0")
+        assertEquals(SequenceTimelineEdit(), activeController().state.value.timelineEdit)
+        assertEquals(before, read())
         composeTestRule.onNodeWithTag("timeline-apply").performClick()
         val expected =
             SequenceTimelineEdit(
@@ -727,37 +814,13 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         val changed = child.copy(fields = listOf(field.copy(actualValue = ActivityHistoryActualValue.Number(0))))
         val occurrences = before.occurrences.map { if (it == target) it.copy(child = changed) else it }
         assertEquals(before.copy(updatedAt = after.updatedAt, occurrences = occurrences), after)
-        assertEquals(fulfilled, plans.getPlan(plan.id))
+        fixture.assertPlanUnchanged()
         val numbers = values()
         assertEquals(2L, numbers.recordedCount)
         assertEquals(BigInteger.valueOf(2_000), numbers.values.totalScaled)
         openSequence(id)
         scrollToHistoryOccurrence(target.occurrenceId.value)
         composeTestRule.onNodeWithTag(input).revealInViewport().assertTextContains("0")
-    }
-
-    private fun repeatWithMeasurement(
-        context: Context,
-        start: Instant,
-    ): Pair<ActivityTemplate, SequenceTemplate> {
-        val authoring = TemplateAuthoringRepository.create(context)
-        val suffix = System.nanoTime()
-        val number = ActivityFieldDraft(DraftIdentity.New("count"), 0, "Count", CustomFieldType.NUMBER, null, 0, 2_000)
-        val activity =
-            authoring.createActivityTemplate(
-                ActivityTemplateDraft("Walk $suffix", null, TimeTrackingMode.STOPWATCH, null, fields = listOf(number)),
-                createdAt = start.minusSeconds(3),
-            )
-        val child = ActivityStepDraft(DraftIdentity.New("walk"), 0, StepActivityDraft.FromTemplate(activity.id))
-        val repeat =
-            SequenceNodeDraft.Repeat(
-                SequenceRepeatBlockDraft(DraftIdentity.New("repeat"), 0, 2, listOf(child)),
-            )
-        return activity to
-            authoring.createSequenceTemplate(
-                SequenceTemplateDraft("Round trip $suffix", null, nodes = listOf(repeat)),
-                createdAt = start.minusSeconds(2),
-            )
     }
 
     @Test

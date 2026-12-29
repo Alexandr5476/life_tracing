@@ -2,11 +2,13 @@
 
 package com.alexandr5476.lifetracing.library
 
+import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,9 +28,11 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -60,6 +64,7 @@ import com.alexandr5476.lifetracing.ui.hasLongPressLabel
 import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -191,6 +196,50 @@ class LibraryScreenPresentationTest {
         composeTestRule.waitForIdle()
         assertEquals(2, actions.size)
         composeTestRule.onNodeWithText("Found").revealInViewport().assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.library_retry_success)).assertDoesNotExist()
+    }
+
+    @Test
+    fun creationMenuKeepsEachChoiceIndependentlyReachableAtMinimumInterfaceSize() {
+        var created = 0
+        composeTestRule.setContent {
+            LifeTracingAppearance(AppearancePreferences(interfaceScalePercent = 90, textScalePercent = 90)) {
+                LibraryScreen(catalog(emptyList()), {}, onCreateSequence = { created++ }) {}
+            }
+        }
+        composeTestRule.onNodeWithContentDescription(text(R.string.library_create)).performClick()
+        val choices =
+            listOf(R.string.library_new_activity, R.string.library_new_sequence, R.string.library_create_folder)
+        val targets =
+            choices.map {
+                composeTestRule
+                    .onNodeWithText(text(it))
+                    .assertIsDisplayed()
+                    .fetchSemanticsNode()
+                    .touchBoundsInRoot
+            }
+        val minimum = 48 * composeTestRule.activity.resources.displayMetrics.density - 1
+        assertTrue("Small menu targets $targets", targets.all { minOf(it.width, it.height) >= minimum })
+        assertTrue("Overlapping menu targets $targets", targets.zipWithNext().none { (a, b) -> a.overlaps(b) })
+        composeTestRule.onNodeWithText(text(R.string.library_new_sequence)).performClick()
+        composeTestRule.runOnIdle { assertEquals(1, created) }
+    }
+
+    @Test
+    fun failedWriteRemainsVisibleAboveNavigationEvenWithALongCatalog() {
+        val actions = mutableListOf<LibraryAction>()
+        val items = List(30) { trackable("Example $it", false) }
+        var state by mutableStateOf(catalog(items))
+        composeTestRule.setContent { LifeTracingTheme { LibraryScreen(state, actions::add) {} } }
+        state = state.copy(mutationFailure = "write failed")
+        composeTestRule.onNodeWithText(text(R.string.library_mutation_failure)).assertIsDisplayed().assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.LiveRegion,
+                androidx.compose.ui.semantics.LiveRegionMode.Polite,
+            ),
+        )
+        composeTestRule.onNodeWithText(text(R.string.library_reload)).assertIsDisplayed().performClick()
+        assertEquals(listOf(LibraryAction.Retry), actions)
     }
 
     @Test
@@ -482,6 +531,15 @@ class LibraryScreenPresentationTest {
                 }
             }
         }
+        val open =
+            composeTestRule
+                .onNodeWithText("Лес")
+                .revealInViewport()
+                .fetchSemanticsNode()
+                .touchBoundsInRoot
+        val play = composeTestRule.onNodeWithTag("library-quick-start").fetchSemanticsNode().touchBoundsInRoot
+        assertTrue("A short title leaves room for launch on its row", play.center.y in open.top..open.bottom)
+        assertFalse(open.overlaps(play))
         val width = composeTestRule.onNodeWithTag("narrow-catalog").fetchSemanticsNode().boundsInRoot
         for (label in listOf(
             R.string.library_filter_all,
@@ -597,8 +655,9 @@ class LibraryScreenPresentationTest {
                         androidx.compose.ui.test
                             .isDialog(),
                     ).assertExists()
-                androidx.test.espresso.Espresso
-                    .pressBack()
+                val close = composeTestRule.onNodeWithText(label(R.string.library_close_menu)).assertIsDisplayed()
+                keyboardInput.dismissDialogWithBack(close)
+                composeTestRule.onNode(isDialog()).assertDoesNotExist()
                 assertEquals(0, opens)
                 assertEquals(0, commands)
             }
@@ -985,10 +1044,33 @@ class LibraryScreenPresentationTest {
         verifyCompactDestructiveLifecycle(Locale.forLanguageTag("ru"))
     }
 
+    /** A platform dialog gets a separate root. Scale both roots to the tested width. */
+    private fun compactLibrary(
+        context: Context,
+        content: @Composable () -> Unit,
+    ): Float {
+        val width =
+            context.resources.displayMetrics.widthPixels
+                .toFloat()
+        composeTestRule.setContent {
+            CompositionLocalProvider(
+                LocalConfiguration provides context.resources.configuration,
+                LocalContext provides context,
+                LocalDensity provides Density(width / 320f, LocalDensity.current.fontScale),
+            ) {
+                LifeTracingTheme {
+                    Box(Modifier.width(320.dp)) { content() }
+                }
+            }
+        }
+        return width
+    }
+
     private fun verifyCompactOrganization(locale: Locale) {
         val configuration =
             android.content.res.Configuration(composeTestRule.activity.resources.configuration).apply {
                 setLocale(locale)
+                screenWidthDp = 320
             }
         val context = composeTestRule.activity.createConfigurationContext(configuration)
         val source = folder("source", "Source")
@@ -1004,41 +1086,32 @@ class LibraryScreenPresentationTest {
         val opened = mutableListOf<ActivityTemplateId>()
         val openedSequences = mutableListOf<SequenceTemplateId>()
         val quickStarts = mutableListOf<LibraryTemplateId>()
-        composeTestRule.setContent {
-            CompositionLocalProvider(
-                LocalConfiguration provides configuration,
-                LocalContext provides context,
-            ) {
-                LifeTracingTheme {
-                    Box(Modifier.width(320.dp)) {
-                        LibraryScreen(
-                            state =
-                                LibraryPresentationState(
-                                    browse =
-                                        LibraryLoad.Content(
-                                            LibraryBrowse(
-                                                null,
-                                                emptyList(),
-                                                listOf(activity, sequence),
-                                                LibraryContents(listOf(source), listOf(unpinned), emptyList()),
-                                            ),
-                                        ),
-                                    organization =
-                                        LibraryLoad.Content(
-                                            LibraryOrganization(listOf(source, destination), emptyList()),
-                                        ),
+        val widthPixels =
+            compactLibrary(context) {
+                LibraryScreen(
+                    state =
+                        LibraryPresentationState(
+                            browse =
+                                LibraryLoad.Content(
+                                    LibraryBrowse(
+                                        null,
+                                        emptyList(),
+                                        listOf(activity, sequence),
+                                        LibraryContents(listOf(source), listOf(unpinned), emptyList()),
+                                    ),
                                 ),
-                            onAction = actions::add,
-                            onOpenActivity = opened::add,
-                            onOpenSequence = openedSequences::add,
-                            onQuickStart = quickStarts::add,
-                            onRouteBack = {},
-                        )
-                    }
-                }
+                            organization =
+                                LibraryLoad.Content(
+                                    LibraryOrganization(listOf(source, destination), emptyList()),
+                                ),
+                        ),
+                    onAction = actions::add,
+                    onOpenActivity = opened::add,
+                    onOpenSequence = openedSequences::add,
+                    onQuickStart = quickStarts::add,
+                    onRouteBack = {},
+                )
             }
-        }
-        val widthPixels = 320 * context.resources.displayMetrics.density
         val unpin = context.getString(R.string.library_unpin)
         val moveRoot = context.getString(R.string.library_move_to_root)
         val moveDestination = context.getString(R.string.library_move_to_folder, destination.name)
@@ -1101,43 +1174,35 @@ class LibraryScreenPresentationTest {
         val configuration =
             android.content.res.Configuration(composeTestRule.activity.resources.configuration).apply {
                 setLocale(locale)
+                screenWidthDp = 320
             }
         val context = composeTestRule.activity.createConfigurationContext(configuration)
         val source = folder("folder-source", "Source")
         val destination = folder("folder-destination", "Destination")
         val actions = mutableListOf<LibraryAction>()
-        composeTestRule.setContent {
-            CompositionLocalProvider(
-                LocalConfiguration provides configuration,
-                LocalContext provides context,
-            ) {
-                LifeTracingTheme {
-                    Box(Modifier.width(320.dp)) {
-                        LibraryScreen(
-                            state =
-                                LibraryPresentationState(
-                                    browse =
-                                        LibraryLoad.Content(
-                                            LibraryBrowse(
-                                                null,
-                                                emptyList(),
-                                                emptyList(),
-                                                LibraryContents(listOf(source), emptyList(), emptyList()),
-                                            ),
-                                        ),
-                                    organization =
-                                        LibraryLoad.Content(
-                                            LibraryOrganization(listOf(source, destination), emptyList()),
-                                        ),
+        val widthPixels =
+            compactLibrary(context) {
+                LibraryScreen(
+                    state =
+                        LibraryPresentationState(
+                            browse =
+                                LibraryLoad.Content(
+                                    LibraryBrowse(
+                                        null,
+                                        emptyList(),
+                                        emptyList(),
+                                        LibraryContents(listOf(source), emptyList(), emptyList()),
+                                    ),
                                 ),
-                            onAction = actions::add,
-                            onRouteBack = {},
-                        )
-                    }
-                }
+                            organization =
+                                LibraryLoad.Content(
+                                    LibraryOrganization(listOf(source, destination), emptyList()),
+                                ),
+                        ),
+                    onAction = actions::add,
+                    onRouteBack = {},
+                )
             }
-        }
-        val widthPixels = 320 * context.resources.displayMetrics.density
         longPressRow(source.name, widthPixels)
         assertActionInside(
             composeTestRule.onNodeWithText(context.getString(R.string.library_rename_folder)),
@@ -1159,6 +1224,7 @@ class LibraryScreenPresentationTest {
         val configuration =
             android.content.res.Configuration(composeTestRule.activity.resources.configuration).apply {
                 setLocale(locale)
+                screenWidthDp = 320
             }
         val context = composeTestRule.activity.createConfigurationContext(configuration)
         val source = folder("delete-source", "Delete source")
@@ -1179,24 +1245,15 @@ class LibraryScreenPresentationTest {
                 organization = LibraryLoad.Content(LibraryOrganization(listOf(source, destination), emptyList())),
             ),
         )
-        composeTestRule.setContent {
-            CompositionLocalProvider(
-                LocalConfiguration provides configuration,
-                LocalContext provides context,
-            ) {
-                LifeTracingTheme {
-                    Box(Modifier.width(320.dp)) {
-                        LibraryScreen(state, actions::add, onRouteBack = {})
-                    }
-                }
+        val widthPixels =
+            compactLibrary(context) {
+                LibraryScreen(state, actions::add, onRouteBack = {})
             }
-        }
-        val widthPixels = 320 * context.resources.displayMetrics.density
         val delete = context.getString(R.string.library_delete)
         val dialogContext = context
 
         longPressRow(activity.name, widthPixels)
-        clickInside(composeTestRule.onNodeWithText(delete), widthPixels)
+        clickInside(composeTestRule.onNodeWithText(context.getString(R.string.library_to_archive)), widthPixels)
         composeTestRule
             .onNodeWithText(dialogContext.getString(R.string.library_archive_template_title))
             .assertIsDisplayed()
@@ -1218,7 +1275,11 @@ class LibraryScreenPresentationTest {
                     ),
             )
         composeTestRule
-            .onNodeWithText(dialogContext.getString(R.string.library_delete_empty_folder_message, source.name))
+            .onNode(hasText(source.name) and hasAnyAncestor(isDialog()), useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeTestRule
+            .onNodeWithText(dialogContext.getString(R.string.library_delete_empty_folder_message))
+            .revealInViewport()
             .assertIsDisplayed()
         clickDialogInside(
             composeTestRule.onNodeWithText(dialogContext.getString(R.string.library_delete_folder)),
@@ -1288,11 +1349,7 @@ class LibraryScreenPresentationTest {
         node: SemanticsNodeInteraction,
         widthPixels: Float,
     ) {
-        node.assertIsDisplayed()
-        val bounds = node.fetchSemanticsNode().boundsInRoot
-        assertTrue(bounds.left >= 0f)
-        assertTrue(bounds.right <= widthPixels)
-        assertTrue(node.fetchSemanticsNode().config.contains(SemanticsActions.OnClick))
+        assertCompactTarget(node, widthPixels)
         node.performClick()
     }
 
@@ -1301,11 +1358,20 @@ class LibraryScreenPresentationTest {
         widthPixels: Float,
     ) {
         node.revealInViewport()
-        node.assertIsDisplayed()
-        val bounds = node.fetchSemanticsNode().boundsInRoot
-        assertTrue(bounds.left >= 0f)
-        assertTrue(bounds.right <= widthPixels)
-        assertTrue(node.fetchSemanticsNode().config.contains(SemanticsActions.OnClick))
+        assertCompactTarget(node, widthPixels)
+    }
+
+    private fun assertCompactTarget(
+        node: SemanticsNodeInteraction,
+        widthPixels: Float,
+    ) {
+        val target = node.assertIsDisplayed().fetchSemanticsNode()
+        val bounds = target.boundsInRoot
+        val density = target.layoutInfo.density.density
+        assertEquals("Both the page and dialogs must use a 320 dp viewport", 320f, widthPixels / density, 0.01f)
+        assertTrue("Outside the left edge: $bounds", bounds.left >= 0f)
+        assertTrue("Outside the right edge: $bounds", bounds.right <= widthPixels)
+        assertTrue(target.config.contains(SemanticsActions.OnClick))
     }
 
     private fun folder(

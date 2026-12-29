@@ -28,10 +28,13 @@ APPLICATION_CLASS = PRODUCTION_PACKAGE + ".LifeTracingApplication"
 LAUNCHER_CLASS = PRODUCTION_PACKAGE + ".MainActivity"
 DEADLINE_CLASS = PRODUCTION_PACKAGE + ".runtime.RuntimeDeadlineReceiver"
 RECOVERY_CLASS = PRODUCTION_PACKAGE + ".runtime.RuntimeRecoveryReceiver"
+NOTIFICATION_CLASS = PRODUCTION_PACKAGE + ".runtime.RuntimeNotificationReceiver"
 RECOVERY_ACTIONS = (
     "android.intent.action.BOOT_COMPLETED",
     "android.intent.action.TIME_SET",
     "android.intent.action.TIMEZONE_CHANGED",
+    "android.intent.action.MY_PACKAGE_REPLACED",
+    "android.intent.action.LOCALE_CHANGED",
     "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED",
 )
 RUNTIME_PERMISSIONS = (
@@ -65,6 +68,7 @@ def permission_declaration(name, element="uses-permission", attributes=""):
 
 
 DEADLINE_RECEIVER = runtime_receiver(".runtime.RuntimeDeadlineReceiver")
+NOTIFICATION_RECEIVER = runtime_receiver(".runtime.RuntimeNotificationReceiver")
 RECOVERY_RECEIVER = runtime_receiver(".runtime.RuntimeRecoveryReceiver", filters=recovery_filter())
 PERMISSION_DECLARATIONS = {name: permission_declaration(name) for name, _ in RUNTIME_PERMISSIONS}
 
@@ -220,6 +224,7 @@ class SignedApkTests(unittest.TestCase):
             (LAUNCHER_CLASS, "android.app.Activity"),
             (DEADLINE_CLASS, "android.content.BroadcastReceiver"),
             (RECOVERY_CLASS, "android.content.BroadcastReceiver"),
+            (NOTIFICATION_CLASS, "android.content.BroadcastReceiver"),
         )
         classes = []
         for qualified_name, parent in components:
@@ -250,7 +255,7 @@ class SignedApkTests(unittest.TestCase):
                 application_extra="", manifest_extra="", child="", min_sdk=26, label=APP_LABEL,
                 localized_label=APP_LABEL, label_attribute='android:label="@string/app_name"',
                 application_name=".LifeTracingApplication", activities=None,
-                receiver=RECOVERY_RECEIVER, deadline=DEADLINE_RECEIVER,
+                receiver=RECOVERY_RECEIVER, deadline=DEADLINE_RECEIVER, notification=NOTIFICATION_RECEIVER,
                 permissions="".join(PERMISSION_DECLARATIONS.values()), target_sdk=TARGET_SDK,
                 icon_attribute=ICON_ATTRIBUTE, artwork=LAUNCHER_ARTWORK, icon_overrides=(),
                 manifest_warnings=False):
@@ -262,7 +267,7 @@ class SignedApkTests(unittest.TestCase):
             f'android:versionName="{version_name}" android:versionCode="{version_code}" {manifest_extra}>'
             f'<uses-sdk android:minSdkVersion="{min_sdk}" {target} />'
             f'<application {name} {label_attribute} {icon_attribute} {application_extra}>'
-            f'{self.activity() if activities is None else activities}{deadline}{receiver}</application>'
+            f'{self.activity() if activities is None else activities}{deadline}{receiver}{notification}</application>'
             f'{permissions}{child}</manifest>', encoding="utf-8",
         )
         resources = Path(tempfile.mkdtemp(prefix="res-", dir=self.root))
@@ -478,6 +483,7 @@ class SignedApkTests(unittest.TestCase):
         for field, subject, name, declaration, filters in (
             ("deadline", "deadline", DEADLINE_CLASS, DEADLINE_RECEIVER, ""),
             ("receiver", "recovery", RECOVERY_CLASS, RECOVERY_RECEIVER, recovery_filter()),
+            ("notification", "notification", NOTIFICATION_CLASS, NOTIFICATION_RECEIVER, ""),
         ):
             for replacement, problem in (
                 ("", f"Missing production {subject} receiver"),

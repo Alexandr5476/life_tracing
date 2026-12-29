@@ -28,6 +28,7 @@ import com.alexandr5476.lifetracing.runtime.RuntimeCapabilityFacts
 import com.alexandr5476.lifetracing.runtime.RuntimeCapabilityPublication
 import com.alexandr5476.lifetracing.runtime.RuntimeNotificationCapability
 import com.alexandr5476.lifetracing.runtime.RuntimeNotificationChannelAvailability
+import com.alexandr5476.lifetracing.ui.components.SectionHeading
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 internal enum class CapabilitySection(
@@ -110,11 +111,7 @@ internal fun RuntimeCapabilitySettings(
 ) {
     CapabilitySection.entries.forEach { section ->
         Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-            Text(
-                stringResource(section.title),
-                modifier = focus.headingTarget(section.tag),
-                style = MaterialTheme.typography.titleMedium,
-            )
+            SectionHeading(stringResource(section.title), focus.headingTarget(section.tag))
             Text(stringResource(section.explanation), style = MaterialTheme.typography.bodyMedium)
             if (publication == null) {
                 Text(stringResource(R.string.settings_capability_checking))

@@ -2,14 +2,12 @@ package com.alexandr5476.lifetracing.data.persistence
 
 import android.content.Context
 import com.alexandr5476.lifetracing.domain.ActiveSessionKind
-import com.alexandr5476.lifetracing.domain.ActivityEntrySource
 import com.alexandr5476.lifetracing.domain.ActivityExecutionFactory
 import com.alexandr5476.lifetracing.domain.ActivityExecutionFieldValue
 import com.alexandr5476.lifetracing.domain.ActivityExecutionId
 import com.alexandr5476.lifetracing.domain.ActivityHistoryCorrection
 import com.alexandr5476.lifetracing.domain.ActivityHistoryItem
 import com.alexandr5476.lifetracing.domain.ActivityHistoryTimeCorrection
-import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.CompletedActivityGroup
@@ -33,10 +31,11 @@ import java.util.concurrent.Callable
 
 class PreviewRepository internal constructor(
     private val db: LifeTracingDatabase,
+    private val live: LiveSessionRepository = LiveSessionRepository.create(db),
+    private val commands: ActivityCommandRepository = ActivityCommandRepository.create(db, live = live),
 ) {
     private val dao = db.previewDao()
-    private val live = LiveSessionRepository.create(db)
-    private val commands = ActivityCommandRepository.create(db)
+    val controls = LiveControlCommands(live, commands, this)
     val groupActivities = GroupActivities(db)
 
     fun measurementEnabled(): Boolean = dao.continuous() != null
@@ -110,11 +109,7 @@ class PreviewRepository internal constructor(
         if (due.kind == RuntimeDeadlineKind.CONTINUOUS_IDLE) {
             if (db.activeSessionDao().get() != null) return@runInTransaction
             val start = due.at.minus(GRACE)
-            val source =
-                ActivityEntrySource.OneOff(
-                    ActivitySnapshotDraft(title, null, TimeTrackingMode.STOPWATCH, null),
-                )
-            val result = commands.startLive(source, start, start, zone)
+            val result = commands.startLive(lossStopwatch(title), start, start, zone)
             dao.set(ContinuousState(idleSince = null, automaticId = result.id.value))
             if (at < start.plus(MAXIMUM)) return@runInTransaction
             live.completeActiveActivity(start.plus(MAXIMUM))

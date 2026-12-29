@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** Observes completion-callback payload, including extras retained in the system token. */
 internal fun deliveredDeadline(token: PendingIntent): RuntimeDeadline? =
-    RuntimeDeadlineIntentCodec.decode(sentDeadlineIntent(token, suppressManifestReceiver = true))
+    RuntimeDeadlineIntentCodec.decode(sentBroadcastIntent(token, suppressManifestReceiver = true))
 
 /**
  * No permission filter, fill-in Intent, component substitution or injected receiver/graph.
@@ -24,7 +24,7 @@ internal fun deliveredDeadline(token: PendingIntent): RuntimeDeadline? =
  * component before OnFinished, so that callback cannot verify the original receiver routing.
  */
 internal fun sendDeadlineToManifest(token: PendingIntent): RuntimeDeadline? =
-    RuntimeDeadlineIntentCodec.decode(sentDeadlineIntent(token, suppressManifestReceiver = false))
+    RuntimeDeadlineIntentCodec.decode(sentBroadcastIntent(token, suppressManifestReceiver = false))
 
 /** Checks the outgoing Intent; completion callbacks need not retain its routing metadata. */
 internal fun assertManifestDeadlineIntent(
@@ -36,7 +36,7 @@ internal fun assertManifestDeadlineIntent(
     assertEquals("Manifest delivery must be allowed", 0, intent.flags and Intent.FLAG_RECEIVER_REGISTERED_ONLY)
 }
 
-private fun sentDeadlineIntent(
+internal fun sentBroadcastIntent(
     token: PendingIntent,
     suppressManifestReceiver: Boolean,
 ): Intent {

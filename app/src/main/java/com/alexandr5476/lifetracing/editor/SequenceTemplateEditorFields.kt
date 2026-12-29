@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,19 +17,17 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.SequenceCategoryOptionDraft
 import com.alexandr5476.lifetracing.domain.SequenceFieldDraft
 import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
-import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
 import com.alexandr5476.lifetracing.ui.components.LabeledCheckbox
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
-import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.components.SectionHeading
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 @Composable
@@ -39,7 +38,7 @@ internal fun SequenceFields(
     editable: Boolean,
 ) = Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
     val state by controller.state.collectAsState()
-    SequenceEditorHeading(stringResource(R.string.sequence_editor_fields))
+    SectionHeading(stringResource(R.string.sequence_editor_fields))
     draft.fields.forEachIndexed { ordinal, field ->
         val epoch = state.sequenceFieldEpochs[field.identity] ?: 0
         key(field.identity, epoch) {
@@ -53,11 +52,14 @@ internal fun SequenceFields(
                         ordinal + 1,
                         field.name,
                     )
-                SequenceEditorHeading(context)
-                SequenceFieldInput(field.name, R.string.sequence_editor_field_name, context, editable) { name ->
+                SectionHeading(context)
+                EditorInput(field.name, R.string.sequence_editor_field_name, context, editable) { name ->
                     actions.field(field) { it.copy(name = name) }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
+                FlowRow(
+                    Modifier.selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
+                ) {
                     CustomFieldType.entries.forEach { type ->
                         val description =
                             stringResource(
@@ -68,14 +70,14 @@ internal fun SequenceFields(
                         LifeTracingChoiceButton(
                             selected = field.type == type,
                             onClick = { actions.field(field) { it.copy(type = type).normalized() } },
-                            modifier = editorFocusTarget(description).semantics { selected = field.type == type },
+                            modifier = editorFocusTarget(description),
                             enabled = editable,
                         ) { Text(stringResource(sequenceFieldTypeLabel(type))) }
                     }
                 }
                 LifeTracingSecondaryButton(
                     onClick = { actions.removeField(field) },
-                    modifier = editorFocusTarget(sequenceFieldDescription(R.string.sequence_editor_remove, context)),
+                    modifier = editorFocusTarget(editorDescription(R.string.sequence_editor_remove, context)),
                     enabled = editable,
                 ) { Text(stringResource(R.string.sequence_editor_remove)) }
                 key(field.type) {
@@ -93,7 +95,7 @@ internal fun SequenceFields(
                                     editable,
                                 )
                             CustomFieldType.TEXT ->
-                                SequenceFieldInput(
+                                EditorInput(
                                     field.defaultText.orEmpty(),
                                     R.string.activity_editor_default,
                                     context,
@@ -169,37 +171,27 @@ private fun SequenceNumberField(
     val state by controller.state.collectAsState()
     val defaultKey = SequenceNumberInputKey.default(field)
     val precisionKey = SequenceNumberInputKey.precision(field)
-    val numberRejected = state.inputIsInvalid(defaultKey)
-    val precisionRejected = state.inputIsInvalid(precisionKey)
-    SequenceFieldInput(field.unit.orEmpty(), R.string.activity_editor_unit, context, editable) { unit ->
+    EditorInput(field.unit.orEmpty(), R.string.activity_editor_unit, context, editable) { unit ->
         actions.field(field) { it.copy(unit = unit.ifBlank { null }) }
     }
-    SequenceFieldInput(
-        state.inputText(precisionKey, field.displayPrecision?.toString().orEmpty()),
-        R.string.activity_editor_precision,
+    NumberEditorInputs(
+        NumberEditorValues(
+            field.defaultNumberScaled,
+            field.displayPrecision,
+            state.textInputs[defaultKey],
+            state.textInputs[precisionKey],
+        ),
         context,
         editable,
-        precisionRejected,
-        R.string.activity_editor_precision_guidance,
-    ) { text ->
-        actions.numberPrecision(field, text)
-    }
-    SequenceFieldInput(
-        state.inputText(defaultKey, formatLauncherNumber(field.defaultNumberScaled, field.displayPrecision)),
-        R.string.activity_editor_default,
-        context,
-        editable,
-        numberRejected,
-        R.string.activity_editor_number_invalid.takeIf { numberRejected },
-    ) { text ->
-        actions.numberDefault(field, text)
-    }
+        onPrecision = { text -> actions.numberPrecision(field, text) },
+        onDefault = { text -> actions.numberDefault(field, text) },
+    )
     LabeledCheckbox(
         label = stringResource(R.string.sequence_editor_main_value),
         checked = field.isMainValue,
         modifier =
             editorFocusTarget(
-                sequenceFieldDescription(R.string.sequence_editor_main_value, context),
+                editorDescription(R.string.sequence_editor_main_value, context),
             ).fillMaxWidth(),
         enabled = editable,
     ) { checked ->
@@ -227,8 +219,7 @@ private fun SequenceCategoryField(
         selected = field.defaultCategoryOption == null,
         onClick = { actions.field(field) { it.copy(defaultCategoryOption = null) } },
         modifier =
-            editorFocusTarget(sequenceFieldDescription(R.string.sequence_editor_no_default, context))
-                .semantics { selected = field.defaultCategoryOption == null },
+            editorFocusTarget(editorDescription(R.string.sequence_editor_no_default, context)),
         enabled = editable,
     ) { Text(stringResource(R.string.sequence_editor_no_default)) }
     field.categoryOptions.forEachIndexed { ordinal, option ->
@@ -236,7 +227,7 @@ private fun SequenceCategoryField(
             CompositionLocalProvider(LocalEditorTargetExists provides { actions.optionExists(field, option) }) {
                 val optionContext =
                     stringResource(R.string.activity_editor_option_context, context, ordinal + 1, option.label)
-                SequenceFieldInput(option.label, R.string.activity_editor_option, optionContext, editable) { label ->
+                EditorInput(option.label, R.string.activity_editor_option, optionContext, editable) { label ->
                     actions.option(field, option) { current, _ ->
                         current.copy(
                             categoryOptions =
@@ -254,8 +245,7 @@ private fun SequenceCategoryField(
                         }
                     },
                     modifier =
-                        editorFocusTarget(sequenceFieldDescription(R.string.activity_editor_default, optionContext))
-                            .semantics { selected = field.defaultCategoryOption == option.identity },
+                        editorFocusTarget(editorDescription(R.string.activity_editor_default, optionContext)),
                     enabled = editable,
                 ) { Text(stringResource(R.string.activity_editor_default)) }
                 LifeTracingSecondaryButton(
@@ -275,7 +265,7 @@ private fun SequenceCategoryField(
                     },
                     modifier =
                         editorFocusTarget(
-                            sequenceFieldDescription(R.string.sequence_editor_remove, optionContext),
+                            editorDescription(R.string.sequence_editor_remove, optionContext),
                         ),
                     enabled = editable,
                 ) { Text(stringResource(R.string.sequence_editor_remove)) }
@@ -296,35 +286,10 @@ private fun SequenceCategoryField(
                 )
             }
         },
-        modifier = editorFocusTarget(sequenceFieldDescription(R.string.activity_editor_add_option, context)),
+        modifier = editorFocusTarget(editorDescription(R.string.activity_editor_add_option, context)),
         enabled = editable,
     ) { Text(stringResource(R.string.activity_editor_add_option)) }
 }
-
-@Composable
-private fun SequenceFieldInput(
-    value: String,
-    label: Int,
-    context: String,
-    editable: Boolean,
-    invalid: Boolean = false,
-    guidance: Int? = null,
-    onChange: (String) -> Unit,
-) = LifeTracingOutlinedTextField(
-    value,
-    onChange,
-    editorInputFocusTarget(sequenceFieldDescription(label, context)).fillMaxWidth(),
-    label = { Text(stringResource(label)) },
-    enabled = editable,
-    isError = invalid,
-    supportingText = guidance?.let { { Text(stringResource(it)) } },
-)
-
-@Composable
-private fun sequenceFieldDescription(
-    operation: Int,
-    context: String,
-) = stringResource(R.string.activity_editor_control_context, stringResource(operation), context)
 
 private fun SequenceFieldDraft.normalized() =
     when (type) {

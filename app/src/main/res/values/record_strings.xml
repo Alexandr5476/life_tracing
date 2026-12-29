@@ -1,7 +1,19 @@
 <resources>
-    <string name="record_hours">%1$,d h</string>
-    <string name="record_minutes">%1$d min</string>
-    <string name="record_seconds">%1$d s</string>
+    <string name="record_hours">%1$,d\u00a0h</string>
+    <string name="record_minutes">%1$d\u00a0min</string>
+    <string name="record_seconds">%1$d\u00a0s</string>
+    <plurals name="spoken_hours">
+        <item quantity="one">%1$d hour</item>
+        <item quantity="other">%1$d hours</item>
+    </plurals>
+    <plurals name="spoken_minutes">
+        <item quantity="one">%1$d minute</item>
+        <item quantity="other">%1$d minutes</item>
+    </plurals>
+    <plurals name="spoken_seconds">
+        <item quantity="one">%1$d second</item>
+        <item quantity="other">%1$d seconds</item>
+    </plurals>
     <string name="record_group_select">Select consecutive activities</string>
     <string name="record_group_more">Open group</string>
     <string name="record_group_less">Collapse group</string>
@@ -16,16 +28,15 @@
     <string name="group_non_contiguous">Select consecutive standalone activities on one day. Remove items from either end.</string>
     <string name="group_save_failed">Could not group these records. Review the activity and selection.</string>
     <string name="group_reselect">Choose another activity</string>
-    <string name="group_check_fields">Check the name and field settings.</string>
+    <string name="activity_editor_check_draft">Check the name and field settings.</string>
     <string name="catalog_contents">Folder contents</string>
     <string name="sequence_elapsed">Time elapsed</string>
     <string name="sequence_elapsed_invalid">Enter minutes or a duration such as 0:07:00.</string>
-    <string name="sequence_start_zone">Start in %1$s</string>
     <string name="history_recorded">Saved to history</string>
     <string name="launcher_sequence_options_for">Start options for sequence %1$s</string>
     <string name="history_field_title">New fields in history</string>
-    <string name="history_field_scope">Completed records for “%1$s” (%2$d), including groups and steps of finished sequences. Choose once for each field.</string>
-    <string name="history_field_fill">Fill with %1$s</string>
+    <string name="history_field_scope">Completed records · %1$d, including groups and steps of finished sequences.</string>
+    <string name="history_field_fill">Fill with “%1$s”</string>
     <string name="history_field_empty">Leave empty</string>
     <string name="history_field_choice">%1$s. %2$s</string>
     <string name="day_collapse_earlier">Show less</string>
@@ -36,4 +47,14 @@
     <string name="sequence_elapsed_format">Minutes or H:MM:SS</string>
     <string name="group_edit_failed">Could not load or save this group. Reopen it to check the current values.</string>
     <string name="entry_precision">Decimal places: %1$d</string>
+    <string name="runtime_previous">Previous step</string>
+    <string name="runtime_switch">Switch</string>
+    <string name="runtime_remaining">Time left</string>
+    <string name="runtime_overtime">Overtime</string>
+    <string name="live_jump_wait">The step will start immediately, without waiting.</string>
+    <string name="live_jump_current">The current step will end. Its recorded results will be kept.</string>
+    <string name="live_jump_skipped">Steps that will be skipped · %1$d</string>
+    <string name="runtime_done">Done</string>
+    <string name="runtime_back">Back</string>
+    <string name="live_draft_stale">The active activity has changed. These edits are still here for reference and cannot be saved.</string>
 </resources>

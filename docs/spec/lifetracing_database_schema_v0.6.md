@@ -3146,7 +3146,7 @@ checks. The same upgrade rebuilds only the Plan table with its original columns,
 foreign keys. Restore both reciprocal links, including those of running executions, in the same
 migration transaction. Preserve every existing ID and value. The fulfillment chronology check
 continues to require Activity fulfillment at or after Plan creation. For a Sequence it permits
-a logical end before Plan creation (product `45.9). The existing update and cancellation time
+a logical end before Plan creation (product `45.9`). The existing update and cancellation time
 constraints are unchanged.
 
 When fields are introduced on a reusable Activity with linked completed history, persist one immutable

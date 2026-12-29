@@ -23,6 +23,14 @@ class StartOptionsTest {
     private val berlin = ZoneId.of("Europe/Berlin")
 
     @Test
+    fun openingActivityOptionsRetainsTheCapturedMillisecondInstantWithoutAnEdit() {
+        val captured = Instant.parse("2026-11-30T10:14:36.560Z")
+        val generated = template().initialStartOptions(captured, ZoneOffset.UTC)
+        val result = generated.validate(captured.plusSeconds(7), ZoneOffset.UTC) as StartOptionsValidation.Valid
+        assertEquals(captured, result.proposal.startedAt)
+    }
+
+    @Test
     fun androidClockNanosecondsAreAcceptedByStartOptions() {
         val clock = Instant.parse("2026-11-30T10:14:36.560119123Z")
         val generated = template().initialStartOptions(clock, ZoneOffset.UTC)

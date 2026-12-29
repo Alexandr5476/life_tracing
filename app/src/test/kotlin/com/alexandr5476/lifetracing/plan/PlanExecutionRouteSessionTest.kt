@@ -450,6 +450,42 @@ class PlanExecutionRouteSessionTest {
         }
 
     @Test
+    fun uneditedPlanOptionsDoNotExpireAFreshShortTimerByRoundingBackToTheMinute() =
+        runBlocking {
+            val opened = NOW.minusMillis(1_350)
+            val frozen =
+                snapshot(emptyList()).copy(
+                    timeTrackingMode = TimeTrackingMode.TIMER,
+                    timerTarget = Duration.ofSeconds(10),
+                    settings = ActivityTemplateSettings(timerZeroBehavior = TimerZeroBehavior.FINISH),
+                )
+            val action = focused(frozen)
+            val commands = mutableListOf<PlanExecutionDurableCommand>()
+            val controller =
+                controller(this, action, execute = {
+                    commands += it
+                    LauncherCommit.Activity(ActivityExecutionId("quick"), true)
+                })
+            try {
+                withTimeout(2_000) { controller.state.first { it.prepared is PlanExecutionLoad.Content } }
+                var now = opened
+                val session =
+                    PlanExecutionRouteSession(action.identity, PlanExecutionOrigin.PLAN, controller, now = {
+                        now
+                    }, deviceZone = { ZoneOffset.UTC })
+                session.openTimeEntry(frozen)
+                now = NOW
+                session.submitTimeEntry(frozen)
+                assertNull(session.timeDraft?.issue)
+                withTimeout(2_000) { controller.state.first { it.command is PlanExecutionCommandState.Committed } }
+                assertEquals(opened, commands.single().timeEntry?.startedAt)
+                assertEquals(action.identity, session.expectedIdentity)
+            } finally {
+                controller.close()
+            }
+        }
+
+    @Test
     fun overtimeTimerMayContinuePastZeroAndFinishTimerMayStartBeforeDeadline() =
         runBlocking {
             for (behavior in listOf(TimerZeroBehavior.OVERTIME, TimerZeroBehavior.FINISH)) {

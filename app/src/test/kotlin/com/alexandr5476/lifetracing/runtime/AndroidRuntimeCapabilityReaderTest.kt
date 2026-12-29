@@ -149,6 +149,7 @@ class AndroidRuntimeCapabilityReaderTest {
         publisher.publish(null, null)
         assertEquals(emptyList<RuntimeDeadlineFeedback?>(), backend.posts)
         assertEquals(0, backend.cancellations)
+        assertEquals(4, backend.discarded)
 
         platform.failure = null
         assertTrue(publisher.canPostRuntimeNotifications())
@@ -200,6 +201,11 @@ class AndroidRuntimeCapabilityReaderTest {
     ) : RuntimeNotificationBackend {
         val posts = mutableListOf<RuntimeDeadlineFeedback?>()
         var cancellations = 0
+        var discarded = 0
+
+        override fun discardPending() {
+            discarded++
+        }
 
         override fun canPost(): Boolean = reader.readNotifications().delivery == AVAILABLE
 
@@ -214,6 +220,6 @@ class AndroidRuntimeCapabilityReaderTest {
             cancellations++
         }
 
-        override fun cancelOngoing() = Unit
+        override fun cancelActive() = Unit
     }
 }

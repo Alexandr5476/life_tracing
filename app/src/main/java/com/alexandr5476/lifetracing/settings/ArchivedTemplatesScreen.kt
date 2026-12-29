@@ -2,28 +2,19 @@
 
 package com.alexandr5476.lifetracing.settings
 
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.indication
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -36,26 +27,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.hideFromAccessibility
-import androidx.compose.ui.semantics.isTraversalGroup
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.Dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.data.persistence.LibraryRepository
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.ScreenHeading
+import com.alexandr5476.lifetracing.ui.components.StatusArea
+import com.alexandr5476.lifetracing.ui.components.StatusLayout
+import com.alexandr5476.lifetracing.ui.components.readingFocus
+import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-
-private const val STATUS_HEIGHT_DIVISOR = 4
 
 @Composable
 internal fun ArchivedTemplatesRoute(
@@ -122,46 +109,41 @@ internal fun ArchivedTemplatesScreen(
     val pending = rows.findArchiveTarget(state.pending ?: restoreStatus.pending.singleOrNull(), duplicateOrdinals)
     val list = rememberLazyListState()
     val focus = rememberArchiveFocus(state, restoreStatus, presentation, admission, list)
-    val pageSemantics =
-        if (isRouteVisible) {
-            Modifier.semantics { isTraversalGroup = true }
-        } else {
-            Modifier.clearAndSetSemantics { hideFromAccessibility() }
-        }
     LifeTracingAccessibleTargets {
         Surface(color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize().then(pageSemantics).settingsKeyboardBack(presentation, onBack)) {
+            Column(Modifier.fillMaxSize().settingsPage(isRouteVisible).settingsKeyboardBack(presentation, onBack)) {
                 ArchivedHeader(focus)
-                BoxWithConstraints(Modifier.weight(1f)) {
-                    val statusMaxHeight = maxHeight / STATUS_HEIGHT_DIVISOR
-                    Column(Modifier.fillMaxSize()) {
-                        ArchivedList(
-                            Modifier.weight(1f),
-                            list,
-                            rows,
-                            duplicateOrdinals,
-                            state.pending,
-                            restoreStatus,
-                            restoreEnabled,
-                            focus,
-                            ownsRestore,
-                            onRestore,
-                        )
+                StatusLayout(
+                    Modifier.weight(1f),
+                    visible = isRouteVisible,
+                    status = { area ->
                         ArchivedFeedback(
                             state,
                             restoreStatus,
                             pending?.label,
                             failed,
-                            isRouteVisible,
+                            area,
                             focus,
                             admission,
                             ownsRestore,
                             restoreEnabled && failed?.id !in restoreStatus.pending,
                             onReload,
                             onRetryRestore,
-                            statusMaxHeight = statusMaxHeight,
                         )
-                    }
+                    },
+                ) { listModifier ->
+                    ArchivedList(
+                        listModifier,
+                        list,
+                        rows,
+                        duplicateOrdinals,
+                        state.pending,
+                        restoreStatus,
+                        restoreEnabled,
+                        focus,
+                        ownsRestore,
+                        onRestore,
+                    )
                 }
             }
         }
@@ -208,28 +190,15 @@ private fun ArchivedList(
 
 @Composable
 private fun ArchivedHeader(focus: ArchiveFocus) {
-    Column(
-        modifier =
-            Modifier.padding(
-                start = MaterialTheme.spacing.xLarge,
-                end = MaterialTheme.spacing.xLarge,
-                top = MaterialTheme.spacing.xLarge,
-            ),
-        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-    ) {
-        val interactions = remember { MutableInteractionSource() }
-        Text(
-            stringResource(R.string.archived_templates_title),
-            modifier =
-                focus
-                    .target(ARCHIVE_HEADING)
-                    .testTag(ARCHIVE_HEADING)
-                    .semantics { heading() }
-                    .indication(interactions, ripple())
-                    .focusable(interactionSource = interactions),
-            style = MaterialTheme.typography.headlineSmall,
-        )
-    }
+    val inset = MaterialTheme.spacing.xLarge
+    ScreenHeading(
+        stringResource(R.string.archived_templates_title),
+        Modifier
+            .padding(start = inset, end = inset, top = inset)
+            .then(focus.target(ARCHIVE_HEADING))
+            .testTag(ARCHIVE_HEADING)
+            .readingFocus(),
+    )
 }
 
 @Composable
@@ -238,43 +207,23 @@ private fun ArchivedFeedback(
     restores: ArchivedRestoreStatus,
     pendingLabel: String?,
     failed: ArchiveTarget?,
-    visible: Boolean,
+    area: StatusArea,
     focus: ArchiveFocus,
     admission: SettingsActionAdmission,
     ownsRestore: (LibraryTemplateId) -> Boolean,
     retryEnabled: Boolean,
     onReload: () -> Unit,
     onRetryRestore: () -> Unit,
-    statusMaxHeight: Dp,
 ) {
     val message = state.feedback(restores, pendingLabel, failed?.label)
-    val status = if (visible) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier
     val canonicalFailure = failed != null && state.canRestore && state.archiveCompletion == restores.completion
     val error = state.readFailed || canonicalFailure
-    // Status and recovery stay available even when the list is scrolled far from the header.
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = MaterialTheme.spacing.xLarge, vertical = MaterialTheme.spacing.medium),
+    area.Message(
+        message,
+        error,
+        Modifier.testTag(if (state.loading) "archived-loading" else "archived-status"),
+        Modifier.testTag("archived-feedback-scroll"),
     ) {
-        // A long target can scroll independently of the list and the recovery action.
-        Box(
-            if (pendingLabel != null || failed != null) {
-                Modifier
-                    .testTag("archived-feedback-scroll")
-                    .heightIn(max = statusMaxHeight)
-                    .verticalScroll(key(message) { rememberScrollState() })
-            } else {
-                Modifier
-            },
-        ) {
-            Text(
-                message,
-                modifier = Modifier.testTag(if (state.loading) "archived-loading" else "archived-status").then(status),
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
         if (state.readFailed) {
             val enabled = !state.loading && state.pending == null
             SettingsActionButton(
@@ -296,7 +245,7 @@ private fun ArchivedFeedback(
                     .testTag(ARCHIVE_RETRY)
                     .semantics { contentDescription = description },
             ) {
-                Text(stringResource(R.string.archived_templates_retry))
+                Text(stringResource(R.string.archived_templates_retry), Modifier.describedByParent())
             }
         }
     }

@@ -111,7 +111,7 @@ data class SequenceStartDraft<T>(
             now: Instant,
             zone: ZoneId,
         ): SequenceStartDraft<T> {
-            val local = now.toHistoricalLocalDateTime(zone)
+            val local = now.optionTime(zone)
             return SequenceStartDraft(target, zone, local.text, local.selectedOffset, offsets = local.validOffsets)
         }
     }

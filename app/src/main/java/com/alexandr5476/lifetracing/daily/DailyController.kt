@@ -10,8 +10,11 @@ import com.alexandr5476.lifetracing.domain.PlanEntry
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanTarget
 import com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline
+import com.alexandr5476.lifetracing.domain.RuntimeDisplayIdentity
 import com.alexandr5476.lifetracing.domain.SequenceOccurrenceId
 import com.alexandr5476.lifetracing.domain.WallClock
+import com.alexandr5476.lifetracing.domain.canCompleteStep
+import com.alexandr5476.lifetracing.live.forRuntime
 import com.alexandr5476.lifetracing.runtime.RuntimeMutationGate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -122,35 +125,43 @@ sealed interface DailyAction {
 
 internal sealed interface DailyRuntimeCommand {
     val at: Instant
+    val expected: RuntimeDisplayIdentity
 
     data class PauseActivity(
         val pauseId: ActivityExecutionPauseId,
         override val at: Instant,
+        override val expected: RuntimeDisplayIdentity,
     ) : DailyRuntimeCommand
 
     data class ResumeActivity(
         override val at: Instant,
+        override val expected: RuntimeDisplayIdentity,
     ) : DailyRuntimeCommand
 
     data class FinishActivity(
         override val at: Instant,
+        override val expected: RuntimeDisplayIdentity,
     ) : DailyRuntimeCommand
 
     data class PauseSequence(
         override val at: Instant,
+        override val expected: RuntimeDisplayIdentity,
     ) : DailyRuntimeCommand
 
     data class ResumeSequence(
         override val at: Instant,
+        override val expected: RuntimeDisplayIdentity,
     ) : DailyRuntimeCommand
 
     data class StartNextSequenceStep(
         override val at: Instant,
+        override val expected: RuntimeDisplayIdentity,
     ) : DailyRuntimeCommand
 
     data class CompleteCurrentSequenceStep(
         val occurrenceId: SequenceOccurrenceId,
         override val at: Instant,
+        override val expected: RuntimeDisplayIdentity,
     ) : DailyRuntimeCommand
 }
 
@@ -502,7 +513,7 @@ class DailyController internal constructor(
             daily.active
                 ?.runtime
                 ?.takeIf { selectedDate == today }
-                ?.let { runtime -> displayBaseline()?.takeIf { it.matches(runtime) } }
+                ?.let { runtime -> displayBaseline().forRuntime(runtime) }
         if (!ownsRead(generation, selectedDate, context, semantic)) return
         publishTemporalState(
             mutableState.value.copy(
@@ -600,42 +611,43 @@ class DailyController internal constructor(
     private fun command(action: DailyAction.Runtime): DailyRuntimeCommand? {
         val active = mutableState.value.loadedDaily()?.active ?: return null
         val at = wallClock.now()
+        val expected = RuntimeDisplayIdentity.capture(active.runtime)
         return when (action) {
             DailyAction.PauseActivity ->
                 (active as? DailyActive.Activity)
                     ?.takeIf {
                         it.runtime.session.state ==
                             com.alexandr5476.lifetracing.domain.ActiveSessionState.RUNNING
-                    }?.let { DailyRuntimeCommand.PauseActivity(nextPauseId(), at) }
+                    }?.let { DailyRuntimeCommand.PauseActivity(nextPauseId(), at, expected) }
             DailyAction.ResumeActivity ->
                 (active as? DailyActive.Activity)
                     ?.takeIf {
                         it.runtime.session.state == com.alexandr5476.lifetracing.domain.ActiveSessionState.PAUSED
-                    }?.let { DailyRuntimeCommand.ResumeActivity(at) }
+                    }?.let { DailyRuntimeCommand.ResumeActivity(at, expected) }
             DailyAction.FinishActivity ->
-                (active as? DailyActive.Activity)?.let { DailyRuntimeCommand.FinishActivity(at) }
+                (active as? DailyActive.Activity)?.let { DailyRuntimeCommand.FinishActivity(at, expected) }
             DailyAction.PauseSequence ->
                 (active as? DailyActive.Sequence)
                     ?.takeIf {
                         it.state == DailyActiveSequenceState.RUNNING_CURRENT ||
                             it.state == DailyActiveSequenceState.RUNNING_TRANSITION_COUNTDOWN
-                    }?.let { DailyRuntimeCommand.PauseSequence(at) }
+                    }?.let { DailyRuntimeCommand.PauseSequence(at, expected) }
             DailyAction.ResumeSequence ->
                 (active as? DailyActive.Sequence)
                     ?.takeIf {
                         it.state == DailyActiveSequenceState.PAUSED_CURRENT ||
                             it.state == DailyActiveSequenceState.PAUSED_TRANSITION_COUNTDOWN
-                    }?.let { DailyRuntimeCommand.ResumeSequence(at) }
+                    }?.let { DailyRuntimeCommand.ResumeSequence(at, expected) }
             DailyAction.StartNextSequenceStep ->
                 (active as? DailyActive.Sequence)
                     ?.takeIf { it.state == DailyActiveSequenceState.WAITING_NEXT }
-                    ?.let { DailyRuntimeCommand.StartNextSequenceStep(at) }
+                    ?.let { DailyRuntimeCommand.StartNextSequenceStep(at, expected) }
             is DailyAction.CompleteCurrentSequenceStep ->
                 (active as? DailyActive.Sequence)
                     ?.takeIf {
-                        it.state == DailyActiveSequenceState.RUNNING_CURRENT &&
+                        it.state.canCompleteStep &&
                             it.current?.occurrence?.id == action.occurrenceId
-                    }?.let { DailyRuntimeCommand.CompleteCurrentSequenceStep(action.occurrenceId, at) }
+                    }?.let { DailyRuntimeCommand.CompleteCurrentSequenceStep(action.occurrenceId, at, expected) }
         }
     }
 

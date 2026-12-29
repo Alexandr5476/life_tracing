@@ -2,12 +2,15 @@ package com.alexandr5476.lifetracing.history
 
 import com.alexandr5476.lifetracing.plan.shortWeekRange
 import com.alexandr5476.lifetracing.ui.HistoricalRange
+import com.alexandr5476.lifetracing.ui.components.TemporalPart
+import com.alexandr5476.lifetracing.ui.components.temporalFormatter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.Locale
 
@@ -83,5 +86,25 @@ class HistoryRangeFormattingTest {
         val crossing = shortWeekRange(LocalDate.of(2026, 11, 30), russian)
         assertTrue(crossing.startsWith("30 ноя") && crossing.endsWith("6 декабря"))
         assertFalse(crossing.contains("2026"))
+        val sameMonth = shortWeekRange(LocalDate.of(2026, 11, 23), russian, abbreviated = true)
+        assertTrue(sameMonth.startsWith("23–29 ноя") && sameMonth.length < "23 – 29 ноября".length)
+        val differentYears = shortWeekRange(LocalDate.of(2026, 12, 28), Locale.US, abbreviated = true)
+        assertEquals("28 Dec – 3 Jan", differentYears)
+    }
+
+    @Test
+    fun abbreviatedDatesKeepTheDayYearAndClockPrecision() {
+        val moment = LocalDateTime.parse("2026-09-15T10:04:03.327")
+        for (short in listOf(false, true)) {
+            val format = temporalFormatter(TemporalPart.MOMENT, false, russian, abbreviated = short)
+            val printed = format.format(moment)
+            assertEquals(moment.withNano(0), LocalDateTime.parse(printed, format))
+            assertFalse(printed.contains(".327"))
+            val minuteFormat = temporalFormatter(TemporalPart.MOMENT, true, russian, abbreviated = short)
+            assertEquals(
+                moment.withNano(0).withSecond(0),
+                LocalDateTime.parse(minuteFormat.format(moment), minuteFormat),
+            )
+        }
     }
 }

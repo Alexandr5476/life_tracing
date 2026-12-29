@@ -255,7 +255,9 @@ class RuntimeSoundDurabilityTest {
                     store.library.startSequenceFromTemplate(template.id, at(0), at(0), ZoneOffset.UTC)
                     val frozen = activeSequence(store)
                     val lastStep = frozen.snapshot.nodes.last() as SequenceSnapshotActivityStep
-                    assertTrue(frozen.activitySnapshots.getValue(lastStep.activitySnapshotId).locallyModified)
+                    val local = frozen.activitySnapshots.getValue(lastStep.activitySnapshotId)
+                    assertTrue(local.locallyModified)
+                    assertNull(local.sourceTemplateId)
                     assertNull(lastStep.overrides.timerEndSound)
                     val authoring = requireNotNull(store.authoring.getSequenceTemplateAuthoringState(template.id))
                     val draft = authoring.toAuthoringDraft()
@@ -530,6 +532,7 @@ class RuntimeSoundDurabilityTest {
                                     activityDraft.timerTarget,
                                     activityDraft.settings,
                                 ),
+                                saveToLibrary = false,
                             )
                         } else {
                             val template = store.authoring.createActivityTemplate(activityDraft, createdAt = at(0))

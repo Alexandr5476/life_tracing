@@ -22,11 +22,10 @@ import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldDraft
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
 import com.alexandr5476.lifetracing.domain.CustomFieldType
-import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
 import com.alexandr5476.lifetracing.ui.components.LabeledCheckbox
-import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.RecordList
+import com.alexandr5476.lifetracing.ui.components.SectionHeading
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 internal val LocalSequenceStepActions = staticCompositionLocalOf<SequenceStepActions> { error("Step actions missing") }
@@ -36,16 +35,7 @@ internal val LocalSequenceStepContext = staticCompositionLocalOf { "" }
 internal fun stepControlDescription(
     label: Int,
     context: String = LocalSequenceStepContext.current,
-): String =
-    if (context.isEmpty()) {
-        stringResource(label)
-    } else {
-        stringResource(
-            R.string.activity_editor_control_context,
-            stringResource(label),
-            context,
-        )
-    }
+): String = editorDescription(label, context)
 
 @Composable
 @Suppress("CyclomaticComplexMethod") // One Field row keeps its type, provenance and logical lease together.
@@ -59,7 +49,7 @@ internal fun LocalActivityFields(
     val state by controller.state.collectAsState()
     val stepContext = LocalSequenceStepContext.current
     val parentExists = LocalEditorTargetExists.current
-    SequenceEditorHeading(stringResource(R.string.sequence_editor_local_fields))
+    SectionHeading(stringResource(R.string.sequence_editor_local_fields))
     activity.fields.forEachIndexed { ordinal, field ->
         key(field.identity, field.type) {
             val lease =
@@ -85,10 +75,11 @@ internal fun LocalActivityFields(
                 LocalSequenceStepActions provides fieldActions,
                 LocalEditorTargetExists provides { parentExists?.invoke() != false && actions.fieldExists(field) },
             ) {
-                SequenceEditorHeading(context)
-                SnapshotInput(
+                SectionHeading(context)
+                EditorInput(
                     field.localNameOverride ?: field.nameAtCreation,
                     R.string.activity_editor_field_name,
+                    context,
                     editable,
                 ) { name ->
                     fieldActions.field(field) { current ->
@@ -122,9 +113,10 @@ internal fun LocalActivityFields(
                     CustomFieldType.NUMBER -> SnapshotNumberField(field, controller, editable)
                     CustomFieldType.CATEGORY -> SnapshotCategoryField(field, controller, editable)
                     CustomFieldType.TEXT ->
-                        SnapshotInput(
+                        EditorInput(
                             field.defaultText.orEmpty(),
                             R.string.activity_editor_default,
+                            context,
                             editable,
                         ) { text ->
                             fieldActions.field(field) { it.copy(defaultText = text.ifBlank { null }) }
@@ -210,29 +202,24 @@ private fun SnapshotNumberField(
     val state by controller.state.collectAsState()
     val defaultKey = actions.numberDefaultKey(field)
     val precisionKey = actions.numberPrecisionKey(field)
-    val numberRejected = state.inputIsInvalid(defaultKey)
-    val precisionRejected = state.inputIsInvalid(precisionKey)
-    SnapshotInput(field.unit.orEmpty(), R.string.activity_editor_unit, editable) { unit ->
+    val context = LocalSequenceStepContext.current
+    EditorInput(field.unit.orEmpty(), R.string.activity_editor_unit, context, editable) { unit ->
         actions.field(field) {
             it.withCompatibleUnitReplacement(unit.ifBlank { null }, controller.newKey("local-field-replacement"))
         }
     }
-    SnapshotInput(
-        state.inputText(precisionKey, field.displayPrecision?.toString().orEmpty()),
-        R.string.activity_editor_precision,
+    NumberEditorInputs(
+        NumberEditorValues(
+            field.defaultNumberScaled,
+            field.displayPrecision,
+            state.textInputs[defaultKey],
+            state.textInputs[precisionKey],
+        ),
+        context,
         editable,
-        precisionRejected,
-        R.string.activity_editor_precision_guidance,
-    ) { text ->
-        actions.numberPrecision(field, text)
-    }
-    SnapshotInput(
-        state.inputText(defaultKey, formatLauncherNumber(field.defaultNumberScaled, field.displayPrecision)),
-        R.string.activity_editor_default,
-        editable,
-        numberRejected,
-        R.string.activity_editor_number_invalid.takeIf { numberRejected },
-    ) { text -> actions.numberDefault(field, text) }
+        onPrecision = { text -> actions.numberPrecision(field, text) },
+        onDefault = { text -> actions.numberDefault(field, text) },
+    )
     LabeledCheckbox(
         label = stringResource(R.string.sequence_editor_main_value),
         checked = field.isMainValue,
@@ -276,9 +263,10 @@ private fun SnapshotCategoryField(
                 LocalEditorTargetExists provides
                     { parentExists?.invoke() != false && actions.optionExists(field, option) },
             ) {
-                SnapshotInput(
+                EditorInput(
                     option.localLabelOverride ?: option.labelAtCreation,
                     R.string.activity_editor_option,
+                    context,
                     editable,
                 ) { label ->
                     optionActions.option(field, option) { current, target ->
@@ -350,24 +338,6 @@ private fun SnapshotCategoryField(
         enabled = editable,
     ) { Text(stringResource(R.string.activity_editor_add_option)) }
 }
-
-@Composable
-private fun SnapshotInput(
-    value: String,
-    label: Int,
-    editable: Boolean,
-    invalid: Boolean = false,
-    guidance: Int? = null,
-    change: (String) -> Unit,
-) = LifeTracingOutlinedTextField(
-    value,
-    { if (editable) change(it) },
-    editorInputFocusTarget(stepControlDescription(label)).fillMaxWidth(),
-    label = { Text(stringResource(label)) },
-    enabled = editable,
-    isError = invalid,
-    supportingText = guidance?.let { { Text(stringResource(it)) } },
-)
 
 private fun ActivitySnapshotFieldDraft.normalized() =
     when (type) {

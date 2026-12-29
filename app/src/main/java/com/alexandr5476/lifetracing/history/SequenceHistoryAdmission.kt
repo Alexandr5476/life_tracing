@@ -33,8 +33,6 @@ import com.alexandr5476.lifetracing.domain.SequenceHistoryDetail
 import com.alexandr5476.lifetracing.domain.SequenceHistoryOccurrence
 import com.alexandr5476.lifetracing.domain.SequenceIntervalId
 import com.alexandr5476.lifetracing.domain.SequenceOccurrenceId
-import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
-import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 
 /** A publication owns buttons; a native timestamp input advances only its own cursor. */
 internal class SequenceHistoryAdmission(
@@ -363,33 +361,16 @@ private class SequencePublication(
 }
 
 @Composable
-internal fun SequenceSecondaryButton(
+internal fun SequenceHistoryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    role: HistoryActionRole = HistoryActionRole.OTHER,
     content: @Composable RowScope.() -> Unit,
 ) {
     val available = enabled && (LocalSequenceHistoryAdmission.current?.isCurrent() != false)
-    LifeTracingSecondaryButton(
-        onClick = onClick,
-        modifier =
-            modifier
-                .then(historyFocusTarget(enabled = available))
-                .then(if (available) Modifier.historyActionSemantics(onClick) else Modifier),
-        enabled = available,
-        content = content,
-    )
-}
-
-@Composable
-internal fun SequencePrimaryButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    content: @Composable RowScope.() -> Unit,
-) {
-    val available = enabled && (LocalSequenceHistoryAdmission.current?.isCurrent() != false)
-    LifeTracingPrimaryButton(
+    HistoryActionButton(
+        role = role,
         onClick = onClick,
         modifier =
             modifier

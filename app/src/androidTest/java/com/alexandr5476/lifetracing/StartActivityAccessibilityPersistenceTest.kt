@@ -468,7 +468,7 @@ class StartActivityAccessibilityPersistenceTest {
                 val occurrence = compose.activity.getString(R.string.manual_history_second_occurrence, "UTC+01:00")
                 val label =
                     compose.activity.getString(
-                        R.string.launcher_offset_choice,
+                        R.string.offset_choice,
                         compose.activity.getString(timestamp),
                         occurrence,
                     )

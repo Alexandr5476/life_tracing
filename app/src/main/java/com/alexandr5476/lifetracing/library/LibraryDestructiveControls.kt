@@ -3,15 +3,10 @@
 package com.alexandr5476.lifetracing.library
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -29,14 +24,18 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.Folder
 import com.alexandr5476.lifetracing.domain.FolderId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
-import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
+import com.alexandr5476.lifetracing.ui.components.ConfirmationReview
+import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
+import com.alexandr5476.lifetracing.ui.components.RecordDialog
+import com.alexandr5476.lifetracing.ui.components.RecordDialogHeading
+import com.alexandr5476.lifetracing.ui.components.TextActionStyle
+import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 internal class LibraryDeletionOrigin(
@@ -48,10 +47,11 @@ internal class LibraryDeletionOrigin(
 internal class LibraryLifecycleOutcome(
     val generation: Long,
     val message: String,
+    val description: String,
 )
 
 @Composable
-internal fun libraryLifecycleOutcome(state: LibraryPresentationState): String? {
+internal fun libraryLifecycleOutcome(state: LibraryPresentationState): LibraryLifecycleOutcome? {
     val focus = LocalLibraryFocus.current
     LaunchedEffect(state.mutationFailure, focus.lifecycleOutcome) {
         if (state.mutationFailure != null) focus.lifecycleOutcome = null
@@ -59,7 +59,7 @@ internal fun libraryLifecycleOutcome(state: LibraryPresentationState): String? {
     return focus.lifecycleOutcome
         ?.takeIf {
             state.mutationFailure == null && state.mutationSuccessGeneration == it.generation + 1
-        }?.message
+        }
 }
 
 private enum class DeletionStage { DISPOSITION, MOVE_CONTENTS, DELETE_CONTENTS }
@@ -112,7 +112,12 @@ internal fun TemplateArchiveAction(
     val handle = rememberLibraryFocusHandle(enabled)
     var session by remember(item.id) { mutableStateOf<LifecycleSession?>(null) }
     val archive = stringResource(R.string.library_archive_target, context)
-    val outcome = stringResource(R.string.library_archive_outcome, context)
+    val outcome =
+        LibraryLifecycleOutcome(
+            scope.state.mutationSuccessGeneration,
+            stringResource(R.string.library_archived_name, item.name),
+            stringResource(R.string.library_archive_outcome, context),
+        )
     val currentSession = session
     val currentBrowse = currentSession?.browseRequestId == scope.state.browseRequestId
     if (currentSession?.active == true && currentBrowse && scope.visible()) {
@@ -130,14 +135,15 @@ internal fun TemplateArchiveAction(
             lifecycleCallback(currentSession, allowBusy = true, owns = { currentSession.active }, block = close)
         val accept =
             lifecycleCallback(currentSession, enabled, owns = { currentSession.active }) {
-                focus.lifecycleOutcome = LibraryLifecycleOutcome(scope.state.mutationSuccessGeneration, outcome)
+                focus.lifecycleOutcome = outcome
                 close()
                 onAction(LibraryAction.ArchiveTemplate(item.id))
             }
         LifecycleDialog(
             R.string.library_archive_template_title,
             archive,
-            stringResource(R.string.library_archive_template_message, item.name),
+            item.name,
+            stringResource(R.string.library_archive_template_message),
             currentSession,
             cancel,
             confirm = {
@@ -161,15 +167,16 @@ internal fun TemplateArchiveAction(
             session = LifecycleSession(scope.state.browseRequestId)
         }
     }
-    TextButton(
+    LifeTracingTextButton(
         enabled = enabled,
+        style = TextActionStyle.DESTRUCTIVE,
         onClick = openDialog,
         modifier =
             libraryFocusTarget().libraryActionSemantics(openDialog).focusRequester(handle.requester).semantics {
                 contentDescription =
                     archive
             },
-    ) { Text(stringResource(R.string.library_delete), color = MaterialTheme.colorScheme.error) }
+    ) { Text(stringResource(R.string.library_to_archive), Modifier.describedByParent()) }
 }
 
 @Composable
@@ -183,14 +190,15 @@ internal fun FolderDeleteAction(
     val enabled = !isMutating && scope.enabled
     val request = libraryOrganizationCallback(enabled) { onAction(LibraryAction.RequestFolderDeletion(folder)) }
     val description = stringResource(R.string.library_delete_folder_target, context)
-    TextButton(
+    LifeTracingTextButton(
         enabled = enabled,
+        style = TextActionStyle.DESTRUCTIVE,
         onClick = request,
         modifier =
             libraryFocusTarget().libraryActionSemantics(request).semantics {
                 contentDescription = description
             },
-    ) { Text(stringResource(R.string.library_delete), color = MaterialTheme.colorScheme.error) }
+    ) { Text(stringResource(R.string.library_delete), Modifier.describedByParent()) }
 }
 
 @Composable
@@ -240,9 +248,14 @@ private fun FolderDeletionDialog(
             onAction(LibraryAction.DismissFolderDeletion)
         }
     val focus = LocalLibraryFocus.current
-    val outcome = stringResource(R.string.library_folder_deleted_outcome, context)
+    val outcome =
+        LibraryLifecycleOutcome(
+            scope.state.mutationSuccessGeneration,
+            stringResource(R.string.library_deleted_name, deletion.folder.name),
+            stringResource(R.string.library_folder_deleted_outcome, context),
+        )
     val commit: (LibraryAction) -> Unit = {
-        focus.lifecycleOutcome = LibraryLifecycleOutcome(scope.state.mutationSuccessGeneration, outcome)
+        focus.lifecycleOutcome = outcome
         onAction(it)
     }
     val options = deletion.options
@@ -251,6 +264,7 @@ private fun FolderDeletionDialog(
             LifecycleDialog(
                 R.string.library_delete_folder_title,
                 stringResource(R.string.library_delete_folder_inspection, context),
+                deletion.folder.name,
                 stringResource(R.string.library_delete_folder_inspecting),
                 options,
                 cancel,
@@ -264,6 +278,7 @@ private fun FolderDeletionDialog(
             LifecycleDialog(
                 R.string.library_delete_folder_title,
                 stringResource(R.string.library_delete_folder_inspection, context),
+                deletion.folder.name,
                 stringResource(R.string.library_delete_folder_inspection_failure),
                 options,
                 cancel,
@@ -288,7 +303,8 @@ private fun FolderDeletionDialog(
                 LifecycleDialog(
                     R.string.library_delete_folder_title,
                     stringResource(R.string.library_delete_empty_confirm, context),
-                    stringResource(R.string.library_delete_empty_folder_message, deletion.folder.name),
+                    deletion.folder.name,
+                    stringResource(R.string.library_delete_empty_folder_message),
                     options,
                     cancel,
                     confirm = {
@@ -335,7 +351,8 @@ private fun FolderDispositionDialog(
             LifecycleDialog(
                 R.string.library_delete_non_empty_folder_title,
                 stringResource(R.string.library_delete_disposition, context),
-                stringResource(R.string.library_delete_non_empty_folder_message, deletion.folder.name),
+                deletion.folder.name,
+                stringResource(R.string.library_delete_non_empty_folder_message),
                 session.stage,
                 cancel,
                 body = {
@@ -364,6 +381,7 @@ private fun FolderDispositionDialog(
             LifecycleDialog(
                 R.string.library_move_contents_title,
                 stringResource(R.string.library_move_contents_target, context),
+                deletion.folder.name,
                 stringResource(R.string.library_move_contents_message),
                 session.stage,
                 cancel,
@@ -414,7 +432,8 @@ private fun FolderDispositionDialog(
             LifecycleDialog(
                 R.string.library_delete_contents_title,
                 stringResource(R.string.library_delete_contents_confirm, context),
-                stringResource(R.string.library_delete_contents_message, deletion.folder.name),
+                deletion.folder.name,
+                stringResource(R.string.library_delete_contents_message),
                 session.stage,
                 cancel,
                 confirm = {
@@ -435,6 +454,7 @@ private fun FolderDispositionDialog(
 private fun LifecycleDialog(
     title: Int,
     context: String,
+    subject: String,
     message: String,
     phase: Any,
     cancel: () -> Unit,
@@ -446,25 +466,17 @@ private fun LifecycleDialog(
     val cancelFocus = remember { FocusRequester() }
     val cancelDescription = stringResource(R.string.library_cancel_context, context)
     val headingDescription = stringResource(R.string.library_dialog_context, context)
-    LifeTracingAlertDialog(
+    RecordDialog(
         onDismissRequest = cancel,
-        title = {
-            Text(
-                stringResource(title),
-                modifier =
-                    Modifier.semantics {
-                        heading()
-                        contentDescription = headingDescription
-                    },
-            )
-        },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+        title = { RecordDialogHeading(stringResource(title), headingDescription) },
+        content = {
+            ConfirmationReview(subject) {
                 Text(message)
                 failure?.let {
                     Text(
                         it,
                         modifier = Modifier.semantics { if (scope.visible()) liveRegion = LiveRegionMode.Polite },
+                        color = MaterialTheme.colorScheme.error,
                     )
                 }
                 body()
@@ -481,7 +493,7 @@ private fun LifecycleDialog(
                     if (scope.visible()) initialFocusPending = !cancelFocus.requestFocus()
                 }
             }
-            TextButton(
+            LifeTracingTextButton(
                 onClick = cancel,
                 modifier =
                     Modifier
@@ -489,7 +501,7 @@ private fun LifecycleDialog(
                         .focusRequester(
                             cancelFocus,
                         ).semantics { contentDescription = cancelDescription },
-            ) { Text(stringResource(R.string.library_cancel)) }
+            ) { Text(stringResource(R.string.library_cancel), Modifier.describedByParent()) }
         },
     )
 }
@@ -511,15 +523,12 @@ private fun LifecycleButton(
     action: () -> Unit,
     destructive: Boolean = false,
 ) {
-    TextButton(
+    LifeTracingTextButton(
         enabled = enabled,
         onClick = action,
-        colors =
-            ButtonDefaults.textButtonColors(
-                contentColor = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-            ),
+        style = if (destructive) TextActionStyle.DESTRUCTIVE else TextActionStyle.DEFAULT,
         modifier = Modifier.libraryActionSemantics(action).semantics { contentDescription = description },
     ) {
-        Text(label)
+        Text(label, Modifier.describedByParent())
     }
 }

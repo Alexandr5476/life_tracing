@@ -74,6 +74,7 @@ internal class TimerOfferNavigation(
     var visit by mutableStateOf(TimerOfferVisit(savedStack.lastOrNull()))
         private set
     private val owner = Any()
+    private var onNavigation: (() -> Unit)? = null
     private val attached: Boolean get() = continuity.owner === owner
 
     override val size: Int get() = savedStack.size
@@ -100,7 +101,8 @@ internal class TimerOfferNavigation(
         element: NavKey,
     ): NavKey = savedStack.set(index, element).also { destinationChanged() }
 
-    fun attach() {
+    fun attach(onNavigation: (() -> Unit)? = null) {
+        this.onNavigation = onNavigation
         if (visit.route == TimerOfferRoute.Daily) refreshDailyDateContext()
         continuity.owner = owner
         val presented = continuity.presented
@@ -109,6 +111,7 @@ internal class TimerOfferNavigation(
     }
 
     fun detach(recreating: Boolean = false) {
+        onNavigation = null
         if (attached) {
             if (!recreating) continuity.presented = null
             continuity.owner = null
@@ -170,6 +173,7 @@ internal class TimerOfferNavigation(
     private fun destinationChanged() {
         val destination = savedStack.lastOrNull()
         if (destination === visit.destination) return
+        if (attached) onNavigation?.invoke()
         if (destination === DailyRoot) refreshDailyDateContext()
         replaceVisit(destination)
     }

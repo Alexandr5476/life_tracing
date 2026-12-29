@@ -2,7 +2,6 @@
     <string name="day_empty">No records today.</string>
     <string name="day_add_record">Add record</string>
     <string name="day_choose_date">Choose date</string>
-    <string name="day_active_time">Active time</string>
     <string name="day_wall_time">Total elapsed</string>
     <string name="day_started_at">Started at %1$s</string>
     <string name="day_current_step">Current step</string>
@@ -10,4 +9,5 @@
     <string name="day_upcoming_step">Upcoming step: %1$s</string>
     <string name="previous_calendar_month">Previous month</string>
     <string name="next_calendar_month">Next month</string>
+    <string name="day_step_started_at">Step started at %1$s</string>
 </resources>

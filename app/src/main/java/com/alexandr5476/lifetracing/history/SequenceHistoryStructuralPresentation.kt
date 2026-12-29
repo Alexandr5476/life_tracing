@@ -9,7 +9,6 @@
 
 package com.alexandr5476.lifetracing.history
 
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -19,12 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -47,8 +43,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
@@ -60,12 +55,20 @@ import com.alexandr5476.lifetracing.domain.SequenceHistoryOccurrence
 import com.alexandr5476.lifetracing.domain.SequenceHistoryStructuralRemovalMode
 import com.alexandr5476.lifetracing.domain.SequenceIntervalId
 import com.alexandr5476.lifetracing.domain.SequenceTimelineCalculator
+import com.alexandr5476.lifetracing.ui.DisplayValue
 import com.alexandr5476.lifetracing.ui.HistoricalRange
+import com.alexandr5476.lifetracing.ui.ValueText
+import com.alexandr5476.lifetracing.ui.components.LabeledRadioButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingDropdownMenu
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
-import com.alexandr5476.lifetracing.ui.durationText
-import com.alexandr5476.lifetracing.ui.exactHistoricalTimestamp
+import com.alexandr5476.lifetracing.ui.components.SectionHeading
+import com.alexandr5476.lifetracing.ui.components.readingFocus
+import com.alexandr5476.lifetracing.ui.durationValue
+import com.alexandr5476.lifetracing.ui.formatted
+import com.alexandr5476.lifetracing.ui.reviewMoment
+import com.alexandr5476.lifetracing.ui.stepIndicators
 import com.alexandr5476.lifetracing.ui.theme.spacing
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 
@@ -95,6 +98,7 @@ private class StructuralContext(
 ) {
     val occurrences = detail.occurrences.associateBy { it.occurrenceId }
     val intervals = detail.intervals.associateBy { it.id }
+    val intervalNumbers = detail.intervals.withIndex().associate { (index, interval) -> interval.id to index + 1 }
     val deletedChildIds =
         detail.occurrences
             .filter { it.status == RuntimeOccurrenceStatus.DELETED_EXECUTION }
@@ -158,14 +162,9 @@ internal fun ColumnScope.SequenceStructuralSurface(
                 "placements" -> R.string.sequence_history_ownerless_title
                 else -> R.string.sequence_history_structural_review
             }
-        Text(
+        SectionHeading(
             stringResource(title),
-            deletionHeadingFocus(lease)
-                .semantics {
-                    heading()
-                }.focusable(enabled)
-                .testTag("sequence-structural-$stage-heading"),
-            style = MaterialTheme.typography.titleMedium,
+            deletionHeadingFocus(lease).readingFocus(enabled).testTag("sequence-structural-$stage-heading"),
         )
         val deletedTranslations =
             remember(StructuralReference(proposal)) {
@@ -200,7 +199,7 @@ internal fun ColumnScope.SequenceStructuralSurface(
                 Column(
                     structuralFactFocus(navigation, 0, lease)
                         .semantics(mergeDescendants = true) {
-                        }.focusable(enabled)
+                        }.readingFocus(enabled)
                         .testTag("sequence-structural-target"),
                 ) {
                     Text(
@@ -211,16 +210,18 @@ internal fun ColumnScope.SequenceStructuralSurface(
                     )
                     Text(stringResource(R.string.history_occurrence, target.runtimePosition + 1, target.activity.title))
                     if (target.enteredAt != null && target.completedAt != null) {
-                        Text(
-                            stringResource(
-                                R.string.sequence_structural_target_span,
-                                structuralInterval(
-                                    target.enteredAt!!,
-                                    target.completedAt,
-                                    target.startZone(detail.originalZoneId),
-                                    target.endZone(detail.originalZoneId),
-                                ),
-                                durationText(java.time.Duration.between(target.enteredAt, target.completedAt)),
+                        val bounds =
+                            structuralInterval(
+                                target.enteredAt!!,
+                                target.completedAt,
+                                target.startZone(detail.originalZoneId),
+                                target.endZone(detail.originalZoneId),
+                            )
+                        val shift = durationValue(Duration.between(target.enteredAt, target.completedAt))
+                        ValueText(
+                            DisplayValue(
+                                stringResource(R.string.sequence_structural_target_span, bounds, shift.visible),
+                                stringResource(R.string.sequence_structural_target_span, bounds, shift.spoken),
                             ),
                         )
                     }
@@ -235,14 +236,14 @@ internal fun ColumnScope.SequenceStructuralSurface(
                         navigation,
                         1,
                         lease,
-                    ).focusable(enabled).testTag("sequence-structural-consequences"),
+                    ).readingFocus(enabled).testTag("sequence-structural-consequences"),
                 )
             }
             item("summary:mode", contentType = "summary") {
                 Column(
                     structuralFactFocus(navigation, 2, lease)
                         .semantics(mergeDescendants = true) {
-                        }.focusable(enabled),
+                        }.readingFocus(enabled),
                 ) {
                     Text(stringResource(R.string.sequence_structural_leave_explanation))
                     Text(stringResource(R.string.sequence_structural_close_explanation))
@@ -263,7 +264,7 @@ internal fun ColumnScope.SequenceStructuralSurface(
                 Column(
                     structuralFactFocus(navigation, STRUCTURAL_SUMMARY_COUNT - 1, lease)
                         .semantics(mergeDescendants = true) {
-                        }.focusable(enabled),
+                        }.readingFocus(enabled),
                 ) {
                     when (stage) {
                         "mode" -> Text(stringResource(R.string.sequence_history_structural_mode_prompt))
@@ -305,10 +306,7 @@ internal fun ColumnScope.SequenceStructuralSurface(
                             stringResource(
                                 R.string.sequence_history_ownerless_interval,
                                 stringResource(intervalKindResource(choice.kind)),
-                                exactHistoricalTimestamp(
-                                    context.intervals.getValue(choice.intervalId).startedAt,
-                                    detail.originalZoneId,
-                                ),
+                                context.intervalNumbers.getValue(choice.intervalId),
                             ),
                         )
                         Text(stringResource(R.string.sequence_history_ownerless))
@@ -334,23 +332,15 @@ internal fun ColumnScope.SequenceStructuralSurface(
                                     choice.intervalId,
                                     placement,
                                 )
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .minimumInteractiveComponentSize()
-                                    .focusProperties {
-                                        canFocus =
-                                            lease.canFocus()
-                                    }.selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = {
-                                        onAction(action)
-                                    })
-                                    .testTag(
-                                        "sequence-history-ownerless-${choice.intervalId.value}-$placementKey",
-                                    ).padding(MaterialTheme.spacing.small),
-                            ) {
-                                RadioButton(selected, onClick = null, enabled = enabled)
-                                Text(label)
-                            }
+                            LabeledRadioButton(
+                                label = DisplayValue(label),
+                                selected = selected,
+                                enabled = enabled,
+                                modifier =
+                                    Modifier
+                                        .focusProperties { canFocus = lease.canFocus() }
+                                        .testTag("sequence-history-ownerless-${choice.intervalId.value}-$placementKey"),
+                            ) { onAction(action) }
                         }
                     }
                 }
@@ -362,14 +352,15 @@ internal fun ColumnScope.SequenceStructuralSurface(
                     val forced =
                         change is SequenceHistoryPreviewChange.OwnerlessPlacement &&
                             change.intervalId !in proposal.ownerlessPlacements
-                    Text(
-                        structuralChangeText(context, change) +
-                            if (forced) " " + stringResource(R.string.sequence_structural_forced) else "",
+                    StructuralChange(
+                        context,
+                        change,
+                        forced,
                         structuralFactFocus(
                             navigation,
                             index + STRUCTURAL_SUMMARY_COUNT,
                             lease,
-                        ).focusable(enabled).testTag("sequence-structural-change-${structuralChangeKey(change)}"),
+                        ).readingFocus(enabled).testTag("sequence-structural-change-${structuralChangeKey(change)}"),
                     )
                 }
                 // Deleted child mutation facts remain validation inputs, never resurrected visible actual results.
@@ -385,7 +376,7 @@ internal fun ColumnScope.SequenceStructuralSurface(
                     Text(
                         text,
                         structuralFactFocus(navigation, STRUCTURAL_SUMMARY_COUNT + proposal.changes.size + index, lease)
-                            .focusable(enabled)
+                            .readingFocus(enabled)
                             .testTag("sequence-structural-notice-${notice.key}"),
                     )
                 }
@@ -407,7 +398,7 @@ internal fun ColumnScope.SequenceStructuralSurface(
                 Modifier.then(keyboard),
                 horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
             ) {
-                SequenceSecondaryButton(
+                SequenceHistoryButton(
                     { onAction(SequenceHistoryMutationAction.Cancel) },
                     enabled = enabled,
                     modifier =
@@ -433,7 +424,7 @@ internal fun ColumnScope.SequenceStructuralSurface(
                 if (stage == "mode") {
                     SequenceHistoryStructuralRemovalMode.entries.forEach { mode ->
                         key(mode) {
-                            SequenceSecondaryButton(
+                            SequenceHistoryButton(
                                 {
                                     onAction(SequenceHistoryMutationAction.ChooseStructuralMode(mode))
                                 },
@@ -462,8 +453,9 @@ internal fun ColumnScope.SequenceStructuralSurface(
                         }
                     }
                 } else if (stage == "review") {
-                    SequencePrimaryButton(
-                        {
+                    SequenceHistoryButton(
+                        role = if (state.overlapWarning) HistoryActionRole.CONFIRM else HistoryActionRole.DELETE,
+                        onClick = {
                             onAction(
                                 if (state.overlapWarning) {
                                     SequenceHistoryMutationAction.ProceedOverlap
@@ -509,7 +501,7 @@ private fun StructuralNavigator(
     var expanded by remember { mutableStateOf(false) }
     var ordinal by remember { mutableStateOf("") }
     Column(keyboard) {
-        SequenceSecondaryButton(
+        SequenceHistoryButton(
             { if (lease.isCurrent()) expanded = true },
             enabled = lease.isCurrent(),
             modifier = Modifier.focusRequester(requester).testTag("sequence-structural-navigate"),
@@ -530,7 +522,7 @@ private fun StructuralNavigator(
                 index,
                 resource,
                 ->
-                SequenceSecondaryButton({
+                SequenceHistoryButton({
                     if (lease.isCurrent()) {
                         expanded = false
                         go(index)
@@ -549,7 +541,7 @@ private fun StructuralNavigator(
                 enabled =
                     lease.isCurrent() && count > 0,
             )
-            SequenceSecondaryButton(
+            SequenceHistoryButton(
                 {
                     if (lease.isCurrent()) {
                         ordinal.toIntOrNull()?.takeIf { it in 1..count }?.let {
@@ -570,7 +562,7 @@ private fun StructuralNavigator(
 }
 
 @Composable
-private fun StructuralResult(
+internal fun StructuralResult(
     detail: SequenceHistoryDetail,
     proposal: SequenceHistoryStructuralProposal,
 ) {
@@ -585,32 +577,42 @@ private fun StructuralResult(
                 )
             }.getOrNull()
         }
-    Text(
-        stringResource(
-            R.string.sequence_history_final_root_end,
-            exactHistoricalTimestamp(command.finalEndedAt, detail.root.endZoneId ?: detail.originalZoneId),
-        ),
-    )
-    Text(
-        stringResource(
-            R.string.sequence_structural_duration,
-            durationText(detail.root.activeDuration),
-            (
-                durations?.active?.let(::durationText)
-                    ?: stringResource(R.string.history_missing_value)
+    val old = detail.root
+    if (command.finalEndedAt != old.completedAt) {
+        Text(
+            stringResource(
+                R.string.sequence_history_final_root_end,
+                reviewMoment(command.finalEndedAt, old.endZoneId ?: detail.originalZoneId),
             ),
-            durationText(detail.root.pauseDuration),
-            (
-                durations?.pause?.let(::durationText)
-                    ?: stringResource(R.string.history_missing_value)
-            ),
-            durationText(detail.root.wallDuration),
-            (
-                durations?.wall?.let(::durationText)
-                    ?: stringResource(R.string.history_missing_value)
-            ),
-        ),
-    )
+        )
+    }
+    if (durations == null) {
+        Text(stringResource(R.string.sequence_history_invalid_proposal))
+        return
+    }
+    DurationChange(R.string.history_active_duration, old.activeDuration, durations.active)
+    DurationChange(R.string.history_pause_duration, old.pauseDuration, durations.pause)
+    if (!old.pauseDuration.isZero || !durations.pause.isZero) {
+        DurationChange(R.string.history_wall_duration, old.wallDuration, durations.wall)
+    }
+}
+
+@Composable
+private fun DurationChange(
+    label: Int,
+    before: Duration,
+    after: Duration,
+) {
+    if (before == after) return
+    val from = durationValue(before)
+    val to = durationValue(after)
+    if (from == to) return
+    val change =
+        DisplayValue(
+            stringResource(R.string.duration_change, from.visible, to.visible),
+            stringResource(R.string.duration_change, from.spoken, to.spoken),
+        )
+    ValueText(change.formatted(label))
 }
 
 @Composable
@@ -621,7 +623,7 @@ private fun structuralInterval(
     endZone: ZoneId? = null,
 ): String =
     if (end == null) {
-        exactHistoricalTimestamp(start, zone) + " \u2013 " + stringResource(R.string.history_missing_value)
+        reviewMoment(start, zone) + " \u2013 " + stringResource(R.string.history_missing_value)
     } else {
         HistoricalRange(start, end, zone, endZone).details(LocalConfiguration.current.locales[0], seconds = true)
     }
@@ -635,23 +637,24 @@ private fun structuralIntervalEndpointLabel(
     val interval = context.intervals.getValue(intervalId)
     val owner = interval.occurrenceId?.let(context.occurrences::getValue)
     return buildList {
-        add(stringResource(endpointLabel, exactHistoricalTimestamp(interval.startedAt, context.detail.originalZoneId)))
+        add(stringResource(endpointLabel, context.intervalNumbers.getValue(intervalId)))
         add(stringResource(intervalKindResource(interval.kind)))
         if (owner == null) {
             add(stringResource(R.string.sequence_history_ownerless))
         } else {
             add(stringResource(R.string.history_occurrence, owner.runtimePosition + 1, owner.activity.title))
-            val status = stringResource(occurrenceStatusResource(owner.status))
-            add(stringResource(R.string.sequence_structural_interval_owner_status, status))
+            addAll(stepIndicators(owner.repeatIteration, owner.status, owner.completionReason))
         }
-    }.joinToString(". ")
+    }.joinToString(" · ")
 }
 
 @Composable
-private fun structuralChangeText(
+private fun StructuralChange(
     context: StructuralContext,
     change: SequenceHistoryPreviewChange,
-): String {
+    forced: Boolean,
+    modifier: Modifier,
+) {
     val zone = context.detail.originalZoneId
 
     fun occurrence(id: com.alexandr5476.lifetracing.domain.SequenceOccurrenceId) = context.occurrences.getValue(id)
@@ -662,94 +665,106 @@ private fun structuralChangeText(
             value.repeatIteration?.let { add(stringResource(R.string.history_repeat_iteration, it)) }
             if (value.isRuntimeAdded) add(stringResource(R.string.history_runtime_added))
         }.joinToString(". ")
-    return when (change) {
-        is SequenceHistoryPreviewChange.Timestamp -> {
-            val owner = change.target.occurrence()?.let { occurrence(it) }
-            val label =
-                when (val target = change.target) {
-                    SequenceHistoryTimestampTarget.RootStartedAt ->
-                        stringResource(
-                            R.string.sequence_history_root_started,
-                        )
-                    SequenceHistoryTimestampTarget.RootEndedAt -> stringResource(R.string.sequence_history_root_ended)
-                    is SequenceHistoryTimestampTarget.OccurrenceEnteredAt ->
-                        stringResource(
-                            R.string.sequence_history_occurrence_entered,
-                            occurrenceText(requireNotNull(owner)),
-                        )
-                    is SequenceHistoryTimestampTarget.OccurrenceCompletedAt ->
-                        stringResource(
-                            R.string.sequence_history_occurrence_completed,
-                            occurrenceText(requireNotNull(owner)),
-                        )
-                    is SequenceHistoryTimestampTarget.ChildStartedAt ->
-                        stringResource(
-                            R.string.sequence_history_child_started,
-                            occurrenceText(requireNotNull(owner)),
-                        )
-                    is SequenceHistoryTimestampTarget.ChildCompletedAt ->
-                        stringResource(
-                            R.string.sequence_history_child_completed,
-                            occurrenceText(requireNotNull(owner)),
-                        )
-                    is SequenceHistoryTimestampTarget.IntervalStartedAt ->
-                        structuralIntervalEndpointLabel(
-                            context,
-                            target.intervalId,
-                            R.string.sequence_history_interval_started,
-                        )
-                    is SequenceHistoryTimestampTarget.IntervalEndedAt ->
-                        structuralIntervalEndpointLabel(
-                            context,
-                            target.intervalId,
-                            R.string.sequence_history_interval_ended,
-                        )
-                }
-            val endpointZone = change.target.endpointZone(context.detail, owner)
-            stringResource(
-                R.string.sequence_timing_before_after,
-                label,
-                exactHistoricalTimestamp(change.before, endpointZone),
-                exactHistoricalTimestamp(change.after, endpointZone),
-            )
-        }
-        is SequenceHistoryPreviewChange.RemovedOccurrence ->
-            stringResource(
-                R.string.sequence_history_removed_occurrence,
-                occurrenceText(occurrence(change.occurrence.occurrenceId)),
-            )
-        is SequenceHistoryPreviewChange.RemovedInterval ->
-            stringResource(
-                R.string.sequence_history_removed_interval,
-                stringResource(intervalKindResource(change.interval.kind)),
-                exactHistoricalTimestamp(change.interval.startedAt, zone),
-                structuralInterval(change.interval.startedAt, change.interval.endedAt, zone),
-            )
-        is SequenceHistoryPreviewChange.OwnerlessPlacement ->
-            stringResource(
-                R.string.sequence_history_ownerless_selection,
-                stringResource(intervalKindResource(change.kind)),
-                exactHistoricalTimestamp(context.intervals.getValue(change.intervalId).startedAt, zone),
+    val text =
+        when (change) {
+            is SequenceHistoryPreviewChange.Timestamp -> {
+                val owner = change.target.occurrence()?.let { occurrence(it) }
+                val label =
+                    when (val target = change.target) {
+                        SequenceHistoryTimestampTarget.RootStartedAt ->
+                            stringResource(
+                                R.string.sequence_history_root_started,
+                            )
+                        SequenceHistoryTimestampTarget.RootEndedAt ->
+                            stringResource(
+                                R.string.sequence_history_root_ended,
+                            )
+                        is SequenceHistoryTimestampTarget.OccurrenceEnteredAt ->
+                            stringResource(
+                                R.string.sequence_history_occurrence_entered,
+                                occurrenceText(requireNotNull(owner)),
+                            )
+                        is SequenceHistoryTimestampTarget.OccurrenceCompletedAt ->
+                            stringResource(
+                                R.string.sequence_history_occurrence_completed,
+                                occurrenceText(requireNotNull(owner)),
+                            )
+                        is SequenceHistoryTimestampTarget.ChildStartedAt ->
+                            stringResource(
+                                R.string.sequence_history_child_started,
+                                occurrenceText(requireNotNull(owner)),
+                            )
+                        is SequenceHistoryTimestampTarget.ChildCompletedAt ->
+                            stringResource(
+                                R.string.sequence_history_child_completed,
+                                occurrenceText(requireNotNull(owner)),
+                            )
+                        is SequenceHistoryTimestampTarget.IntervalStartedAt ->
+                            structuralIntervalEndpointLabel(
+                                context,
+                                target.intervalId,
+                                R.string.sequence_history_interval_started,
+                            )
+                        is SequenceHistoryTimestampTarget.IntervalEndedAt ->
+                            structuralIntervalEndpointLabel(
+                                context,
+                                target.intervalId,
+                                R.string.sequence_history_interval_ended,
+                            )
+                    }
+                val endpointZone = change.target.endpointZone(context.detail, owner)
+                val times = HistoricalRange(change.before, change.after, endpointZone)
+                val description =
+                    stringResource(
+                        R.string.sequence_timing_before_after,
+                        label,
+                        reviewMoment(change.before, endpointZone),
+                        reviewMoment(change.after, endpointZone),
+                    )
+                Text(
+                    stringResource(R.string.history_change, label, times.change(LocalConfiguration.current.locales[0])),
+                    modifier.semantics { contentDescription = description },
+                )
+                return
+            }
+            is SequenceHistoryPreviewChange.RemovedOccurrence ->
                 stringResource(
-                    if (change.placement ==
-                        OwnerlessIntervalPlacement.FIXED
-                    ) {
-                        R.string.sequence_history_fixed
-                    } else {
-                        R.string.sequence_history_translated
-                    },
-                ),
-                structuralInterval(change.resultingStartedAt, change.resultingEndedAt, zone),
-            )
-        is SequenceHistoryPreviewChange.ChildPauseTimestamp -> {
-            val owner = occurrence(change.occurrence.occurrenceId)
-            val child = requireNotNull(owner.child)
-            stringResource(
-                R.string.sequence_timing_before_after,
-                stringResource(R.string.sequence_history_child_pause, occurrenceText(owner)),
-                structuralInterval(change.beforeStartedAt, change.beforeEndedAt, child.originalZoneId),
-                structuralInterval(change.afterStartedAt, change.afterEndedAt, child.originalZoneId),
-            )
+                    R.string.sequence_history_removed_occurrence,
+                    occurrenceText(occurrence(change.occurrence.occurrenceId)),
+                )
+            is SequenceHistoryPreviewChange.RemovedInterval ->
+                stringResource(
+                    R.string.sequence_history_removed_interval,
+                    stringResource(intervalKindResource(change.interval.kind)),
+                    structuralInterval(change.interval.startedAt, change.interval.endedAt, zone),
+                )
+            is SequenceHistoryPreviewChange.OwnerlessPlacement ->
+                stringResource(
+                    R.string.sequence_history_ownerless_selection,
+                    stringResource(intervalKindResource(change.kind)),
+                    context.intervalNumbers.getValue(change.intervalId),
+                    stringResource(
+                        if (change.placement ==
+                            OwnerlessIntervalPlacement.FIXED
+                        ) {
+                            R.string.sequence_history_fixed
+                        } else {
+                            R.string.sequence_history_translated
+                        },
+                    ),
+                    structuralInterval(change.resultingStartedAt, change.resultingEndedAt, zone),
+                )
+            is SequenceHistoryPreviewChange.ChildPauseTimestamp -> {
+                val owner = occurrence(change.occurrence.occurrenceId)
+                val child = requireNotNull(owner.child)
+                stringResource(
+                    R.string.sequence_timing_before_after,
+                    stringResource(R.string.sequence_history_child_pause, occurrenceText(owner)),
+                    structuralInterval(change.beforeStartedAt, change.beforeEndedAt, child.originalZoneId),
+                    structuralInterval(change.afterStartedAt, change.afterEndedAt, child.originalZoneId),
+                )
+            }
         }
-    }
+    val notice = if (forced) " " + stringResource(R.string.sequence_structural_forced) else ""
+    Text(text + notice, modifier)
 }

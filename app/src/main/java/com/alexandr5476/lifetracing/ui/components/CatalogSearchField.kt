@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.ui.describedByParent
 
 @Composable
 @Suppress("FunctionNaming")
@@ -65,6 +66,7 @@ internal fun CatalogSearchField(
                 if (query.field.text.isEmpty()) {
                     Text(
                         hint,
+                        Modifier.describedByParent(),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

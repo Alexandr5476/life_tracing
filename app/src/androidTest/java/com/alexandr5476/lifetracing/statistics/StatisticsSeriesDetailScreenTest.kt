@@ -38,7 +38,9 @@ import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesKind
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesSourceState
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesSummary
+import com.alexandr5476.lifetracing.ui.datedClock
 import com.alexandr5476.lifetracing.ui.setCalendarValue
+import com.alexandr5476.lifetracing.ui.spokenDuration
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -50,8 +52,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.Locale
 
 class StatisticsSeriesDetailScreenTest {
@@ -181,7 +181,11 @@ class StatisticsSeriesDetailScreenTest {
                     ),
                 )
         }
-        val sampledZero = compose.activity.getString(R.string.statistics_duration_total, "0 s")
+        val sampledZero =
+            compose.activity.getString(
+                R.string.statistics_duration_total,
+                compose.activity.resources.spokenDuration(Duration.ofSeconds(0)),
+            )
         compose.scrollToText(sampledZero).assertIsDisplayed()
         assertEquals(1, compose.onAllNodesWithText(sampledZero).fetchSemanticsNodes().size)
         compose
@@ -435,15 +439,24 @@ class StatisticsSeriesDetailScreenTest {
             .assertIsDisplayed()
         compose
             .scrollToText(
-                compose.activity.getString(R.string.statistics_total_pause_idle, "30 s"),
+                compose.activity.getString(
+                    R.string.statistics_total_pause_idle,
+                    compose.activity.resources.spokenDuration(Duration.ofSeconds(30)),
+                ),
             ).assertIsDisplayed()
         compose
             .scrollToText(
-                compose.activity.getString(R.string.statistics_average_pause_idle, "15 s"),
+                compose.activity.getString(
+                    R.string.statistics_average_pause_idle,
+                    compose.activity.resources.spokenDuration(Duration.ofSeconds(15)),
+                ),
             ).assertIsDisplayed()
         compose
             .scrollToText(
-                compose.activity.getString(R.string.statistics_active_duration_total, "1 min 30 s"),
+                compose.activity.getString(
+                    R.string.statistics_active_duration_total,
+                    compose.activity.resources.spokenDuration(Duration.ofSeconds(90)),
+                ),
             ).assertIsDisplayed()
 
         compose.runOnIdle {
@@ -632,10 +645,7 @@ class StatisticsSeriesDetailScreenTest {
         StatisticsSeriesSummary(StatisticsSeriesId("series"), StatisticsSeriesKind.ACTIVITY, "Activity", null, source)
 
     private fun formatted(value: Instant) =
-        DateTimeFormatter
-            .ofLocalizedDateTime(
-                FormatStyle.MEDIUM,
-            ).withLocale(Locale.getDefault())
+        datedClock(Locale.getDefault(), seconds = true)
             .withZone(ZoneId.systemDefault())
             .format(value)
 }

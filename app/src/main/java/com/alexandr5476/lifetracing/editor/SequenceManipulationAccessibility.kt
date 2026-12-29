@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -38,7 +37,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -55,7 +53,10 @@ import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
 import com.alexandr5476.lifetracing.ui.components.DisclosureIndicator
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
+import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
+import com.alexandr5476.lifetracing.ui.components.SectionHeading
 import com.alexandr5476.lifetracing.ui.components.contextKey
+import com.alexandr5476.lifetracing.ui.describedByParent
 
 /** Computed once per draft presentation, with O(1) row/context lookup during traversal. */
 @Composable
@@ -235,7 +236,7 @@ internal fun SequenceManipulationControls(
         }
     }
     Column {
-        SequenceEditorHeading(stringResource(R.string.sequence_manipulation_mode))
+        SectionHeading(stringResource(R.string.sequence_manipulation_mode))
         Text(
             stringResource(
                 R.string.sequence_manipulation_selected,
@@ -252,7 +253,7 @@ internal fun SequenceManipulationControls(
                 },
             ),
         )
-        TextButton(
+        LifeTracingTextButton(
             onClick = {
                 actions.invoke {
                     origin = focus.owner
@@ -263,7 +264,7 @@ internal fun SequenceManipulationControls(
             modifier = editorFocusTarget().then(if (enabled) Modifier.focusRequester(focus.landing) else Modifier),
             enabled = enabled && valid,
         ) { Text(stringResource(R.string.sequence_manipulation_move)) }
-        TextButton(
+        LifeTracingTextButton(
             onClick = {
                 actions.invoke {
                     origin = focus.owner
@@ -274,7 +275,7 @@ internal fun SequenceManipulationControls(
             modifier = editorFocusTarget(),
             enabled = enabled && valid && ready.draft.canDuplicateManipulation(selected, ready.original),
         ) { Text(stringResource(R.string.sequence_manipulation_duplicate)) }
-        feedback?.let { SequenceEditorStatus(it) }
+        feedback?.let { EditorStatus(it) }
     }
     offer?.takeIf { visible && enabled }?.let { current ->
         key(current) {
@@ -331,13 +332,9 @@ private fun SequenceDestinationDialog(
     LifeTracingAlertDialog(
         onDismissRequest = { lease.invoke(dismiss) },
         title = {
-            Text(
+            SectionHeading(
                 stringResource(R.string.sequence_manipulation_destinations_heading),
-                Modifier.semantics {
-                    heading()
-                    contentDescription = sourceContext
-                },
-                style = MaterialTheme.typography.titleMedium,
+                Modifier.semantics { contentDescription = sourceContext },
             )
         },
         text = {
@@ -356,7 +353,7 @@ private fun SequenceDestinationDialog(
                 modifier = Modifier.heightIn(max = 420.dp).testTag("sequence-destinations"),
                 state = listState,
             ) {
-                item(key = "source-context") { SequenceEditorHeading(sourceContext) }
+                item(key = "source-context") { SectionHeading(sourceContext) }
                 items(offer.choices, key = { sequenceDestinationKey(it.destination) }) { choice ->
                     val container =
                         choice.destination.repeat?.let { contexts[it] }.orEmpty().ifEmpty {
@@ -389,7 +386,7 @@ private fun SequenceDestinationDialog(
                             choice.destination.position + 1,
                             placement,
                         )
-                    TextButton(
+                    LifeTracingTextButton(
                         onClick = { lease.invoke { choose(choice) } },
                         modifier =
                             Modifier
@@ -402,13 +399,13 @@ private fun SequenceDestinationDialog(
                                     },
                                 ).testTag(sequenceDestinationKey(choice.destination))
                                 .semantics { contentDescription = label },
-                    ) { Text(label) }
+                    ) { Text(label, Modifier.describedByParent()) }
                 }
             }
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = {
+            LifeTracingTextButton(onClick = {
                 lease.invoke(dismiss)
             }) { Text(stringResource(R.string.sequence_manipulation_cancel_destination)) }
         },

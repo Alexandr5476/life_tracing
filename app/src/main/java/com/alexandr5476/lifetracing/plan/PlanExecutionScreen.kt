@@ -3,9 +3,7 @@
 package com.alexandr5476.lifetracing.plan
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,12 +13,9 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -36,7 +31,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
@@ -44,15 +38,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityConfigSnapshot
-import com.alexandr5476.lifetracing.domain.ActivityExecutionFieldValue
-import com.alexandr5476.lifetracing.domain.ActivitySnapshotCategoryOption
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotField
-import com.alexandr5476.lifetracing.domain.CategoryExecutionValue
-import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.FocusedPlanAction
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanTarget
-import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.history.HistoricalLocalDateTimeResolution
 import com.alexandr5476.lifetracing.history.resolveHistoricalLocalDateTime
@@ -61,18 +50,22 @@ import com.alexandr5476.lifetracing.launcher.PreflightCard
 import com.alexandr5476.lifetracing.launcher.SequenceStartInputs
 import com.alexandr5476.lifetracing.ui.HistoricalRange
 import com.alexandr5476.lifetracing.ui.components.CatalogTap
-import com.alexandr5476.lifetracing.ui.components.CategoryCheckbox
+import com.alexandr5476.lifetracing.ui.components.FieldEdits
+import com.alexandr5476.lifetracing.ui.components.ItemHeading
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
-import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
-import com.alexandr5476.lifetracing.ui.components.LifeTracingDropdownMenu
-import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.components.OffsetChoices
+import com.alexandr5476.lifetracing.ui.components.OffsetTarget
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.ScreenHeading
+import com.alexandr5476.lifetracing.ui.components.SectionHeading
+import com.alexandr5476.lifetracing.ui.components.SnapshotInput
+import com.alexandr5476.lifetracing.ui.components.SnapshotValueEditor
 import com.alexandr5476.lifetracing.ui.components.StartOptionsButton
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
-import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
-import com.alexandr5476.lifetracing.ui.occurrenceLabel
+import com.alexandr5476.lifetracing.ui.components.TimeEntryZone
+import com.alexandr5476.lifetracing.ui.components.readingFocus
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.ZoneOffset
 
@@ -139,19 +132,10 @@ internal fun PlanExecutionScreen(
                     .padding(MaterialTheme.spacing.xLarge),
                 verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.large),
             ) {
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(
-                        stringResource(R.string.plan_execution_title),
-                        modifier =
-                            Modifier
-                                .testTag(
-                                    "plan-execution-heading",
-                                ).focusRequester(backFocus)
-                                .focusable()
-                                .semantics { heading() },
-                        style = MaterialTheme.typography.headlineSmall,
-                    )
-                }
+                ScreenHeading(
+                    stringResource(R.string.plan_execution_title),
+                    Modifier.testTag("plan-execution-heading").focusRequester(backFocus).readingFocus(),
+                )
                 when (val prepared = state.prepared) {
                     PlanExecutionLoad.Loading ->
                         if (state.command !=
@@ -287,7 +271,7 @@ private val FocusedPlanAction.Snapshot.title: String
 @Composable
 private fun FrozenPlanContext(action: FocusedPlanAction) {
     val title = action.snapshot.title
-    Text(title, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+    ItemHeading(title)
     FrozenPlanStatus(action.identity.status)
     Text(
         stringResource(
@@ -344,50 +328,28 @@ private fun PlanValuesEditor(
     snapshot.fields
         .sortedWith(compareByDescending<ActivitySnapshotField> { it.isMainValue }.thenBy { it.position })
         .forEach { field ->
-            val fieldLabel = field.accessibleLabel()
+            val value = draft.values[field.id]
             val valueState =
                 stringResource(
                     when {
                         field.id in draft.invalid -> R.string.plan_time_entry_invalid_number
-                        draft.values[field.id] == null -> R.string.plan_execution_missing
+                        value == null -> R.string.field_missing
                         field.id !in draft.changed -> R.string.launcher_value_default
                         else -> R.string.launcher_value_edited
                     },
                 )
-            when (field.type) {
-                CustomFieldType.NUMBER ->
-                    LifeTracingOutlinedTextField(
-                        value = draft.numberTexts[field.id].orEmpty(),
-                        onValueChange = { session.editNumber(field, it) },
-                        modifier =
-                            Modifier.fillMaxWidth().semantics { stateDescription = valueState }.testTag(
-                                "plan-value-${field.id.value}",
-                            ),
-                        label = { Text(fieldLabel) },
-                        supportingText = {
-                            if (field.id in draft.invalid) Text(stringResource(R.string.plan_time_entry_invalid_number))
-                        },
-                        isError = field.id in draft.invalid,
-                        enabled = enabled,
-                    )
-                CustomFieldType.TEXT ->
-                    LifeTracingOutlinedTextField(
-                        value = (draft.values[field.id] as? TextExecutionValue)?.value.orEmpty(),
-                        onValueChange = { session.editText(field, it) },
-                        modifier =
-                            Modifier.fillMaxWidth().semantics { stateDescription = valueState }.testTag(
-                                "plan-value-${field.id.value}",
-                            ),
-                        label = { Text(fieldLabel) },
-                        enabled = enabled,
-                    )
-                CustomFieldType.CATEGORY -> CategoryEditor(field, draft.values[field.id], valueState, enabled, session)
-            }
-            TextButton(
-                onClick = { session.markMissing(field) },
-                enabled = enabled,
-                modifier = Modifier.testTag("plan-missing-${field.id.value}"),
-            ) { Text(stringResource(R.string.plan_execution_field_missing, fieldLabel)) }
+            val input = SnapshotInput(field, value, draft.numberTexts[field.id], field.id in draft.invalid)
+            SnapshotValueEditor(
+                input,
+                FieldEdits(
+                    enabled = enabled,
+                    input = { if (input.number) session.editNumber(field, it) else session.editText(field, it) },
+                    choose = { session.editCategory(field, it) },
+                    clear = { session.markMissing(field) },
+                ),
+                modifier = Modifier.testTag("plan-value-${field.id.value}").semantics { stateDescription = valueState },
+                clearModifier = Modifier.testTag("plan-missing-${field.id.value}"),
+            )
         }
 }
 
@@ -411,12 +373,8 @@ private fun TimeEntryEditor(
         firstInView.bringIntoView()
         firstFocus.requestFocus()
     }
-    Text(
-        stringResource(R.string.plan_time_entry_title),
-        modifier = Modifier.semantics { heading() },
-        style = MaterialTheme.typography.titleMedium,
-    )
-    Text(stringResource(R.string.plan_time_entry_zone, draft.zoneId.id))
+    SectionHeading(stringResource(R.string.plan_time_entry_title))
+    TimeEntryZone(draft.zoneId)
     if (snapshot.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING) {
         TemporalInput(
             value = draft.startedText,
@@ -508,26 +466,9 @@ private fun TimeOffsetChoices(
     val offsets = (resolution as? HistoricalLocalDateTimeResolution.Ambiguous)?.offsets ?: return
     val context = stringResource(if (started) R.string.plan_time_entry_start else R.string.plan_time_entry_completion)
     Text(stringResource(R.string.plan_execution_offset_prompt, context))
-    offsets.forEachIndexed { index, offset ->
-        LifeTracingChoiceButton(
-            selected = selected == offset,
-            enabled = enabled,
-            onClick = {
-                if (started) session.selectStartedOffset(offset) else session.selectCompletedOffset(offset)
-            },
-            modifier =
-                Modifier
-                    .semantics { this.selected = selected == offset }
-                    .testTag("plan-time-" + (if (started) "start" else "end") + "-offset-" + index),
-        ) {
-            val offsetLabel = stringResource(R.string.plan_execution_offset, context, offset.occurrenceLabel(index))
-            Text(
-                if (selected == offset) {
-                    stringResource(R.string.plan_time_entry_selected_offset, offsetLabel)
-                } else {
-                    offsetLabel
-                },
-            )
+    OffsetChoices(context, offsets, selected, enabled) { index, offset, _ ->
+        OffsetTarget(Modifier.testTag("plan-time-${if (started) "start" else "end"}-offset-$index")) {
+            if (started) session.selectStartedOffset(offset) else session.selectCompletedOffset(offset)
         }
     }
 }
@@ -564,89 +505,6 @@ private fun PlanTimeEntryIssue.label(): Int =
         PlanTimeEntryIssue.ZONE_CHANGED -> R.string.plan_time_entry_zone_changed
         PlanTimeEntryIssue.INVALID_NUMBER -> R.string.plan_time_entry_invalid_number
     }
-
-@Composable
-private fun CategoryEditor(
-    field: ActivitySnapshotField,
-    value: ActivityExecutionFieldValue?,
-    valueState: String,
-    enabled: Boolean,
-    session: PlanExecutionRouteSession,
-) {
-    var open by remember(field.id) { mutableStateOf(false) }
-    val selected = (value as? CategoryExecutionValue)?.optionId
-    val label = field.accessibleLabel()
-    val checkbox = field.categoryOptions.asCheckboxOptions { it.label() }
-    if (checkbox != null) {
-        CategoryCheckbox(label, selected?.let { it == checkbox.yes.id }, enabled) {
-            session.editCategory(field, if (it) checkbox.yes.id else checkbox.no.id)
-        }
-        return
-    }
-    Box {
-        LifeTracingSecondaryButton(
-            onClick = { open = true },
-            enabled = enabled,
-            modifier = Modifier.semantics { stateDescription = valueState }.testTag("plan-value-${field.id.value}"),
-        ) {
-            Text(
-                stringResource(
-                    R.string.plan_execution_category_value,
-                    label,
-                    field.categoryOptions.singleOrNull { it.id == selected }?.label()
-                        ?: stringResource(R.string.plan_execution_missing),
-                ),
-            )
-        }
-        LifeTracingDropdownMenu(expanded = open && enabled, onDismissRequest = { open = false }) {
-            DropdownMenuItem(
-                text = {
-                    val missing = stringResource(R.string.plan_execution_field_missing, label)
-                    Text(
-                        if (selected == null) {
-                            stringResource(R.string.plan_execution_selected_category, missing)
-                        } else {
-                            missing
-                        },
-                    )
-                },
-                modifier =
-                    Modifier.minimumInteractiveComponentSize().semantics {
-                        this.selected =
-                            selected == null
-                    },
-                onClick = {
-                    open = false
-                    session.markMissing(field)
-                },
-            )
-            field.categoryOptions.sortedBy { it.position }.forEach { option ->
-                DropdownMenuItem(
-                    text = {
-                        val optionLabel =
-                            stringResource(R.string.plan_execution_category_value, label, option.label())
-                        Text(
-                            if (selected == option.id) {
-                                stringResource(R.string.plan_execution_selected_category, optionLabel)
-                            } else {
-                                optionLabel
-                            },
-                        )
-                    },
-                    modifier =
-                        Modifier.minimumInteractiveComponentSize().semantics {
-                            this.selected =
-                                selected == option.id
-                        },
-                    onClick = {
-                        open = false
-                        session.editCategory(field, option.id)
-                    },
-                )
-            }
-        }
-    }
-}
 
 @Composable
 private fun CommandContent(
@@ -689,10 +547,6 @@ private fun StatusText(message: String) {
 }
 
 @Composable
-private fun ActivitySnapshotField.accessibleLabel(): String =
-    if (isMainValue) stringResource(R.string.plan_execution_main_value, label()) else label()
-
-@Composable
 private fun FailureCard(
     message: Int,
     actionLabel: Int = R.string.plan_execution_retry,
@@ -717,8 +571,3 @@ private fun MessageCard(
         }
     }
 }
-
-private fun ActivitySnapshotField.label(): String =
-    listOfNotNull(localNameOverride ?: nameAtCreation, unit).joinToString(" ")
-
-private fun ActivitySnapshotCategoryOption.label(): String = localLabelOverride ?: labelAtCreation

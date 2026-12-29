@@ -10,7 +10,7 @@
 
 package com.alexandr5476.lifetracing.history
 
-import androidx.compose.foundation.focusable
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -23,20 +23,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
-import com.alexandr5476.lifetracing.domain.OccurrenceCompletionReason
 import com.alexandr5476.lifetracing.domain.SequenceHistoryDetail
-import com.alexandr5476.lifetracing.ui.components.RecordList
+import com.alexandr5476.lifetracing.ui.components.ScreenHeading
+import com.alexandr5476.lifetracing.ui.components.readingFocus
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 /** One bounded vertical scroller for idle content; Back is always attached for recovery. */
@@ -71,20 +66,14 @@ internal fun SequenceHistoryDetailSurface(
             Column(Modifier.fillMaxSize()) {
                 // The keyboard return target must stay attached when the timeline scrolls off its first item.
                 Column(Modifier.heightIn(max = maxHeadingHeight).verticalScroll(rememberScrollState())) {
-                    Text(
+                    ScreenHeading(
                         (load as? HistoryDetailLoad.Content)?.value?.root?.title
                             ?: stringResource(R.string.daily_completed),
                         historyFocusTarget(
                             LocalHistoryFocus.current.back,
                             backEnabled,
-                        ).testTag("history-heading").focusable().semantics {
-                            heading()
-                        },
-                        style = MaterialTheme.typography.headlineSmall,
+                        ).testTag("history-heading").readingFocus(),
                     )
-                    if (state.committedMutation != null) {
-                        SequenceCommittedStatus(state)
-                    }
                 }
                 if (load is HistoryDetailLoad.Content &&
                     (state.timingDraft != null || state.timingProposal != null || state.structuralTarget != null)
@@ -108,17 +97,10 @@ internal fun SequenceHistoryDetailSurface(
                         Modifier.weight(1f).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
                     ) {
-                        when (load) {
-                            HistoryDetailLoad.Loading ->
-                                RecordList {
-                                    HistoryReadStatus(R.string.history_detail_loading)
-                                }
-                            HistoryDetailLoad.Unavailable ->
-                                RecordList {
-                                    HistoryReadStatus(R.string.history_unavailable)
-                                }
-                            is HistoryDetailLoad.Failure -> FailureCard(onRetry, retryEnabled)
-                            is HistoryDetailLoad.Content -> mutationContent(load.value)
+                        if (load is HistoryDetailLoad.Content) {
+                            mutationContent(load.value)
+                        } else {
+                            HistoryReadFeedback(load, state.committedMutation?.confirmation(), onRetry, retryEnabled)
                         }
                     }
                 }
@@ -127,35 +109,10 @@ internal fun SequenceHistoryDetailSurface(
     }
 }
 
-internal fun completionReasonResource(reason: OccurrenceCompletionReason?): Int =
-    when (reason) {
-        OccurrenceCompletionReason.NATURAL_TIMER_END -> R.string.sequence_history_reason_timer
-        OccurrenceCompletionReason.MANUAL_FINISH -> R.string.sequence_history_reason_manual
-        OccurrenceCompletionReason.ADVANCED_TO_NEXT -> R.string.sequence_history_reason_advance
-        OccurrenceCompletionReason.JUMP -> R.string.sequence_history_reason_jump
-        OccurrenceCompletionReason.SEQUENCE_ENDED_EARLY -> R.string.sequence_history_reason_early
-        null -> R.string.sequence_history_reason_missing
+@StringRes
+private fun SequenceHistoryCommittedMutation.confirmation() =
+    when (this) {
+        SequenceHistoryCommittedMutation.TIMING -> R.string.history_changes_saved
+        SequenceHistoryCommittedMutation.CHILD_DELETION -> R.string.sequence_timing_child_deleted
+        SequenceHistoryCommittedMutation.STRUCTURAL -> R.string.sequence_timing_structure_changed
     }
-
-@Composable
-internal fun SequenceCommittedStatus(state: SequenceHistoryMutationState) {
-    val family =
-        stringResource(
-            when (state.committedMutation) {
-                SequenceHistoryCommittedMutation.TIMING -> R.string.sequence_timing_correction
-                SequenceHistoryCommittedMutation.CHILD_DELETION -> R.string.sequence_timing_child_deleted
-                else -> R.string.sequence_timing_structure_changed
-            },
-        )
-    Text(
-        stringResource(
-            when (state.load) {
-                HistoryDetailLoad.Loading -> R.string.sequence_timing_committed_loading
-                is HistoryDetailLoad.Content -> R.string.sequence_timing_committed_loaded
-                else -> R.string.sequence_timing_committed_read_failure
-            },
-            family,
-        ),
-        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-    )
-}

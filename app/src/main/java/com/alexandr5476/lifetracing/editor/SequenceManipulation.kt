@@ -122,7 +122,7 @@ internal class SequenceManipulationSession(
 
 internal data class SequenceManipulationSnapshot(
     val draft: SequenceTemplateDraft,
-    val textInputs: Map<String, SequenceEditorTextInput>,
+    val textInputs: Map<String, EditorTextInput>,
     val selected: DraftIdentity<SequenceNodeId>,
 )
 
@@ -223,7 +223,7 @@ private sealed interface SequenceManipulationDelta {
 
     data class NonStructural(
         val draft: SequenceDraftDelta,
-        val textInputs: Map<String, ValueChange<SequenceEditorTextInput?>>,
+        val textInputs: Map<String, ValueChange<EditorTextInput?>>,
     ) : SequenceManipulationDelta {
         override fun apply(snapshot: SequenceManipulationSnapshot) =
             snapshot.copy(

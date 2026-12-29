@@ -10,19 +10,20 @@ import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.CompletedHistoryRoot
 
 internal class DayGroups(
-    selected: MutableState<ArrayList<String>>,
-    open: MutableState<ArrayList<String>>,
+    selected: MutableState<List<String>>,
+    open: MutableState<List<String>>,
     pending: MutableState<String?>,
+    editingGroup: MutableState<CompletedActivityGroup?>,
 ) {
     var selectedIds by selected
     var openIds by open
     var pendingId by pending
-    var editing by mutableStateOf<CompletedActivityGroup?>(null)
+    var editing by editingGroup
     var rejected by mutableStateOf(false)
     val selecting: Boolean get() = selectedIds.isNotEmpty() || pendingId != null
 
     fun reset() {
-        selectedIds = arrayListOf()
+        selectedIds = emptyList()
         pendingId = null
         rejected = false
     }
@@ -33,7 +34,7 @@ internal class DayGroups(
     ) {
         val next = contiguousSelection(roots, selectedIds.map(::ActivityExecutionId), range)
         rejected = next == null
-        if (next != null) selectedIds = ArrayList(next.map { it.value })
+        if (next != null) selectedIds = next.map { it.value }
     }
 }
 

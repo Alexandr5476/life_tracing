@@ -1,14 +1,21 @@
 package com.alexandr5476.lifetracing.ui.components
 
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -18,6 +25,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -51,6 +60,13 @@ internal fun LifeTracingAccessibleTargets(content: @Composable () -> Unit) {
     )
 }
 
+/** Headings and other readable keyboard destinations need a visible focus state without a click action. */
+@Composable
+internal fun Modifier.readingFocus(enabled: Boolean = true): Modifier {
+    val interactions = remember { MutableInteractionSource() }
+    return indication(interactions, ripple()).focusable(enabled, interactions)
+}
+
 /** Retain the screen's language, scale and touch targets while leaving the new window its own focus owner. */
 @Composable
 internal fun dialogPresentation(): @Composable (@Composable () -> Unit) -> Unit {
@@ -79,6 +95,33 @@ internal fun LifeTracingDropdownMenu(
     DropdownMenu(expanded = expanded, onDismissRequest = onDismissRequest) {
         present { content() }
     }
+}
+
+/** Keep neighbouring menu actions separate even when the user reduces the app's interface scale. */
+@Composable
+@Suppress("FunctionNaming")
+internal fun LifeTracingMenuItem(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    checked: Boolean? = null,
+) {
+    DropdownMenuItem(
+        text = { Text(label) },
+        modifier =
+            modifier.heightIn(min = LocalMinimumInteractiveComponentSize.current).semantics {
+                checked?.let { selected = it }
+            },
+        onClick = onClick,
+        enabled = enabled,
+        trailingIcon =
+            if (checked == true) {
+                { SelectionMark() }
+            } else {
+                null
+            },
+    )
 }
 
 private val maxDialogWidth = 560.dp

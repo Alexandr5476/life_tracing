@@ -250,13 +250,19 @@ class PlanControllerPersistenceTest {
                         clock,
                     )
                 controller.dispatch(PlanAction.Refresh)
-                row = controller.awaitRow(template.name, inWeek = false)
+                controller.awaitWeek()
+                row = controller.week().selectedDayPlans.single { it.plan.id == retained.id }
+                assertEquals(changed.name, row.title)
                 assertEquals(PlanSourceState.CHANGED, row.sourceState)
+                assertEquals("before", row.shortComment)
+                assertEquals(retained.activitySnapshotId, row.plan.activitySnapshotId)
                 val oldSnapshot = row.plan.activitySnapshotId
                 clock = clock.plusSeconds(1)
                 controller.dispatch(PlanAction.UpdateFromTemplate(row))
                 val updated = controller.awaitIdleRow(changed.name, inWeek = false)
                 assertEquals(PlanSourceState.CURRENT, updated.sourceState)
+                assertEquals(retained.id, updated.plan.id)
+                assertEquals(retained.sourceActivityTemplateId, updated.plan.sourceActivityTemplateId)
                 assertEquals("after", updated.shortComment)
                 assertNotEquals(oldSnapshot, updated.plan.activitySnapshotId)
             } finally {

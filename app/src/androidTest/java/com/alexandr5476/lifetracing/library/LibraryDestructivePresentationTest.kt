@@ -408,9 +408,12 @@ class LibraryDestructivePresentationTest {
         click(text(R.string.library_archive_confirm, context))
         val ready = state.browse
         state = state.copy(mutationSuccessGeneration = 1, browse = LibraryLoad.Loading)
-        compose.onNodeWithText(text(R.string.library_archive_outcome, context)).assertDoesNotExist()
+        compose.onNodeWithContentDescription(text(R.string.library_archive_outcome, context)).assertDoesNotExist()
         state = state.copy(browse = ready)
-        compose.onNodeWithText(text(R.string.library_archive_outcome, context)).revealInViewport().assertIsDisplayed()
+        val description = text(R.string.library_archive_outcome, context)
+        compose.onNodeWithText(description).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.library_archived_name, item.name)).assertIsDisplayed()
+        compose.onNodeWithContentDescription(description).revealInViewport().assertIsDisplayed()
         // The recreated row has its own expansion state.
         compose
             .onNode(
@@ -420,10 +423,10 @@ class LibraryDestructivePresentationTest {
         click(text(R.string.library_archive_target, context))
         click(text(R.string.library_archive_confirm, context))
         state = state.copy(mutationFailure = "writer rejected")
-        compose.onNodeWithText(text(R.string.library_archive_outcome, context)).assertDoesNotExist()
+        compose.onNodeWithContentDescription(text(R.string.library_archive_outcome, context)).assertDoesNotExist()
         state = state.copy(mutationFailure = null, mutationSuccessGeneration = 2)
         compose.onNodeWithText(text(R.string.library_organization_updated)).revealInViewport().assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.library_archive_outcome, context)).assertDoesNotExist()
+        compose.onNodeWithContentDescription(text(R.string.library_archive_outcome, context)).assertDoesNotExist()
         assertEquals(listOf(LibraryAction.ArchiveTemplate(item.id), LibraryAction.ArchiveTemplate(item.id)), actions)
     }
 

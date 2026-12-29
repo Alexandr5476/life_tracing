@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -28,12 +27,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.daily.ContinuousSwitch
 import com.alexandr5476.lifetracing.runtime.RuntimeAuthorizationController
 import com.alexandr5476.lifetracing.ui.appearance.AppLanguage
 import com.alexandr5476.lifetracing.ui.appearance.AppLanguageController
@@ -41,7 +40,9 @@ import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferencesRepositor
 import com.alexandr5476.lifetracing.ui.appearance.AppearanceScalePolicy
 import com.alexandr5476.lifetracing.ui.appearance.ThemeMode
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
+import com.alexandr5476.lifetracing.ui.components.LifeTracingFilterChip
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.SectionHeading
 import com.alexandr5476.lifetracing.ui.theme.AccentPaletteId
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
@@ -112,19 +113,13 @@ internal fun SettingsScreen(
         focus.leaveCapability()
         onBack()
     }
-    val pageSemantics =
-        if (isRouteVisible) {
-            Modifier.semantics { isTraversalGroup = true }
-        } else {
-            Modifier.clearAndSetSemantics { hideFromAccessibility() }
-        }
     LifeTracingAccessibleTargets {
         Surface(color = MaterialTheme.colorScheme.background) {
             Column(
                 modifier =
                     Modifier
                         .testTag("settings-page")
-                        .then(pageSemantics)
+                        .settingsPage(isRouteVisible)
                         .settingsKeyboardBack(presentation, leave)
                         .settingsFocusTraversal(presentation, focus)
                         .fillMaxSize()
@@ -132,13 +127,12 @@ internal fun SettingsScreen(
                         .padding(MaterialTheme.spacing.xLarge),
                 verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.large),
             ) {
-                com.alexandr5476.lifetracing.daily
-                    .ContinuousSwitch()
+                ContinuousSwitch(focus.target(SETTINGS_MEASUREMENT))
 
                 SettingsActionButton(
                     presentation::isCurrent,
                     onClick = {
-                        focus.preferArchive()
+                        focus.userInteraction(SETTINGS_ARCHIVE)
                         onArchivedTemplates()
                     },
                     modifier = focus.target(SETTINGS_ARCHIVE).testTag(SETTINGS_ARCHIVE),
@@ -234,7 +228,7 @@ private fun <T> SettingsOptions(
         modifier = Modifier.testTag("$tagPrefix-group").selectableGroup().semantics { isTraversalGroup = true },
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
     ) {
-        Text(title, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+        SectionHeading(title)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
             values.forEach { value ->
                 val text = label(value)
@@ -245,7 +239,7 @@ private fun <T> SettingsOptions(
                         focus.userInteraction(tag)
                         onSelect(value)
                     }
-                FilterChip(
+                LifeTracingFilterChip(
                     selected = value == selected,
                     onClick = { action() },
                     enabled = enabled,
@@ -290,4 +284,11 @@ internal fun AppLanguage.labelResource(): Int =
         AppLanguage.SYSTEM -> R.string.settings_system
         AppLanguage.ENGLISH -> R.string.settings_english
         AppLanguage.RUSSIAN -> R.string.settings_russian
+    }
+
+internal fun Modifier.settingsPage(isRouteVisible: Boolean): Modifier =
+    if (isRouteVisible) {
+        semantics { isTraversalGroup = true }
+    } else {
+        clearAndSetSemantics { hideFromAccessibility() }
     }

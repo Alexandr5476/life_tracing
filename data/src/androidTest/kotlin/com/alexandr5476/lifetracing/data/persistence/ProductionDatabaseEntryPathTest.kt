@@ -258,11 +258,24 @@ class ProductionDatabaseEntryPathTest {
             ),
         )
 
+    // Query inside a write transaction so the result describes the writer, not a pooled reader.
+    // With WAL + NORMAL, power loss right after Finish could restore an already closed session.
+    private fun assertDurableWriter(database: LifeTracingDatabase) {
+        database.runInTransaction {
+            database.openHelper.writableDatabase.query("PRAGMA synchronous").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                val mode = cursor.getInt(0)
+                assertTrue("Expected synchronous FULL or EXTRA on the history writer, found $mode", mode in 2..3)
+            }
+        }
+    }
+
     private fun assertCanonicalInfrastructure(
         database: LifeTracingDatabase,
         historical: Boolean,
         expectedSeriesCount: Int,
     ) {
+        assertDurableWriter(database)
         val library = LibraryRepository.create(database)
         val statistics = StatisticsRepository(database) { error("Read must not create a Series") }
         assertEquals(if (historical) setOf(parent, child) else emptySet<Folder>(), library.getFolders().toSet())

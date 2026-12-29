@@ -12,6 +12,52 @@ import java.time.ZoneOffset
 
 class RuntimePlatformModelsTest {
     @Test
+    fun controlsUseTheCurrentOccurrenceAndNeverCompleteAWaitingOrCountdownTarget() {
+        val first = activity("first", TimeTrackingMode.TIMER, 10)
+        val second = activity("second", TimeTrackingMode.NO_LIVE_TRACKING)
+        val activities = mapOf(first.id to first, second.id to second)
+        for ((countdown, auto) in listOf(0L to false, 0L to true, 3L to true)) {
+            val template = sequence(listOf(first.id, second.id), countdown, auto)
+            val engine = engine()
+            val initial = engine.start(template, activities, instant(0), instant(0), ZoneOffset.UTC)
+
+            fun controls(state: SequenceRuntimeState) = sequenceRuntime(state, template, activities).availableControls()
+            assertEquals(listOf(LiveControl.COMPLETE_STEP), controls(initial))
+            val due = engine.reconcile(initial, template, activities, instant(10))
+            val last = listOf(LiveControl.COMPLETE_STEP, LiveControl.PREVIOUS_STEP, LiveControl.SWITCH)
+            if (!auto || countdown > 0) {
+                assertEquals(listOf(LiveControl.PREVIOUS_STEP), controls(due))
+            } else {
+                assertEquals(last, controls(due))
+            }
+            if (auto) {
+                val entered = engine.reconcile(due, template, activities, instant(15))
+                assertEquals(last, controls(entered))
+            }
+        }
+    }
+
+    @Test
+    fun standaloneCommandsDoNotDependOnTheTimerOrPause() {
+        val snapshot = activity("watch", TimeTrackingMode.STOPWATCH)
+        val execution =
+            ActivityExecutionFactory { ActivityExecutionId("live") }
+                .startTimed(snapshot, instant(0), instant(0), ZoneOffset.UTC)
+        val runtime = ActiveActivityRuntime(activitySession(execution), execution, snapshot)
+        assertEquals(listOf(LiveControl.FINISH_ACTIVITY, LiveControl.SWITCH), runtime.availableControls())
+        val paused =
+            runtime.copy(
+                session = runtime.session.copy(state = ActiveSessionState.PAUSED),
+                execution =
+                    execution.copy(
+                        status = ActivityExecutionStatus.PAUSED,
+                        pauses = listOf(ActivityExecutionPause(ActivityExecutionPauseId("pause"), instant(3), null)),
+                    ),
+            )
+        assertEquals(runtime.availableControls(), paused.availableControls())
+    }
+
+    @Test
     fun wallAnchorUsesOnlyMonotonicProgressUntilRebuilt() {
         val anchor = WallMonotonicAnchor(instant(100), 1_000)
 
@@ -87,6 +133,9 @@ class RuntimePlatformModelsTest {
         assertEquals(instant(23), deadline?.at)
         val baseline = RuntimeDisplayBaseline.capture(runtime, WallMonotonicAnchor(instant(20), 1_000), 1_000)
         assertEquals(Duration.ofSeconds(3), baseline.transitionCountdownRemaining(1_000))
+        val counting = requireNotNull(baseline.mainClock(1_000))
+        assertEquals(LiveClock(LiveClockKind.TRANSITION, Duration.ofSeconds(3), true), counting)
+        assertEquals(instant(23), counting.originAt(instant(20)))
         assertEquals(Duration.ZERO, baseline.transitionCountdownRemaining(4_000))
 
         val paused = engine.pause(resumed, instant(21), snapshot, mapOf(first.id to first, second.id to second))
@@ -101,6 +150,9 @@ class RuntimePlatformModelsTest {
         )
         assertEquals(Duration.ofSeconds(2), pausedBaseline.transitionCountdownRemaining(2_000))
         assertEquals(Duration.ofSeconds(2), pausedBaseline.transitionCountdownRemaining(2_000_000))
+        val stopped = requireNotNull(pausedBaseline.mainClock(2_000_000))
+        assertEquals(LiveClock(LiveClockKind.TRANSITION, Duration.ofSeconds(2), false), stopped)
+        assertNull(stopped.originAt(instant(30)))
         assertEquals(Duration.ofSeconds(10), pausedBaseline.activeElapsed(7_000))
         assertEquals(Duration.ofSeconds(16), pausedBaseline.pauseElapsed(7_000))
     }
@@ -117,6 +169,16 @@ class RuntimePlatformModelsTest {
         assertEquals(Duration.ZERO, baseline.activeElapsed(1_000))
         assertEquals(Duration.ZERO, baseline.timerOvertime(6_000))
         assertEquals(Duration.ofSeconds(5), baseline.timerOvertime(16_000))
+        val boundary = requireNotNull(RuntimeDisplayBaseline.overtimeBoundary(runtime))
+        assertEquals(RuntimeDeadlineKind.OVERTIME_DISPLAY, boundary.kind)
+        assertEquals(instant(110), boundary.at)
+        val remaining = requireNotNull(baseline.mainClock(6_000))
+        assertEquals(LiveClock(LiveClockKind.REMAINING, Duration.ofSeconds(5), true), remaining)
+        assertEquals(instant(110), remaining.originAt(instant(105)))
+        assertEquals(LiveClock(LiveClockKind.OVERTIME, Duration.ZERO, true), baseline.mainClock(11_000))
+        val over = requireNotNull(baseline.mainClock(16_000))
+        assertEquals(LiveClock(LiveClockKind.OVERTIME, Duration.ofSeconds(5), true), over)
+        assertEquals(instant(110), over.originAt(instant(115)))
 
         val pausedExecution =
             ActivityExecutionTransitions.pause(execution, ActivityExecutionPauseId("pause"), instant(105))
@@ -131,6 +193,7 @@ class RuntimePlatformModelsTest {
             )
         assertEquals(Duration.ofSeconds(5), paused.timerRemaining(20_000))
         assertEquals(Duration.ofSeconds(5), paused.timerRemaining(120_000))
+        assertEquals(LiveClock(LiveClockKind.REMAINING, Duration.ofSeconds(5), false), paused.mainClock(120_000))
     }
 
     @Test
@@ -154,6 +217,8 @@ class RuntimePlatformModelsTest {
         val afterResume = RuntimeDisplayBaseline.capture(running, WallMonotonicAnchor(instant(16), 500), 500)
         assertEquals(Duration.ofSeconds(18), afterResume.wallElapsed(2_500))
         assertEquals(Duration.ofSeconds(13), afterResume.activeElapsed(2_500))
+        assertNull(requireNotNull(baseline.mainClock(50_000)).originAt(instant(80)))
+        assertEquals(instant(5), requireNotNull(afterResume.mainClock(2_500)).originAt(instant(18)))
     }
 
     @Test
@@ -196,6 +261,7 @@ class RuntimePlatformModelsTest {
         assertEquals(Duration.ofSeconds(15), baseline.activeElapsed(15_000))
         assertEquals(Duration.ZERO, baseline.currentStepStopwatchElapsed(10_000))
         assertEquals(Duration.ofSeconds(5), baseline.currentStepStopwatchElapsed(15_000))
+        assertEquals(LiveClock(LiveClockKind.ELAPSED, Duration.ofSeconds(5), true), baseline.mainClock(15_000))
         assertNull(baseline.timerRemaining(15_000))
         assertNull(baseline.timerOvertime(15_000))
     }
@@ -227,7 +293,10 @@ class RuntimePlatformModelsTest {
     @Test
     fun pausedCurrentStopwatchKeepsChildElapsedDistinctFromSequenceTotal() {
         val first = activity("first", TimeTrackingMode.TIMER, 10)
-        val second = activity("second", TimeTrackingMode.STOPWATCH)
+        val second =
+            activity("second", TimeTrackingMode.STOPWATCH).let {
+                it.copy(settings = it.settings.copy(showSeconds = false))
+            }
         val snapshot = sequence(listOf(first.id, second.id), countdownSeconds = 0)
         val engine = engine()
         val started =
@@ -243,6 +312,10 @@ class RuntimePlatformModelsTest {
         val runtime = sequenceRuntime(paused, snapshot, mapOf(first.id to first, second.id to second))
         val baseline = RuntimeDisplayBaseline.capture(runtime, WallMonotonicAnchor(instant(12), 1_000), 1_000)
 
+        assertEquals(
+            LiveClock(LiveClockKind.ELAPSED, Duration.ofSeconds(2), running = false, showSeconds = false),
+            baseline.mainClock(1_000_000),
+        )
         assertEquals(running.execution.currentOccurrenceId, paused.execution.currentOccurrenceId)
         assertEquals(running.currentChild?.id, paused.currentChild?.id)
         assertEquals(Duration.ofSeconds(12), baseline.activeElapsed(1_000))
@@ -313,6 +386,7 @@ class RuntimePlatformModelsTest {
         assertNull(noLiveBaseline.currentStepStopwatchElapsed(1_000))
         assertNull(noLiveBaseline.timerRemaining(1_000))
         assertNull(noLiveBaseline.timerOvertime(1_000))
+        assertNull(noLiveBaseline.mainClock(1_000))
 
         val waitingSnapshot = sequence(listOf(first.id, second.id), countdownSeconds = 0, autoAdvance = false)
         val waitingStarted = engine().start(waitingSnapshot, activities, instant(0), instant(0), ZoneOffset.UTC)
@@ -333,6 +407,7 @@ class RuntimePlatformModelsTest {
         assertNull(waitingBaseline.currentStepStopwatchElapsed(2_000))
         assertNull(waitingBaseline.timerRemaining(2_000))
         assertNull(waitingBaseline.transitionCountdownRemaining(2_000))
+        assertNull(waitingBaseline.mainClock(2_000))
     }
 
     @Test
@@ -437,7 +512,7 @@ class RuntimePlatformModelsTest {
             if (sessionState == ActiveSessionState.WAITING_NEXT) {
                 null
             } else {
-                state.execution.currentOccurrenceId?.let { null } ?: nextRemainingOccurrence(state.execution)?.id
+                if (state.execution.currentOccurrenceId == null) nextRemainingOccurrence(state.execution)?.id else null
             },
         )
     }

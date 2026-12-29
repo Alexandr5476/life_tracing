@@ -2,49 +2,18 @@
 
 package com.alexandr5476.lifetracing.editor
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalInputModeManager
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
-import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
 
 internal val LocalSequenceEditorActions =
     staticCompositionLocalOf<SequenceTemplateEditorActions> { error("Sequence actions missing") }
-
-@Composable
-internal fun SequenceEditorHeading(title: String) =
-    Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-
-@Composable
-internal fun SequenceEditorStatus(message: Int) {
-    val visible = LocalEditorVisible.current
-    Text(stringResource(message), Modifier.semantics { if (visible) liveRegion = LiveRegionMode.Polite })
-}
 
 @Composable
 internal fun SequenceEditorDiscard(
@@ -52,57 +21,13 @@ internal fun SequenceEditorDiscard(
     onBack: () -> Unit,
     state: SequenceTemplateEditorState,
 ) {
-    val focus = remember { FocusRequester() }
     val lease = rememberSequenceEditorActions(controller, state, dialog = true)
-    val dialogTitle =
-        stringResource(
-            R.string.activity_editor_control_context,
-            stringResource(R.string.sequence_editor_discard_title),
-            stringResource(R.string.sequence_editor_title),
-        )
-    LifeTracingAlertDialog(
-        onDismissRequest = { lease.invoke(controller::dismissDiscard) },
-        title = {
-            Text(
-                stringResource(R.string.sequence_editor_discard_title),
-                Modifier.semantics {
-                    heading()
-                    contentDescription =
-                        dialogTitle
-                },
-            )
-        },
-        text = {
-            Column(
-                Modifier.verticalScroll(rememberScrollState()),
-            ) { Text(stringResource(R.string.sequence_editor_discard_message)) }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { lease.invoke { controller.discard(onBack) } },
-            ) { Text(stringResource(R.string.sequence_editor_discard)) }
-        },
-        dismissButton = {
-            val window = LocalWindowInfo.current
-            val inputMode = LocalInputModeManager.current.inputMode
-            var initialFocusPending by remember { mutableStateOf(true) }
-            LaunchedEffect(window.isWindowFocused, inputMode, initialFocusPending, lease.visible) {
-                if (window.isWindowFocused && initialFocusPending) {
-                    withFrameNanos { }
-                    lease.invoke { initialFocusPending = !focus.requestFocus() }
-                }
-            }
-            TextButton(
-                onClick = {
-                    lease.invoke(controller::dismissDiscard)
-                },
-                modifier =
-                    Modifier.focusRequester(
-                        focus,
-                    ),
-            ) { Text(stringResource(R.string.sequence_editor_continue)) }
-        },
-    )
+    EditorDiscardDialog(
+        stringResource(R.string.sequence_editor_title),
+        state.readyDraft()?.name,
+        lease::invoke,
+        controller::dismissDiscard,
+    ) { controller.discard(onBack) }
 }
 
 @Composable

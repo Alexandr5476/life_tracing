@@ -114,6 +114,7 @@ internal abstract class LifeTracingDatabase : RoomDatabase() {
         ): Builder<LifeTracingDatabase> =
             Room
                 .databaseBuilder(context, LifeTracingDatabase::class.java, name)
+                .addCallback(DURABLE_WRITES)
                 .addCallback(FRESH_SCHEMA_CALLBACK)
                 .addMigrations(
                     MIGRATION_1_2,
@@ -132,6 +133,20 @@ internal abstract class LifeTracingDatabase : RoomDatabase() {
                     MIGRATION_14_15,
                     MIGRATION_15_16,
                 )
+
+        // NORMAL can lose a completed transaction on a sudden shutdown, restoring the old live session.
+        // Keep WAL and concurrent readers. Ask SQLite to sync the commit before publishing its result.
+        private const val SYNC_COMMIT = "PRAGMA synchronous = FULL"
+        private val DURABLE_WRITES =
+            object : Callback() {
+                override fun onOpen(db: SupportSQLiteDatabase) {
+                    if (db.isExecPerConnectionSQLSupported) {
+                        db.execPerConnectionSQL(SYNC_COMMIT, emptyArray())
+                    } else {
+                        db.execSQL(SYNC_COMMIT)
+                    }
+                }
+            }
 
         private val FRESH_SCHEMA_CALLBACK =
             object : Callback() {

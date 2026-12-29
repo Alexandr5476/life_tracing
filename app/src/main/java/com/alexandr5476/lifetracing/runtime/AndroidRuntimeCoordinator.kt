@@ -2,19 +2,35 @@ package com.alexandr5476.lifetracing.runtime
 
 import android.util.Log
 import com.alexandr5476.lifetracing.data.persistence.LiveSessionRepository
+import com.alexandr5476.lifetracing.data.persistence.PreviewRepository
+import com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
 import com.alexandr5476.lifetracing.domain.ActiveRuntime
+import com.alexandr5476.lifetracing.domain.ActiveSequenceRuntime
+import com.alexandr5476.lifetracing.domain.ActivityTemplateId
+import com.alexandr5476.lifetracing.domain.LiveControl
 import com.alexandr5476.lifetracing.domain.MonotonicClock
 import com.alexandr5476.lifetracing.domain.NextRuntimeDeadlineResolver
 import com.alexandr5476.lifetracing.domain.RuntimeDeadline
 import com.alexandr5476.lifetracing.domain.RuntimeDeadlineFeedback
+import com.alexandr5476.lifetracing.domain.RuntimeDeadlineKind
 import com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline
+import com.alexandr5476.lifetracing.domain.RuntimeDisplayIdentity
 import com.alexandr5476.lifetracing.domain.RuntimeReconciliationResult
 import com.alexandr5476.lifetracing.domain.WallClock
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.time.ZoneId
+
+/** Read the localized one-off title when a command actually needs it, including in a cold process. */
+internal class RuntimeCommands(
+    val repository: PreviewRepository,
+    val lossTitle: () -> String,
+)
 
 @Suppress("LongParameterList", "TooManyFunctions") // Production dependencies stay explicit; tests replace boundaries.
 class AndroidRuntimeCoordinator internal constructor(
@@ -28,25 +44,92 @@ class AndroidRuntimeCoordinator internal constructor(
     private val notificationPublisher: RuntimeNotificationPublisher,
     private val log: (String) -> Unit,
     internal val mutationGate: RuntimeMutationGate = RuntimeMutationGate(),
+    private val commands: RuntimeCommands? = null,
 ) {
-    internal var preview: com.alexandr5476.lifetracing.data.persistence.PreviewRepository? = null
-    internal var lossTitle: () -> String = { "Потеря времени" }
+    internal val preview: PreviewRepository? get() = commands?.repository
 
     private fun advanceMeasurement() {
-        preview?.reconcileMeasurement(wallClock.now(), lossTitle(), java.time.ZoneId.systemDefault())
+        commands?.run { repository.reconcileMeasurement(wallClock.now(), lossTitle(), ZoneId.systemDefault()) }
     }
 
-    private fun nextDeadline(runtime: ActiveRuntime?): RuntimeDeadline? =
-        listOfNotNull(
+    private fun nextDeadline(
+        runtime: ActiveRuntime?,
+        includeDueDisplay: Boolean = false,
+    ): RuntimeDeadline? {
+        val overtime =
+            runtime?.let(RuntimeDisplayBaseline::overtimeBoundary)?.takeIf {
+                (includeDueDisplay || it.at > wallClock.now()) && mayNotify()
+            }
+        return listOfNotNull(
             runtime?.let(NextRuntimeDeadlineResolver::resolve),
             preview?.measurementDeadline(),
+            overtime,
         ).minByOrNull { it.at }
+    }
+
+    private fun mayNotify(): Boolean {
+        var allowed = false
+        bestEffort("runtime_notification_failed") { allowed = notificationPublisher.canPostRuntimeNotifications() }
+        return allowed
+    }
+
+    internal suspend fun awaitNotificationDelivery() = notificationPublisher.awaitDelivery()
+
+    internal suspend fun currentForNavigation(): ActiveRuntime? =
+        withContext(Dispatchers.IO) {
+            mutationGate.admit().run { mutex.withLock { loadRuntime() } }
+        }
+
+    /** Both phone and bridged actions queue with the screen and alarms. Never await a second gate here. */
+    internal suspend fun onNotification(
+        expected: RuntimeDisplayIdentity,
+        action: LiveControl?,
+    ) {
+        val admission = requireNotNull(mutationGate.admit { wallClock.now() })
+        admission.turn.run {
+            mutex.withLock {
+                if (action == null) {
+                    restoreDismissed(expected)
+                    return@withLock
+                }
+                val source = commands ?: return@withLock
+                val result =
+                    source.repository.controls.perform(
+                        expected,
+                        action,
+                        admission.command,
+                        source.lossTitle(),
+                        ZoneId.systemDefault(),
+                    ) ?: return@withLock
+                advanceMeasurement()
+                finishEvent(loadRuntime(), result.latestDeadline)
+            }
+        }
+    }
+
+    private fun restoreDismissed(expected: RuntimeDisplayIdentity) {
+        if (!mayNotify()) return
+        val current = loadRuntime()?.takeIf(expected::matches) ?: return
+        if (nextDeadline(current)?.at?.let { it <= wallClock.now() } == true) {
+            reconcileAndScheduleLocked(emitFeedback = true)
+            invalidateSemanticState()
+        } else {
+            publishNotification(current, null)
+        }
+    }
 
     internal suspend fun setMeasurement(enabled: Boolean) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             mutationGate.admit().run {
                 mutex.withLock {
-                    preview?.setMeasurement(enabled, wallClock.now(), lossTitle(), java.time.ZoneId.systemDefault())
+                    commands?.run {
+                        repository.setMeasurement(
+                            enabled,
+                            wallClock.now(),
+                            lossTitle(),
+                            ZoneId.systemDefault(),
+                        )
+                    }
                     reconcileAndScheduleLocked(false)
                     invalidateSemanticState()
                 }
@@ -63,7 +146,7 @@ class AndroidRuntimeCoordinator internal constructor(
     var displayBaseline: RuntimeDisplayBaseline? = null
         private set
 
-    constructor(
+    internal constructor(
         repository: LiveSessionRepository,
         wallClock: WallClock,
         monotonicClock: MonotonicClock,
@@ -71,6 +154,7 @@ class AndroidRuntimeCoordinator internal constructor(
         localDeadlineDriver: InProcessRuntimeDeadlineDriver,
         feedbackDispatcher: RuntimeFeedbackDispatcher,
         notificationPublisher: RuntimeNotificationPublisher,
+        commands: RuntimeCommands? = null,
     ) : this(
         repository::getActiveRuntime,
         repository::reconcileActiveSession,
@@ -81,6 +165,7 @@ class AndroidRuntimeCoordinator internal constructor(
         feedbackDispatcher,
         notificationPublisher,
         { Log.i(TAG, it) },
+        commands = commands,
     )
 
     suspend fun recoverAndSchedule() {
@@ -97,12 +182,12 @@ class AndroidRuntimeCoordinator internal constructor(
         mutationGate.admit().run {
             mutex.withLock {
                 val runtime = loadRuntime()
-                val deadline = runtime?.let(NextRuntimeDeadlineResolver::resolve)
+                val deadline = nextDeadline(runtime)
                 when {
                     deadline == null -> cancelAlarm()
                     deadline.at > wallClock.now() -> scheduleAlarm(deadline)
                 }
-                bestEffort("runtime_notification_failed") { notificationPublisher.synchronize(runtime) }
+                publishNotification(runtime, null)
             }
         }
     }
@@ -139,6 +224,40 @@ class AndroidRuntimeCoordinator internal constructor(
         }
     }
 
+    /** A language change can update a posted control even with no open Activity. Alarms retain their turn. */
+    internal suspend fun onLanguageChanged() {
+        mutationGate.admit().run {
+            mutex.withLock {
+                if (mayNotify()) publishNotification(loadRuntime(), null)
+            }
+        }
+    }
+
+    /** Refresh labels against the current slot without advancing measurement or resetting any clocks. */
+    internal suspend fun onActivityRenamed(source: ActivityTemplateId) {
+        mutationGate.admit().run {
+            mutex.withLock {
+                when (val active = loadRuntime()) {
+                    is ActiveActivityRuntime -> {
+                        if (active.snapshot.sourceTemplateId != source) return@withLock
+                        publishNotification(active, null)
+                    }
+                    is ActiveSequenceRuntime -> {
+                        if (active.activitySnapshots.values.none { it.sourceTemplateId == source }) return@withLock
+                        val step = active.notificationStep()
+                        if (step != null &&
+                            active.activitySnapshots.getValue(step.activitySnapshotId).sourceTemplateId == source
+                        ) {
+                            publishNotification(active, null)
+                        }
+                    }
+                    null -> return@withLock
+                }
+                invalidateSemanticState()
+            }
+        }
+    }
+
     suspend fun onRuntimeStateChanged() {
         mutationGate.admit().run {
             mutex.withLock {
@@ -155,7 +274,8 @@ class AndroidRuntimeCoordinator internal constructor(
         mutationGate.admit().run {
             mutex.withLock {
                 val before = loadRuntime()
-                val current = nextDeadline(before)
+                val displayOnly = expected.kind == RuntimeDeadlineKind.OVERTIME_DISPLAY
+                val current = nextDeadline(before, includeDueDisplay = displayOnly)
                 val now = wallClock.now()
                 val elapsedNow = clockAnchor.elapsedRealtimeNow()
                 if (current != expected || now < expected.at) {
@@ -169,16 +289,28 @@ class AndroidRuntimeCoordinator internal constructor(
                     schedule(before)
                     return@withLock
                 }
+                if (displayOnly) {
+                    schedule(before)
+                    publishNotification(before, null)
+                    return@withLock
+                }
                 val result = reconcile(now)
                 advanceMeasurement()
                 val runtime = loadRuntime()
                 val latest = result.appliedEvents.maxByOrNull { it.deadline.at }
-                schedule(runtime)
-                latest?.let { bestEffort("runtime_feedback_failed") { feedbackDispatcher.dispatch(it) } }
-                publishNotification(runtime, latest)
-                invalidateSemanticState()
+                finishEvent(runtime, latest)
             }
         }
+    }
+
+    private fun finishEvent(
+        runtime: ActiveRuntime?,
+        latest: RuntimeDeadlineFeedback?,
+    ) {
+        schedule(runtime)
+        latest?.let { bestEffort("runtime_feedback_failed") { feedbackDispatcher.dispatch(it) } }
+        publishNotification(runtime, latest)
+        invalidateSemanticState()
     }
 
     private fun reconcileAndScheduleLocked(emitFeedback: Boolean) {
@@ -215,26 +347,39 @@ class AndroidRuntimeCoordinator internal constructor(
     private fun publishNotification(
         runtime: ActiveRuntime?,
         completion: RuntimeDeadlineFeedback?,
-    ) = bestEffort("runtime_notification_failed") { notificationPublisher.publish(runtime, completion) }
+    ) = bestEffort("runtime_notification_failed") {
+        if (completion == null) {
+            // State refresh (including app startup) may clear controls, never an unacknowledged alarm.
+            notificationPublisher.synchronize(runtime)
+        } else {
+            notificationPublisher.publish(runtime, completion)
+        }
+    }
 
     private fun invalidateSemanticState() {
         mutableSemanticGeneration.value = Math.incrementExact(mutableSemanticGeneration.value)
     }
 
-    // Platform effects are isolated; durable/domain work stays outside this block.
-    @Suppress("TooGenericExceptionCaught")
     private fun bestEffort(
         failureMessage: String,
         effect: () -> Unit,
-    ) {
-        try {
-            effect()
-        } catch (error: RuntimeException) {
-            log("$failureMessage type=${error::class.java.simpleName}")
-        }
-    }
+    ) = runtimeEffect(failureMessage, log, effect)
 
     private companion object {
         const val TAG = "LifeTracingRuntime"
+    }
+}
+
+// Platform effects are isolated. Never place durable writes or domain commands in this block.
+@Suppress("TooGenericExceptionCaught")
+internal fun runtimeEffect(
+    failureMessage: String,
+    log: (String) -> Unit,
+    effect: () -> Unit,
+) {
+    try {
+        effect()
+    } catch (error: RuntimeException) {
+        log("$failureMessage type=${error::class.java.simpleName}")
     }
 }

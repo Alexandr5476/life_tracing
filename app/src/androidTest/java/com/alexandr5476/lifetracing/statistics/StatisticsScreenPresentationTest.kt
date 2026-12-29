@@ -72,6 +72,7 @@ import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
 import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
 import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.setCalendarValue
+import com.alexandr5476.lifetracing.ui.spokenDuration
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -224,7 +225,7 @@ class StatisticsScreenPresentationTest {
                 series("system").assertHasNoClickAction().assertTextContains(
                     resources.getString(
                         R.string.statistics_duration_total,
-                        resources.getString(R.string.record_seconds, 0L),
+                        resources.resources.spokenDuration(Duration.ZERO),
                     ),
                 )
             }
@@ -354,7 +355,12 @@ class StatisticsScreenPresentationTest {
                 ),
             )
         series("sampled-zero")
-            .assertTextContains(compose.activity.getString(R.string.statistics_duration_total, "0 s"))
+            .assertTextContains(
+                compose.activity.getString(
+                    R.string.statistics_duration_total,
+                    compose.activity.resources.spokenDuration(Duration.ofSeconds(0)),
+                ),
+            )
         series("archived")
             .assertTextContains(compose.activity.getString(R.string.statistics_source_archived))
         series("missing")
@@ -994,17 +1000,23 @@ class StatisticsScreenPresentationTest {
             compose.onNodeWithTag("statistics-list").performScrollToKey(StatisticsOverviewItem.GLOBAL)
             val metrics =
                 mapOf(
-                    R.string.statistics_tracked_time to "10 min",
+                    R.string.statistics_tracked_time to
+                        compose.activity.resources.spokenDuration(Duration.ofSeconds(600)),
                     R.string.statistics_top_level_executions to "4",
                     R.string.statistics_active_days to "2",
-                    R.string.statistics_average_per_active_day to "5 min",
+                    R.string.statistics_average_per_active_day to
+                        compose.activity.resources.spokenDuration(Duration.ofSeconds(300)),
                 )
             metrics.forEach { (resource, value) ->
                 compose.onNodeWithText(compose.activity.getString(resource, value)).assertExists()
             }
             compose
-                .onNodeWithText(compose.activity.getString(R.string.statistics_sequence_pause_idle, "0 s"))
-                .assertDoesNotExist()
+                .onNodeWithText(
+                    compose.activity.getString(
+                        R.string.statistics_sequence_pause_idle,
+                        compose.activity.resources.spokenDuration(Duration.ofSeconds(0)),
+                    ),
+                ).assertDoesNotExist()
             overviewNode("statistics-next").performClick()
             status("statistics-loading", september)
             compose.runOnIdle { load.complete(StatisticsOverview(global, seriesRows)) }

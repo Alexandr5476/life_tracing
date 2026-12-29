@@ -17,12 +17,10 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -31,19 +29,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.ui.components.CalendarDay
 import com.alexandr5476.lifetracing.ui.components.CalendarWeek
+import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
+import com.alexandr5476.lifetracing.ui.components.PeriodButton
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
 import com.alexandr5476.lifetracing.ui.components.TemporalPart
 import com.alexandr5476.lifetracing.ui.components.calendarDateLabel
 import com.alexandr5476.lifetracing.ui.components.dialogPresentation
+import com.alexandr5476.lifetracing.ui.components.periodHeading
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.DayOfWeek
 import java.time.Instant
@@ -94,8 +92,8 @@ internal fun DayCalendar(
                         Modifier.fillMaxWidth().padding(MaterialTheme.spacing.small),
                         horizontalArrangement = Arrangement.End,
                     ) {
-                        TextButton(onDismiss) { Text(stringResource(R.string.launcher_cancel)) }
-                        TextButton(
+                        LifeTracingTextButton(onDismiss) { Text(stringResource(R.string.launcher_cancel)) }
+                        LifeTracingTextButton(
                             enabled = picker.selectedDateMillis != null,
                             onClick = {
                                 picker.selectedDateMillis?.let {
@@ -165,18 +163,19 @@ private fun MonthNavigation(
         (target.year in years).also { allowed -> if (allowed) select(target) }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        MonthButton(month.minusMonths(1), years, R.string.previous_calendar_month, "‹", select)
+        MonthButton(month.minusMonths(1), years, previous = true, select = select)
         Box(Modifier.weight(1f)) {
             TemporalInput(
                 value = month.toString(),
                 onValueChange = { change(it) },
+                modifier = Modifier.periodHeading(),
                 label = { Text(stringResource(R.string.wheel_month)) },
                 part = TemporalPart.MONTH,
                 acceptText = change,
                 yearRange = years,
             )
         }
-        MonthButton(month.plusMonths(1), years, R.string.next_calendar_month, "›", select)
+        MonthButton(month.plusMonths(1), years, previous = false, select = select)
     }
 }
 
@@ -184,14 +183,13 @@ private fun MonthNavigation(
 private fun MonthButton(
     month: YearMonth,
     years: IntRange,
-    label: Int,
-    arrow: String,
+    previous: Boolean,
     select: (YearMonth) -> Unit,
 ) {
-    val description = stringResource(label)
-    IconButton(
+    PeriodButton(
+        previous = previous,
+        label = stringResource(if (previous) R.string.previous_calendar_month else R.string.next_calendar_month),
         onClick = { select(month) },
         enabled = month.year in years,
-        modifier = Modifier.semantics { contentDescription = description },
-    ) { Text(arrow, Modifier.clearAndSetSemantics {}) }
+    )
 }

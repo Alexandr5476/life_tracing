@@ -2,28 +2,23 @@
 
 package com.alexandr5476.lifetracing.ui.components
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
@@ -40,12 +35,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.CatalogActions
 import com.alexandr5476.lifetracing.domain.CatalogPrimary
 import com.alexandr5476.lifetracing.domain.LibraryKindFilter
-import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
@@ -53,13 +48,26 @@ import com.alexandr5476.lifetracing.ui.theme.spacing
 internal fun catalogPagePadding() =
     PaddingValues(horizontal = MaterialTheme.spacing.large, vertical = MaterialTheme.spacing.small)
 
+/** Leave room for search, filters, a disclosure and one full result above the IME.
+ * Creation can occupy two more rows in Russian. Navigation stays put if the keyboard
+ * is closed, including with a hardware keyboard or in a short landscape window.
+ */
+@Composable
+internal fun catalogNeedsKeyboardSpace(height: Dp): Boolean {
+    val minimum = LocalMinimumInteractiveComponentSize.current
+    val row = minimum + MaterialTheme.spacing.medium
+    return height < row * CATALOG_DOCK_ROWS && WindowInsets.ime.getBottom(LocalDensity.current) > 0
+}
+
+private const val CATALOG_DOCK_ROWS = 6
+
 private val LocalCollapsedSections =
-    staticCompositionLocalOf<MutableState<ArrayList<String>>> { error("Missing catalog state") }
+    staticCompositionLocalOf<MutableState<List<String>>> { error("Missing catalog state") }
 
 /** Owned outside search, loading and lazy items. An empty section never resets its saved preference. */
 @Composable
 internal fun CatalogSections(content: @Composable () -> Unit) {
-    val collapsed = rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val collapsed = rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     CompositionLocalProvider(LocalCollapsedSections provides collapsed, content = content)
 }
 
@@ -70,7 +78,6 @@ internal fun CatalogKindSelector(
     target: @Composable () -> Modifier = { Modifier },
     onSelect: (LibraryKindFilter) -> Unit,
 ) {
-    val minimum = LocalMinimumInteractiveComponentSize.current
     FlowRow(
         Modifier.fillMaxWidth().selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -78,28 +85,13 @@ internal fun CatalogKindSelector(
     ) {
         LibraryKindFilter.entries.forEach { kind ->
             val active = selected == kind
-            val colors = MaterialTheme.colorScheme
             val label =
                 when (kind) {
                     LibraryKindFilter.ALL -> R.string.library_filter_all
                     LibraryKindFilter.ACTIVITIES -> R.string.library_filter_activities
                     LibraryKindFilter.SEQUENCES -> R.string.library_filter_sequences
                 }
-            Box(
-                target()
-                    .sizeIn(minWidth = minimum, minHeight = minimum)
-                    .clip(MaterialTheme.shapes.medium)
-                    .background(if (active) colors.secondaryContainer else colors.surfaceContainerLow)
-                    .selectable(active, enabled = enabled, role = Role.RadioButton, onClick = { onSelect(kind) })
-                    .padding(horizontal = 9.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    stringResource(label),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (active) colors.onSecondaryContainer else colors.onSurface,
-                )
-            }
+            FilterOption(stringResource(label), active, target(), enabled) { onSelect(kind) }
         }
     }
 }
@@ -116,7 +108,7 @@ internal fun CatalogSection(
     val expanded = key !in collapsed.value
     RecordList(modifier) {
         DisclosureHeading(stringResource(title), expanded) {
-            collapsed.value = ArrayList(collapsed.value).also { if (expanded) it.add(key) else it.remove(key) }
+            collapsed.value = if (expanded) collapsed.value + key else collapsed.value - key
         }
         if (expanded) content()
     }
@@ -128,25 +120,18 @@ internal fun CatalogItemsSection(
     items: List<LibraryTrackable>,
     modifier: Modifier = Modifier,
     location: String? = null,
-    row: @Composable (LibraryTrackable, Int) -> Unit,
+    row: @Composable (LibraryTrackable, CatalogLabels) -> Unit,
 ) {
     if (items.isEmpty()) return
     CatalogSection(title, modifier, location) {
         items.forEachIndexed { index, item ->
             key(item.id) {
                 if (index > 0) HorizontalDivider()
-                row(item, index + 1)
+                row(item, item.spokenContext(title, index + 1))
             }
         }
     }
 }
-
-@Composable
-internal fun LibraryTrackable.startOptionsLabel() =
-    stringResource(
-        if (id is LibraryTemplateId.Sequence) R.string.launcher_sequence_options_for else R.string.launcher_options_for,
-        name,
-    )
 
 internal data class CatalogTap(
     val label: String,
@@ -167,7 +152,7 @@ private fun CatalogTitle(
     open: CatalogTap,
     menu: CatalogTap?,
     enabled: Boolean,
-    size: Modifier,
+    modifier: Modifier = Modifier,
 ) {
     val subject =
         item.shortComment?.takeIf { it.isNotBlank() }?.let {
@@ -176,7 +161,7 @@ private fun CatalogTitle(
     val minimum = LocalMinimumInteractiveComponentSize.current
     Column(
         open.modifier
-            .then(size)
+            .then(modifier)
             .heightIn(min = minimum)
             .clip(MaterialTheme.shapes.small)
             .contextKey(menu?.onClick?.takeIf { enabled })
@@ -193,9 +178,8 @@ private fun CatalogTitle(
     ) {
         RecordLabel(
             item.name,
-            item.shortComment?.takeIf { it.isNotBlank() } ?: stringResource(
-                if (item.id is LibraryTemplateId.Activity) R.string.library_activity else R.string.library_sequence,
-            ),
+            item.shortComment?.takeIf { it.isNotBlank() } ?: item.kindLabel(),
+            reading = RecordReading.ON_PARENT,
         )
     }
 }
@@ -205,7 +189,7 @@ internal fun StartOptionsButton(
     options: CatalogTap,
     enabled: Boolean,
 ) {
-    IconButton(
+    LifeTracingIconButton(
         onClick = options.onClick,
         enabled = enabled,
         modifier = options.modifier.semantics { contentDescription = options.label },
@@ -223,41 +207,28 @@ internal fun CatalogRow(
 ) {
     if (actions.primary == null) return
     val (open, play, options) = controls
-    val menu = controls.organize?.takeIf { actions.canOrganize }
-    val minimum = LocalMinimumInteractiveComponentSize.current
-    val label: @Composable (Modifier) -> Unit = { size -> CatalogTitle(item, open, menu, enabled, size) }
-    val buttons: @Composable () -> Unit = {
-        if (actions.offersOptions) {
-            StartOptionsButton(options, enabled)
-        }
-        PlayButton(
-            play.label,
-            play.onClick,
-            play.modifier,
-            enabled = enabled,
-            markComplete = actions.primary == CatalogPrimary.MARK,
-        )
+    if (actions.primary == CatalogPrimary.REPLACE) {
+        CatalogTitle(item, open, menu = null, enabled = enabled, modifier = Modifier.fillMaxWidth())
+        return
     }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val gap = 6.dp
-        val reserved = (minimum + gap) * (if (actions.offersOptions) 2 else 1)
-        if (maxWidth - reserved < 100.dp * LocalDensity.current.fontScale) {
-            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-                label(Modifier.fillMaxWidth())
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(gap, Alignment.End),
-                ) { buttons() }
+    val menu = controls.organize?.takeIf { actions.canOrganize }
+    val gap = 6.dp
+    AdaptiveActionRow(
+        label = { CatalogTitle(item, open, menu, enabled, Modifier.fillMaxWidth()) },
+        gap = gap,
+        readingWidth = 100.dp,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+            if (actions.offersOptions) {
+                StartOptionsButton(options, enabled)
             }
-        } else {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(gap),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                label(Modifier.weight(1f))
-                buttons()
-            }
+            PlayButton(
+                play.label,
+                play.onClick,
+                play.modifier,
+                enabled = enabled,
+                markComplete = actions.marksComplete,
+            )
         }
     }
 }

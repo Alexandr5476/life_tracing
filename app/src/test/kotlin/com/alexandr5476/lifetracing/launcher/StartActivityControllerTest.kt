@@ -1253,6 +1253,41 @@ class StartActivityControllerTest {
         }
 
     @Test
+    fun zoneChangedSinceOpeningRequiresReviewBeforeActivityOptionsCanWrite() =
+        runBlocking {
+            val harness = Harness()
+            val controller = harness.controller(this)
+            try {
+                controller.awaitHome()
+                controller.dispatch(StartActivityAction.OpenOptions(ActivityTemplateId("activity")))
+                controller.awaitOptions()
+                controller.dispatch(StartActivityAction.EditOptionStart("2026-08-20T09:00"))
+                harness.zone = ZoneId.of("Europe/Moscow")
+                controller.dispatch(StartActivityAction.SaveOptions)
+                val result =
+                    withTimeout(2_000) {
+                        controller.state.first {
+                            (it.options as? LauncherLoad.Content)?.value?.issue != null ||
+                                it.command is LauncherCommandState.Committed
+                        }
+                    }
+                assertTrue(harness.commands.isEmpty())
+                val reviewed = (result.options as LauncherLoad.Content).value
+                assertEquals(StartOptionsIssue.ZONE_CHANGED, reviewed.issue)
+                assertEquals("2026-08-20T09:00", reviewed.startedText)
+                assertEquals(null, reviewed.startedOffset)
+                assertEquals(null, reviewed.overlap)
+                controller.dispatch(StartActivityAction.SaveOptions)
+                controller.awaitCommitted()
+                val proposal = (harness.commands.single() as LauncherDurableCommand.StartOptionsLive).proposal
+                assertEquals(Instant.parse("2026-08-20T06:00:00Z"), proposal.startedAt)
+                assertEquals(harness.zone, proposal.zoneId)
+            } finally {
+                controller.close()
+            }
+        }
+
+    @Test
     fun invalidAndDstStartOptionsNeedExplicitOffsetBeforeWriter() =
         runBlocking {
             val harness = Harness()

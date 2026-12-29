@@ -16,13 +16,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -44,6 +46,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
@@ -55,6 +58,7 @@ import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
 import com.alexandr5476.lifetracing.domain.SequenceTemplateId
 import com.alexandr5476.lifetracing.domain.catalogActions
+import com.alexandr5476.lifetracing.ui.components.AddIconButton
 import com.alexandr5476.lifetracing.ui.components.CatalogControls
 import com.alexandr5476.lifetracing.ui.components.CatalogItemsSection
 import com.alexandr5476.lifetracing.ui.components.CatalogKindSelector
@@ -67,15 +71,19 @@ import com.alexandr5476.lifetracing.ui.components.CatalogSections
 import com.alexandr5476.lifetracing.ui.components.CatalogTap
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingDropdownMenu
+import com.alexandr5476.lifetracing.ui.components.LifeTracingMenuItem
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
 import com.alexandr5476.lifetracing.ui.components.PinnedOrder
 import com.alexandr5476.lifetracing.ui.components.RecordList
 import com.alexandr5476.lifetracing.ui.components.RecordStyle
+import com.alexandr5476.lifetracing.ui.components.StatusArea
+import com.alexandr5476.lifetracing.ui.components.StatusLayout
 import com.alexandr5476.lifetracing.ui.components.catalogItems
 import com.alexandr5476.lifetracing.ui.components.catalogPagePadding
 import com.alexandr5476.lifetracing.ui.components.contextKey
 import com.alexandr5476.lifetracing.ui.components.startOptionsLabel
+import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 private val LocalStartOptions = androidx.compose.runtime.staticCompositionLocalOf<(LibraryTemplateId) -> Unit> { {} }
@@ -130,7 +138,7 @@ internal fun LibraryScreen(
         if (state.folderId != null) onAction(LibraryAction.Back) else onRouteBack()
     }
     val focus = rememberLibraryFocusRecovery(isRouteVisible)
-    val feedback = rememberLibraryRetryFeedback(state)
+    val feedback = key(isRouteVisible) { rememberLibraryRetryFeedback(state) }
     // Match callback publication ownership even when a caller supplies an equal new state object.
     val latestState = remember { mutableStateOf(state, referentialEqualityPolicy()) }
     latestState.value = state
@@ -182,99 +190,135 @@ private fun LibraryContent(
     retrySucceeded: Boolean,
 ) {
     val focus = LocalLibraryFocus.current
-    val mutationSucceeded = rememberLibraryMutationFeedback(state)
-    val lifecycleOutcome = libraryLifecycleOutcome(state)
     val searchDescription =
         stringResource(
             if (state.query.isBlank()) R.string.library_search_inactive else R.string.library_search_active,
         )
     Surface(color = MaterialTheme.colorScheme.background) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .then(focus.root)
-                    .semantics { isTraversalGroup = true }
-                    .verticalScroll(rememberScrollState())
-                    .padding(catalogPagePadding()),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val createActivity = libraryPresentationCallback(block = onCreateActivity)
-            val createSequence = libraryPresentationCallback(block = onCreateSequence)
-            val browse = (state.browse as? LibraryLoad.Content)?.value
-            if (state.folderId != null) Breadcrumb(browse?.path, true)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CatalogSearchField(
-                    state.query,
-                    { onAction(LibraryAction.Search(it)) },
-                    libraryFocusTarget()
-                        .weight(
-                            1f,
-                        ).testTag("library-search")
-                        .focusRequester(LocalLibraryFocus.current.landing)
-                        .semantics { stateDescription = searchDescription },
-                )
-                LibraryCreateMenu(createActivity, createSequence, state, onAction)
-            }
-            CatalogKindSelector(
-                state.filter,
-                target = { libraryFocusTarget() },
-            ) { onAction(LibraryAction.SetFilter(it)) }
-            if (state.query.isBlank()) {
-                BrowseContent(
-                    state.browse,
+        StatusLayout(
+            Modifier.fillMaxSize().then(focus.root).semantics { isTraversalGroup = true },
+            visible = LocalLibraryVisible.current,
+            status = { area -> CatalogStatus(state, retrySucceeded, area, onAction) },
+        ) { list ->
+            Column(
+                modifier = list.fillMaxWidth().verticalScroll(rememberScrollState()).padding(catalogPagePadding()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val createActivity = libraryPresentationCallback(block = onCreateActivity)
+                val createSequence = libraryPresentationCallback(block = onCreateSequence)
+                val browse = (state.browse as? LibraryLoad.Content)?.value
+                if (state.folderId != null) Breadcrumb(browse?.path, true)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CatalogSearchField(
+                        state.query,
+                        { onAction(LibraryAction.Search(it)) },
+                        libraryFocusTarget()
+                            .weight(
+                                1f,
+                            ).testTag("library-search")
+                            .focusRequester(LocalLibraryFocus.current.landing)
+                            .semantics { stateDescription = searchDescription },
+                    )
+                    LibraryCreateMenu(createActivity, createSequence, state, onAction)
+                }
+                CatalogKindSelector(
                     state.filter,
-                    state.organization,
-                    state.isMutating,
-                    onAction,
-                    onOpenActivity,
-                    onOpenSequence,
-                    onQuickStart,
-                )
-            } else {
-                SearchContent(
-                    state.search ?: LibraryLoad.Loading,
-                    state.organization,
-                    state.isMutating,
-                    onAction,
-                    onOpenActivity,
-                    onOpenSequence,
-                    onQuickStart,
-                )
+                    target = { libraryFocusTarget() },
+                ) { onAction(LibraryAction.SetFilter(it)) }
+                if (state.query.isBlank()) {
+                    BrowseContent(
+                        state.browse,
+                        state.filter,
+                        state.organization,
+                        state.isMutating,
+                        onAction,
+                        onOpenActivity,
+                        onOpenSequence,
+                        onQuickStart,
+                    )
+                } else {
+                    SearchContent(
+                        state.search ?: LibraryLoad.Loading,
+                        state.organization,
+                        state.isMutating,
+                        onAction,
+                        onOpenActivity,
+                        onOpenSequence,
+                        onQuickStart,
+                    )
+                }
             }
-            OrganizationReadStatus(state.organization, onAction)
-            if (retrySucceeded) {
-                val visible = LocalLibraryVisible.current
-                Text(
-                    stringResource(R.string.library_retry_success),
-                    modifier = Modifier.semantics { if (visible) liveRegion = LiveRegionMode.Polite },
-                )
-            }
-            val visible = LocalLibraryVisible.current
-            if (state.isMutating || mutationSucceeded) {
-                Text(
-                    lifecycleOutcome?.takeIf { !state.isMutating } ?: stringResource(
-                        if (state.isMutating) {
-                            R.string.library_organization_busy
-                        } else {
-                            R.string.library_organization_updated
-                        },
-                    ),
-                    modifier = Modifier.semantics { if (visible) liveRegion = LiveRegionMode.Polite },
-                )
-            }
-            state.mutationFailure?.let { FailureCard(R.string.library_mutation_failure, onAction) }
         }
         FolderDeletionHost(state.folderDeletion, onAction)
     }
 }
 
 @Composable
-private fun OrganizationReadStatus(
-    load: LibraryLoad<LibraryOrganization>,
+private fun CatalogStatus(
+    state: LibraryPresentationState,
+    retrySucceeded: Boolean,
+    area: StatusArea,
     onAction: (LibraryAction) -> Unit,
 ) {
-    if (load is LibraryLoad.Failure) FailureCard(R.string.library_organization_failure, onAction)
+    val visible = LocalLibraryVisible.current
+    val outcome = libraryLifecycleOutcome(state)
+    val succeeded = key(visible, state.folderId, state.query, state.filter) { rememberLibraryMutationFeedback(state) }
+    if (!visible) return
+    when {
+        state.mutationFailure != null -> CatalogError(R.string.library_mutation_failure, area, onAction)
+        state.organization is LibraryLoad.Failure ->
+            CatalogError(
+                R.string.library_organization_failure,
+                area,
+                onAction,
+            )
+        state.isMutating -> area.Message(stringResource(R.string.library_organization_busy), error = false)
+        succeeded ->
+            key(state.mutationSuccessGeneration) {
+                CatalogConfirmation(
+                    outcome?.message ?: stringResource(R.string.library_organization_updated),
+                    outcome?.description,
+                )
+            }
+        retrySucceeded -> CatalogConfirmation(stringResource(R.string.library_retry_success))
+    }
+}
+
+@Composable
+private fun CatalogError(
+    message: Int,
+    area: StatusArea,
+    onAction: (LibraryAction) -> Unit,
+) {
+    val failure = stringResource(message)
+    val reload = message == R.string.library_mutation_failure
+    val label = stringResource(if (reload) R.string.library_reload else R.string.library_retry)
+    val description = if (reload) label else stringResource(R.string.library_retry_for, failure)
+    area.Message(failure, error = true) {
+        LifeTracingPrimaryButton(
+            onClick = { onAction(LibraryAction.Retry) },
+            modifier = libraryFocusTarget().semantics { contentDescription = description },
+        ) { Text(label, Modifier.describedByParent()) }
+    }
+}
+
+@Composable
+private fun CatalogConfirmation(
+    message: String,
+    description: String? = null,
+) {
+    val host = remember { SnackbarHostState() }
+    LaunchedEffect(message) { host.showSnackbar(message) }
+    SnackbarHost(host) {
+        Snackbar {
+            Text(
+                message,
+                modifier = Modifier.semantics { description?.let { contentDescription = it } },
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }
 
 @Composable
@@ -296,10 +340,11 @@ private fun LibraryCreateMenu(
             Box {
                 val add = stringResource(R.string.library_create)
                 val show = libraryPresentationCallback(consume = false) { menu = Any() }
-                IconButton(
+                AddIconButton(
+                    label = add,
                     onClick = show,
-                    modifier = target.libraryActionSemantics(show, add).semantics { contentDescription = add },
-                ) { Text("+", style = MaterialTheme.typography.headlineSmall) }
+                    modifier = target.libraryActionSemantics(show, add),
+                )
                 val owner = menu
                 LifeTracingDropdownMenu(expanded = owner != null, onDismissRequest = { menu = null }) {
                     val entries =
@@ -319,8 +364,8 @@ private fun LibraryCreateMenu(
                                 create()
                             }
                         }
-                        DropdownMenuItem(
-                            text = { Text(stringResource(labelId)) },
+                        LifeTracingMenuItem(
+                            label = stringResource(labelId),
                             enabled = available,
                             modifier =
                                 Modifier.libraryActionSemantics(select).semantics {
@@ -463,7 +508,7 @@ private fun FailureCard(
         onClick = { onAction(LibraryAction.Retry) },
         modifier = libraryFocusTarget().semantics { contentDescription = retryLabel },
     ) {
-        Text(stringResource(R.string.library_retry))
+        Text(stringResource(R.string.library_retry), Modifier.describedByParent())
     }
 }
 
@@ -479,11 +524,10 @@ private fun TrackableSection(
     onQuickStart: (LibraryTemplateId) -> Unit,
     order: PinnedOrder? = null,
     location: String? = null,
-) = CatalogItemsSection(title, items, location = location) { item, position ->
+) = CatalogItemsSection(title, items, location = location) { item, context ->
     TrackableRow(
         item,
-        title,
-        position,
+        context.full,
         organization,
         isMutating,
         onAction,
@@ -497,8 +541,7 @@ private fun TrackableSection(
 @Composable
 private fun TrackableRow(
     item: LibraryTrackable,
-    section: Int,
-    position: Int,
+    context: String,
     organization: LibraryLoad<LibraryOrganization>,
     isMutating: Boolean,
     onAction: (LibraryAction) -> Unit,
@@ -515,7 +558,6 @@ private fun TrackableRow(
             }
         }
     val quickStart = libraryPresentationCallback { onQuickStart(item.id) }
-    val context = libraryTemplateContext(item, section, position)
     val openLabel = stringResource(R.string.library_open_template, context)
     val actions = item.catalogActions(replacing = false)
     val quickLabel =

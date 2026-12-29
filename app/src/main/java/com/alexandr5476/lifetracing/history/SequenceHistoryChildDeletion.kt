@@ -2,7 +2,6 @@
 
 package com.alexandr5476.lifetracing.history
 
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -24,15 +23,18 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.SequenceChildHistoryDeletionCommand
 import com.alexandr5476.lifetracing.domain.SequenceHistoryDetail
 import com.alexandr5476.lifetracing.domain.SequenceHistoryOccurrence
+import com.alexandr5476.lifetracing.ui.components.ScreenHeading
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
-import com.alexandr5476.lifetracing.ui.exactHistoricalTimestamp
+import com.alexandr5476.lifetracing.ui.components.readingFocus
+import com.alexandr5476.lifetracing.ui.describedByParent
+import com.alexandr5476.lifetracing.ui.reviewMoment
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 /** Selected canonical facts only; mutation facts never become displayed historical results. */
@@ -71,13 +73,9 @@ internal fun SequenceChildDeletionConfirmation(
     key("child-deletion-confirmation", SequenceDetailReference(detail), ChildDeletionProposalReference(proposal)) {
         val lease = rememberSequenceHistoryNavigation(detail, hasTiming = false, hasIssue = state.issue != null)
         val enabled = lease.isCurrent()
-        Text(
+        ScreenHeading(
             stringResource(R.string.sequence_history_delete_child_title),
-            modifier =
-                deletionHeadingFocus(
-                    lease,
-                ).semantics { heading() }.testTag("sequence-child-deletion-heading").focusable(),
-            style = MaterialTheme.typography.headlineSmall,
+            deletionHeadingFocus(lease).testTag("sequence-child-deletion-heading").readingFocus(),
         )
         DeletionSummary("sequence-child-deletion-occurrence", lease) {
             Text(
@@ -86,7 +84,10 @@ internal fun SequenceChildDeletionConfirmation(
                     detail.root.title,
                 ),
             )
-            Text(stringResource(R.string.history_occurrence, target.runtimePosition + 1, target.activity.title))
+            Text(
+                stringResource(R.string.history_occurrence, target.runtimePosition + 1, target.activity.title),
+                style = MaterialTheme.typography.titleMedium,
+            )
             target.repeatIteration?.let { Text(stringResource(R.string.history_repeat_iteration, it)) }
             if (target.isRuntimeAdded) Text(stringResource(R.string.history_runtime_added))
         }
@@ -95,7 +96,7 @@ internal fun SequenceChildDeletionConfirmation(
             Text(
                 stringResource(
                     R.string.history_interval_ended,
-                    exactHistoricalTimestamp(
+                    reviewMoment(
                         child.completedAt,
                         target.endZone(detail.originalZoneId),
                     ),
@@ -103,7 +104,7 @@ internal fun SequenceChildDeletionConfirmation(
             )
         }
         DeletionSummary("sequence-child-deletion-consequences", lease) {
-            Text(stringResource(R.string.sequence_history_delete_child_message, detail.root.title))
+            Text(stringResource(R.string.sequence_history_delete_child_message))
         }
         state.issue?.let { SequenceMutationIssue(it) }
         if (state.isMutating) {
@@ -111,12 +112,19 @@ internal fun SequenceChildDeletionConfirmation(
         }
         // Separate native nodes from the entry action and from every other review stage.
         FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-            SequenceSecondaryButton(
+            SequenceHistoryButton(
                 onClick = { onAction(SequenceHistoryMutationAction.Cancel) },
                 enabled = enabled && !state.isMutating,
                 modifier = Modifier.testTag("sequence-child-deletion-cancel"),
             ) { Text(stringResource(R.string.manual_history_cancel)) }
-            SequencePrimaryButton(
+            val confirmLabel =
+                stringResource(
+                    R.string.sequence_child_deletion_confirm,
+                    target.activity.title,
+                    target.runtimePosition + 1,
+                )
+            SequenceHistoryButton(
+                role = HistoryActionRole.DELETE,
                 onClick = { onAction(SequenceHistoryMutationAction.ConfirmChildDeletion) },
                 enabled =
                     enabled &&
@@ -125,15 +133,12 @@ internal fun SequenceChildDeletionConfirmation(
                             SequenceHistoryMutationAction.ConfirmChildDeletion,
                         ) !=
                         false,
-                modifier = Modifier.testTag("sequence-history-confirm-delete-child"),
+                modifier =
+                    Modifier.testTag("sequence-history-confirm-delete-child").semantics {
+                        contentDescription = confirmLabel
+                    },
             ) {
-                Text(
-                    stringResource(
-                        R.string.sequence_child_deletion_confirm,
-                        target.activity.title,
-                        target.runtimePosition + 1,
-                    ),
-                )
+                Text(stringResource(R.string.history_delete), Modifier.describedByParent())
             }
         }
     }
@@ -150,7 +155,7 @@ private fun DeletionSummary(
             .focusProperties { canFocus = lease.canFocus() }
             .semantics(mergeDescendants = true) { }
             .testTag(tag)
-            .focusable(),
+            .readingFocus(),
     ) { content() }
 }
 

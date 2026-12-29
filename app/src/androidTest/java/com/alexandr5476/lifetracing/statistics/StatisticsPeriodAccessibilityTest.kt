@@ -18,11 +18,13 @@ import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.Density
+import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
+import com.alexandr5476.lifetracing.ui.assertNamedIcon
 import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.setCalendarValue
 import kotlinx.coroutines.CoroutineScope
@@ -118,7 +120,10 @@ class StatisticsPeriodAccessibilityTest {
             assertEquals(before, reads)
             periodNode(input).setCalendarValue("2024-02-29")
             assertEquals(StatisticsPeriod.Day(LocalDate.of(2024, 2, 29)), reads.last())
-            periodNode("$prefix-previous").performSemanticsAction(SemanticsActions.RequestFocus)
+            periodNode("$prefix-next").assertNamedIcon(context.getString(R.string.statistics_next))
+            periodNode("$prefix-previous")
+                .assertNamedIcon(context.getString(R.string.statistics_previous))
+                .performSemanticsAction(SemanticsActions.RequestFocus)
             press(Key.Enter)
             assertEquals(StatisticsPeriod.Day(LocalDate.of(2024, 2, 28)), reads.last())
             applyKind("week")

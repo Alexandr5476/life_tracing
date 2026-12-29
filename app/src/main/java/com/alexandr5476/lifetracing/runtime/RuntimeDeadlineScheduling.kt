@@ -193,7 +193,9 @@ object RuntimeDeadlineIntentCodec {
                 ?: return null
         val occurrenceId = intent.getStringExtra(EXTRA_OCCURRENCE_ID)?.let(::SequenceOccurrenceId)
         val sequence =
-            kind == RuntimeDeadlineKind.SEQUENCE_TRANSITION_COUNTDOWN || kind == RuntimeDeadlineKind.SEQUENCE_TIMER_ZERO
+            kind == RuntimeDeadlineKind.SEQUENCE_TRANSITION_COUNTDOWN ||
+                kind == RuntimeDeadlineKind.SEQUENCE_TIMER_ZERO ||
+                (kind == RuntimeDeadlineKind.OVERTIME_DISPLAY && sessionKind == ActiveSessionKind.SEQUENCE)
         if (sequence != (sessionKind == ActiveSessionKind.SEQUENCE) || sequence != (occurrenceId != null)) return null
         return RuntimeDeadline(Instant.ofEpochMilli(deadlineMs), kind, sessionKind, executionId, occurrenceId)
     }

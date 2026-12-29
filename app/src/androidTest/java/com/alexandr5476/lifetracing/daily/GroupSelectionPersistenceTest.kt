@@ -9,6 +9,10 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -27,10 +31,13 @@ import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DailyQuery
 import com.alexandr5476.lifetracing.domain.DraftIdentity
+import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -44,6 +51,102 @@ import java.util.concurrent.atomic.AtomicBoolean
 class GroupSelectionPersistenceTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @get:Rule
+    val keyboard = KeyboardInputFixture(compose)
+
+    @Test
+    fun restoredSelectionAndDisclosureBelongOnlyToTheOriginalDay() {
+        val restoration = StateRestorationTester(compose)
+        var day = query.selectedDate
+        lateinit var groups: DayGroups
+        restoration.setContent { groups = rememberDayGroups(day) }
+        compose.runOnIdle {
+            groups.selectedIds = arrayListOf("first", "next")
+            groups.openIds = arrayListOf("outer")
+            groups.pendingId = "inner"
+        }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.runOnIdle {
+            assertEquals(listOf("first", "next"), groups.selectedIds)
+            assertEquals(listOf("outer"), groups.openIds)
+            assertEquals("inner", groups.pendingId)
+            day = day.plusDays(1)
+        }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.runOnIdle {
+            assertFalse(groups.selecting)
+            assertTrue(groups.openIds.isEmpty())
+            assertNull(groups.pendingId)
+        }
+    }
+
+    @Test
+    fun creatingAGroupRejectsAnUnnamedDraftAndCancellationDoesNotPersistTheChoice() {
+        val context = compose.activity.applicationContext
+        val day = query.selectedDate
+        val name = "group-create-" + UUID.randomUUID() + ".db"
+        try {
+            RuntimeRecoveryStore(context, name).use { store ->
+                val draft = ActivityTemplateDraft("Walk", null, TimeTrackingMode.NO_LIVE_TRACKING, null)
+                val source = store.authoring.createActivityTemplate(draft, createdAt = time)
+                for (instant in listOf(time, time.plusSeconds(5))) {
+                    store.library.completeNoLiveActivityFromTemplate(source.id, instant, instant, ZoneOffset.UTC)
+                }
+                val members =
+                    store.daily
+                        .getDaily(
+                            query,
+                        ).completedHistory
+                        .filterIsInstance<CompletedActivityHistoryRoot>()
+                val before = store.durableFacts()
+                compose.setContent {
+                    CompositionLocalProvider(
+                        LocalGroupRepository provides store.preview,
+                        LocalDayGroups provides rememberDayGroups(day),
+                    ) {
+                        LifeTracingTheme {
+                            GroupSelection(GroupProposal(members, null), day, {}, { error("Unexpected commit") })
+                        }
+                    }
+                }
+                compose.onNodeWithTag("group-merge").performClick()
+                compose.onNodeWithText(compose.activity.getString(R.string.group_create_activity)).performClick()
+                val done = compose.onNodeWithText(compose.activity.getString(R.string.activity_editor_done))
+                done.assertIsDisplayed().assertIsNotEnabled()
+                val field = compose.onNodeWithTag("activity-editor-name")
+                field.performTextInput("Weekend")
+                done.assertIsEnabled().performClick()
+                val confirm = compose.onNodeWithTag("group-confirm").assertIsEnabled()
+                val oldMerge =
+                    confirm
+                        .fetchSemanticsNode()
+                        .config[SemanticsActions.OnClick]
+                        .action!!
+                keyboard.enter(confirm)
+                keyboard.dismissDialogWithBack(confirm)
+                compose.onNodeWithTag("activity-editor-name").assertTextContains("Weekend")
+                compose.onNodeWithText(compose.activity.getString(R.string.group_reselect)).performClick()
+                compose
+                    .onNode(
+                        hasText(compose.activity.getString(R.string.manual_history_cancel)) and
+                            hasAnyAncestor(isDialog()),
+                    ).performClick()
+                compose.onNode(isDialog()).assertDoesNotExist()
+                compose.runOnIdle { oldMerge() }
+                assertEquals(before, store.durableFacts())
+                assertEquals(
+                    LibraryTemplateId.Activity(source.id),
+                    store.library
+                        .getAll()
+                        .single()
+                        .id,
+                )
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
 
     @Test
     fun collapsedSelectionSpansPagesAndSurvivesReloadBeforeOneConfirmation() {

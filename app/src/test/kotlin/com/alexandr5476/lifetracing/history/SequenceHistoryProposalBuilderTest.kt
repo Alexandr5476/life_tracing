@@ -28,6 +28,8 @@ import com.alexandr5476.lifetracing.domain.SequenceSnapshotId
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotNodeId
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotSettings
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.ui.HistoricalRange
+import com.alexandr5476.lifetracing.ui.datedClock
 import com.alexandr5476.lifetracing.ui.exactHistoricalTimestamp
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +51,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.ConcurrentModificationException
+import java.util.Locale
 
 class SequenceHistoryProposalBuilderTest {
     @Test
@@ -442,11 +445,16 @@ class SequenceHistoryProposalBuilderTest {
                 .first { it.before == targetEnd && it.after == targetStart }
 
         assertTrue(proposal.isConfirmable)
-        val beforePreview = java.time.ZonedDateTime.parse(exactHistoricalTimestamp(move.before, zone))
-        val afterPreview = java.time.ZonedDateTime.parse(exactHistoricalTimestamp(move.after, zone))
-        assertEquals(beforePreview.toLocalDateTime(), afterPreview.toLocalDateTime())
-        assertEquals(move.before, beforePreview.toInstant())
-        assertEquals(move.after, afterPreview.toInstant())
+        val change = HistoricalRange(move.before, move.after, zone).change(Locale.UK)
+        val before = change.substringBefore(" → ")
+        val after = change.substringAfter(" → ").substringBefore(" · ")
+        val local = LocalDateTime.parse(before.substringBefore(" (UTC"), datedClock(Locale.UK, seconds = true))
+        val beforeOffset = ZoneOffset.of(before.substringAfter("(UTC").substringBefore(")"))
+        val afterOffset = ZoneOffset.of(after.substringAfter("(UTC").substringBefore(")"))
+        assertEquals(before.substringAfter(" · ").substringBefore(" (UTC"), after.substringBefore(" (UTC"))
+        assertEquals(move.before, local.toInstant(beforeOffset))
+        assertEquals(move.after, local.toInstant(afterOffset))
+        assertEquals(1, change.split(zone.id).size - 1)
         assertFalse(
             exactHistoricalTimestamp(move.before, zone) ==
                 exactHistoricalTimestamp(move.after, zone),

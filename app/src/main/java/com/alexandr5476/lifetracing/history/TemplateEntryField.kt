@@ -7,27 +7,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setText
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.input.KeyboardType
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityTemplateField
 import com.alexandr5476.lifetracing.domain.CategoryOptionId
@@ -37,7 +35,11 @@ import com.alexandr5476.lifetracing.launcher.inputPrecision
 import com.alexandr5476.lifetracing.ui.components.CategoryCheckbox
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
+import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
+import com.alexandr5476.lifetracing.ui.components.clearValueIcon
+import com.alexandr5476.lifetracing.ui.components.fieldKeyboard
+import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 internal class EntryFieldActions<Id>(
@@ -57,6 +59,7 @@ internal data class FactInput(
     val context: String = name,
     val hint: String = "",
     val missing: Boolean = value == null,
+    val retained: String? = null,
 )
 
 internal class FieldTargets(
@@ -77,7 +80,7 @@ internal fun TemplateEntryField(
     val name = fieldCaption(field.name, field.unit)
     val facts =
         listOfNotNull(
-            if (field.type == CustomFieldType.NUMBER) {
+            if (field.type == CustomFieldType.NUMBER && issue != null) {
                 stringResource(R.string.entry_precision, inputPrecision(field.displayPrecision))
             } else {
                 null
@@ -98,6 +101,7 @@ internal fun TemplateEntryField(
             context = stringResource(R.string.manual_history_field_context, field.position + 1, name),
             hint = facts.joinToString(" · "),
             missing = draft.missing,
+            retained = draft.retainedValue(),
         )
     FactValueField(
         display,
@@ -123,6 +127,9 @@ internal fun FactValueField(
     val presence = stringResource(fieldPresence(field.value, field.type))
     val warning = field.warning
     val number = field.type == CustomFieldType.NUMBER
+    val toggle = focus(false).testTag("${targets.root}-missing")
+    var clearedEmptyText by rememberSaveable(targets.root) { mutableStateOf(false) }
+    val canRestore = canRestoreField(field.type, field.retained, clearedEmptyText)
     Column(
         Modifier.testTag("${targets.root}-group").semantics { warning?.let { this.error(it) } },
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
@@ -136,13 +143,11 @@ internal fun FactValueField(
                 { actions.input(it) },
                 enabled = enabled,
                 singleLine = number,
-                keyboardOptions =
-                    if (number) {
-                        KeyboardOptions(
-                            keyboardType = KeyboardType.Decimal,
-                        )
-                    } else {
-                        KeyboardOptions.Default
+                keyboardOptions = fieldKeyboard(number),
+                trailingIcon =
+                    clearValueIcon(!field.missing, field.name, enabled, toggle) {
+                        clearedEmptyText = field.value == ""
+                        actions.toggleMissing()
                     },
                 isError = warning != null,
                 modifier =
@@ -152,14 +157,14 @@ internal fun FactValueField(
                         warning?.let { this.error(it) }
                         setText { enabled && actions.input(it.text) }
                     },
-                label = { Text(field.name) },
+                label = { Text(field.name, Modifier.describedByParent()) },
                 supportingText =
                     warning?.let {
                         { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
                     },
             )
         }
-        FieldAvailability(field, actions, focus(false).testTag("${targets.root}-missing"))
+        FieldAvailability(field, actions, toggle, canRestore)
     }
 }
 
@@ -168,14 +173,18 @@ private fun FieldAvailability(
     field: FactInput,
     actions: EntryFieldActions<String>,
     target: Modifier,
+    canRestore: Boolean,
 ) {
+    val showAction = if (field.missing) canRestore else field.type == CustomFieldType.CATEGORY
+    val showPresence = if (field.missing) canRestore else field.type == CustomFieldType.TEXT && field.value == ""
+    if (!showAction && !showPresence && field.hint.isEmpty()) return
     val presenceId = fieldPresence(field.value, field.type)
     val presence = stringResource(presenceId)
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        if (presenceId != R.string.manual_history_present_value) {
+        if (showPresence) {
             Text(
                 presence,
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -183,12 +192,13 @@ private fun FieldAvailability(
             )
         }
         if (field.hint.isNotEmpty()) Text(field.hint, style = MaterialTheme.typography.bodySmall)
+        if (!showAction) return@FlowRow
         val label =
             stringResource(
                 if (field.missing) R.string.manual_history_restore_value else R.string.manual_history_set_missing,
             )
-        val action = stringResource(R.string.launcher_field_action, field.name, label)
-        TextButton(
+        val action = stringResource(R.string.field_value, field.name, label)
+        LifeTracingTextButton(
             onClick = actions.toggleMissing,
             enabled = actions.enabled,
             modifier =
@@ -196,7 +206,7 @@ private fun FieldAvailability(
                     contentDescription = action
                     stateDescription = presence
                 },
-        ) { Text(label) }
+        ) { Text(label, Modifier.describedByParent()) }
     }
 }
 
@@ -225,12 +235,10 @@ private fun FieldCategories(
                         active,
                         { choose(id) },
                         focus().testTag(targets.option(id)).semantics {
-                            selected = active
-                            role = Role.RadioButton
                             contentDescription = description
                         },
                         enabled,
-                    ) { Text(label) }
+                    ) { Text(label, Modifier.describedByParent()) }
                 }
             }
         }

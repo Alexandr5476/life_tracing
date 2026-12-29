@@ -29,7 +29,6 @@ import com.alexandr5476.lifetracing.settings.archivedRowKey
 import com.alexandr5476.lifetracing.statistics.StatisticsController
 import com.alexandr5476.lifetracing.statistics.StatisticsLoadState
 import com.alexandr5476.lifetracing.statistics.StatisticsSeriesDetailLoadState
-import com.alexandr5476.lifetracing.ui.HistoricalRange
 import com.alexandr5476.lifetracing.ui.appearance.AppLanguage
 import com.alexandr5476.lifetracing.ui.appearance.AppLanguageController
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
@@ -150,7 +149,7 @@ class MainActivityConfigurationRecoveryTest {
     private data class PreviousPresentation(
         val openArchive: () -> Boolean,
         val formattedNumber: String,
-        val formattedTime: String,
+        val spokenTime: String,
     )
 
     private data class ExpectedReads(
@@ -252,7 +251,7 @@ class MainActivityConfigurationRecoveryTest {
             reject(previous.openArchive)
             back(scenario)
             assertNotEquals(previous.formattedNumber, inspectStatistics(scenario))
-            assertNotEquals(previous.formattedTime, inspectHistory(scenario))
+            assertNotEquals(previous.spokenTime, inspectHistory(scenario))
         }
 
         private fun inspectStatistics(scenario: ActivityScenario<MainActivity>): String {
@@ -340,11 +339,17 @@ class MainActivityConfigurationRecoveryTest {
             scenario.onActivity { daily = LifeTracingRuntimeGraph.from(it).dailyController }
             compose.showHistoryDate(daily, root.primaryLocalDate)
             val row = "daily-history-activity-" + seed.overlapId.value
-            val range =
-                HistoricalRange(root.startedAt, root.completedAt, root.originalZoneId, root.endZoneId)
-                    .clocks(locale(scenario))
-            compose.onNodeWithTag(row).revealInViewport().assertIsDisplayed()
-            compose.onNodeWithText(range, useUnmergedTree = true).revealInViewport().assertIsDisplayed()
+            // The clock pair stays the same across locales. The spoken description distinguishes both 01:30s.
+            val displayed = compose.onNodeWithTag(row).revealInViewport().assertIsDisplayed()
+            compose.onNodeWithText("01:30–01:30", useUnmergedTree = true).revealInViewport().assertIsDisplayed()
+            val spoken = displayed.fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString()
+            assertTrue(spoken, spoken.contains("UTC-04:00"))
+            assertTrue(spoken, spoken.contains("UTC-05:00"))
+            assertTrue(spoken, spoken.contains(root.originalZoneId.id))
+            val language = locale(scenario).language
+            val metric = if (language == "ru") "Длительность" else "Duration"
+            val hour = if (language == "ru") "1 час" else "1 hour"
+            assertTrue(spoken, metric in spoken && hour in spoken)
             compose.onNodeWithTag(row).performSemanticsAction(SemanticsActions.OnClick)
             val comment = hasText(requireNotNull(seed.activity.shortComment))
             compose.waitUntil(10_000) {
@@ -353,7 +358,7 @@ class MainActivityConfigurationRecoveryTest {
             }
             compose.onNode(comment, useUnmergedTree = true).revealInViewport().assertIsDisplayed()
             back(scenario)
-            return range
+            return spoken
         }
     }
 

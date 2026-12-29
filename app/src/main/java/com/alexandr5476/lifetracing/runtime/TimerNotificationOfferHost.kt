@@ -20,7 +20,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -53,7 +52,6 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -63,6 +61,8 @@ import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.TimerOfferNavigation
 import com.alexandr5476.lifetracing.TimerOfferRoute
 import com.alexandr5476.lifetracing.TimerOfferVisit
+import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
+import com.alexandr5476.lifetracing.ui.components.ScreenHeading
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -349,7 +349,7 @@ private fun TimerExplanationText(
     modifier: Modifier,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+        ScreenHeading(title)
         Text(stringResource(R.string.timer_notification_body), style = MaterialTheme.typography.bodyMedium)
         if (launchFailed) Text(stringResource(R.string.settings_notification_request_failed))
     }
@@ -372,7 +372,7 @@ private fun TimerExplanationActions(
         }
     }
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-        TextButton(
+        LifeTracingTextButton(
             onClick = onDismiss,
             enabled = enabled,
             modifier =
@@ -386,7 +386,7 @@ private fun TimerExplanationActions(
         ) {
             Text(stringResource(R.string.timer_notification_decline))
         }
-        TextButton(
+        LifeTracingTextButton(
             onClick = onConfirm,
             enabled = enabled,
             modifier =

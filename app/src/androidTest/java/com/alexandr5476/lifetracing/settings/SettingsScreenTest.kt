@@ -33,6 +33,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -43,7 +44,11 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.Density
+import com.alexandr5476.lifetracing.LifeTracingRuntimeGraph
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.daily.LocalPreviewRuntime
+import com.alexandr5476.lifetracing.runtime.AndroidRuntimeCoordinator
+import com.alexandr5476.lifetracing.runtime.RuntimeIsolationApplication
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.appearance.AppLanguage
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
@@ -58,6 +63,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -347,37 +353,61 @@ class SettingsScreenTest {
 
     @Test
     fun keyboard_navigation_from_the_fallback_supersedes_option_recovery() {
+        verifyRecoveryAfterTab(null)
+    }
+
+    @Test
+    fun movingToContinuousMeasurementWhileSavingKeepsFocusOnTheSwitch() =
+        runBlocking {
+            val app = compose.activity.application as RuntimeIsolationApplication
+            app.withDisposableRuntime {
+                verifyRecoveryAfterTab(LifeTracingRuntimeGraph.from(app).coordinator)
+            }
+        }
+
+    private fun verifyRecoveryAfterTab(runtime: AndroidRuntimeCoordinator?) {
         val initial = AppearancePreferences()
         val state = mutableStateOf(SettingsState(initial, AppLanguage.SYSTEM))
         val commands = mutableListOf<SettingsChange>()
         compose.setContent {
-            LifeTracingAppearance(initial) {
-                SettingsScreen(
-                    state.value,
-                    { change ->
-                        commands += change
-                        state.value = state.value.copy(pending = change)
-                    },
-                    { error("unexpected mutation retry") },
-                    { error("unexpected read retry") },
-                    { error("unexpected back navigation") },
-                    { error("unexpected archive navigation") },
-                    readCurrent = { state.value },
-                )
+            CompositionLocalProvider(LocalPreviewRuntime provides runtime) {
+                LifeTracingAppearance(initial) {
+                    SettingsScreen(
+                        state.value,
+                        { change ->
+                            commands += change
+                            state.value = state.value.copy(pending = change)
+                        },
+                        { error("unexpected mutation retry") },
+                        { error("unexpected read retry") },
+                        { error("unexpected back navigation") },
+                        { error("unexpected archive navigation") },
+                        readCurrent = { state.value },
+                    )
+                }
+            }
+        }
+        val measurement = compose.activity.getString(R.string.measurement_enabled)
+        if (runtime != null) {
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasText(measurement) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             }
         }
         keyboard.enter()
+        val archive = compose.onNodeWithTag(SETTINGS_ARCHIVE)
+        keyboard.awaitFocus(archive)
         val dark = compose.onNodeWithTag("settings-theme-DARK").revealInViewport()
         dark.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
         dark.performKeyInput { pressKey(Key.Enter) }
-        keyboard.awaitFocus(compose.onNodeWithTag(SETTINGS_ARCHIVE))
-        keyTab()
-        compose.onNodeWithTag(SETTINGS_ARCHIVE).assertIsFocused()
+        keyboard.awaitFocus(archive)
+        val chosen = if (runtime == null) archive else compose.onNodeWithText(measurement)
+        keyTab(reverse = runtime != null)
+        chosen.assertIsFocused()
         compose.runOnIdle {
             state.value = SettingsState(initial.copy(themeMode = ThemeMode.DARK), AppLanguage.SYSTEM)
         }
         dark.assertIsSelected().assertIsEnabled()
-        compose.onNodeWithTag(SETTINGS_ARCHIVE).assertIsFocused()
+        chosen.assertIsFocused()
         compose.runOnIdle { assertEquals(listOf(SettingsChange.Theme(ThemeMode.DARK)), commands) }
     }
 

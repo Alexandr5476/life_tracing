@@ -39,6 +39,7 @@ internal fun CategoryCheckbox(
     label: String,
     checked: Boolean?,
     enabled: Boolean,
+    modifier: Modifier = Modifier,
     onChecked: (Boolean) -> Unit,
 ) {
     val answer =
@@ -49,7 +50,7 @@ internal fun CategoryCheckbox(
                 null -> R.string.field_unanswered
             },
         )
-    LabeledCheckbox("$label · $answer", checked, enabled, Modifier, onChecked)
+    LabeledCheckbox("$label · $answer", checked, enabled, modifier, onChecked)
 }
 
 /** Share one focus, action and touch target between the label and its indicator. */

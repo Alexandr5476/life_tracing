@@ -10,16 +10,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -44,6 +43,8 @@ import com.alexandr5476.lifetracing.domain.GroupRestriction
 import com.alexandr5476.lifetracing.domain.RecordedTime
 import com.alexandr5476.lifetracing.ui.components.CompletedContent
 import com.alexandr5476.lifetracing.ui.components.DisclosureIndicator
+import com.alexandr5476.lifetracing.ui.components.LifeTracingIconButton
+import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.RecordedResult
 import com.alexandr5476.lifetracing.ui.components.contextKey
 import com.alexandr5476.lifetracing.ui.theme.spacing
@@ -55,12 +56,15 @@ internal val LocalGroupRepository = staticCompositionLocalOf<PreviewRepository?>
 internal val LocalDayGroups = staticCompositionLocalOf<DayGroups> { error("Missing day selection") }
 
 @Composable
-internal fun rememberDayGroups(date: LocalDate): DayGroups {
-    val selected = rememberSaveable(date) { mutableStateOf(arrayListOf<String>()) }
-    val open = rememberSaveable(date) { mutableStateOf(arrayListOf<String>()) }
-    val pending = rememberSaveable(date) { mutableStateOf<String?>(null) }
-    return remember(date) { DayGroups(selected, open, pending) }
-}
+internal fun rememberDayGroups(date: LocalDate): DayGroups =
+    // The date must also be part of the restoration key. Inputs alone only invalidate live state.
+    key(date) {
+        val selected = rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+        val open = rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+        val pending = rememberSaveable { mutableStateOf<String?>(null) }
+        val editing = retain { mutableStateOf<CompletedActivityGroup?>(null) }
+        remember { DayGroups(selected, open, pending, editing) }
+    }
 
 @Composable
 internal fun DaySelectionBar(
@@ -133,7 +137,7 @@ internal fun GroupedHistory(
             open = open,
             selection = selection,
             editable = repo != null,
-            toggle = { id -> groups.openIds = ArrayList(if (id in open) open - id else open + id) },
+            toggle = { id -> groups.openIds = (if (id in open) open - id else open + id).toList() },
             select = { node ->
                 if (groups.pendingId == null) {
                     if (node.hasUnloadedMembers) groups.pendingId = node.group?.id else groups.select(roots, node.range)
@@ -274,7 +278,7 @@ private fun HistoryNodes(
                 GroupHeader(node, root.originalZoneId, state, row, check)
                 if (expanded) {
                     if (state.editable && !groups.selecting) {
-                        TextButton(
+                        LifeTracingTextButton(
                             onClick = { state.edit(group) },
                         ) { Text(stringResource(R.string.group_edit_activity)) }
                     }
@@ -334,7 +338,7 @@ private fun GroupHeader(
     ) {
         HistoryCheck(check)
         if (selecting) {
-            IconButton(onClick = toggle) { DisclosureIndicator(expanded, action) }
+            LifeTracingIconButton(onClick = toggle) { DisclosureIndicator(expanded, action) }
         } else {
             DisclosureIndicator(expanded)
         }

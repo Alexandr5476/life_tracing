@@ -50,6 +50,7 @@ import com.alexandr5476.lifetracing.domain.PlanTrackableKind
 import com.alexandr5476.lifetracing.domain.PlanningPrecision
 import com.alexandr5476.lifetracing.domain.RuntimeDeadlineFeedback
 import com.alexandr5476.lifetracing.domain.RuntimeDeadlineKind
+import com.alexandr5476.lifetracing.domain.RuntimeDisplayIdentity
 import com.alexandr5476.lifetracing.domain.RuntimeInsertionPlacement
 import com.alexandr5476.lifetracing.domain.RuntimeReconciliationResult
 import com.alexandr5476.lifetracing.domain.SequenceConfigSnapshot
@@ -127,25 +128,38 @@ class LiveSessionRepository internal constructor(
 
     fun getActiveSession(): ActiveSession? = transaction(::getActiveSessionLocked)
 
-    /** Confirmation applies only to the displayed root; failure of either command rolls back both. */
+    /** A queued interaction belongs to the version rendered before it entered the FIFO gate. */
+    fun <T> withCurrentRuntime(
+        expected: RuntimeDisplayIdentity,
+        command: () -> T,
+    ): T =
+        transactionWithTimerStarts {
+            val current = getActiveRuntimeLocked()
+            if (expected is RuntimeDisplayIdentity.Sequence) {
+                if (current !is ActiveSequenceRuntime || current.execution.id != expected.executionId) {
+                    throw StaleSequenceRouteException()
+                }
+                if (!expected.matches(current)) throw StaleSequenceTargetException("The current step changed")
+            } else if (current == null || !expected.matches(current)) {
+                throw ConcurrentModificationException("The live execution changed")
+            }
+            command()
+        }
+
+    /** Confirm only the execution and step reviewed by the user, within the destination transaction. */
     fun <T> finishAndStart(
-        expected: ActiveSession,
+        expected: RuntimeDisplayIdentity,
         at: Instant,
         start: () -> T,
     ): T =
         transactionWithTimerStarts {
-            val current = database.activeSessionDao().get()
-            if (current == null ||
-                current.activityExecutionId != expected.activityExecutionId ||
-                current.sequenceExecutionId != expected.sequenceExecutionId
-            ) {
-                throw LiveSessionConflictException()
-            }
-            when (current.kind) {
-                ActiveSessionKind.ACTIVITY -> completeActiveActivity(at)
-                ActiveSessionKind.SEQUENCE -> {
+            val current = getActiveRuntimeLocked()
+            if (current == null || !expected.matches(current)) throw LiveSessionConflictException()
+            when (current) {
+                is ActiveActivityRuntime -> completeActiveActivity(at)
+                is ActiveSequenceRuntime -> {
                     if (reconcileActiveSession(at).finalSession != null) {
-                        endSequenceEarly(requireNotNull(current.sequenceExecutionId), at)
+                        endSequenceEarly(current.execution.id, at)
                     }
                 }
             }

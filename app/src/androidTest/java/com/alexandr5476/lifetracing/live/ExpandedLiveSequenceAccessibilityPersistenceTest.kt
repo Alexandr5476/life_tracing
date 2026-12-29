@@ -5,15 +5,19 @@ package com.alexandr5476.lifetracing.live
 import android.content.Context
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -44,6 +48,7 @@ import com.alexandr5476.lifetracing.domain.actionIdentity
 import com.alexandr5476.lifetracing.executeExpandedSequenceCommand
 import com.alexandr5476.lifetracing.ui.onLazyNode
 import com.alexandr5476.lifetracing.ui.revealInViewport
+import com.alexandr5476.lifetracing.ui.spokenDuration
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +63,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
@@ -74,16 +80,60 @@ class ExpandedLiveSequenceAccessibilityPersistenceTest {
             .KeyboardInputFixture(compose)
 
     @Test
+    fun pauseNoteOpensOnDemandAndCancelWritesNothingBeforeReopen() {
+        Fixture().use { fixture ->
+            fixture.mount()
+            fixture.invoke(R.string.daily_pause)
+            fixture.awaitWrites(1)
+            val paused = fixture.active()
+            val before = fixture.store.durableFacts()
+            val label = fixture.string(R.string.live_pause_comment)
+            compose.onAllNodes(hasText(label) and hasSetTextAction()).assertCountEquals(0)
+            compose.onNodeWithText(fixture.string(R.string.daily_resume)).assertIsDisplayed()
+
+            fun openNote() {
+                compose
+                    .onNodeWithTag("expanded-sequence-global-actions")
+                    .performSemanticsAction(SemanticsActions.OnClick) { it() }
+                fixture.invoke(R.string.live_pause_comment)
+            }
+
+            fun editor() = compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog()))
+            openNote()
+            editor().performTextReplacement("Not saved")
+            fixture.invoke(R.string.launcher_cancel)
+            assertEquals(1, fixture.writes.get())
+            assertEquals(before, fixture.store.durableFacts())
+            openNote()
+            editor().assertTextContains("").performTextReplacement("Water break")
+            fixture.invoke(R.string.activity_editor_done)
+            fixture.awaitWrites(2)
+            compose.onNodeWithText("Water break").assertIsDisplayed()
+            val after = fixture.active()
+            assertEquals(ActiveSessionState.PAUSED, after.session.state)
+            assertEquals(paused.currentChild, after.currentChild)
+            assertEquals(
+                "Water break",
+                after.execution.intervals
+                    .single { it.endedAt == null }
+                    .comment,
+            )
+            fixture.reopen()
+            assertEquals(after, fixture.active())
+        }
+    }
+
+    @Test
     fun semanticPauseResumeCompleteAndStartNextRetainPlanAndPhysicalRuntimeFacts() {
         Fixture().use { fixture ->
             val before = fixture.active()
             fixture.mount()
-            fixture.invoke(R.string.expanded_sequence_pause)
+            fixture.invoke(R.string.daily_pause)
             fixture.awaitWrites(1)
             assertEquals(ActiveSessionState.PAUSED, fixture.active().session.state)
-            fixture.invoke(R.string.expanded_sequence_resume)
+            fixture.invoke(R.string.daily_resume)
             fixture.awaitWrites(2)
-            fixture.invoke(R.string.expanded_sequence_complete)
+            fixture.invoke(R.string.daily_complete_step)
             fixture.awaitWrites(3)
             assertEquals(
                 ActiveSequenceState.WAITING_NEXT,
@@ -91,7 +141,7 @@ class ExpandedLiveSequenceAccessibilityPersistenceTest {
                     .state,
             )
             assertNull(fixture.active().execution.currentOccurrenceId)
-            fixture.invoke(R.string.expanded_sequence_start_next)
+            fixture.invoke(R.string.daily_start_next)
             fixture.awaitWrites(4)
             val after = fixture.active()
             assertEquals(before.execution.id, after.execution.id)
@@ -164,7 +214,7 @@ class ExpandedLiveSequenceAccessibilityPersistenceTest {
                         fixture.string(
                             R.string.expanded_sequence_field_summary,
                             fixture.string(R.string.expanded_sequence_draft_values),
-                            fixture.string(R.string.expanded_sequence_main_value_field, "Quantity kg"),
+                            fixture.string(R.string.field_main_value, "Quantity kg"),
                             fixture.string(R.string.activity_editor_number),
                             "0",
                         ),
@@ -198,7 +248,7 @@ class ExpandedLiveSequenceAccessibilityPersistenceTest {
             assertNull(retained.values[optional.id])
             compose.onLazyNode(hasText(fixture.string(R.string.expanded_sequence_draft_values))).assertExists()
             if (complete) {
-                fixture.invoke(R.string.expanded_sequence_complete)
+                fixture.invoke(R.string.daily_complete_step)
                 fixture.awaitWrites(2)
             }
             val facts = fixture.store.durableFacts()
@@ -274,7 +324,7 @@ class ExpandedLiveSequenceAccessibilityPersistenceTest {
                 )
             val before = fixture.active()
             fixture.mount()
-            fixture.invoke(R.string.expanded_sequence_complete)
+            fixture.invoke(R.string.daily_complete_step)
             fixture.awaitWrites(1)
             compose
                 .onNodeWithTag(
@@ -397,18 +447,32 @@ class ExpandedLiveSequenceAccessibilityPersistenceTest {
             compose.setContent {
                 LifeTracingTheme { ExpandedLiveSequenceScreen(state.value, fixture.controller, {}, tick.longValue) }
             }
-            compose.onLazyNode(hasText(fixture.string(R.string.expanded_sequence_timer_remaining, "00:01")))
+            compose.onLazyNode(
+                hasText(
+                    fixture.string(
+                        R.string.daily_remaining,
+                        fixture.string(R.string.record_seconds, 1),
+                    ),
+                ),
+            )
             compose
                 .onNodeWithContentDescription(
                     fixture.string(
-                        R.string.expanded_sequence_timer_remaining,
-                        fixture.string(R.string.daily_duration_seconds, 0L, 0L, 1L),
+                        R.string.daily_timer_value,
+                        fixture.string(
+                            R.string.daily_remaining,
+                            fixture.context.resources.spokenDuration(Duration.ofSeconds(1)),
+                        ),
                     ),
                 ).assertExists()
             compose.runOnIdle { tick.longValue = 60_000 }
-            compose.onLazyNode(hasText(fixture.string(R.string.expanded_sequence_timer_remaining, "00:00")))
+            compose.onLazyNode(hasText(fixture.string(R.string.daily_timer_complete))).assertIsDisplayed()
             compose.runOnIdle { tick.longValue = 61_000 }
-            compose.onLazyNode(hasText(fixture.string(R.string.expanded_sequence_overtime, "00:01")))
+            compose.onLazyNode(
+                hasText(
+                    fixture.string(R.string.daily_overtime, fixture.string(R.string.record_seconds, 1)),
+                ),
+            )
             assertEquals(facts, fixture.store.durableFacts())
             fixture.store.live.pauseActiveSequence(fixture.started.execution.id, fixture.now.plusSeconds(1))
             val paused =
@@ -425,9 +489,23 @@ class ExpandedLiveSequenceAccessibilityPersistenceTest {
                     0,
                 )
             compose.runOnIdle { state.value = state.value.copy(sequence = paused, displayBaseline = frozen) }
-            compose.onLazyNode(hasText(fixture.string(R.string.expanded_sequence_timer_remaining, "00:59")))
+            compose.onLazyNode(
+                hasText(
+                    fixture.string(
+                        R.string.daily_remaining,
+                        fixture.string(R.string.record_seconds, 59),
+                    ),
+                ),
+            )
             compose.runOnIdle { tick.longValue = 120_000 }
-            compose.onLazyNode(hasText(fixture.string(R.string.expanded_sequence_timer_remaining, "00:59")))
+            compose.onLazyNode(
+                hasText(
+                    fixture.string(
+                        R.string.daily_remaining,
+                        fixture.string(R.string.record_seconds, 59),
+                    ),
+                ),
+            )
         }
     }
 
@@ -468,15 +546,25 @@ class ExpandedLiveSequenceAccessibilityPersistenceTest {
                 LifeTracingTheme { ExpandedLiveSequenceScreen(state.value, fixture.controller, {}, tick.longValue) }
             }
             compose
-                .onNodeWithText(
-                    fixture.string(R.string.expanded_sequence_transition_remaining, "00:05"),
-                ).assertExists()
-            compose.onNodeWithText(fixture.string(R.string.expanded_sequence_complete)).assertDoesNotExist()
+                .onNodeWithContentDescription(
+                    fixture.string(
+                        R.string.daily_countdown_remaining,
+                        fixture.context.resources.spokenDuration(Duration.ofSeconds(5)),
+                    ),
+                    useUnmergedTree = true,
+                ).assertTextEquals(fixture.string(R.string.record_seconds, 5))
+                .assertIsDisplayed()
+            compose.onNodeWithText(fixture.string(R.string.daily_complete_step)).assertDoesNotExist()
             compose.runOnIdle { tick.longValue = 5_000 }
             compose
-                .onNodeWithText(
-                    fixture.string(R.string.expanded_sequence_transition_remaining, "00:00"),
-                ).assertExists()
+                .onNodeWithContentDescription(
+                    fixture.string(
+                        R.string.daily_countdown_remaining,
+                        fixture.context.resources.spokenDuration(Duration.ofSeconds(0)),
+                    ),
+                    useUnmergedTree = true,
+                ).assertTextEquals(fixture.string(R.string.record_seconds, 0))
+                .assertIsDisplayed()
             assertEquals(facts, fixture.store.durableFacts())
             fixture.store.live.pauseActiveSequence(fixture.started.execution.id, fixture.now.plusSeconds(2))
             val paused =
@@ -494,15 +582,25 @@ class ExpandedLiveSequenceAccessibilityPersistenceTest {
                 )
             compose.runOnIdle { state.value = state.value.copy(sequence = paused, displayBaseline = frozen) }
             compose
-                .onNodeWithText(
-                    fixture.string(R.string.expanded_sequence_transition_remaining, "00:04"),
-                ).assertExists()
+                .onNodeWithContentDescription(
+                    fixture.string(
+                        R.string.daily_countdown_remaining,
+                        fixture.context.resources.spokenDuration(Duration.ofSeconds(4)),
+                    ),
+                    useUnmergedTree = true,
+                ).assertTextEquals(fixture.string(R.string.record_seconds, 4))
+                .assertIsDisplayed()
             compose.runOnIdle { tick.longValue = 120_000 }
             compose
-                .onNodeWithText(
-                    fixture.string(R.string.expanded_sequence_transition_remaining, "00:04"),
-                ).assertExists()
-            compose.onNodeWithText(fixture.string(R.string.expanded_sequence_complete)).assertDoesNotExist()
+                .onNodeWithContentDescription(
+                    fixture.string(
+                        R.string.daily_countdown_remaining,
+                        fixture.context.resources.spokenDuration(Duration.ofSeconds(4)),
+                    ),
+                    useUnmergedTree = true,
+                ).assertTextEquals(fixture.string(R.string.record_seconds, 4))
+                .assertIsDisplayed()
+            compose.onNodeWithText(fixture.string(R.string.daily_complete_step)).assertDoesNotExist()
         }
     }
 
@@ -621,8 +719,8 @@ class ExpandedLiveSequenceAccessibilityPersistenceTest {
             val paused =
                 canonical.value.state == ActiveSequenceState.PAUSED_CURRENT ||
                     canonical.value.state == ActiveSequenceState.PAUSED_TRANSITION_COUNTDOWN
-            val authorized = if (paused) R.string.expanded_sequence_resume else R.string.expanded_sequence_pause
-            val forbidden = if (paused) R.string.expanded_sequence_pause else R.string.expanded_sequence_resume
+            val authorized = if (paused) R.string.daily_resume else R.string.daily_pause
+            val forbidden = if (paused) R.string.daily_pause else R.string.daily_resume
             compose.onNodeWithText(fixture.string(forbidden)).assertDoesNotExist()
             fixture.clock.set(changeAt)
             fixture.invoke(authorized)
@@ -859,7 +957,7 @@ class ExpandedLiveSequenceAccessibilityPersistenceTest {
                     "Notes"
                 } else {
                     fixture.string(
-                        R.string.expanded_sequence_main_value_field,
+                        R.string.field_main_value,
                         "Quantity kg",
                     )
                 }

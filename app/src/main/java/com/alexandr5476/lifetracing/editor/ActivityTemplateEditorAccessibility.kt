@@ -75,6 +75,7 @@ internal class EditorFocusHandle {
 internal fun rememberEditorFocus(
     state: ActivityTemplateEditorState,
     visible: Boolean,
+    keyboardOnly: Boolean = false,
 ): EditorFocus {
     val phase =
         when (state.load) {
@@ -88,6 +89,7 @@ internal fun rememberEditorFocus(
         state.discardConfirmationVisible,
         state.save !is ActivityTemplateEditorSave.Saving && state.save !is ActivityTemplateEditorSave.Committed,
         visible,
+        keyboardOnly,
     )
 }
 

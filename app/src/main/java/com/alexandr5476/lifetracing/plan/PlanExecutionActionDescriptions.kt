@@ -11,7 +11,9 @@ import com.alexandr5476.lifetracing.domain.PlanTarget
 import com.alexandr5476.lifetracing.domain.PlanTrackableKind
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.ui.HistoricalRange
+import com.alexandr5476.lifetracing.ui.datedClock
 import com.alexandr5476.lifetracing.ui.displayOffset
+import com.alexandr5476.lifetracing.ui.listClock
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -94,7 +96,7 @@ internal fun planClock(
     if (offset == null) clock else stringResource(R.string.calendar_time_with_offset, clock, offset.displayOffset())
 
 @Composable
-internal fun PlanTarget.scheduleLabel(): String {
+internal fun PlanTarget.scheduleLabel(zone: ZoneId = ZoneId.systemDefault()): String {
     val locale = LocalConfiguration.current.locales[0]
     val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale)
     return when (this) {
@@ -102,13 +104,13 @@ internal fun PlanTarget.scheduleLabel(): String {
         is PlanTarget.Week -> stringResource(R.string.plan_execution_week, date.format(weekStart))
         is PlanTarget.Month -> error("Month Plans have no execution action")
         is PlanTarget.ExactDay -> {
-            val local = scheduledAt.atZone(ZoneId.systemDefault())
-            val clock = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withLocale(locale).format(local)
-            val ambiguous =
-                local.zone.rules
-                    .getValidOffsets(local.toLocalDateTime())
-                    .size > 1
-            stringResource(R.string.plan_execution_exact, planClock(clock, local.offset.takeIf { ambiguous }))
+            val moment = HistoricalRange(null, scheduledAt, zone)
+            val local = moment.last
+            val clock = datedClock(locale, seconds = local.second != 0).format(local)
+            stringResource(
+                R.string.plan_execution_exact,
+                planClock(clock, local.offset.takeIf { moment.showOffset(local) }),
+            )
         }
     }
 }
@@ -124,7 +126,7 @@ internal fun PlanExecutionActionTarget.scheduleDescription(): String {
         stringResource(R.string.plan_execution_exact, fallback.details(locale, seconds = true))
     } else {
         val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale).format(effectiveLocalDate)
-        val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(exactLocalTime)
+        val time = listClock(locale, seconds = exactLocalTime.second != 0).format(exactLocalTime)
         stringResource(R.string.plan_execution_exact_local, date, planClock(time, exactUtcOffset))
     }
 }

@@ -4,10 +4,12 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import java.util.TimeZone
 
@@ -46,23 +48,37 @@ class HistoricalTimestampTest {
         val zone = ZoneId.of("Europe/Berlin")
         val first = Instant.parse("2026-10-25T00:30:12.123Z")
         val second = Instant.parse("2026-10-25T01:30:12.124Z")
-        assertEquals("2026-10-25T02:30:12+02:00[Europe/Berlin]", exactHistoricalTimestamp(first, zone))
-        assertEquals("2026-10-25T02:30:12+01:00[Europe/Berlin]", exactHistoricalTimestamp(second, zone))
-        assertEquals(
-            first.truncatedTo(java.time.temporal.ChronoUnit.SECONDS),
-            java.time.ZonedDateTime
-                .parse(exactHistoricalTimestamp(first, zone))
-                .toInstant(),
-        )
-        assertEquals(
-            second.truncatedTo(java.time.temporal.ChronoUnit.SECONDS),
-            java.time.ZonedDateTime
-                .parse(exactHistoricalTimestamp(second, zone))
-                .toInstant(),
-        )
         val midnight = Instant.parse("2026-10-24T21:59:59.999Z")
-        assertEquals("2026-10-24T23:59:59+02:00[Europe/Berlin]", exactHistoricalTimestamp(midnight, zone))
-        assertEquals("2026-10-25T00:00:00+02:00[Europe/Berlin]", exactHistoricalTimestamp(midnight.plusMillis(1), zone))
+        for (locale in listOf(Locale.US, Locale.forLanguageTag("ru"))) {
+            val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
+
+            fun assertMoment(
+                instant: Instant,
+                expected: String,
+            ) {
+                val text = exactHistoricalTimestamp(instant, zone, locale)
+                val day = date.format(instant.atZone(zone))
+                assertEquals("$day · $expected · Europe/Berlin", text)
+                val local = LocalDateTime.parse(text.substringBefore(" (UTC"), datedClock(locale, seconds = true))
+                val offset = ZoneOffset.of(text.substringAfter(" (UTC").substringBefore(")"))
+                assertEquals(instant.truncatedTo(ChronoUnit.SECONDS), local.toInstant(offset))
+            }
+            assertMoment(first, "02:30:12 (UTC+02:00)")
+            assertMoment(second, "02:30:12 (UTC+01:00)")
+            assertMoment(midnight, "23:59:59 (UTC+02:00)")
+            assertMoment(midnight.plusMillis(1), "00:00:00 (UTC+02:00)")
+            val move = HistoricalRange(second, first, zone)
+            assertEquals(
+                date.format(move.last) + " · 02:30:12 (UTC+01:00) → 02:30:12 (UTC+02:00) · Europe/Berlin",
+                move.change(locale),
+            )
+            val priorDay = HistoricalRange(midnight.plusMillis(1), midnight, zone)
+            assertEquals(
+                date.format(requireNotNull(priorDay.first)) + " · 00:00:00 → " + date.format(priorDay.last) +
+                    " · 23:59:59 · Europe/Berlin",
+                priorDay.change(locale),
+            )
+        }
     }
 
     @Test

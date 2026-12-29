@@ -25,6 +25,7 @@ import com.alexandr5476.lifetracing.history.resolveHistoricalLocalDateTime
 import com.alexandr5476.lifetracing.launcher.LauncherCommit
 import com.alexandr5476.lifetracing.launcher.SequenceStartDraft
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
+import com.alexandr5476.lifetracing.launcher.optionTime
 import com.alexandr5476.lifetracing.launcher.parseLauncherNumber
 import java.time.Instant
 import java.time.ZoneId
@@ -182,13 +183,7 @@ internal class PlanExecutionRouteSession(
         prepareQuickDraft(snapshot)
         if (timeDraft?.snapshotId == snapshot.id) return
         val zone = deviceZone()
-        val localNow =
-            now()
-                .atZone(zone)
-                .toLocalDateTime()
-                .withSecond(0)
-                .withNano(0)
-                .toString()
+        val localNow = now().optionTime(zone).text
         timeDraft =
             PlanTimeEntryDraft(
                 snapshot.id,

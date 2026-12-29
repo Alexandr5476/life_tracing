@@ -10,7 +10,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,7 +43,9 @@ import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.ReusablePlanCatalogItem
 import com.alexandr5476.lifetracing.ui.components.CatalogSearchField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
+import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
+import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.util.concurrent.atomic.AtomicLong
 
@@ -144,18 +145,18 @@ internal fun PlanCatalogDialog(
                 val descriptions = catalogDescriptions(catalog.items)
                 catalog.items.forEachIndexed { index, item ->
                     key(item.id) {
-                        TextButton(
+                        LifeTracingTextButton(
                             modifier =
                                 catalogFocusTarget(focus).fillMaxWidth().semantics {
                                     contentDescription = descriptions[index]
                                     testTag = catalogResultTag(item.id)
                                 },
                             onClick = { onAction(PlanAction.SelectCatalogItem(item, catalog.context)) },
-                        ) { Text(descriptions[index]) }
+                        ) { Text(descriptions[index], Modifier.describedByParent()) }
                     }
                 }
                 if (catalog.failure != null || catalog.retrying) {
-                    TextButton(
+                    LifeTracingTextButton(
                         modifier = catalogFocusTarget(focus).semantics { testTag = "plan-catalog-retry" },
                         onClick = {
                             if (!catalog.loading) {
@@ -169,7 +170,7 @@ internal fun PlanCatalogDialog(
                     ) { Text(stringResource(R.string.plan_retry)) }
                 }
                 if (catalog.hasNextPage) {
-                    TextButton(
+                    LifeTracingTextButton(
                         modifier =
                             catalogFocusTarget(focus, fallbackToClose = true)
                                 .semantics { testTag = "plan-catalog-more" },
@@ -180,7 +181,7 @@ internal fun PlanCatalogDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(
+            LifeTracingTextButton(
                 modifier =
                     catalogFocusTarget(focus)
                         .focusRequester(focus.close)

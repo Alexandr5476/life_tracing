@@ -62,6 +62,7 @@ import com.alexandr5476.lifetracing.settings.SETTINGS_ARCHIVE
 import com.alexandr5476.lifetracing.settings.exactAlarmStatus
 import com.alexandr5476.lifetracing.settings.notificationStatuses
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
+import com.alexandr5476.lifetracing.ui.revealInViewport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
@@ -662,13 +663,12 @@ class RuntimeAuthorizationProductionRouteTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().size == 1 }
     }
 
-    private fun touch(
-        tag: String,
-        scroll: Boolean = true,
-    ) {
-        val node = compose.onNodeWithTag(tag)
-        if (scroll) node.performScrollTo()
-        node.assertIsDisplayed().performTouchInput { click() }
+    private fun touch(tag: String) {
+        compose
+            .onNodeWithTag(tag)
+            .revealInViewport()
+            .assertIsDisplayed()
+            .performTouchInput { click() }
     }
 
     private fun nativeClick(tag: String): () -> Boolean =
@@ -855,7 +855,7 @@ class RuntimeAuthorizationProductionRouteTest {
 
         override fun cancel() = Unit
 
-        override fun cancelOngoing() = Unit
+        override fun cancelActive() = Unit
     }
 }
 

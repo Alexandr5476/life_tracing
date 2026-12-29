@@ -37,6 +37,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.controlLabels
+import com.alexandr5476.lifetracing.currentAccessibilityNodes
 import com.alexandr5476.lifetracing.domain.ActivityEntrySource
 import com.alexandr5476.lifetracing.domain.ActivityTemplate
 import com.alexandr5476.lifetracing.domain.ActivityTemplateField
@@ -51,7 +53,9 @@ import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.PrimaryWorkflowAppearance
 import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
+import com.alexandr5476.lifetracing.ui.durationLabel
 import com.alexandr5476.lifetracing.ui.revealInViewport
+import com.alexandr5476.lifetracing.ui.spokenDuration
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -329,15 +333,19 @@ class ManualActivityEntryScreenTest {
                 completedText = "2026-09-16 10:00",
             ),
         )
+        val resources = ApplicationProvider.getApplicationContext<Context>().resources
         val target =
-            ApplicationProvider.getApplicationContext<Context>().getString(
-                R.string.manual_history_timer_target,
-                "01:30",
-            )
+            resources.getString(R.string.manual_history_timer_target, resources.durationLabel(Duration.ofSeconds(90)))
         compose
             .onNodeWithText(target)
             .revealInViewport()
             .assertIsDisplayed()
+            .assertContentDescriptionEquals(
+                resources.getString(
+                    R.string.manual_history_timer_target,
+                    resources.spokenDuration(Duration.ofSeconds(90)),
+                ),
+            )
     }
 
     @Test
@@ -380,6 +388,38 @@ class ManualActivityEntryScreenTest {
                 R.string.manual_history_selected_source,
             )
         ids.forEach { id -> assertNotEquals(english.getString(id), russian.getString(id)) }
+    }
+
+    @Test
+    fun initiallyMissingValuesHaveNoSpuriousRestoreCommand() {
+        val source =
+            fieldTemplate().let { template ->
+                template.copy(
+                    fields =
+                        template.fields.map {
+                            it.copy(defaultNumberScaled = null, defaultCategoryOptionId = null, defaultText = null)
+                        },
+                )
+            }
+        show(
+            ManualActivityEntryState(
+                catalog = ManualEntryLoad.Content(emptyList()),
+                selected = ManualEntryLoad.Content(source),
+                completedText = "2026-09-16 10:00",
+                values = source.initialEntryValues(),
+            ),
+        )
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        for ((index, tag) in listOf("number-actual", "text-actual").withIndex()) {
+            compose.onNodeWithTag("entry-field-$tag").revealInViewport().assertIsDisplayed()
+            val field = source.fields[index]
+            val name = context.getString(R.string.manual_history_field_context, field.position + 1, field.name)
+            val target = compose.currentAccessibilityNodes().single { it.isEditable && name in it.controlLabels() }
+            assertEquals(listOf(name), target.controlLabels())
+            compose.onNodeWithTag("entry-field-${tag.substringBefore('-')}-missing").assertDoesNotExist()
+        }
+        compose.onNodeWithTag("entry-option-option-b").revealInViewport().assertIsDisplayed()
+        compose.onNodeWithTag("entry-field-category-missing").assertDoesNotExist()
     }
 
     @Test

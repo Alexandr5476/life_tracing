@@ -26,10 +26,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import com.alexandr5476.lifetracing.ui.describedByParent
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -39,6 +44,32 @@ internal fun calendarDateLabel(date: LocalDate): String {
     val locale = LocalConfiguration.current.locales[0]
     return remember(locale, date) {
         DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale).format(date)
+    }
+}
+
+/** Shorten only a date that would wrap. Preserve its full reading alongside the field label. */
+@Composable
+internal fun CalendarText(
+    full: String,
+    compact: String,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints {
+        val measurer = rememberTextMeasurer()
+        val regular = measurer.measure(full, style, softWrap = false)
+        val available = constraints.maxWidth
+        val abbreviate =
+            regular.size.width > available &&
+                (
+                    regular.multiParagraph.intrinsics.minIntrinsicWidth > available ||
+                        measurer.measure(compact, style, softWrap = false).size.width <= available
+                )
+        Text(
+            if (abbreviate) compact else full,
+            if (abbreviate) modifier.semantics { text = AnnotatedString(full) } else modifier,
+            style = style,
+        )
     }
 }
 
@@ -127,8 +158,11 @@ private fun CalendarDayButton(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(weekday, style = MaterialTheme.typography.labelSmall)
-        Text(day.date.dayOfMonth.toString(), style = MaterialTheme.typography.titleMedium)
-        if (day.marked) Text("•", style = MaterialTheme.typography.labelSmall)
+        Text(weekday, Modifier.describedByParent(), style = MaterialTheme.typography.labelSmall)
+        Text(day.date.dayOfMonth.toString(), Modifier.describedByParent(), style = MaterialTheme.typography.titleMedium)
+        if (day.marked) {
+            // The calendar's spoken date already includes the plan count.
+            Text("•", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.labelSmall)
+        }
     }
 }

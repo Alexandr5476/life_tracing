@@ -16,7 +16,6 @@ import com.alexandr5476.lifetracing.domain.HistoricalFieldDecision
 import com.alexandr5476.lifetracing.domain.HistoricalFieldReview
 import com.alexandr5476.lifetracing.domain.TemplateLibraryPlacement
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
-import com.alexandr5476.lifetracing.launcher.parseLauncherNumber
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
@@ -251,7 +250,7 @@ class ActivityTemplateEditorControllerTest {
                     .single()
             controller.save()
             started.await()
-            controller.setNumberDefault(field, "2", ::parseLauncherNumber)
+            controller.setNumberDefault(field, "2")
             controller.setDisplayPrecision(field, "2")
             release.complete(Unit)
             controller.awaitSaveFailure()
@@ -264,7 +263,7 @@ class ActivityTemplateEditorControllerTest {
             assertEquals(1_000, retryable.defaultNumberScaled)
             assertEquals(3, retryable.displayPrecision)
             assertTrue(
-                controller.state.value.numberDefaultTexts
+                controller.state.value.numberInputs
                     .isEmpty(),
             )
             controller.save()
@@ -333,9 +332,13 @@ class ActivityTemplateEditorControllerTest {
                     .fields
                     .single()
 
-            controller.setNumberDefault(field, "invalid", ::parseLauncherNumber)
+            controller.setNumberDefault(field, "invalid")
             val oldKey = field.identity.editorKey()
-            assertTrue(oldKey in controller.state.value.invalidNumberFields)
+            assertFalse(
+                controller.state.value.numberInputs
+                    .getValue(oldKey)
+                    .isValid,
+            )
 
             controller.updateDraft { draft ->
                 draft.copy(fields = listOf(draft.fields.single().copy(unit = "m")))
@@ -346,17 +349,20 @@ class ActivityTemplateEditorControllerTest {
                     .fields
                     .single()
             assertInstanceOf(DraftIdentity.Existing::class.java, field.identity)
-            assertEquals(mapOf(oldKey to "invalid"), controller.state.value.numberDefaultTexts)
-            assertEquals(setOf(oldKey), controller.state.value.invalidNumberFields)
+            assertEquals(
+                mapOf(oldKey to "invalid"),
+                controller.state.value.numberInputs
+                    .mapValues { it.value.text },
+            )
+            assertFalse(controller.state.value.inputsValid)
 
             controller.updateDraft { it.copy(fields = emptyList()) }
             assertTrue(
-                controller.state.value.numberDefaultTexts
+                controller.state.value.numberInputs
                     .isEmpty(),
             )
             assertTrue(
-                controller.state.value.invalidNumberFields
-                    .isEmpty(),
+                controller.state.value.inputsValid,
             )
             controller.save()
             controller.awaitCommitted()
@@ -383,7 +389,7 @@ class ActivityTemplateEditorControllerTest {
                     .readyDraft()!!
                     .fields
                     .single()
-            controller.setNumberDefault(original, "1,234", ::parseLauncherNumber)
+            controller.setNumberDefault(original, "1,234")
 
             controller.updateDraft { draft ->
                 draft.copy(fields = listOf(draft.fields.single().copy(unit = "m")))
@@ -397,7 +403,8 @@ class ActivityTemplateEditorControllerTest {
             assertEquals(1_234, unitReplacement.defaultNumberScaled)
             assertEquals(
                 mapOf(unitReplacement.identity.editorKey() to "1,234"),
-                controller.state.value.numberDefaultTexts,
+                controller.state.value.numberInputs
+                    .mapValues { it.value.text },
             )
             controller.save()
             controller.awaitCommitted()
@@ -429,18 +436,74 @@ class ActivityTemplateEditorControllerTest {
                     .single()
             assertEquals(existingIdentity, typeReplacement.identity)
             assertTrue(
-                typeController.state.value.numberDefaultTexts
+                typeController.state.value.numberInputs
                     .isEmpty(),
             )
             assertTrue(
-                typeController.state.value.invalidNumberFields
-                    .isEmpty(),
+                typeController.state.value.inputsValid,
             )
             typeController.save()
             typeController.awaitCommitted()
             assertInstanceOf(DraftIdentity.New::class.java, typeSubmission!!.fields.single().identity)
             controller.close()
             typeController.close()
+        }
+
+    @Test
+    fun anEmbeddedConsumerCannotAcceptAnUnnamedDraftEvenThroughARetainedAction() =
+        runBlocking {
+            val editor = controller(create = { _, _, _ -> error("A preview must not save the template") })
+            editor.awaitReady()
+            val accepted = mutableListOf<String>()
+            val submit = { editor.submit { accepted += it.name } }
+            submit()
+            editor.updateDraft { it.copy(name = "Walk") }
+            submit()
+            editor.updateDraft { it.copy(name = "  ") }
+            submit()
+            assertEquals(listOf("Walk"), accepted)
+            editor.close()
+        }
+
+    @Test
+    fun rejectedInvalidPrecisionBlocksSaveAndLaunchUntilCorrected() =
+        runBlocking {
+            var writes = 0
+            val controller =
+                existingController(
+                    load = { templateWithField(numberField().copy(displayPrecision = 2)) },
+                    save = { _, _, draft, _ ->
+                        writes++
+                        template(draft)
+                    },
+                )
+            controller.awaitReady()
+            val original = controller.state.value.readyDraft()!!
+            val field = original.fields.single()
+            var launches = 0
+            controller.setDisplayPrecision(field, "9")
+            assertEquals(original, controller.state.value.readyDraft())
+            controller.submit { launches++ }
+            assertEquals(0, launches)
+            controller.requestBack { error("Discard a rejected literal only after confirmation") }
+            assertTrue(controller.state.value.discardConfirmationVisible)
+            controller.dismissDiscard()
+
+            controller.setNumberDefault(field, "0")
+            controller.save()
+            assertEquals(ActivityTemplateEditorSave.Idle, controller.state.value.save)
+            assertEquals(0, writes)
+            controller.setDisplayPrecision(field, "1")
+            controller.submit {
+                assertEquals(0L, it.fields.single().defaultNumberScaled)
+                assertEquals(1, it.fields.single().displayPrecision)
+                launches++
+            }
+            assertEquals(1, launches)
+            controller.save()
+            controller.awaitCommitted()
+            assertEquals(1, writes)
+            controller.close()
         }
 
     @Test
@@ -463,16 +526,25 @@ class ActivityTemplateEditorControllerTest {
                     .fields
                     .single()
 
-            controller.setNumberDefault(field, "1,234", ::parseLauncherNumber)
-            assertTrue(field.identity.editorKey() in controller.state.value.invalidNumberFields)
+            controller.setNumberDefault(field, "1,234")
+            assertFalse(
+                controller.state.value.numberInputs
+                    .getValue(field.identity.editorKey())
+                    .isValid,
+            )
             controller.setDisplayPrecision(field, "0")
 
             assertEquals(
                 "1,234",
-                controller.state.value.numberDefaultTexts
-                    .getValue(field.identity.editorKey()),
+                controller.state.value.numberInputs
+                    .getValue(field.identity.editorKey())
+                    .text,
             )
-            assertTrue(field.identity.editorKey() in controller.state.value.invalidNumberFields)
+            assertFalse(
+                controller.state.value.numberInputs
+                    .getValue(field.identity.editorKey())
+                    .isValid,
+            )
             assertEquals(
                 1_000,
                 controller.state.value
@@ -492,10 +564,15 @@ class ActivityTemplateEditorControllerTest {
             controller.setDisplayPrecision(field, "3")
             assertEquals(
                 "1,234",
-                controller.state.value.numberDefaultTexts
-                    .getValue(field.identity.editorKey()),
+                controller.state.value.numberInputs
+                    .getValue(field.identity.editorKey())
+                    .text,
             )
-            assertFalse(field.identity.editorKey() in controller.state.value.invalidNumberFields)
+            assertTrue(
+                controller.state.value.numberInputs
+                    .getValue(field.identity.editorKey())
+                    .isValid,
+            )
             assertEquals(
                 1_234,
                 controller.state.value
@@ -510,14 +587,19 @@ class ActivityTemplateEditorControllerTest {
                     .readyDraft()!!
                     .fields
                     .single()
-            controller.setNumberDefault(field, "", ::parseLauncherNumber)
+            controller.setNumberDefault(field, "")
             controller.setDisplayPrecision(field, "0")
             assertEquals(
                 "",
-                controller.state.value.numberDefaultTexts
-                    .getValue(field.identity.editorKey()),
+                controller.state.value.numberInputs
+                    .getValue(field.identity.editorKey())
+                    .text,
             )
-            assertFalse(field.identity.editorKey() in controller.state.value.invalidNumberFields)
+            assertTrue(
+                controller.state.value.numberInputs
+                    .getValue(field.identity.editorKey())
+                    .isValid,
+            )
             assertEquals(
                 null,
                 controller.state.value
@@ -532,14 +614,19 @@ class ActivityTemplateEditorControllerTest {
                     .readyDraft()!!
                     .fields
                     .single()
-            controller.setNumberDefault(field, "1.2345", ::parseLauncherNumber)
+            controller.setNumberDefault(field, "1.2345")
             controller.setDisplayPrecision(field, "3")
             assertEquals(
                 "1.2345",
-                controller.state.value.numberDefaultTexts
-                    .getValue(field.identity.editorKey()),
+                controller.state.value.numberInputs
+                    .getValue(field.identity.editorKey())
+                    .text,
             )
-            assertTrue(field.identity.editorKey() in controller.state.value.invalidNumberFields)
+            assertFalse(
+                controller.state.value.numberInputs
+                    .getValue(field.identity.editorKey())
+                    .isValid,
+            )
             controller.close()
         }
 
@@ -690,11 +777,15 @@ class ActivityTemplateEditorControllerTest {
                     .fields
                     .single()
             controller.setDisplayPrecision(captured, "1")
-            controller.setNumberDefault(captured, "1.23", ::parseLauncherNumber)
-            assertTrue(captured.identity.editorKey() in controller.state.value.invalidNumberFields)
+            controller.setNumberDefault(captured, "1.23")
+            assertFalse(
+                controller.state.value.numberInputs
+                    .getValue(captured.identity.editorKey())
+                    .isValid,
+            )
             controller.updateDraft { it.copy(fields = emptyList()) }
             val before = controller.state.value
-            controller.setNumberDefault(captured, "invalid", ::parseLauncherNumber)
+            controller.setNumberDefault(captured, "invalid")
             controller.setDisplayPrecision(captured, "2")
             assertEquals(before, controller.state.value)
             controller.close()
@@ -891,6 +982,7 @@ class ActivityTemplateEditorControllerTest {
                     ),
             )
         assertEquals("0 m", number.historicalDefaultLabel())
+        assertEquals("7.123 m", number.copy(defaultNumberScaled = 7_123).historicalDefaultLabel())
         assertEquals("Morning", text.historicalDefaultLabel())
         assertEquals("Out", category.historicalDefaultLabel())
     }

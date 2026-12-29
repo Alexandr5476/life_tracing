@@ -127,6 +127,30 @@ class TimerOfferNavigationTest {
         assertFalse(after())
     }
 
+    @Test
+    fun `only newer navigation in the attached stack supersedes an open from the shade`() {
+        val continuity = TimerOfferContinuity()
+        val visits = NotificationVisits()
+        val original = navigation(continuity)
+        original.attach(visits::cancelPending)
+        original.openLibrary()
+        original.openExpandedLiveSequence("id")
+        visits.request()
+        val first = requireNotNull(visits.pending)
+        original.removeExpandedLiveSequence("id")
+        assertFalse(visits.consume(first))
+
+        val replacement = navigation(continuity)
+        replacement.attach(visits::cancelPending)
+        visits.request()
+        val second = requireNotNull(visits.pending)
+        original.removeLibrary()
+        replacement.dailyDateChanged()
+        replacement.endForegroundVisit()
+        assertTrue(visits.consume(second))
+        assertFalse(visits.consume(second))
+    }
+
     private val today = DailyDateContext(LocalDate.parse("2026-11-29"), DailyDateRelation.TODAY)
     private val yesterday = DailyDateContext(today.selectedDate.minusDays(1), DailyDateRelation.PAST)
 

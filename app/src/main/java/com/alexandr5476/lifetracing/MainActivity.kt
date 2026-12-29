@@ -2,6 +2,7 @@
 
 package com.alexandr5476.lifetracing
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
@@ -34,7 +35,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalContext
@@ -54,6 +54,7 @@ import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.alexandr5476.lifetracing.daily.DailyAction
 import com.alexandr5476.lifetracing.daily.DailyRoute
+import com.alexandr5476.lifetracing.daily.SaveLiveDetails
 import com.alexandr5476.lifetracing.domain.ActivityExecutionStatistics
 import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.CompletedSequenceHistoryRoot
@@ -96,6 +97,7 @@ import com.alexandr5476.lifetracing.plan.PlanExecutionRouteSessionOwner
 import com.alexandr5476.lifetracing.plan.PlanRoute
 import com.alexandr5476.lifetracing.runtime.ActivityRuntimeAuthorization
 import com.alexandr5476.lifetracing.runtime.RuntimeAuthorizationController
+import com.alexandr5476.lifetracing.runtime.RuntimeNotificationIntents
 import com.alexandr5476.lifetracing.runtime.TimerNotificationOfferHost
 import com.alexandr5476.lifetracing.runtime.timerOfferInputBoundary
 import com.alexandr5476.lifetracing.settings.ArchivedTemplatesRoute
@@ -164,6 +166,13 @@ class MainActivity : AppCompatActivity() {
         return heldTouch || super.dispatchTouchEvent(event)
     }
 
+    internal val notificationVisits by lazy { ViewModelProvider(this)[NotificationVisits::class.java] }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == RuntimeNotificationIntents.OPEN) notificationVisits.request()
+    }
+
     private lateinit var runtimeAuthorization: ActivityRuntimeAuthorization
     private val timerOfferContinuity by lazy { ViewModelProvider(this)[TimerOfferContinuity::class.java] }
 
@@ -172,6 +181,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null &&
+            intent?.action == RuntimeNotificationIntents.OPEN
+        ) {
+            notificationVisits.request()
+        }
         runtimeAuthorization =
             (application as? LifeTracingApplication)?.createRuntimeAuthorization(this, savedInstanceState)
                 ?: ActivityRuntimeAuthorization(this, savedInstanceState)
@@ -375,7 +389,7 @@ internal fun LifeTracingApp(
             val activity = LocalActivity.current
             // The replacement wrapper can have equal destinations while owning a different controller.
             DisposableEffect(backStack, runtimeAuthorization, navigationLifecycle, activity) {
-                backStack.attach()
+                backStack.attach { (activity as? MainActivity)?.notificationVisits?.cancelPending() }
                 val stopObservingDate = controller.observeDateContext(backStack::dailyDateChanged)
                 val observer =
                     LifecycleEventObserver { _, event ->
@@ -522,6 +536,11 @@ internal fun LifeTracingApp(
                     { completePlanExecution(session, it, restoring = true) },
                 )
             }
+            val saveLive: SaveLiveDetails = { runtime, comment, values, pauseComment ->
+                runtimeGraph.saveLiveDetails(runtime, comment, values, pauseComment)
+                controller.dispatch(DailyAction.Retry)
+                notifyEditedRuntime(runtimeGraph, controller)
+            }
             val displayedRoute = backStack.lastOrNull()
             val timerVisit = backStack.visit
             val displayingSettings = displayedRoute.isSettingsRoute()
@@ -530,6 +549,7 @@ internal fun LifeTracingApp(
             val settingsBackGesture = rememberSettingsBackGesture(settingsPresentation, displayingSettings)
             var settingsVisit by rememberSaveable { mutableStateOf(0) }
             var archiveVisit by rememberSaveable { mutableStateOf(0) }
+            val settingsFocus = remember { FocusRequester() }
             var returnToDailySettings by rememberSaveable { mutableStateOf(false) }
             val settingsBack: () -> Unit = {
                 settingsPresentation.leave {
@@ -653,7 +673,6 @@ internal fun LifeTracingApp(
                     entryProvider =
                         entryProvider {
                             entry<DailyRoot> {
-                                val settingsFocus = remember { FocusRequester() }
                                 val foreground = LocalWindowInfo.current.isWindowFocused
                                 val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
                                 val lifecycleState by navigationLifecycle.currentStateAsState()
@@ -689,10 +708,6 @@ internal fun LifeTracingApp(
                                     isRouteVisible = visible,
                                     inputAllowed = inputAllowed,
                                     inputCovered = covered,
-                                    settingsModifier =
-                                        Modifier
-                                            .focusProperties { canFocus = backStack.lastOrNull() === DailyRoot }
-                                            .focusRequester(settingsFocus),
                                     onStartActivity = onStartActivity@{
                                         if (!ownsDay()) return@onStartActivity
                                         launcherSessions.acquire {
@@ -702,8 +717,6 @@ internal fun LifeTracingApp(
                                         }
                                         backStack.openStartActivity()
                                     },
-                                    onLibrary = { if (ownsDay()) backStack.openLibrary() },
-                                    onPlan = { if (ownsDay()) backStack.openPlan() },
                                     onAddRecord = { date ->
                                         if (ownsDay() && controller.dateContext.selectedDate == date) {
                                             manualEntrySessions.acquire {
@@ -750,21 +763,7 @@ internal fun LifeTracingApp(
                                         }
                                         backStack.openStartActivity()
                                     },
-                                    onSaveLive = { runtime, comment, values, pauseComment ->
-                                        runtimeGraph.saveLiveDetails(runtime, comment, values, pauseComment)
-                                        controller.dispatch(com.alexandr5476.lifetracing.daily.DailyAction.Retry)
-                                        notifyEditedRuntime(runtimeGraph, controller)
-                                    },
-                                    onStatistics = { if (ownsDay()) backStack.openStatistics() },
-                                    onSettings = {
-                                        if (backStack.lastOrNull() === DailyRoot &&
-                                            navigationLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-                                        ) {
-                                            returnToDailySettings = true
-                                            settingsVisit += 1
-                                            backStack.openSettings()
-                                        }
-                                    },
+                                    onSaveLive = saveLive,
                                     onExpandSequence = onExpandSequence@{ executionId ->
                                         if (!ownsDay()) return@onExpandSequence
                                         expandedSequenceSessions.acquire(executionId) {
@@ -1307,63 +1306,69 @@ internal fun LifeTracingApp(
                             }
                         },
                 )
-            // Keep saveable entries across navigation. A committed switch replaces the scene
-            // immediately, before a released, outgoing editor or launcher can draw an empty frame.
-            key(if (displayingSettings) SettingsRoot else displayedRoute) {
-                androidx.compose.runtime.CompositionLocalProvider(
-                    com.alexandr5476.lifetracing.daily.LocalPreviewRuntime provides runtimeGraph.coordinator,
-                    com.alexandr5476.lifetracing.daily.LocalGroupRepository provides runtimeGraph.coordinator.preview,
-                ) {
-                    Box(Modifier.weight(1f).fillMaxSize()) {
-                        NavDisplay(
-                            entries = entries,
-                            modifier =
-                                Modifier.fillMaxSize().timerOfferInputBoundary(
-                                    timerVisit.blockingInput,
-                                    backStack,
-                                ),
-                            onBack = handleBack,
-                            transitionSpec = { lifeTracingNavigationTransition() },
-                            popTransitionSpec = { lifeTracingNavigationTransition() },
-                            predictivePopTransitionSpec = { _ -> lifeTracingNavigationTransition() },
-                        )
-                        SnackbarHost(feedback, Modifier.align(Alignment.BottomCenter))
+            // All destinations share one input boundary and one tab bar. Replacing the bar on a
+            // Day transition would invalidate the virtual node still focused by a screen reader.
+            Column(
+                Modifier.weight(1f).fillMaxSize().timerOfferInputBoundary(timerVisit.blockingInput, backStack),
+            ) {
+                // Keep saveable entries across navigation. A committed switch replaces the scene
+                // immediately, before a released, outgoing editor or launcher can draw an empty frame.
+                key(if (displayingSettings) SettingsRoot else displayedRoute) {
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        com.alexandr5476.lifetracing.daily.LocalPreviewRuntime provides runtimeGraph.coordinator,
+                        com.alexandr5476.lifetracing.daily.LocalGroupRepository provides
+                            runtimeGraph.coordinator.preview,
+                    ) {
+                        Box(Modifier.weight(1f).fillMaxSize()) {
+                            NavDisplay(
+                                entries = entries,
+                                modifier = Modifier.fillMaxSize(),
+                                onBack = handleBack,
+                                transitionSpec = { lifeTracingNavigationTransition() },
+                                popTransitionSpec = { lifeTracingNavigationTransition() },
+                                predictivePopTransitionSpec = { _ -> lifeTracingNavigationTransition() },
+                            )
+                            SnackbarHost(feedback, Modifier.align(Alignment.BottomCenter))
+                        }
                     }
                 }
-            }
-            val tab =
-                when (displayedRoute) {
-                    SettingsRoot -> PrimaryTab.SETTINGS
-                    PlanRoot -> PrimaryTab.PLAN
-                    StatisticsRoot -> PrimaryTab.STATISTICS
-                    LibraryRoot -> PrimaryTab.LIBRARY
-                    else -> null
-                }
-            val conflictLauncher = launcherSessions.activeSession?.takeIf { displayedRoute === StartActivityRoot }
-            val conflictPlan =
-                planExecutionSessions.activeSession?.takeIf {
-                    (displayedRoute as? PlanExecutionRoot)?.matches(it) == true
-                }
-            val conflictVisible =
-                conflictLauncher
-                    ?.controller
-                    ?.state
-                    ?.collectAsState()
-                    ?.value
-                    ?.command is LauncherCommandState.Conflict ||
-                    conflictPlan
+                val tab =
+                    when (displayedRoute) {
+                        DailyRoot -> PrimaryTab.DAY
+                        SettingsRoot -> PrimaryTab.SETTINGS
+                        PlanRoot -> PrimaryTab.PLAN
+                        StatisticsRoot -> PrimaryTab.STATISTICS
+                        LibraryRoot -> PrimaryTab.LIBRARY
+                        else -> null
+                    }
+                val conflictLauncher = launcherSessions.activeSession?.takeIf { displayedRoute === StartActivityRoot }
+                val conflictPlan =
+                    planExecutionSessions.activeSession?.takeIf {
+                        (displayedRoute as? PlanExecutionRoot)?.matches(it) == true
+                    }
+                val conflictVisible =
+                    conflictLauncher
                         ?.controller
                         ?.state
                         ?.collectAsState()
                         ?.value
-                        ?.command is
-                        PlanExecutionCommandState.Conflict
-            if (tab != null || conflictVisible) {
-                PrimaryTabs(tab) { next ->
-                    if (backStack.lastOrNull() === displayedRoute &&
-                        backStack.owns(timerVisit) &&
-                        !timerVisit.blockingInput
-                    ) {
+                        ?.command is LauncherCommandState.Conflict ||
+                        conflictPlan
+                            ?.controller
+                            ?.state
+                            ?.collectAsState()
+                            ?.value
+                            ?.command is
+                            PlanExecutionCommandState.Conflict
+                if (tab != null || conflictVisible) {
+                    val allowed =
+                        timerVisit.inputAdmission {
+                            backStack.lastOrNull() === displayedRoute &&
+                                backStack.owns(timerVisit) &&
+                                navigationLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                        }
+                    PrimaryTabs(tab, Modifier.focusRequester(settingsFocus)) { next ->
+                        if (!allowed()) return@PrimaryTabs
                         if (conflictLauncher != null) {
                             if (launcherSessions.activeSession !== conflictLauncher ||
                                 conflictLauncher.controller.state.value.command !is LauncherCommandState.Conflict
@@ -1381,12 +1386,13 @@ internal fun LifeTracingApp(
                             planExecutionSessions.release(conflictPlan)
                         }
                         if (displayedRoute === StatisticsRoot) statisticsOwner.onRouteExited()
-                        backStack.removeAt(backStack.lastIndex)
+                        if (displayedRoute !== DailyRoot) backStack.removeAt(backStack.lastIndex)
                         if (conflictVisible) {
                             while (backStack.size > 1 && backStack.lastOrNull() !== DailyRoot) {
                                 backStack.removeAt(backStack.lastIndex)
                             }
                         }
+                        returnToDailySettings = next == PrimaryTab.SETTINGS && displayedRoute === DailyRoot
                         when (next) {
                             PrimaryTab.SETTINGS -> {
                                 settingsVisit += 1
@@ -1400,6 +1406,13 @@ internal fun LifeTracingApp(
                     }
                 }
             }
+            NotificationDestination(
+                runtimeGraph,
+                backStack,
+                closeExpanded,
+                statisticsOwner::onRouteExited,
+                saveLive,
+            )
             if (runtimeAuthorization != null) {
                 TimerNotificationOfferHost(runtimeGraph, runtimeAuthorization, backStack, timerVisit)
             }

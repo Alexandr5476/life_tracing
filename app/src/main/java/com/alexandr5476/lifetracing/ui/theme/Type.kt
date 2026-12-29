@@ -4,13 +4,16 @@ import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.sp
 
 /**
  * Inter remains the reference typeface. System sans-serif is used until a reproducible, licensed font source is added.
  */
+private val contentStyle = TextStyle(textDirection = TextDirection.ContentOrLtr)
+
 private val displayTextStyle =
-    TextStyle(
+    contentStyle.copy(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 32.sp,
@@ -19,7 +22,7 @@ private val displayTextStyle =
     )
 
 private val headlineTextStyle =
-    TextStyle(
+    contentStyle.copy(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 20.sp,
@@ -28,7 +31,7 @@ private val headlineTextStyle =
     )
 
 private val titleTextStyle =
-    TextStyle(
+    contentStyle.copy(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
         fontSize = 16.sp,
@@ -36,7 +39,7 @@ private val titleTextStyle =
     )
 
 private val bodyLargeTextStyle =
-    TextStyle(
+    contentStyle.copy(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 16.sp,
@@ -44,7 +47,7 @@ private val bodyLargeTextStyle =
     )
 
 private val bodyMediumTextStyle =
-    TextStyle(
+    contentStyle.copy(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
@@ -52,7 +55,7 @@ private val bodyMediumTextStyle =
     )
 
 private val labelMediumTextStyle =
-    TextStyle(
+    contentStyle.copy(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
@@ -61,7 +64,7 @@ private val labelMediumTextStyle =
     )
 
 private val labelSmallTextStyle =
-    TextStyle(
+    contentStyle.copy(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,

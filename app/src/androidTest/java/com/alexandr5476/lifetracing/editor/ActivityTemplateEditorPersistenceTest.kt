@@ -17,6 +17,7 @@ import com.alexandr5476.lifetracing.domain.ActivityTemplateSettings
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.FolderId
+import com.alexandr5476.lifetracing.domain.HistoricalFieldDecision
 import com.alexandr5476.lifetracing.domain.LibraryKindFilter
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.TagId
@@ -437,7 +438,15 @@ class ActivityTemplateEditorPersistenceTest {
                     presentation.fields.single { it.type == CustomFieldType.NUMBER }.name,
                 )
 
-                saveThroughEditor(scope, authoring, templateId, createdAt.plusSeconds(3)) { draft ->
+                val edit =
+                    editor(
+                        scope,
+                        authoring,
+                        ActivityTemplateEditorTarget.Existing(templateId),
+                        createdAt.plusSeconds(3),
+                    )
+                edit.awaitReady()
+                edit.updateDraft { draft ->
                     draft.copy(
                         name = "$prefix edited",
                         fields =
@@ -450,6 +459,27 @@ class ActivityTemplateEditorPersistenceTest {
                             },
                     )
                 }
+                edit.save()
+                val awaiting = withTimeout(5_000) { edit.state.first { it.save != ActivityTemplateEditorSave.Saving } }
+                val review =
+                    checkNotNull(awaiting.historyReview) { "Expected a choice for the new unit, got ${awaiting.save}" }
+                assertEquals(1, review.executionCount)
+                val meters = review.defaults.single()
+                assertEquals("m", meters.unit)
+                assertEquals(12_345L, meters.defaultNumberScaled)
+                assertEquals(presentation, reloadedAuthoring.getActivityTemplate(templateId))
+                edit.resolveHistory(
+                    review,
+                    HistoricalFieldDecision(
+                        review,
+                        mapOf(
+                            (meters.identity as DraftIdentity.New).key to false,
+                        ),
+                    ),
+                )
+                val done = withTimeout(5_000) { edit.state.first { it.save != ActivityTemplateEditorSave.Saving } }
+                assertEquals(ActivityTemplateEditorSave.Committed, done.save)
+                edit.close()
 
                 val freshAuthoring = TemplateAuthoringRepository.create(context)
                 val freshLibrary = LibraryRepository.create(context)
@@ -479,11 +509,17 @@ class ActivityTemplateEditorPersistenceTest {
                 assertTrue(freshLibrary.getRoot().pinned.any { it.id == libraryAfterEdit.id })
 
                 val historical = requireNotNull(HistoryReadRepository.create(context).getActivityDetail(execution.id))
-                assertEquals(originalDraft.name, historical.root.title)
+                assertEquals(edited.name, historical.root.title)
                 assertEquals(TimeTrackingMode.NO_LIVE_TRACKING, historical.root.timeTrackingMode)
                 assertEquals(settings, historical.settings)
-                val historicalNumber = historical.fields.single { it.type == CustomFieldType.NUMBER }
-                assertEquals("kg", historicalNumber.unit)
+                val numbers = historical.fields.filter { it.type == CustomFieldType.NUMBER }
+                assertEquals(2, numbers.size)
+                val historicalNumber = numbers.single { it.unit == "kg" }
+                assertEquals(ActivityHistoryActualValue.Number(12_345), historicalNumber.actualValue)
+                val laterNumber = numbers.single { it.unit == "m" }
+                assertNotEquals(historicalNumber.id, laterNumber.id)
+                assertEquals(ActivityHistoryConfiguredValue.Missing, laterNumber.configuredValue)
+                assertEquals(ActivityHistoryActualValue.Missing, laterNumber.actualValue)
                 assertEquals(ActivityHistoryConfiguredValue.Number(12_345), historicalNumber.configuredValue)
                 assertEquals("Distance", historicalNumber.name)
             } finally {

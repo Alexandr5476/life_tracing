@@ -55,10 +55,19 @@ class LocalizedResourceContractTest {
     @Test
     fun dailyAndLiveSequenceDurationLabelsHandleSingularValues() {
         val english = productionResources("values")
-        val minutes = english.getValue("daily_duration_minutes").forms.getValue("text")
-        val seconds = english.getValue("daily_duration_seconds").forms.getValue("text")
-        assertEquals("Hours: 1, minutes: 1", String.format(Locale.US, minutes, 1L, 1L))
-        assertEquals("Hours: 1, minutes: 1, seconds: 1", String.format(Locale.US, seconds, 1L, 1L, 1L))
+        for (unit in listOf("hour", "minute", "second")) {
+            val forms = english.getValue("spoken_${unit}s").forms
+            assertEquals("1 $unit", String.format(Locale.US, forms.getValue("one"), 1L))
+            assertEquals("0 ${unit}s", String.format(Locale.US, forms.getValue("other"), 0L))
+        }
+    }
+
+    @Test
+    fun oneStepProgressKeepsBothCountsWithoutAPluralForOne() {
+        val pattern = productionResources("values").getValue("live_progress").forms.getValue("text")
+        val progress = String.format(Locale.US, pattern, 0, 1)
+        assertEquals(listOf("0", "1"), Regex("[0-9]+").findAll(progress).map { it.value }.toList())
+        assertTrue("1 steps" !in progress, progress)
     }
 
     @Test

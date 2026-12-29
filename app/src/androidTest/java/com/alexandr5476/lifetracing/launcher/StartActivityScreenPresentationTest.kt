@@ -3,6 +3,7 @@ package com.alexandr5476.lifetracing.launcher
 import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -28,6 +29,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
@@ -54,6 +56,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityLaunchMainValue
 import com.alexandr5476.lifetracing.domain.ActivityTemplate
@@ -77,7 +81,7 @@ import com.alexandr5476.lifetracing.ui.assertTextFitsLayout
 import com.alexandr5476.lifetracing.ui.onLazyNode
 import com.alexandr5476.lifetracing.ui.renderedTextLayout
 import com.alexandr5476.lifetracing.ui.revealInViewport
-import com.alexandr5476.lifetracing.ui.shortClock
+import com.alexandr5476.lifetracing.ui.spokenDuration
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -102,21 +106,45 @@ class StartActivityScreenPresentationTest {
     @Test
     fun searchKeepsFocusWhenTypingAfterATap() {
         val interaction = StartActivityRouteInteraction()
+        val found = trackable("Read").copy(timeTrackingMode = TimeTrackingMode.STOPWATCH)
         var state by mutableStateOf(homeState(emptyList()))
         lateinit var inputModes: InputModeManager
         composeTestRule.setContent {
             inputModes = LocalInputModeManager.current
             LifeTracingTheme {
-                StartActivityScreen(state, { action ->
-                    if (action is StartActivityAction.Search) state = state.copy(searchQuery = action.query)
-                }, interaction)
+                // Available space above a software keyboard in a compact, 320 dp wide window.
+                Box(Modifier.width(320.dp).height(250.dp)) {
+                    StartActivityScreen(state, { action ->
+                        if (action is StartActivityAction.Search) {
+                            state = state.copy(searchQuery = action.query, search = LauncherLoad.Content(listOf(found)))
+                        }
+                    }, interaction)
+                }
             }
         }
         val field = composeTestRule.onNode(hasSetTextAction())
         field.performTouchInput { click() }.assertIsFocused()
+        val window = composeTestRule.activity.window.decorView
+
+        fun keyboardVisible() =
+            composeTestRule.runOnIdle {
+                ViewCompat.getRootWindowInsets(window)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            }
+        composeTestRule.waitUntil(5_000) { keyboardVisible() }
         composeTestRule.runOnIdle { inputModes.requestInputMode(InputMode.Keyboard) }
         field.assertIsFocused().performTextInput("Read")
         composeTestRule.runOnIdle { assertEquals("Read", state.searchQuery) }
+        val label = composeTestRule.activity.getString(R.string.creation_start_named, found.name)
+        val play = composeTestRule.onNodeWithContentDescription(label).assertIsDisplayed()
+        val bounds = play.fetchSemanticsNode().touchBoundsInRoot
+        val minimum = 48 * composeTestRule.activity.resources.displayMetrics.density - 1
+        assertTrue("First result under the creation actions: $bounds", bounds.height >= minimum)
+        field.assertIsFocused()
+        keyboardInput.closeKeyboard(field)
+        composeTestRule.waitUntil(5_000) { !keyboardVisible() }
+        field.assertTextContains("Read")
+        composeTestRule.onNodeWithTag("launcher-create-template").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("launcher-create-sequence").assertIsDisplayed()
     }
 
     @Test
@@ -153,7 +181,7 @@ class StartActivityScreenPresentationTest {
         composeTestRule.setContent {
             LifeTracingTheme { StartActivityScreen(state, actions::add, interaction) }
         }
-        listOf(R.string.launcher_title, R.string.launcher_recent, R.string.launcher_pinned).forEach { id ->
+        listOf(R.string.launcher_title, R.string.launcher_recent, R.string.library_pinned).forEach { id ->
             composeTestRule.onNodeWithText(text(id)).assertDoesNotExist()
         }
         composeTestRule.onNodeWithText(text(R.string.launcher_browse)).assertDoesNotExist()
@@ -161,8 +189,8 @@ class StartActivityScreenPresentationTest {
         state = state.copy(oneOff = OneOffDraft(name = "One off", mode = TimeTrackingMode.TIMER))
         composeTestRule
             .onLazyNode(
-                hasText(text(R.string.launcher_one_off_timer), substring = true) and
-                    SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button),
+                hasText(text(R.string.launcher_one_off_timer)) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton),
             ).assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
             .performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(StartActivityAction.EditOneOffMode(TimeTrackingMode.TIMER), actions.single())
@@ -281,11 +309,11 @@ class StartActivityScreenPresentationTest {
             .assertIsDisplayed()
         composeTestRule
             .onAllNodesWithText(
-                text(R.string.launcher_activity),
+                text(R.string.library_activity),
             ).assertCountEquals(1)
         composeTestRule
             .onAllNodesWithText(
-                text(R.string.launcher_sequence),
+                text(R.string.library_sequence),
             ).assertCountEquals(1)
         composeTestRule
             .onNodeWithText(text(R.string.launcher_recent_empty))
@@ -470,7 +498,7 @@ class StartActivityScreenPresentationTest {
         composeTestRule.onNodeWithText("Cancel").performClick()
         hostGeneration++
         composeTestRule.onNodeWithText("Complete").assertDoesNotExist()
-        val searchLabel = text(R.string.launcher_search_hint)
+        val searchLabel = text(R.string.library_search_hint)
         val searchInput = composeTestRule.onLazyNode(hasContentDescription(searchLabel) and hasSetTextAction())
         searchInput.assertIsEnabled()
         composeTestRule.runOnIdle {
@@ -728,7 +756,8 @@ class StartActivityScreenPresentationTest {
             )
         var state by mutableStateOf(StartActivityState(options = LauncherLoad.Content(draft)))
         val interaction = StartActivityRouteInteraction()
-        composeTestRule.setContent { LifeTracingTheme { StartActivityScreen(state, {}, interaction) } }
+        val actions = mutableListOf<StartActivityAction>()
+        composeTestRule.setContent { LifeTracingTheme { StartActivityScreen(state, actions::add, interaction) } }
 
         val firstLabel =
             composeTestRule.activity.getString(
@@ -740,11 +769,9 @@ class StartActivityScreenPresentationTest {
                 com.alexandr5476.lifetracing.R.string.manual_history_second_occurrence,
                 "UTC${offsets[1].id}",
             )
-        composeTestRule.onNodeWithText(secondLabel + " \u2713").revealInViewport().assertIsDisplayed()
-        composeTestRule.onNodeWithText(firstLabel).revealInViewport().assertIsDisplayed()
-        composeTestRule.onNodeWithText(firstLabel + " \u2713").assertDoesNotExist()
-        composeTestRule.onNodeWithText(secondLabel).assertDoesNotExist()
-        composeTestRule.onAllNodesWithText("\u2713", substring = true).assertCountEquals(1)
+        assertChoicePair(secondLabel, firstLabel)
+        composeTestRule.onNodeWithText(firstLabel).performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(StartActivityAction.ChooseOptionStartOffset(offsets[0]), actions.single())
 
         state =
             state.copy(
@@ -758,11 +785,18 @@ class StartActivityScreenPresentationTest {
                         ),
                     ),
             )
-        composeTestRule.onNodeWithText(firstLabel + " \u2713").revealInViewport().assertIsDisplayed()
-        composeTestRule.onNodeWithText(secondLabel).revealInViewport().assertIsDisplayed()
-        composeTestRule.onNodeWithText(secondLabel + " \u2713").assertDoesNotExist()
-        composeTestRule.onNodeWithText(firstLabel).assertDoesNotExist()
-        composeTestRule.onAllNodesWithText("\u2713", substring = true).assertCountEquals(1)
+        assertChoicePair(firstLabel, secondLabel)
+        composeTestRule.onNodeWithText(secondLabel).performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(StartActivityAction.ChooseOptionEndOffset(offsets[1]), actions.last())
+    }
+
+    private fun assertChoicePair(
+        selected: String,
+        other: String,
+    ) {
+        val option = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
+        composeTestRule.onLazyNode(hasText(selected) and option).assertIsDisplayed().assertIsSelected()
+        composeTestRule.onLazyNode(hasText(other) and option).assertIsDisplayed().assertIsNotSelected()
     }
 
     @Test
@@ -786,13 +820,12 @@ class StartActivityScreenPresentationTest {
         assertFalse(draft.values.getValue(field.id).missing)
         var state by mutableStateOf(StartActivityState(options = LauncherLoad.Content(draft)))
         val interaction = StartActivityRouteInteraction()
-        composeTestRule.setContent { LifeTracingTheme { StartActivityScreen(state, {}, interaction) } }
+        val actions = mutableListOf<StartActivityAction>()
+        composeTestRule.setContent { LifeTracingTheme { StartActivityScreen(state, actions::add, interaction) } }
 
-        composeTestRule.onNodeWithText(chosen.label + " \u2713").revealInViewport().assertIsDisplayed()
-        composeTestRule.onNodeWithText(other.label).revealInViewport().assertIsDisplayed()
-        composeTestRule.onNodeWithText(other.label + " \u2713").assertDoesNotExist()
-        composeTestRule.onNodeWithText(chosen.label).assertDoesNotExist()
-        composeTestRule.onAllNodesWithText("\u2713", substring = true).assertCountEquals(1)
+        assertChoicePair(chosen.label, other.label)
+        composeTestRule.onNodeWithText(other.label).performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(StartActivityAction.ChooseOptionCategory(field.id, other.id), actions.single())
 
         state =
             state.copy(
@@ -801,9 +834,9 @@ class StartActivityScreenPresentationTest {
                         draft.copy(values = mapOf(field.id to draft.values.getValue(field.id).copy(missing = true))),
                     ),
             )
-        composeTestRule.onNodeWithText(chosen.label).revealInViewport().assertIsDisplayed()
-        composeTestRule.onNodeWithText(other.label).revealInViewport().assertIsDisplayed()
-        composeTestRule.onAllNodesWithText("\u2713", substring = true).assertCountEquals(0)
+        listOf(chosen.label, other.label).forEach { label ->
+            composeTestRule.onLazyNode(hasText(label) and hasClickAction()).assertIsDisplayed().assertIsNotSelected()
+        }
     }
 
     @Test
@@ -815,8 +848,18 @@ class StartActivityScreenPresentationTest {
         var state by mutableStateOf(homeState(listOf(activity, sequence), emptyList()))
         composeTestRule.setContent { LifeTracingTheme { StartActivityScreen(state, actions::add, interaction) } }
         keyboardInput.enter()
-        val activityAction = hasText("Same") and hasText(text(R.string.launcher_activity)) and hasClickAction()
-        val sequenceAction = hasText("Same") and hasText(text(R.string.launcher_sequence)) and hasClickAction()
+        val activityAction = hasText("Same") and hasText(text(R.string.library_activity)) and hasClickAction()
+        val sequenceAction = hasText("Same") and hasText(text(R.string.library_sequence)) and hasClickAction()
+        for ((action, kind) in listOf(
+            activityAction to R.string.library_activity,
+            sequenceAction to R.string.library_sequence,
+        )) {
+            val target = composeTestRule.onNode(action).fetchSemanticsNode().config
+            assertTrue(
+                "Namesakes must retain their kind in the spoken label",
+                target[SemanticsProperties.StateDescription].contains(text(kind)),
+            )
+        }
         composeTestRule.onNode(activityAction).performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
         composeTestRule.runOnIdle { assertEquals(emptyList<StartActivityAction>(), actions) }
         composeTestRule.onNode(activityAction).performSemanticsAction(SemanticsActions.OnClick)
@@ -1026,7 +1069,7 @@ class StartActivityScreenPresentationTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, false))
         val missing =
             composeTestRule.activity.getString(
-                R.string.launcher_field_action,
+                R.string.field_value,
                 "Mood",
                 text(R.string.manual_history_restore_value),
             )
@@ -1079,6 +1122,7 @@ class StartActivityScreenPresentationTest {
         val interaction = StartActivityRouteInteraction()
         composeTestRule.setContent { LifeTracingTheme { StartActivityScreen(state, actions::add, interaction) } }
         keyboardInput.enter()
+        composeTestRule.onNodeWithText(zone.id, substring = true).assertExists()
         for ((timestamp, start) in listOf(
             R.string.manual_history_started to true,
             R.string.manual_history_completed to false,
@@ -1097,7 +1141,7 @@ class StartActivityScreenPresentationTest {
                     )
                 val label =
                     composeTestRule.activity.getString(
-                        R.string.launcher_offset_choice,
+                        R.string.offset_choice,
                         text(timestamp),
                         occurrence,
                     )
@@ -1128,7 +1172,7 @@ class StartActivityScreenPresentationTest {
             )
         val startSecond =
             composeTestRule.activity.getString(
-                R.string.launcher_offset_choice,
+                R.string.offset_choice,
                 text(R.string.manual_history_started),
                 composeTestRule.activity.getString(R.string.manual_history_second_occurrence, "UTC${offsets[1].id}"),
             )
@@ -1201,9 +1245,18 @@ class StartActivityScreenPresentationTest {
                 .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
         val config = timer.fetchSemanticsNode().config
         val visual = config[SemanticsProperties.Text].single().text
-        val remaining = visual.substringAfterLast(' ')
+        val context = composeTestRule.activity
+        val remaining =
+            (0L..30L).single {
+                visual == context.getString(R.string.launcher_countdown, context.getString(R.string.record_seconds, it))
+            }
         assertEquals(
-            listOf(composeTestRule.activity.getString(R.string.launcher_countdown_remaining, remaining)),
+            listOf(
+                context.getString(
+                    R.string.launcher_countdown_remaining,
+                    context.resources.spokenDuration(Duration.ofSeconds(remaining)),
+                ),
+            ),
             config[SemanticsProperties.ContentDescription],
         )
         var node: androidx.compose.ui.semantics.SemanticsNode? = timer.fetchSemanticsNode()
@@ -1237,7 +1290,10 @@ class StartActivityScreenPresentationTest {
             )
         composeTestRule
             .onNodeWithContentDescription(
-                composeTestRule.activity.getString(R.string.launcher_countdown_remaining, "0:00"),
+                composeTestRule.activity.getString(
+                    R.string.launcher_countdown_remaining,
+                    composeTestRule.activity.resources.spokenDuration(Duration.ZERO),
+                ),
             ).assertIsDisplayed()
         composeTestRule.onNodeWithText(text(R.string.launcher_preflight)).assertIsDisplayed()
         composeTestRule.onNodeWithText(text(R.string.launcher_committed)).assertDoesNotExist()
@@ -1360,10 +1416,15 @@ class StartActivityScreenPresentationTest {
         }
         for (instant in listOf(at.plusSeconds(18), preflight.endsAt, preflight.endsAt.plusSeconds(5))) {
             composeTestRule.runOnIdle { now = instant }
-            val remaining = if (instant < preflight.endsAt) "0:12" else "0:00"
-            assertEquals(remaining, shortClock(preflight.remainingAt(instant)))
+            val seconds = if (instant < preflight.endsAt) 12L else 0L
+            val remaining = composeTestRule.activity.getString(R.string.record_seconds, seconds)
+            assertEquals(Duration.ofSeconds(seconds), preflight.remainingAt(instant))
             val visual = composeTestRule.activity.getString(R.string.launcher_countdown, remaining)
-            val spoken = composeTestRule.activity.getString(R.string.launcher_countdown_remaining, remaining)
+            val spoken =
+                composeTestRule.activity.getString(
+                    R.string.launcher_countdown_remaining,
+                    composeTestRule.activity.resources.spokenDuration(Duration.ofSeconds(seconds)),
+                )
             val timer =
                 composeTestRule
                     .onNodeWithText(visual)
@@ -1531,7 +1592,7 @@ class StartActivityScreenPresentationTest {
                             R.string.manual_history_second_occurrence
                         }
                     return label(
-                        R.string.launcher_offset_choice,
+                        R.string.offset_choice,
                         label(R.string.manual_history_started),
                         label(occurrence, "UTC${offsets[index].id}"),
                     )

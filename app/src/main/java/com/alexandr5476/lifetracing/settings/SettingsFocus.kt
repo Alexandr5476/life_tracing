@@ -2,10 +2,6 @@
 
 package com.alexandr5476.lifetracing.settings
 
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.indication
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -29,15 +25,17 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.runtime.RuntimeCapabilityPublication
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
+import com.alexandr5476.lifetracing.ui.components.readingFocus
 
 internal const val SETTINGS_BACK = "settings-back"
 internal const val SETTINGS_ARCHIVE = "settings-archived-templates"
+internal const val SETTINGS_MEASUREMENT = "settings-continuous-measurement"
 internal const val SETTINGS_RELOAD = "settings-reload"
 internal const val SETTINGS_RETRY = "settings-retry"
+
+private val independentTargets = setOf(SETTINGS_ARCHIVE, SETTINGS_MEASUREMENT)
 
 internal fun SettingsChange.retryFocusKey(): String = "$SETTINGS_RETRY:${optionFocusKey()}"
 
@@ -108,14 +106,10 @@ internal class SettingsFocus(
     private var restoringSavedFocus = preferred.value != null
 
     @Composable
-    fun headingTarget(id: String): Modifier {
-        val interactions = remember { MutableInteractionSource() }
-        return target(id)
+    fun headingTarget(id: String): Modifier =
+        target(id)
             .testTag(id)
-            .semantics { heading() }
-            .indication(interactions, ripple())
-            .focusable(interactionSource = interactions)
-    }
+            .readingFocus()
 
     @Composable
     fun target(
@@ -143,9 +137,9 @@ internal class SettingsFocus(
                 if (it.isFocused) {
                     if (traversalOrigin != null && traversalOrigin != id && restoring == null) userInteraction(id)
                     active = id
-                    // Compose can land on the heading when a pending write disables its options.
+                    // Landing on a fallback while a write is pending does not change the user’s choice.
                     val restoringFocus = restoring == id || restoringSavedFocus || capabilityTarget.value != null
-                    if (id != SETTINGS_ARCHIVE && !restoringFocus) {
+                    if (id !in independentTargets && !restoringFocus) {
                         preferred.value = id
                     }
                 } else if (active == id) {
@@ -194,20 +188,16 @@ internal class SettingsFocus(
         }
     }
 
-    fun preferArchive() {
-        leaveCapability()
-        preferred.value = SETTINGS_ARCHIVE
-    }
-
     fun keyboardTraversal(keyDown: Boolean) {
-        traversalOrigin = active.takeIf { keyDown && capabilityTarget.value != null }
+        val origin = active.takeIf { keyDown }
+        // Traversal can wrap back to the only enabled target without a focus change.
+        if (origin != null && origin in independentTargets) userInteraction(origin)
+        traversalOrigin = origin
     }
 
     fun userInteraction(id: String) {
-        if (capabilityTarget.value != null) {
-            leaveCapability()
-            preferred.value = id
-        }
+        leaveCapability()
+        preferred.value = id
     }
 
     fun leaveCapability() {
@@ -219,13 +209,14 @@ internal class SettingsFocus(
 
 private fun SettingsState.focusAfterPublication(previous: String): String {
     val retry = failure?.retryFocusKey()
+    // A retry belongs to its option. Successful publication removes only the temporary target.
+    val option = previous.removePrefix("$SETTINGS_RETRY:")
     return when {
-        previous == SETTINGS_BACK || previous == SETTINGS_ARCHIVE -> previous
+        previous in independentTargets -> previous
         readFailed -> SETTINGS_RELOAD
         !ready || pending != null -> SETTINGS_ARCHIVE
-        previous == SETTINGS_RELOAD || previous.startsWith("$SETTINGS_RETRY:") ->
-            previous.takeIf { it == retry } ?: SETTINGS_ARCHIVE
-        retry != null && failure.optionFocusKey() == previous -> retry
-        else -> previous
+        previous == SETTINGS_RELOAD -> SETTINGS_ARCHIVE
+        retry != null && failure.optionFocusKey() == option -> retry
+        else -> option
     }
 }

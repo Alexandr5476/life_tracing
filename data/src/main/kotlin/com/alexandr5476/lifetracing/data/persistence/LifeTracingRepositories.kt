@@ -27,5 +27,5 @@ class LifeTracingRepositories internal constructor(
     val history = HistoryReadRepository(database)
     val sequenceHistoryCommands = SequenceHistoryCommandRepository(database)
     val statistics = StatisticsRepository(database) { StatisticsSeriesId(UUID.randomUUID().toString()) }
-    val preview = PreviewRepository(database)
+    val preview = PreviewRepository(database, live, activityCommands)
 }

@@ -3,7 +3,7 @@ package com.alexandr5476.lifetracing.ui.appearance
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
-import com.alexandr5476.lifetracing.daily.timelineSecondaryColor
+import com.alexandr5476.lifetracing.live.timelineSecondaryColor
 import com.alexandr5476.lifetracing.ui.HistoricalRange
 import com.alexandr5476.lifetracing.ui.theme.AccentPaletteId
 import com.alexandr5476.lifetracing.ui.theme.toAccentPalette

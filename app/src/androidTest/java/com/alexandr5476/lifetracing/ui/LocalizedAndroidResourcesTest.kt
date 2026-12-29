@@ -8,6 +8,7 @@ import com.alexandr5476.lifetracing.R
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -23,6 +24,7 @@ class LocalizedAndroidResourcesTest {
         assertEquals("Завершить шаг", russian.getString(R.string.daily_complete_step))
         assertEquals("Current step 2: Tempo 42", english.getString(R.string.daily_current_occurrence, 2, "Tempo 42"))
         assertEquals("Текущий шаг 2: Tempo 42", russian.getString(R.string.daily_current_occurrence, 2, "Tempo 42"))
+        assertDurationLabels(english, russian)
         assertEquals("Retry change", english.getString(R.string.settings_retry))
         assertEquals("Повторить изменение", russian.getString(R.string.settings_retry))
         assertSettingsRetry(english, "Could not change Interface size: 120%.", "Retry Interface size: 120%")
@@ -35,13 +37,22 @@ class LocalizedAndroidResourcesTest {
 
     @Test
     fun archivedTemplateCountsSelectEnglishAndRussianGrammaticalForms() {
-        val counts = listOf(1, 2, 5, 21)
+        val counts = listOf(0, 1, 2, 5, 11, 21, 22, 25)
         assertEquals(
-            listOf("1 archived template", "2 archived templates", "5 archived templates", "21 archived templates"),
+            counts.map { if (it == 1) "1 archived item" else "$it archived items" },
             archivedCounts(resources("en-US"), counts),
         )
         assertEquals(
-            listOf("В архиве 1 шаблон", "В архиве 2 шаблона", "В архиве 5 шаблонов", "В архиве 21 шаблон"),
+            listOf(
+                "В архиве 0 элементов",
+                "В архиве 1 элемент",
+                "В архиве 2 элемента",
+                "В архиве 5 элементов",
+                "В архиве 11 элементов",
+                "В архиве 21 элемент",
+                "В архиве 22 элемента",
+                "В архиве 25 элементов",
+            ),
             archivedCounts(resources("ru-RU"), counts),
         )
     }
@@ -58,6 +69,22 @@ class LocalizedAndroidResourcesTest {
             listOf("1:30 (UTC-04:00, America/New_York)", "1:30 (UTC-05:00, America/New_York)"),
             russian.map { it.removePrefix("0") },
         )
+    }
+
+    private fun assertDurationLabels(
+        english: Resources,
+        russian: Resources,
+    ) {
+        val mixed = Duration.ofHours(1).plusMinutes(2).plusMillis(5599)
+        assertEquals("1 hour, 2 minutes, 5 seconds", english.spokenDuration(mixed))
+        assertEquals("1 час, 2 минуты, 5 секунд", russian.spokenDuration(mixed))
+        assertEquals("1 час, 2 минуты", russian.spokenDuration(mixed, showSeconds = false))
+        assertEquals("0 секунд", russian.spokenDuration(Duration.ZERO))
+        assertEquals("0 minutes", english.spokenDuration(Duration.ofSeconds(59), showSeconds = false))
+        assertEquals("11 часов", russian.spokenDuration(Duration.ofHours(11)))
+        assertEquals("21 секунда", russian.spokenDuration(Duration.ofSeconds(21)))
+        assertEquals("2147483721 час", russian.spokenDuration(Duration.ofHours(2_147_483_721L)))
+        assertEquals("2147483701 hours", english.spokenDuration(Duration.ofHours(2_147_483_701L)))
     }
 
     private fun assertSettingsRetry(

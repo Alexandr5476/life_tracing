@@ -41,6 +41,7 @@ enum class StartOptionsIssue {
 
 data class StartOptionsDraft(
     val template: ActivityTemplate,
+    val zoneId: ZoneId,
     val startedText: String,
     val completedText: String,
     val startedOffset: ZoneOffset? = null,
@@ -89,13 +90,17 @@ internal sealed interface StartOptionsValidation {
     ) : StartOptionsValidation
 }
 
+/** Capture once at Room's millisecond precision. Display rounding belongs to the input control. */
+internal fun Instant.optionTime(zone: ZoneId) = Instant.ofEpochMilli(toEpochMilli()).toHistoricalLocalDateTime(zone)
+
 internal fun ActivityTemplate.initialStartOptions(
     now: Instant,
     zone: ZoneId,
 ): StartOptionsDraft {
-    val local = now.truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toHistoricalLocalDateTime(zone)
+    val local = now.optionTime(zone)
     return StartOptionsDraft(
         template = this,
+        zoneId = zone,
         startedText = local.text,
         completedText = if (timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) local.text else "",
         startedOffset = local.selectedOffset.takeIf { local.validOffsets.isEmpty() },
@@ -104,10 +109,35 @@ internal fun ActivityTemplate.initialStartOptions(
     )
 }
 
+internal fun StartOptionsDraft.reviewIssue(
+    invalid: StartOptionsValidation.Invalid,
+    currentZone: () -> ZoneId,
+): StartOptionsDraft {
+    val marked = copy(issue = invalid.issue)
+    return when (invalid.issue) {
+        StartOptionsIssue.ZONE_CHANGED ->
+            marked.copy(
+                zoneId = currentZone(),
+                startedOffset = null,
+                completedOffset = null,
+                startedOffsets = emptyList(),
+                completedOffsets = emptyList(),
+                overlap = null,
+                draftVersion = draftVersion + 1,
+            )
+        StartOptionsIssue.STALE_TEMPLATE -> marked.copy(stale = true)
+        StartOptionsIssue.AMBIGUOUS_START -> marked.copy(startedOffsets = invalid.offsets)
+        StartOptionsIssue.AMBIGUOUS_END -> marked.copy(completedOffsets = invalid.offsets)
+        else -> marked
+    }
+}
+
 internal fun StartOptionsDraft.validate(
     commandAt: Instant,
     zone: ZoneId,
 ): StartOptionsValidation {
+    if (zoneId != zone) return StartOptionsValidation.Invalid(StartOptionsIssue.ZONE_CHANGED)
+
     fun resolve(
         text: String,
         offset: ZoneOffset?,

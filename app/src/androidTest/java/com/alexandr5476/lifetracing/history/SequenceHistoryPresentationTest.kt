@@ -5,6 +5,7 @@
 package com.alexandr5476.lifetracing.history
 
 import android.content.res.Configuration
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,11 +21,21 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -39,8 +50,10 @@ import com.alexandr5476.lifetracing.domain.ActivityExecutionPause
 import com.alexandr5476.lifetracing.domain.ActivityExecutionPauseId
 import com.alexandr5476.lifetracing.domain.ActivityExecutionStatus
 import com.alexandr5476.lifetracing.domain.ActivityHistoryActualValue
+import com.alexandr5476.lifetracing.domain.ActivityHistoryCategoryOption
 import com.alexandr5476.lifetracing.domain.ActivityHistoryConfiguredValue
 import com.alexandr5476.lifetracing.domain.ActivityHistoryField
+import com.alexandr5476.lifetracing.domain.ActivitySnapshotCategoryOptionId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateSettings
@@ -48,13 +61,18 @@ import com.alexandr5476.lifetracing.domain.CompletedSequenceHistoryRoot
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.NoLiveTimeAccounting
 import com.alexandr5476.lifetracing.domain.NumberExecutionValue
+import com.alexandr5476.lifetracing.domain.OccurrenceCompletionReason
 import com.alexandr5476.lifetracing.domain.PlanEntryId
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceStatus
 import com.alexandr5476.lifetracing.domain.SequenceExecutionId
 import com.alexandr5476.lifetracing.domain.SequenceExecutionStatus
+import com.alexandr5476.lifetracing.domain.SequenceHistoryActualValue
 import com.alexandr5476.lifetracing.domain.SequenceHistoryChildActivity
 import com.alexandr5476.lifetracing.domain.SequenceHistoryChildMutationFacts
+import com.alexandr5476.lifetracing.domain.SequenceHistoryConfiguredValue
 import com.alexandr5476.lifetracing.domain.SequenceHistoryDetail
+import com.alexandr5476.lifetracing.domain.SequenceHistoryDraftOperation
+import com.alexandr5476.lifetracing.domain.SequenceHistoryField
 import com.alexandr5476.lifetracing.domain.SequenceHistoryOccurrence
 import com.alexandr5476.lifetracing.domain.SequenceHistoryOccurrenceActivity
 import com.alexandr5476.lifetracing.domain.SequenceHistoryStructuralRemovalMode
@@ -62,16 +80,22 @@ import com.alexandr5476.lifetracing.domain.SequenceInterval
 import com.alexandr5476.lifetracing.domain.SequenceIntervalId
 import com.alexandr5476.lifetracing.domain.SequenceIntervalKind
 import com.alexandr5476.lifetracing.domain.SequenceOccurrenceId
+import com.alexandr5476.lifetracing.domain.SequenceSnapshotFieldId
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotId
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotNodeId
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotSettings
 import com.alexandr5476.lifetracing.domain.SequenceTimelineEdit
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.TimelineSpan
+import com.alexandr5476.lifetracing.ui.HistoricalRange
+import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
+import com.alexandr5476.lifetracing.ui.durationLabel
 import com.alexandr5476.lifetracing.ui.exactHistoricalTimestamp
 import com.alexandr5476.lifetracing.ui.revealInViewport
+import com.alexandr5476.lifetracing.ui.spokenDuration
+import com.alexandr5476.lifetracing.ui.stepOutcome
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -79,6 +103,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -90,6 +115,70 @@ import java.util.Locale
 
 class SequenceHistoryPresentationTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @get:Rule val keyboard = KeyboardInputFixture(compose)
+
+    @Test
+    fun tenThousandStepsKeepBoundedCompositionAndKeyboardEditsTargetOnlyTheChosenOccurrence() {
+        val detail = detail(List(10_000) { occurrence(it) }).copy(intervals = emptyList())
+        var writes = 0
+        val edit = mutableStateOf(SequenceTimelineEdit())
+        compose.setContent {
+            TestTheme {
+                CompositionLocalProvider(
+                    LocalTimelineActions provides TimelineActions({ _, value -> edit.value = value }, { writes++ }),
+                ) { SequenceDetail(detail, edit = edit.value) }
+            }
+        }
+        val list = compose.onNodeWithTag("sequence-history-detail-list")
+        val rowMatcher =
+            SemanticsMatcher("step on timeline") {
+                it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("history-occurrence-") == true
+            }
+        val expected = mutableMapOf<SequenceOccurrenceId, String>()
+        compose.onNodeWithTag("history-occurrence-o9999").assertDoesNotExist()
+        keyboard.enter(list)
+        for (index in listOf(0, 5_000, 9_999, 0)) {
+            list.performScrollToKey("occurrence:o$index")
+            val composed = compose.onAllNodes(rowMatcher).fetchSemanticsNodes()
+            assertTrue("Expected a bounded viewport, got ${composed.size} steps", composed.size in 1..50)
+            val target = compose.onNodeWithTag("history-occurrence-o$index").assertIsDisplayed()
+            target.performSemanticsAction(SemanticsActions.RequestFocus)
+            keyboard.awaitFocus(target)
+            keyboard.sendKey(target, KeyEvent.KEYCODE_ENTER)
+            val id = SequenceOccurrenceId("o$index")
+            val input = compose.onNodeWithTag("timeline-comment").revealInViewport()
+            input.assert(hasText(expected[id] ?: "Frozen child"))
+            val next = "Comment $index-${expected.size}"
+            input.performTextReplacement(next)
+            compose.onNodeWithTag("timeline-apply").performClick()
+            expected[id] = next
+            compose.runOnIdle {
+                assertEquals(SequenceTimelineEdit(stepComments = expected), edit.value)
+                assertEquals(0, writes)
+            }
+        }
+    }
+
+    @Test
+    fun skippedStepKeepsConfiguredMainValueSeparateFromFactsAndDoesNotInventTime() {
+        val skipped = occurrence(0, RuntimeOccurrenceStatus.SKIPPED)
+        val field = activityField().copy(actualValue = ActivityHistoryActualValue.Missing)
+        val step = skipped.copy(activity = skipped.activity.copy(mainValue = field))
+        val data = detail(listOf(step)).copy(intervals = emptyList())
+        compose.setContent { TestTheme { SequenceDetail(data) } }
+        val status = compose.activity.getString(R.string.history_occurrence_skipped)
+        val row = compose.onNodeWithTag("history-occurrence-o0").assertIsDisplayed()
+        row.assertTextContains(status, substring = true)
+        row.performClick()
+        compose.onNodeWithTag("timeline-start").assertDoesNotExist()
+        compose.onNodeWithTag("timeline-end").assertDoesNotExist()
+        compose.onNodeWithTag("timeline-field-${field.id.value}").assertDoesNotExist()
+        val value = compose.activity.getString(R.string.history_field_value, field.name, "2")
+        val configured = compose.activity.getString(R.string.history_configured_value, value)
+        compose.onNodeWithText(configured).revealInViewport().assertIsDisplayed()
+        compose.onNodeWithText(value).assertDoesNotExist()
+    }
 
     @Test
     fun longTitleDoesNotPushTimelineOutOfTheViewport() {
@@ -163,6 +252,87 @@ class SequenceHistoryPresentationTest {
     }
 
     @Test
+    fun restoringATemporarilyClearedStepUsesTheActualOptionEvenWithDuplicateLabels() {
+        val choices =
+            listOf(
+                "a",
+                "b",
+            ).map { ActivityHistoryCategoryOption(ActivitySnapshotCategoryOptionId(it), "Same") }
+        val selected = choices.last()
+        val field =
+            activityField().copy(
+                type = CustomFieldType.CATEGORY,
+                displayPrecision = null,
+                isMainValue = false,
+                configuredValue = ActivityHistoryConfiguredValue.Missing,
+                actualValue = ActivityHistoryActualValue.Category(selected.id, selected.label),
+                categoryOptions = choices,
+            )
+        val step = occurrence(0).let { it.copy(child = it.child!!.copy(fields = listOf(field))) }
+        val source = detail(listOf(step)).copy(intervals = emptyList())
+        val draft = mutableStateOf(SequenceTimelineEdit())
+        compose.setContent {
+            TestTheme {
+                CompositionLocalProvider(
+                    LocalTimelineActions provides TimelineActions({ _, edit -> draft.value = edit }, {}),
+                ) {
+                    SequenceDetail(source, edit = draft.value)
+                }
+            }
+        }
+        compose.onNodeWithTag("history-occurrence-o0").revealInViewport().performClick()
+        compose.onNodeWithTag("timeline-comment").performTextReplacement("Only comment")
+        repeat(2) {
+            compose.onNodeWithTag("timeline-field-${field.id.value}-missing").revealInViewport().performClick()
+        }
+        compose.onNodeWithTag("timeline-apply").performClick()
+        compose.runOnIdle {
+            assertEquals(SequenceTimelineEdit(stepComments = mapOf(step.occurrenceId to "Only comment")), draft.value)
+        }
+    }
+
+    @Test
+    fun restoringASequenceFieldRecoversItsExactNumberAfterRecreation() {
+        val field =
+            SequenceHistoryField(
+                SequenceSnapshotFieldId("precise"),
+                "Distance",
+                CustomFieldType.NUMBER,
+                "km",
+                0,
+                false,
+                SequenceHistoryConfiguredValue.Missing,
+                SequenceHistoryActualValue.Number(7_123),
+                emptyList(),
+            )
+        val source = detail().copy(intervals = emptyList(), fields = listOf(field))
+        val draft = mutableStateOf(SequenceTimelineEdit())
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            TestTheme {
+                CompositionLocalProvider(
+                    LocalTimelineActions provides TimelineActions({ _, edit -> draft.value = edit }, {}),
+                ) {
+                    SequenceDetail(source, edit = draft.value)
+                }
+            }
+        }
+        compose
+            .onNodeWithText(
+                compose.activity.getString(R.string.timeline_root_details),
+            ).revealInViewport()
+            .performClick()
+        val tag = "timeline-root-field-${field.id.value}"
+        compose.onNodeWithTag(tag).revealInViewport().assertTextContains("7")
+        compose.onNodeWithTag("$tag-missing").revealInViewport().performClick()
+        compose.runOnIdle { assertEquals(emptyList<Any>(), draft.value.rootValues) }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithTag("$tag-missing").revealInViewport().performClick()
+        compose.onNodeWithTag(tag).revealInViewport().assertTextContains("7")
+        compose.runOnIdle { assertEquals(SequenceTimelineEdit(), draft.value) }
+    }
+
+    @Test
     fun fieldOnlyEditDoesNotSubmitTimingEvenAtSharedMillisecondBoundary() {
         val boundary = end.plusMillis(327)
         val first =
@@ -208,6 +378,273 @@ class SequenceHistoryPresentationTest {
         }
         compose.onNodeWithTag("timeline-save").performClick()
         compose.runOnIdle { assertEquals(draft.value, submitted) }
+    }
+
+    @Test
+    fun deletingARepeatedStepIdentifiesTheOccurrenceUntilTheChoiceIsAppliedOrCancelled() {
+        val current = adjacentSteps(start.plusSeconds(1_800))
+        val staged = mutableListOf<SequenceTimelineEdit>()
+        val actions =
+            TimelineActions({ _, _ -> error("unexpected edit") }, { error("unexpected save") }, stage = { _, edit ->
+                staged +=
+                    edit
+            })
+        compose.setContent {
+            TestTheme {
+                CompositionLocalProvider(LocalTimelineActions provides actions) { SequenceDetail(current) }
+            }
+        }
+        val target = current.occurrences.last()
+        val repeat =
+            compose.activity.getString(
+                R.string.history_repeat_iteration,
+                requireNotNull(target.repeatIteration),
+            )
+        val inDialog = hasAnyAncestor(isDialog())
+
+        fun selectRemoval() {
+            compose
+                .onNodeWithTag(
+                    "sequence-history-detail-list",
+                ).performScrollToKey("occurrence:${target.occurrenceId.value}")
+            compose.onNodeWithTag("history-occurrence-${target.occurrenceId.value}").revealInViewport().performClick()
+            compose.onNode(hasText(repeat) and inDialog).assertIsDisplayed()
+            compose
+                .onNodeWithTag(
+                    "sequence-history-delete-child-${target.occurrenceId.value}",
+                ).revealInViewport()
+                .performClick()
+            compose.onNode(hasText(target.activity.title) and inDialog).assertIsDisplayed()
+            compose.onNode(hasText(repeat) and inDialog).assertIsDisplayed()
+            compose.onNodeWithTag("history-step-pause").revealInViewport().performClick()
+            compose.onNode(hasText(repeat) and inDialog).assertIsDisplayed()
+            val span = Duration.between(requireNotNull(target.enteredAt), requireNotNull(target.completedAt))
+            val resources = compose.activity.resources
+            val label = R.string.history_step_pause_preview
+            compose
+                .onNode(hasText(resources.getString(label, resources.durationLabel(span))) and inDialog)
+                .assertContentDescriptionEquals(resources.getString(label, resources.spokenDuration(span)))
+        }
+
+        selectRemoval()
+        compose.onNodeWithTag("sequence-history-overlap-cancel").performClick()
+        compose.runOnIdle { assertTrue(staged.isEmpty()) }
+        selectRemoval()
+        compose.onNodeWithTag("sequence-history-confirm-structural").performClick()
+        compose.runOnIdle {
+            val removed = staged.single().operations.single() as SequenceHistoryDraftOperation.Remove
+            assertEquals(target.occurrenceId, removed.command.occurrenceId)
+            assertEquals(target.enteredAt, removed.pauses.single().startedAt)
+            assertEquals(target.completedAt, removed.pauses.single().endedAt)
+        }
+    }
+
+    @Test
+    fun earlyEndIsVisibleEvenWithCompletedStatusAndSameName() {
+        val base = adjacentSteps(start.plusSeconds(1_800))
+        val current =
+            base.copy(
+                root = base.root.copy(status = SequenceExecutionStatus.ENDED_EARLY),
+                occurrences =
+                    listOf(
+                        base.occurrences.first(),
+                        base.occurrences.last().copy(
+                            completionReason = OccurrenceCompletionReason.SEQUENCE_ENDED_EARLY,
+                        ),
+                    ),
+            )
+        compose.setContent { TestTheme { SequenceDetail(current) } }
+        compose.onNodeWithTag("sequence-history-detail-list").performScrollToKey("occurrence:o1")
+        val reason = compose.activity.getString(R.string.sequence_history_reason_early)
+        val target =
+            hasAnyAncestor(
+                androidx.compose.ui.test
+                    .hasTestTag("history-occurrence-o1"),
+            )
+        compose.onNode(hasText(reason, substring = true) and target, useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun aDismissedStepCannotReintroduceCancelledTimeOrCloseTheNextFieldEditor() {
+        val boundary = start.plusSeconds(1_800)
+        val current = adjacentSteps(boundary)
+        val draft = mutableStateOf(SequenceTimelineEdit())
+        compose.setContent {
+            TestTheme {
+                CompositionLocalProvider(
+                    LocalTimelineActions provides TimelineActions({ _, edit -> draft.value = edit }, {}),
+                ) { SequenceDetail(current, edit = draft.value) }
+            }
+        }
+        val (first, second) = current.occurrences
+
+        fun open(step: SequenceHistoryOccurrence) {
+            compose
+                .onNodeWithTag(
+                    "sequence-history-detail-list",
+                ).performScrollToKey("occurrence:${step.occurrenceId.value}")
+            compose.onNodeWithTag("history-occurrence-${step.occurrenceId.value}").performClick()
+        }
+
+        open(second)
+        val early = boundary.minusSeconds(1).toHistoricalLocalDateTime(requireNotNull(second.child).originalZoneId)
+        compose.onNodeWithTag("timeline-start").performSemanticsAction(SemanticsActions.SetText) {
+            assertTrue(
+                it(
+                    androidx.compose.ui.text
+                        .AnnotatedString(early.text),
+                ),
+            )
+        }
+        val changed = Duration.between(boundary.minusSeconds(1), requireNotNull(second.completedAt))
+        val label =
+            compose.activity.getString(
+                R.string.history_active_duration,
+                compose.activity.resources.durationLabel(changed),
+            )
+        compose.onNode(hasText(label) and hasAnyAncestor(isDialog())).revealInViewport().assertIsDisplayed()
+        compose.runOnIdle { assertEquals(SequenceTimelineEdit(), draft.value) }
+        val oldApply =
+            compose
+                .onNodeWithTag(
+                    "timeline-apply",
+                ).fetchSemanticsNode()
+                .config[SemanticsActions.OnClick]
+                .action!!
+        compose.onNodeWithText(compose.activity.getString(R.string.launcher_cancel)).performClick()
+        compose.onNodeWithTag("timeline-apply").assertDoesNotExist()
+        open(first)
+        compose.onNodeWithTag("timeline-field-frozen-child-field").revealInViewport().performTextReplacement("0")
+        compose.runOnIdle { oldApply() }
+        compose.runOnIdle { assertEquals(SequenceTimelineEdit(), draft.value) }
+        compose.onNodeWithTag("timeline-apply").performClick()
+        compose.runOnIdle {
+            assertEquals(
+                SequenceTimelineEdit(
+                    stepValues = mapOf(first.occurrenceId to listOf(NumberExecutionValue(activityField().id, 0))),
+                ),
+                draft.value,
+            )
+        }
+    }
+
+    @Test
+    fun restoredFieldEditorCannotReplayAnEarlierRevisionOfTheSharedBoundary() {
+        // Adjacent steps still display the same second after a correction in a different session.
+        val boundary = start.plusSeconds(1_800)
+        val firstRead = adjacentSteps(boundary)
+        val latest = adjacentSteps(boundary.plusMillis(400)).copy(updatedAt = firstRead.updatedAt.plusSeconds(1))
+        verifyRestoredFieldEdit(firstRead, SequenceTimelineEdit(), latest)
+    }
+
+    @Test
+    fun restoredFieldEditorCannotRecoverOneEndpointFromALostParentDraft() {
+        val boundary = start.plusSeconds(1_800)
+        val canonical = adjacentSteps(boundary)
+        val (first, second) = canonical.occurrences
+        val proposed = boundary.minusMillis(123)
+        val parent =
+            SequenceTimelineEdit(
+                stepTimes =
+                    mapOf(
+                        first.occurrenceId to TimelineSpan(start, proposed),
+                        second.occurrenceId to TimelineSpan(proposed, end),
+                    ),
+            )
+        verifyRestoredFieldEdit(canonical, parent, canonical)
+    }
+
+    private fun verifyRestoredFieldEdit(
+        firstRead: SequenceHistoryDetail,
+        parent: SequenceTimelineEdit,
+        latest: SequenceHistoryDetail,
+    ) {
+        val restoration = StateRestorationTester(compose)
+        var read = firstRead
+        var retained = parent
+        var submitted: SequenceTimelineEdit? = null
+        restoration.setContent {
+            // A retained route survives rotation. A new process reads Room and has no in-memory parent draft.
+            val current = remember { read }
+            val draft = remember { mutableStateOf(retained) }
+            TestTheme {
+                CompositionLocalProvider(
+                    LocalTimelineActions provides
+                        TimelineActions(
+                            { _, edit -> draft.value = edit },
+                            { submitted = draft.value },
+                        ),
+                ) { SequenceDetail(current, edit = draft.value) }
+            }
+        }
+        val target = latest.occurrences.last().occurrenceId
+
+        fun openStep() {
+            compose.onNodeWithTag("sequence-history-detail-list").performScrollToKey("occurrence:${target.value}")
+            compose.onNodeWithTag("history-occurrence-${target.value}").performClick()
+        }
+
+        openStep()
+        compose.onNodeWithTag("timeline-apply").assertIsDisplayed()
+        compose.runOnIdle {
+            read = latest
+            retained = SequenceTimelineEdit()
+        }
+        restoration.emulateSavedInstanceStateRestore()
+        if (compose.onAllNodesWithTag("timeline-apply").fetchSemanticsNodes().isEmpty()) openStep()
+        compose.onNodeWithTag("timeline-field-frozen-child-field").revealInViewport().performTextReplacement("12")
+        compose.onNodeWithTag("timeline-apply").performClick()
+        compose.onNodeWithTag("timeline-save").performClick()
+        compose.runOnIdle {
+            assertEquals(
+                SequenceTimelineEdit(
+                    stepValues = mapOf(target to listOf(NumberExecutionValue(activityField().id, 12_000))),
+                ),
+                submitted,
+            )
+        }
+    }
+
+    private fun adjacentSteps(boundary: Instant): SequenceHistoryDetail {
+        fun timed(
+            index: Int,
+            from: Instant,
+            to: Instant,
+        ): SequenceHistoryOccurrence {
+            val original = occurrence(index)
+            return original.copy(
+                enteredAt = from,
+                completedAt = to,
+                repeatIteration = index + 1,
+                child =
+                    requireNotNull(original.child).copy(
+                        startedAt = from,
+                        completedAt = to,
+                        activeDuration = Duration.between(from, to),
+                    ),
+                childMutationFacts =
+                    requireNotNull(
+                        original.childMutationFacts,
+                    ).copy(startedAt = from, completedAt = to),
+            )
+        }
+
+        val steps = listOf(timed(0, start, boundary), timed(1, boundary, end))
+        val original = detail(steps)
+        val wall = Duration.between(start, end)
+        return original.copy(
+            root = original.root.copy(wallDuration = wall, activeDuration = wall, pauseDuration = Duration.ZERO),
+            intervals =
+                steps.map { step ->
+                    SequenceInterval(
+                        SequenceIntervalId("active-${step.runtimePosition}"),
+                        SequenceIntervalKind.ACTIVE_STEP,
+                        requireNotNull(step.enteredAt),
+                        step.completedAt,
+                        step.occurrenceId,
+                    )
+                },
+        )
     }
 
     @Test
@@ -266,16 +703,27 @@ class SequenceHistoryPresentationTest {
         val minute = compose.activity.getString(R.string.record_minutes, 1)
         val seconds = compose.activity.getString(R.string.record_seconds, 20)
         compose.onNodeWithTag("history-occurrence-o0").assertTextContains("$minute $seconds")
-        val duration =
-            android.text.format.DateUtils
-                .formatElapsedTime(80)
-        compose.onNodeWithText(compose.activity.getString(R.string.history_active_duration, duration)).assertExists()
+        val duration = "$minute $seconds"
+        compose.onNodeWithText(compose.activity.getString(R.string.history_completed)).assertDoesNotExist()
+        val clock =
+            java.time.format.DateTimeFormatter
+                .ofPattern("HH:mm:ss", Locale.ROOT)
+        for (at in listOf(start, finish)) {
+            val moment = clock.format(at.atZone(history.originalZoneId))
+            compose.onNodeWithText(moment, substring = true).assertHasNoClickAction()
+        }
+        val resources = compose.activity.resources
+        val metrics =
+            listOf(
+                resources.getString(R.string.history_active_duration, duration),
+                resources.getString(R.string.history_pause_duration, resources.durationLabel(Duration.ofSeconds(40))),
+                resources.getString(R.string.history_wall_duration, resources.durationLabel(Duration.ofMinutes(2))),
+            )
+        for (metric in metrics) compose.onNodeWithText(metric).assertExists()
         compose.onNodeWithTag("history-occurrence-o0").performClick()
-        compose
-            .onNodeWithText(
-                compose.activity.getString(R.string.history_actual_duration, duration),
-            ).revealInViewport()
-            .assertIsDisplayed()
+        for (metric in metrics) {
+            compose.onNode(hasText(metric) and hasAnyAncestor(isDialog())).revealInViewport().assertIsDisplayed()
+        }
     }
 
     @Test
@@ -499,12 +947,16 @@ class SequenceHistoryPresentationTest {
                 val key = "timestamp:child-${performed.occurrenceId.value}-completed"
                 list.performScrollToKey(key)
                 val ended = requireNotNull(performed.child?.completedAt)
-                compose
-                    .onNodeWithTag("sequence-structural-change-$key")
-                    .assert(hasText(exactHistoricalTimestamp(ended, destinationZone), substring = true))
-                    .assert(
-                        hasText(exactHistoricalTimestamp(ended.minusSeconds(60), destinationZone), substring = true),
-                    )
+                val summary =
+                    compose
+                        .onNodeWithTag("sequence-structural-change-$key")
+                        .fetchSemanticsNode()
+                        .config[SemanticsProperties.Text]
+                        .joinToString()
+                assertEquals(summary, 1, summary.split(destinationZone.id).size - 1)
+                assertFalse(summary, Regex("""[0-9]{4}-[0-9]{2}-[0-9]{2}T""").containsMatchIn(summary))
+                val shifted = HistoricalRange(ended, ended.minusSeconds(60), destinationZone)
+                assertTrue(summary, summary.contains(shifted.change(language)))
                 for (interval in selected.intervals.drop(1)) {
                     val owner = selected.occurrences.firstOrNull { it.occurrenceId == interval.occurrenceId }
                     val ownerText =
@@ -517,9 +969,15 @@ class SequenceHistoryPresentationTest {
                                     owner.runtimePosition + 1,
                                     owner.activity.title,
                                 )
-                            val status = context.getString(occurrenceStatusResource(owner.status))
-                            val statusLabel = if (language == russian) "Статус владельца" else "Owner status"
-                            "$ownerId. $statusLabel: $status"
+                            buildList {
+                                add(ownerId)
+                                owner.repeatIteration?.let {
+                                    add(
+                                        context.getString(R.string.history_repeat_iteration, it),
+                                    )
+                                }
+                                stepOutcome(owner.status, owner.completionReason)?.let { add(context.getString(it)) }
+                            }.joinToString(" · ")
                         }
                     val kind = context.getString(intervalKindResource(interval.kind))
                     val endpoints = listOf("started" to interval.startedAt, "ended" to requireNotNull(interval.endedAt))
@@ -534,16 +992,30 @@ class SequenceHistoryPresentationTest {
                                 } else {
                                     R.string.sequence_history_interval_ended
                                 },
-                                exactHistoricalTimestamp(interval.startedAt, zone),
+                                selected.intervals.indexOf(interval) + 1,
                             )
                         val expected =
                             context.getString(
-                                R.string.sequence_timing_before_after,
-                                "$label. $kind. $ownerText",
-                                exactHistoricalTimestamp(before, zone),
-                                exactHistoricalTimestamp(before.minusSeconds(60), zone),
+                                R.string.history_change,
+                                "$label · $kind · $ownerText",
+                                HistoricalRange(before, before.minusSeconds(60), zone).change(language),
                             )
                         row.assertIsDisplayed().assert(hasText(expected))
+                        val spoken =
+                            context.getString(
+                                R.string.sequence_timing_before_after,
+                                "$label · $kind · $ownerText",
+                                exactHistoricalTimestamp(before, zone, language),
+                                exactHistoricalTimestamp(before.minusSeconds(60), zone, language),
+                            )
+                        row.assert(hasContentDescription(spoken))
+                        assertFalse(
+                            row
+                                .fetchSemanticsNode()
+                                .config[SemanticsProperties.Text]
+                                .toString()
+                                .contains(spoken),
+                        )
                     }
                 }
             }

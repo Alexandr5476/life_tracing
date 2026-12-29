@@ -16,8 +16,6 @@ import com.alexandr5476.lifetracing.domain.TemplateAuthoringDraftValidator
 import com.alexandr5476.lifetracing.domain.TemplateLibraryPlacement
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.toAuthoringDraft
-import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
-import com.alexandr5476.lifetracing.launcher.parseLauncherNumber
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,10 +69,34 @@ data class ActivityTemplateEditorState(
     val discardConfirmationVisible: Boolean = false,
     val timerTargetText: String = "",
     val timerTargetError: Boolean = false,
-    val numberDefaultTexts: Map<String, String> = emptyMap(),
-    val invalidNumberFields: Set<String> = emptySet(),
+    val numberInputs: Map<String, EditorTextInput> = emptyMap(),
     val historyReview: HistoricalFieldReview? = null,
-)
+) {
+    private val invalidNumber get() = numberInputs.values.any { !it.isValid }
+    internal val inputsValid get() = !timerTargetError && !invalidNumber
+
+    internal val canSave: Boolean
+        get() =
+            load is ActivityTemplateEditorLoad.Ready &&
+                historyReview == null &&
+                !discardConfirmationVisible &&
+                save !is ActivityTemplateEditorSave.Saving &&
+                save !is ActivityTemplateEditorSave.Committed &&
+                inputsValid
+
+    /** Group, launcher and live step all accept a named transient activity before their own commit. */
+    internal val canUseDraft: Boolean get() = canSave && !readyDraft()?.name.isNullOrBlank()
+
+    internal fun allowsSubmission(asDraft: Boolean) = if (asDraft) canUseDraft else canSave
+
+    internal val dirty: Boolean
+        get() {
+            val ready = load as? ActivityTemplateEditorLoad.Ready ?: return false
+            return ready.draft != ready.original || invalidNumber || (timerTargetError && timerTargetText.isNotEmpty())
+        }
+}
+
+internal fun ActivityFieldDraft.precisionKey() = "precision:${identity.editorKey()}"
 
 class ActivityTemplateEditorController internal constructor(
     private val scope: CoroutineScope,
@@ -107,7 +129,13 @@ class ActivityTemplateEditorController internal constructor(
         if (canEdit()) load()
     }
 
-    fun updateDraft(transform: (ActivityTemplateDraft) -> ActivityTemplateDraft) {
+    fun updateDraft(transform: (ActivityTemplateDraft) -> ActivityTemplateDraft) = editDraft(transform = transform)
+
+    private fun editDraft(
+        numbers: Map<String, EditorTextInput> = emptyMap(),
+        timerText: String? = null,
+        transform: (ActivityTemplateDraft) -> ActivityTemplateDraft,
+    ) {
         val ready = mutableState.value.load as? ActivityTemplateEditorLoad.Ready ?: return
         if (!canEdit()) return
         val proposed = transform(ready.draft)
@@ -115,20 +143,22 @@ class ActivityTemplateEditorController internal constructor(
         val numberKeys =
             draft.fields
                 .filter { it.type == CustomFieldType.NUMBER }
-                .map { it.identity.editorKey() }
+                .flatMap { listOf(it.identity.editorKey(), it.precisionKey()) }
                 .toSet()
         mutableState.update {
             it.copy(
                 load = ready.copy(draft = draft),
                 save = ActivityTemplateEditorSave.Idle,
-                timerTargetText = if (draft.timeTrackingMode == TimeTrackingMode.TIMER) it.timerTargetText else "",
+                timerTargetText =
+                    if (draft.timeTrackingMode ==
+                        TimeTrackingMode.TIMER
+                    ) {
+                        timerText ?: it.timerTargetText
+                    } else {
+                        ""
+                    },
                 timerTargetError = draft.timeTrackingMode == TimeTrackingMode.TIMER && draft.timerTarget == null,
-                numberDefaultTexts =
-                    it.numberDefaultTexts
-                        .filterKeys(numberKeys::contains),
-                invalidNumberFields =
-                    it.invalidNumberFields
-                        .filterTo(mutableSetOf(), numberKeys::contains),
+                numberInputs = (it.numberInputs + numbers).filterKeys(numberKeys::contains),
             )
         }
     }
@@ -144,76 +174,48 @@ class ActivityTemplateEditorController internal constructor(
     fun setTimerTargetSeconds(text: String) {
         if (!canEdit() || mutableState.value.readyDraft()?.timeTrackingMode != TimeTrackingMode.TIMER) return
         val seconds = text.toLongOrNull()?.takeIf { it > 0 }
-        updateDraft { it.copy(timerTarget = seconds?.let(Duration::ofSeconds)) }
-        mutableState.update { it.copy(timerTargetText = text, timerTargetError = seconds == null) }
+        editDraft(timerText = text) { it.copy(timerTarget = seconds?.let(Duration::ofSeconds)) }
     }
 
     fun setNumberDefault(
         field: ActivityFieldDraft,
         text: String,
-        parse: (String, Int?) -> Long?,
-    ) {
-        if (!canEdit()) return
-        val current = currentNumber(field) ?: return
-        val key = current.identity.editorKey()
-        val number = parse(text, current.displayPrecision)
-        if (text.isBlank() || number != null) {
-            updateDraft { draft -> draft.withField(field.identity) { it.copy(defaultNumberScaled = number) } }
-        }
-        mutableState.update {
-            it.copy(
-                numberDefaultTexts = it.numberDefaultTexts + (key to text),
-                invalidNumberFields =
-                    if (text.isBlank() ||
-                        number != null
-                    ) {
-                        it.invalidNumberFields - key
-                    } else {
-                        it.invalidNumberFields + key
-                    },
-            )
-        }
-    }
+    ) = editNumber(field, text, editingPrecision = false)
 
     fun setDisplayPrecision(
         field: ActivityFieldDraft,
         text: String,
+    ) = editNumber(field, text, editingPrecision = true)
+
+    private fun editNumber(
+        field: ActivityFieldDraft,
+        text: String,
+        editingPrecision: Boolean,
     ) {
         if (!canEdit()) return
         val current = currentNumber(field) ?: return
-        val precision = text.toIntOrNull()?.takeIf { it in 0..3 }
-        if (text.isNotBlank() && precision == null) return
-        val key = field.identity.editorKey()
-        val visibleText =
-            mutableState.value.numberDefaultTexts[key]
-                ?: formatLauncherNumber(current.defaultNumberScaled, current.displayPrecision)
-        val parsed = visibleText.takeUnless(String::isBlank)?.let { parseLauncherNumber(it, precision) }
-        val valid = visibleText.isBlank() || parsed != null
-        updateDraft { draft ->
-            draft.withField(field.identity) {
-                it.copy(
-                    displayPrecision = precision,
-                    defaultNumberScaled = if (valid) parsed else it.defaultNumberScaled,
-                )
-            }
-        }
-        mutableState.update {
-            it.copy(
-                numberDefaultTexts = it.numberDefaultTexts + (key to visibleText),
-                invalidNumberFields = if (valid) it.invalidNumberFields - key else it.invalidNumberFields + key,
+        val edit =
+            numberFieldEdit(
+                mutableState.value.numberInputs,
+                current.identity.editorKey(),
+                current.precisionKey(),
+                current.defaultNumberScaled,
+                current.displayPrecision,
+                text,
+                editingPrecision,
             )
+        editDraft(numbers = edit.inputs) { draft ->
+            draft.withField(current.identity) {
+                it.copy(displayPrecision = edit.value.precision, defaultNumberScaled = edit.value.number)
+            }
         }
     }
 
     fun requestBack(onExit: () -> Unit) {
         if (closed || saving.get() || mutableState.value.save is ActivityTemplateEditorSave.Committed) return
-        val ready = mutableState.value.load as? ActivityTemplateEditorLoad.Ready
         val input = mutableState.value
         if (input.historyReview != null) return
-        val hasUnsavedInput =
-            input.invalidNumberFields.isNotEmpty() ||
-                (input.timerTargetError && input.timerTargetText.isNotEmpty())
-        if (ready == null || (ready.draft == ready.original && !hasUnsavedInput)) {
+        if (!input.dirty) {
             onExit()
         } else {
             mutableState.update { it.copy(discardConfirmationVisible = true) }
@@ -251,8 +253,9 @@ class ActivityTemplateEditorController internal constructor(
         onLaunch: ((ActivityTemplateDraft) -> Unit)?,
         reviewed: ActivityTemplateDraft?,
     ) {
-        val ready = mutableState.value.load as? ActivityTemplateEditorLoad.Ready ?: return
-        if (!canStartSave()) return
+        val state = mutableState.value
+        val ready = state.load as? ActivityTemplateEditorLoad.Ready ?: return
+        if (closed || !state.allowsSubmission(asDraft = onLaunch != null)) return
         if (!saving.compareAndSet(false, true)) return
         val submittedDraft = reviewed ?: ready.submittedDraft()
         if (!validSubmission(submittedDraft)) {
@@ -264,6 +267,13 @@ class ActivityTemplateEditorController internal constructor(
             onLaunch(submittedDraft)
             return
         }
+        commitTemplate(ready, submittedDraft)
+    }
+
+    private fun commitTemplate(
+        ready: ActivityTemplateEditorLoad.Ready,
+        submittedDraft: ActivityTemplateDraft,
+    ) {
         mutableState.update { it.copy(save = ActivityTemplateEditorSave.Saving) }
         scope.launch {
             try {
@@ -303,14 +313,6 @@ class ActivityTemplateEditorController internal constructor(
             mutableState.update { it.copy(save = failure.toSaveFailure()) }
             false
         }
-
-    private fun canStartSave(): Boolean =
-        !closed &&
-            mutableState.value.historyReview == null &&
-            !mutableState.value.discardConfirmationVisible &&
-            mutableState.value.save !is ActivityTemplateEditorSave.Committed &&
-            !mutableState.value.timerTargetError &&
-            mutableState.value.invalidNumberFields.isEmpty()
 
     internal fun ownsGeneration(generation: Long): Boolean = !closed && mutableState.value.generation == generation
 

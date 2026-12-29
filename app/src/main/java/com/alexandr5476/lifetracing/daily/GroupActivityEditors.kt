@@ -6,21 +6,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.retain.RetainedEffect
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -34,29 +29,26 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.data.persistence.PreviewRepository
-import com.alexandr5476.lifetracing.domain.ActivityConfigSnapshot
-import com.alexandr5476.lifetracing.domain.ActivityExecutionFieldValue
 import com.alexandr5476.lifetracing.domain.ActivityExecutionId
 import com.alexandr5476.lifetracing.domain.ActivityHistoryItem
-import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.CompletedActivityGroup
 import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.GroupActivityDraft
 import com.alexandr5476.lifetracing.domain.GroupRestriction
 import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorController
-import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorSave
 import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorTarget
 import com.alexandr5476.lifetracing.editor.EmbeddedActivityEditor
 import com.alexandr5476.lifetracing.history.HistoryActivityPicker
 import com.alexandr5476.lifetracing.ui.components.CompletedContent
 import com.alexandr5476.lifetracing.ui.components.DisclosureIndicator
-import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
+import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
+import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.RecordDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
@@ -69,7 +61,7 @@ internal fun GroupSelection(
 ) {
     val repo = LocalGroupRepository.current ?: return
     val pending = LocalDayGroups.current.pendingId != null
-    var choosing by rememberSaveable(date) { mutableStateOf(false) }
+    var choosing by retain(date) { mutableStateOf(false) }
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -83,12 +75,12 @@ internal fun GroupSelection(
         }
         proposal.blocker?.let { GroupWarning(it) }
         FlowRow {
-            Button(onClick = {
+            LifeTracingPrimaryButton(onClick = {
                 choosing = true
             }, enabled = proposal.blocker == null, modifier = Modifier.testTag("group-merge")) {
                 Text(stringResource(R.string.group_merge))
             }
-            TextButton(onClick = onCancel) { Text(stringResource(R.string.manual_history_cancel)) }
+            LifeTracingTextButton(onClick = onCancel) { Text(stringResource(R.string.manual_history_cancel)) }
         }
     }
     if (choosing) {
@@ -116,43 +108,11 @@ private fun GroupWarning(label: Int) {
     )
 }
 
-/** One submission guard for creating a group and correcting its own independent facts. */
-private class GroupSubmission(
-    private val scope: CoroutineScope,
-    val failureText: Int = R.string.group_save_failed,
-) {
-    var saving by mutableStateOf(false)
-        private set
-    var failed by mutableStateOf(false)
-
-    fun submit(
-        saved: () -> Unit,
-        write: () -> Unit,
-    ) {
-        if (saving) return
-        saving = true
-        failed = false
-        scope.launch {
-            try {
-                withContext(Dispatchers.IO) { write() }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                failed = true
-                saving = false
-                return@launch
-            }
-            saved()
-        }
-    }
-}
-
 private class GroupCreator(
     scope: CoroutineScope,
 ) {
     var creating by mutableStateOf(false)
     var chosen by mutableStateOf<GroupActivityDraft?>(null)
-    val submission = GroupSubmission(scope)
     val editor =
         ActivityTemplateEditorController(
             scope,
@@ -163,14 +123,23 @@ private class GroupCreator(
             java.time.Instant::now,
         )
 
+    val backLabel: Int get() =
+        when {
+            chosen?.creation != null -> R.string.activity_editor_existing_context
+            chosen != null || creating -> R.string.group_reselect
+            else -> R.string.manual_history_cancel
+        }
+
+    fun useDraft(repo: PreviewRepository) {
+        if (creating && chosen == null) editor.submit { chosen = repo.groupActivities.prepare(it) }
+    }
+
     fun back(dismiss: () -> Unit) {
-        if (submission.saving) return
         when {
             chosen != null -> chosen = null
             creating -> creating = false
             else -> dismiss()
         }
-        submission.failed = false
     }
 }
 
@@ -182,38 +151,38 @@ private fun GroupCreation(
     dismiss: () -> Unit,
     saved: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     val current by rememberUpdatedState(proposal)
-    val creator = remember { GroupCreator(scope) }
-    DisposableEffect(creator) { onDispose { creator.editor.close() } }
+    val submission = rememberRecordSubmission(R.string.group_save_failed, saved)
+    val creator = retain(submission) { GroupCreator(submission.scope) }
+    RetainedEffect(creator) { onRetire { creator.editor.close() } }
     val selected = creator.chosen
-    val draft = remember(selected) { GroupDetailsDraft(selected?.comment, selected?.values.orEmpty()) }
-    val submission = creator.submission
+    val draft = retain(selected) { ActivityFactsDraft(selected?.comment, selected?.values.orEmpty()) }
     val title =
         selected?.snapshot?.name
             ?: stringResource(if (creator.creating) R.string.group_create_activity else R.string.group_pick_activity)
-    val backLabel =
-        if (selected != null ||
-            creator.creating
-        ) {
-            R.string.group_reselect
-        } else {
-            R.string.manual_history_cancel
+    submission.GroupDialog(title, creator.backLabel, {
+        if (!submission.saving) {
+            submission.failed = false
+            creator.back(dismiss)
         }
-    submission.GroupDialog(title, backLabel, { creator.back(dismiss) }, confirm = {
+    }, confirm = {
         if (selected != null) {
-            Button(
+            LifeTracingPrimaryButton(
                 enabled = !submission.saving && draft.valid && proposal.blocker == null,
                 onClick = confirm@{
-                    if (current.blocker != null || creator.chosen !== selected) return@confirm
+                    if (!draft.valid || current.blocker != null || creator.chosen !== selected) return@confirm
                     val ids = current.members.map { it.executionId }
-                    val request = selected.copy(comment = draft.comment, values = draft.values.values.toList())
-                    submission.submit(saved) { repo.group(request, ids, date) }
+                    val request = selected.copy(comment = draft.comment, values = draft.values)
+                    submission.submitWrite { repo.group(request, ids, date) }
                 },
                 modifier = Modifier.testTag("group-confirm"),
             ) { Text(stringResource(R.string.group_merge)) }
         } else if (creator.creating) {
-            TextButton(onClick = { creator.editor.submit { creator.chosen = repo.groupActivities.prepare(it) } }) {
+            val editor by creator.editor.state.collectAsState()
+            LifeTracingTextButton(
+                enabled = editor.canUseDraft,
+                onClick = { creator.useDraft(repo) },
+            ) {
                 Text(stringResource(R.string.activity_editor_done))
             }
         }
@@ -222,7 +191,7 @@ private fun GroupCreation(
             GroupActivityPicker(repo, creator)
         } else {
             if (proposal.blocker == null) GroupMemberList(proposal.members) else GroupWarning(proposal.blocker)
-            GroupDetailsFields(selected.snapshot, draft, !submission.saving)
+            draft.Inputs(selected.snapshot, !submission.saving)
         }
     }
 }
@@ -234,12 +203,11 @@ private fun GroupActivityPicker(
 ) {
     if (creator.creating) {
         val state by creator.editor.state.collectAsState()
-        EmbeddedActivityEditor(state, creator.editor, !creator.submission.saving) { Modifier }
-        if (state.save is ActivityTemplateEditorSave.Failure) {
-            Text(stringResource(R.string.group_check_fields), color = MaterialTheme.colorScheme.error)
-        }
+        EmbeddedActivityEditor(state, creator.editor, true) { Modifier }
     } else {
-        TextButton(onClick = { creator.creating = true }) { Text(stringResource(R.string.group_create_activity)) }
+        LifeTracingTextButton(
+            onClick = { creator.creating = true },
+        ) { Text(stringResource(R.string.group_create_activity)) }
         HistoryActivityPicker(
             { query, offset -> withContext(Dispatchers.IO) { repo.groupActivities.choices(query, offset) } },
             { id -> withContext(Dispatchers.IO) { repo.groupActivities.prepare(ActivityTemplateId(id)) } },
@@ -253,7 +221,7 @@ private fun GroupMemberList(members: List<CompletedActivityHistoryRoot>) {
     Text(stringResource(R.string.group_count, members.size))
     var show by rememberSaveable { mutableStateOf(false) }
     val state = stringResource(if (show) R.string.library_expanded else R.string.library_collapsed)
-    TextButton(onClick = { show = !show }, modifier = Modifier.semantics { stateDescription = state }) {
+    LifeTracingTextButton(onClick = { show = !show }, modifier = Modifier.semantics { stateDescription = state }) {
         Text(stringResource(R.string.group_members))
         DisclosureIndicator(show)
     }
@@ -261,7 +229,7 @@ private fun GroupMemberList(members: List<CompletedActivityHistoryRoot>) {
 }
 
 @Composable
-private fun GroupSubmission.GroupDialog(
+private fun RecordSubmission.GroupDialog(
     title: String,
     backLabel: Int,
     back: () -> Unit,
@@ -273,7 +241,7 @@ private fun GroupSubmission.GroupDialog(
         onDismissRequest = { if (!saving) back() },
         confirmButton = confirm,
         dismissButton = {
-            TextButton(onClick = back, enabled = !saving) { Text(stringResource(backLabel)) }
+            LifeTracingTextButton(onClick = back, enabled = !saving) { Text(stringResource(backLabel)) }
         },
     ) {
         content()
@@ -294,10 +262,10 @@ internal fun GroupDetailsEditor(
     onDismiss: () -> Unit,
     onSaved: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    val submission = remember { GroupSubmission(scope, R.string.group_edit_failed) }
-    var item by remember { mutableStateOf<ActivityHistoryItem?>(null) }
+    val submission = rememberRecordSubmission(R.string.group_edit_failed, onSaved)
+    var item by retain(group.id) { mutableStateOf<ActivityHistoryItem?>(null) }
     LaunchedEffect(group.id) {
+        if (item != null) return@LaunchedEffect
         try {
             item = withContext(Dispatchers.IO) { requireNotNull(repo.groupDetails(ActivityExecutionId(group.id))) }
         } catch (cancel: CancellationException) {
@@ -308,8 +276,8 @@ internal fun GroupDetailsEditor(
     }
     val loaded = item
     val draft =
-        remember(loaded) {
-            GroupDetailsDraft(loaded?.snapshot?.shortComment, loaded?.execution?.values.orEmpty())
+        retain(loaded) {
+            ActivityFactsDraft(loaded?.snapshot?.shortComment, loaded?.execution?.values.orEmpty())
         }
     submission
         .GroupDialog(
@@ -317,60 +285,20 @@ internal fun GroupDetailsEditor(
             R.string.manual_history_cancel,
             onDismiss,
             confirm = {
-                TextButton(
+                LifeTracingTextButton(
                     enabled = loaded != null && !submission.saving && draft.valid,
                     onClick = {
-                        val values = draft.values.values.toList()
+                        val values = draft.values
                         val note = draft.comment
-                        submission.submit(onSaved) { repo.saveGroupDetails(requireNotNull(loaded), note, values) }
+                        submission.submitWrite { repo.saveGroupDetails(requireNotNull(loaded), note, values) }
                     },
                 ) { Text(stringResource(R.string.activity_editor_done)) }
             },
         ) {
             if (loaded != null) {
-                GroupDetailsFields(loaded.snapshot, draft, !submission.saving)
+                draft.Inputs(loaded.snapshot, !submission.saving)
             } else if (!submission.failed) {
                 Text(stringResource(R.string.group_loading))
             }
         }
-}
-
-private class GroupDetailsDraft(
-    initialComment: String?,
-    initialValues: List<ActivityExecutionFieldValue>,
-) {
-    var comment by mutableStateOf(initialComment.orEmpty())
-    val valid get() = invalid.values.none { it }
-    val values =
-        mutableStateMapOf<ActivitySnapshotFieldId, ActivityExecutionFieldValue>().apply {
-            putAll(initialValues.associateBy { it.snapshotFieldId })
-        }
-    val invalid = mutableStateMapOf<ActivitySnapshotFieldId, Boolean>()
-}
-
-@Composable
-private fun GroupDetailsFields(
-    item: ActivityConfigSnapshot,
-    draft: GroupDetailsDraft,
-    enabled: Boolean,
-) {
-    LifeTracingOutlinedTextField(
-        draft.comment,
-        { draft.comment = it },
-        Modifier.fillMaxWidth(),
-        enabled = enabled,
-        label = { Text(stringResource(R.string.live_comment)) },
-    )
-    item.fields.sortedBy { it.position }.forEach { field ->
-        key(field.id) {
-            LiveValueField(
-                field,
-                draft.values[field.id],
-                enabled,
-                { draft.invalid[field.id] = it },
-            ) { value ->
-                if (value == null) draft.values.remove(field.id) else draft.values[field.id] = value
-            }
-        }
-    }
 }

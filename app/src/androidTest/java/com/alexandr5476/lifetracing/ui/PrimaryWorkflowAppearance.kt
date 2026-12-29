@@ -11,7 +11,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -84,9 +83,9 @@ internal fun TextLayoutResult.assertTextFitsLayout() {
     }
 }
 
-/** Inspect the actual paragraph and viewport after scroll reveals the text node. */
+/** Inspect the actual paragraph and viewport for fixed headers and scrollable content. */
 internal fun SemanticsNodeInteraction.assertTextFullyVisible(): TextLayoutResult {
-    performScrollTo().assertIsDisplayed()
+    revealInViewport().assertIsDisplayed()
     val layout = renderedTextLayout()
     val bounds = fetchSemanticsNode().boundsInRoot
     val text = layout.layoutInput.text

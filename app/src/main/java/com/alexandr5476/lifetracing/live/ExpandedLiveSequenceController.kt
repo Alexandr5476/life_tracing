@@ -27,6 +27,7 @@ import com.alexandr5476.lifetracing.domain.ExpandedLiveSequenceRead
 import com.alexandr5476.lifetracing.domain.NumberExecutionValue
 import com.alexandr5476.lifetracing.domain.ReusableActivityCatalogItem
 import com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline
+import com.alexandr5476.lifetracing.domain.RuntimeDisplayIdentity
 import com.alexandr5476.lifetracing.domain.RuntimeInsertionPlacement
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceStatus
 import com.alexandr5476.lifetracing.domain.SequenceExecutionId
@@ -37,6 +38,7 @@ import com.alexandr5476.lifetracing.domain.StaleSequenceTargetException
 import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.WallClock
+import com.alexandr5476.lifetracing.domain.canCompleteStep
 import com.alexandr5476.lifetracing.domain.previousCompletedStep
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
 import com.alexandr5476.lifetracing.launcher.parseLauncherNumber
@@ -104,21 +106,22 @@ internal data class ExpandedLiveSequenceState(
 }
 
 internal sealed interface ExpandedSequenceCommand {
-    val executionId: SequenceExecutionId
+    val expected: RuntimeDisplayIdentity.Sequence
+    val executionId: SequenceExecutionId get() = expected.executionId
     val at: Instant
 
     data class Pause(
-        override val executionId: SequenceExecutionId,
+        override val expected: RuntimeDisplayIdentity.Sequence,
         override val at: Instant,
     ) : ExpandedSequenceCommand
 
     data class Resume(
-        override val executionId: SequenceExecutionId,
+        override val expected: RuntimeDisplayIdentity.Sequence,
         override val at: Instant,
     ) : ExpandedSequenceCommand
 
     data class Previous(
-        override val executionId: SequenceExecutionId,
+        override val expected: RuntimeDisplayIdentity.Sequence,
         val previous: SequenceOccurrenceId,
         val current: SequenceOccurrenceId?,
         val expectedUpdate: Instant,
@@ -126,45 +129,45 @@ internal sealed interface ExpandedSequenceCommand {
     ) : ExpandedSequenceCommand
 
     data class PauseComment(
-        override val executionId: SequenceExecutionId,
+        override val expected: RuntimeDisplayIdentity.Sequence,
         val pause: SequenceIntervalId,
         val text: String?,
         override val at: Instant,
     ) : ExpandedSequenceCommand
 
     data class StartNext(
-        override val executionId: SequenceExecutionId,
+        override val expected: RuntimeDisplayIdentity.Sequence,
         override val at: Instant,
     ) : ExpandedSequenceCommand
 
     data class Complete(
-        override val executionId: SequenceExecutionId,
+        override val expected: RuntimeDisplayIdentity.Sequence,
         val occurrenceId: SequenceOccurrenceId,
         val values: List<ActivityExecutionValueOverride>,
         override val at: Instant,
     ) : ExpandedSequenceCommand
 
     data class GoNow(
-        override val executionId: SequenceExecutionId,
+        override val expected: RuntimeDisplayIdentity.Sequence,
         val occurrenceId: SequenceOccurrenceId,
         override val at: Instant,
     ) : ExpandedSequenceCommand
 
     data class MakeNext(
-        override val executionId: SequenceExecutionId,
+        override val expected: RuntimeDisplayIdentity.Sequence,
         val occurrenceId: SequenceOccurrenceId,
         override val at: Instant,
     ) : ExpandedSequenceCommand
 
     data class DoAgain(
-        override val executionId: SequenceExecutionId,
+        override val expected: RuntimeDisplayIdentity.Sequence,
         val occurrenceId: SequenceOccurrenceId,
         val placement: RuntimeInsertionPlacement,
         override val at: Instant,
     ) : ExpandedSequenceCommand
 
     data class RuntimeAddAuthored(
-        override val executionId: SequenceExecutionId,
+        override val expected: RuntimeDisplayIdentity.Sequence,
         val draft: ActivityTemplateDraft,
         val saveToLibrary: Boolean,
         val placement: RuntimeInsertionPlacement,
@@ -172,21 +175,21 @@ internal sealed interface ExpandedSequenceCommand {
     ) : ExpandedSequenceCommand
 
     data class RuntimeAdd(
-        override val executionId: SequenceExecutionId,
+        override val expected: RuntimeDisplayIdentity.Sequence,
         val source: ActivityEntrySource,
         val placement: RuntimeInsertionPlacement,
         override val at: Instant,
     ) : ExpandedSequenceCommand
 
     data class SaveValues(
-        override val executionId: SequenceExecutionId,
+        override val expected: RuntimeDisplayIdentity.Sequence,
         val occurrenceId: SequenceOccurrenceId,
         val values: List<ActivityExecutionValueOverride>,
         override val at: Instant,
     ) : ExpandedSequenceCommand
 
     data class EndEarly(
-        override val executionId: SequenceExecutionId,
+        override val expected: RuntimeDisplayIdentity.Sequence,
         override val at: Instant,
     ) : ExpandedSequenceCommand
 }
@@ -209,7 +212,7 @@ internal fun expandedActions(state: ActiveSequenceState): ExpandedSequenceAction
         ActiveSequenceState.RUNNING_CURRENT ->
             ExpandedSequenceActions(
                 pause = true,
-                completeCurrent = true,
+                completeCurrent = state.canCompleteStep,
                 editCurrentValues = true,
                 goNow = true,
                 makeNext = true,
@@ -344,17 +347,19 @@ internal class ExpandedLiveSequenceController(
         }
     }
 
+    private val ExpandedLiveSequence.target get() = RuntimeDisplayIdentity.capture(runtime)
+
     fun pause() =
         submit { sequence ->
             ExpandedSequenceCommand
-                .Pause(sequence.runtime.execution.id, wallClock.now())
+                .Pause(sequence.target, wallClock.now())
                 .takeIf { expandedActions(sequence.state).pause }
         }
 
     fun resume() =
         submit { sequence ->
             ExpandedSequenceCommand
-                .Resume(sequence.runtime.execution.id, wallClock.now())
+                .Resume(sequence.target, wallClock.now())
                 .takeIf { expandedActions(sequence.state).resume }
         }
 
@@ -363,7 +368,7 @@ internal class ExpandedLiveSequenceController(
             val root = sequence.runtime.execution
             root.previousCompletedStep()?.let {
                 ExpandedSequenceCommand.Previous(
-                    root.id,
+                    sequence.target,
                     it.id,
                     root.currentOccurrenceId,
                     root.updatedAt,
@@ -376,13 +381,13 @@ internal class ExpandedLiveSequenceController(
         pause: SequenceIntervalId,
         text: String?,
     ) = submit { sequence ->
-        ExpandedSequenceCommand.PauseComment(sequence.runtime.execution.id, pause, text, wallClock.now())
+        ExpandedSequenceCommand.PauseComment(sequence.target, pause, text, wallClock.now())
     }
 
     fun startNext() =
         submit { sequence ->
             ExpandedSequenceCommand
-                .StartNext(sequence.runtime.execution.id, wallClock.now())
+                .StartNext(sequence.target, wallClock.now())
                 .takeIf { expandedActions(sequence.state).startNext }
         }
 
@@ -393,7 +398,7 @@ internal class ExpandedLiveSequenceController(
             if (draft?.invalidNumberFields?.isNotEmpty() == true) return@submit null
             ExpandedSequenceCommand
                 .Complete(
-                    sequence.runtime.execution.id,
+                    sequence.target,
                     occurrenceId,
                     draft
                         ?.overrides(
@@ -419,7 +424,7 @@ internal class ExpandedLiveSequenceController(
     fun makeNext(occurrenceId: SequenceOccurrenceId) =
         submit { sequence ->
             ExpandedSequenceCommand
-                .MakeNext(sequence.runtime.execution.id, occurrenceId, wallClock.now())
+                .MakeNext(sequence.target, occurrenceId, wallClock.now())
                 .takeIf {
                     expandedActions(sequence.state).makeNext &&
                         occurrence(sequence, occurrenceId)?.occurrence?.status == RuntimeOccurrenceStatus.NOT_STARTED
@@ -431,7 +436,7 @@ internal class ExpandedLiveSequenceController(
         placement: RuntimeInsertionPlacement,
     ) = submit { sequence ->
         ExpandedSequenceCommand
-            .DoAgain(sequence.runtime.execution.id, occurrenceId, placement, wallClock.now())
+            .DoAgain(sequence.target, occurrenceId, placement, wallClock.now())
             .takeIf {
                 expandedActions(sequence.state).doAgain &&
                     placement in validRuntimePlacements(sequence.state) &&
@@ -459,8 +464,8 @@ internal class ExpandedLiveSequenceController(
         placement: RuntimeInsertionPlacement,
         expectedSequence: ExpandedLiveSequence?,
         onAdmitted: () -> Unit,
-    ) = submitRuntimeAdd(placement, expectedSequence, onAdmitted) { executionId ->
-        ExpandedSequenceCommand.RuntimeAddAuthored(executionId, draft, saveToLibrary, placement, wallClock.now())
+    ) = submitRuntimeAdd(placement, expectedSequence, onAdmitted) { target ->
+        ExpandedSequenceCommand.RuntimeAddAuthored(target, draft, saveToLibrary, placement, wallClock.now())
     }
 
     fun requestEndEarly() =
@@ -540,7 +545,7 @@ internal class ExpandedLiveSequenceController(
                 mutableState.value.currentValueDraft?.takeIf { it.occurrenceId == occurrenceId } ?: return@submit null
             ExpandedSequenceCommand
                 .SaveValues(
-                    sequence.runtime.execution.id,
+                    sequence.target,
                     occurrenceId,
                     draft.overrides(row.activity.fields),
                     wallClock.now(),
@@ -558,14 +563,14 @@ internal class ExpandedLiveSequenceController(
     private fun goNowConfirmed(occurrenceId: SequenceOccurrenceId) =
         submit { sequence ->
             ExpandedSequenceCommand
-                .GoNow(sequence.runtime.execution.id, occurrenceId, wallClock.now())
+                .GoNow(sequence.target, occurrenceId, wallClock.now())
                 .takeIf { canGoNow(sequence, occurrenceId) }
         }
 
     private fun endEarlyConfirmed() =
         submit { sequence ->
             ExpandedSequenceCommand
-                .EndEarly(sequence.runtime.execution.id, wallClock.now())
+                .EndEarly(sequence.target, wallClock.now())
                 .takeIf { expandedActions(sequence.state).endEarly }
         }
 
@@ -574,15 +579,15 @@ internal class ExpandedLiveSequenceController(
         placement: RuntimeInsertionPlacement,
         expectedSequence: ExpandedLiveSequence?,
         onAdmitted: () -> Unit,
-    ) = submitRuntimeAdd(placement, expectedSequence, onAdmitted) { executionId ->
-        ExpandedSequenceCommand.RuntimeAdd(executionId, source, placement, wallClock.now())
+    ) = submitRuntimeAdd(placement, expectedSequence, onAdmitted) { target ->
+        ExpandedSequenceCommand.RuntimeAdd(target, source, placement, wallClock.now())
     }
 
     private fun submitRuntimeAdd(
         placement: RuntimeInsertionPlacement,
         expectedSequence: ExpandedLiveSequence?,
         onAdmitted: () -> Unit,
-        command: (SequenceExecutionId) -> ExpandedSequenceCommand,
+        command: (RuntimeDisplayIdentity.Sequence) -> ExpandedSequenceCommand,
     ) = synchronized(commandCaptureLock) {
         // Authority can disappear before Compose disposes an enabled callback.
         // A suspended/repeated attempt neither consumes the draft nor creates feedback.
@@ -596,7 +601,7 @@ internal class ExpandedLiveSequenceController(
                             sequence.runtime.execution.currentOccurrenceId &&
                             expectedSequence.state == sequence.state
                     )
-            command(sequence.runtime.execution.id).takeIf {
+            command(sequence.target).takeIf {
                 matchesContext &&
                     expandedActions(sequence.state).runtimeAdd &&
                     placement in validRuntimePlacements(sequence.state)
@@ -732,7 +737,7 @@ internal class ExpandedLiveSequenceController(
                 loading = false,
                 stale = false,
                 readFailure = null,
-                displayBaseline = displayBaseline()?.takeIf { baseline -> baseline.matches(sequence.runtime) },
+                displayBaseline = displayBaseline().forRuntime(sequence.runtime),
                 currentValueDraft = draft,
             )
         }

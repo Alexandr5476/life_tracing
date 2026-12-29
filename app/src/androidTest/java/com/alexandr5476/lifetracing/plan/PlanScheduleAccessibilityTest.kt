@@ -199,7 +199,10 @@ class PlanScheduleAccessibilityTest {
             edit("time", "02:30:00.123")
             for (choice in 0..1) {
                 native("plan-schedule-offset-$choice", Role.RadioButton)
-                compose.onNodeWithTag("plan-schedule-offset-$choice").assertIsNotSelected()
+                val option = compose.onNodeWithTag("plan-schedule-offset-$choice").assertIsNotSelected()
+                val spoken = option.fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single()
+                assertTrue(spoken, "02:30" in spoken && "UTC" in spoken && ".123" !in spoken)
+                compose.onNodeWithText(".123", substring = true).assertDoesNotExist()
             }
             compose.onNodeWithTag("plan-schedule-save").assertIsNotEnabled()
             activate("plan-schedule-offset-$index", accessibility = index == 0)
@@ -302,7 +305,7 @@ class PlanScheduleAccessibilityTest {
                     )
                 assertScheduleTextDisplayed(
                     localized.getString(
-                        R.string.plan_schedule_create_context,
+                        R.string.plan_schedule_target,
                         f.sequence.name,
                         localized.getString(R.string.plan_execution_sequence),
                     ),
@@ -341,7 +344,12 @@ class PlanScheduleAccessibilityTest {
                 focus("plan-schedule-save")
                 compose.onNodeWithTag("plan-schedule-save").assertIsDisplayed().assertIsEnabled()
                 assertPhysicalTarget("plan-schedule-save")
-                val occurrence = localized.getString(R.string.plan_first_occurrence, "02:30", "UTC+02:00")
+                val occurrence =
+                    localized.getString(
+                        R.string.offset_choice,
+                        "02:30",
+                        localized.getString(R.string.manual_history_first_occurrence, "UTC+02:00"),
+                    )
                 assertEquals(
                     listOf(occurrence),
                     compose
@@ -389,7 +397,7 @@ class PlanScheduleAccessibilityTest {
                 )
             assertScheduleTextDisplayed(
                 localized.getString(
-                    R.string.plan_schedule_reschedule_context,
+                    R.string.plan_schedule_target,
                     f.activity.name,
                     localized.getString(R.string.plan_execution_activity_kind),
                 ),

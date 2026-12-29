@@ -75,14 +75,14 @@ data class ActivityHistoryCorrectionDraft(
     val endZoneId: ZoneId = eventZoneId,
 )
 
-enum class ActivityCorrectionEndpoint { STARTED, COMPLETED }
+enum class RecordBoundary { STARTED, COMPLETED }
 
 data class ActivityHistoryMutationState(
     val publication: Long = 0,
     val draftGeneration: Long = 0,
     val correctionCommitted: Boolean = false,
     val issueFieldId: ActivitySnapshotFieldId? = null,
-    val issueEndpoint: ActivityCorrectionEndpoint? = null,
+    val issueEndpoint: RecordBoundary? = null,
     val load: HistoryDetailLoad<ActivityHistoryDetail> = HistoryDetailLoad.Loading,
     val draft: ActivityHistoryCorrectionDraft? = null,
     val deleteConfirmation: Boolean = false,
@@ -582,7 +582,7 @@ class ActivityHistoryMutationController internal constructor(
         ) {
             return invalid(
                 ActivityHistoryMutationIssue.FUTURE_COMPLETION,
-                endpoint = ActivityCorrectionEndpoint.COMPLETED,
+                endpoint = RecordBoundary.COMPLETED,
             )
         }
         if (started != null &&
@@ -590,7 +590,7 @@ class ActivityHistoryMutationController internal constructor(
         ) {
             return invalid(
                 ActivityHistoryMutationIssue.REVERSED_INTERVAL,
-                endpoint = ActivityCorrectionEndpoint.STARTED,
+                endpoint = RecordBoundary.STARTED,
             )
         }
         val values =
@@ -644,7 +644,7 @@ class ActivityHistoryMutationController internal constructor(
         selectedOffset: ZoneOffset?,
         started: Boolean,
     ): Instant? {
-        val endpoint = if (started) ActivityCorrectionEndpoint.STARTED else ActivityCorrectionEndpoint.COMPLETED
+        val endpoint = if (started) RecordBoundary.STARTED else RecordBoundary.COMPLETED
         return when (val result = resolveHistoricalLocalDateTime(text, zone, selectedOffset)) {
             is HistoricalLocalDateTimeResolution.Resolved -> result.instant
             HistoricalLocalDateTimeResolution.Invalid ->
@@ -682,7 +682,7 @@ class ActivityHistoryMutationController internal constructor(
     private fun <T> invalid(
         issue: ActivityHistoryMutationIssue,
         fieldId: ActivitySnapshotFieldId? = null,
-        endpoint: ActivityCorrectionEndpoint? = null,
+        endpoint: RecordBoundary? = null,
     ): T? {
         mutableState.update { it.copy(issue = issue, issueFieldId = fieldId, issueEndpoint = endpoint) }
         return null

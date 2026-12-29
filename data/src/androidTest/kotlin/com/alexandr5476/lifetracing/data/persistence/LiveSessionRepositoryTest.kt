@@ -3,6 +3,7 @@ package com.alexandr5476.lifetracing.data.persistence
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
 import com.alexandr5476.lifetracing.domain.ActiveSequenceRuntime
 import com.alexandr5476.lifetracing.domain.ActiveSessionState
 import com.alexandr5476.lifetracing.domain.ActivityEntrySource
@@ -27,6 +28,8 @@ import com.alexandr5476.lifetracing.domain.DailyQuery
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.ExpandedLiveSequenceRead
 import com.alexandr5476.lifetracing.domain.HistoryDateRange
+import com.alexandr5476.lifetracing.domain.LiveControl
+import com.alexandr5476.lifetracing.domain.LiveSessionConflictException
 import com.alexandr5476.lifetracing.domain.NextRuntimeDeadlineResolver
 import com.alexandr5476.lifetracing.domain.NumberExecutionValue
 import com.alexandr5476.lifetracing.domain.OccurrenceCompletionReason
@@ -35,6 +38,7 @@ import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanSchedule
 import com.alexandr5476.lifetracing.domain.RuntimeDeadlineKind
 import com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline
+import com.alexandr5476.lifetracing.domain.RuntimeDisplayIdentity
 import com.alexandr5476.lifetracing.domain.RuntimeInsertionPlacement
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceCardinalityPolicy
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceStatus
@@ -84,6 +88,143 @@ class LiveSessionRepositoryTest {
 
     @After
     fun tearDown() = database.close()
+
+    private fun capturedTarget() = RuntimeDisplayIdentity.capture(requireNotNull(repository.getActiveRuntime()))
+
+    private fun control(
+        target: RuntimeDisplayIdentity,
+        action: LiveControl,
+        second: Long,
+    ) = PreviewRepository(
+        database,
+        repository,
+    ).controls.perform(target, action, instant(second), "Loss", ZoneOffset.UTC)
+
+    @Test
+    fun oldControlCannotFinishAnotherRepeatedStepOrItsReopenedOccurrence() {
+        val started = startRecoverySequence("sequence-navigation")
+        val target = capturedTarget()
+        val first = requireNotNull(started.execution.currentOccurrenceId)
+        assertNull(control(target, LiveControl.SWITCH, 3))
+        assertNull(control(target, LiveControl.PREVIOUS_STEP, 3))
+        assertTrue(requireNotNull(control(target, LiveControl.COMPLETE_STEP, 5)).executed)
+        val next = activeSequence()
+        assertTrue(first != next.execution.currentOccurrenceId)
+        assertNull(control(target, LiveControl.COMPLETE_STEP, 6))
+        assertEquals(next, activeSequence())
+        assertTrue(requireNotNull(control(capturedTarget(), LiveControl.PREVIOUS_STEP, 8)).executed)
+        val restored = activeSequence()
+        assertEquals(first, restored.execution.currentOccurrenceId)
+        assertNull(control(target, LiveControl.COMPLETE_STEP, 9))
+        assertEquals(restored, activeSequence())
+        assertEquals(1, count("activity_executions"))
+    }
+
+    @Test
+    fun timerAtTapWinsAndYieldsOnlyItsOwnSignalWithoutFinishingTheNewStep() {
+        val started = startRecoverySequence("sequence-timer-direct")
+        val target = capturedTarget()
+        val result = requireNotNull(control(target, LiveControl.COMPLETE_STEP, 67))
+        assertFalse(result.executed)
+        val deadline = requireNotNull(result.latestDeadline).deadline
+        assertEquals(instant(60), deadline.at)
+        assertEquals(started.execution.currentOccurrenceId, deadline.expectedOccurrenceId)
+        val next = activeSequence()
+        assertEquals(instant(60), next.currentChild?.startedAt)
+        assertNull(control(target, LiveControl.COMPLETE_STEP, 68))
+        assertEquals(next, activeSequence())
+        assertTrue(requireNotNull(control(capturedTarget(), LiveControl.SWITCH, 70)).executed)
+        val root = repositorySequence(started.execution.id.value)
+        assertEquals(SequenceExecutionStatus.COMPLETED, root.status)
+        val loss = repository.getActiveRuntime() as ActiveActivityRuntime
+        assertEquals(instant(70), root.endedAt)
+        assertEquals(root.endedAt, loss.execution.startedAt)
+        assertEquals(3, count("activity_executions"))
+    }
+
+    @Test
+    fun switchFromPausedActivityRollsBackOnDestinationFailureAndCanBeReplacedAtItsExactStart() {
+        val original =
+            repository.startStandaloneTimedActivityFromSnapshot(
+                ActivitySnapshotId("stopwatch"),
+                instant(0),
+                instant(0),
+                ZoneOffset.UTC,
+            )
+        val obsolete = capturedTarget()
+        repository.pauseActiveActivity(ActivityExecutionPauseId("pause"), instant(2))
+        val paused = repository.getActiveRuntime() as ActiveActivityRuntime
+        val target = capturedTarget()
+        assertNull(control(obsolete, LiveControl.FINISH_ACTIVITY, 5))
+        val db = database.openHelper.writableDatabase
+        db.execSQL(
+            "CREATE TRIGGER reject_loss BEFORE INSERT ON activity_executions BEGIN SELECT RAISE(ABORT, 'loss failed'); END",
+        )
+        val snapshots = count("activity_snapshots")
+        try {
+            assertThrows(android.database.sqlite.SQLiteException::class.java) { control(target, LiveControl.SWITCH, 6) }
+            assertEquals(paused, repository.getActiveRuntime())
+            assertEquals(snapshots, count("activity_snapshots"))
+            assertEquals(1, count("activity_executions"))
+        } finally {
+            db.execSQL("DROP TRIGGER reject_loss")
+        }
+        val preview = PreviewRepository(database, repository)
+        assertTrue(requireNotNull(control(target, LiveControl.SWITCH, 7)).executed)
+        val active = repository.getActiveRuntime() as ActiveActivityRuntime
+        assertEquals(instant(7), active.execution.startedAt)
+        assertEquals(instant(7), repositoryExecution(original.id.value).completedAt)
+        assertEquals(Duration.ofSeconds(2), repositoryExecution(original.id.value).activeDuration)
+        assertNull(active.snapshot.sourceTemplateId)
+        assertFalse(preview.measurementEnabled())
+        assertNull(control(target, LiveControl.SWITCH, 9))
+        val replaced =
+            ActivityCommandRepository
+                .create(database, live = repository)
+                .replaceLive(
+                    active.execution,
+                    ActivityEntrySource.OneOff(oneOff(TimeTrackingMode.STOPWATCH)),
+                    instant(17),
+                )
+        assertEquals(active.execution.id, replaced.id)
+        assertEquals(instant(7), replaced.startedAt)
+        assertEquals(2, count("activity_executions"))
+    }
+
+    @Test
+    fun explicitSwitchReleasesTheAutomaticIdleTimerAndLeavesTheSettingAlone() {
+        val preview = PreviewRepository(database, repository)
+        preview.setMeasurement(true, instant(0), "Loss", ZoneOffset.UTC)
+        preview.reconcileMeasurement(instant(60), "Loss", ZoneOffset.UTC)
+        val automatic = repository.getActiveRuntime() as ActiveActivityRuntime
+        assertEquals(instant(0), automatic.execution.startedAt)
+        assertTrue(requireNotNull(control(capturedTarget(), LiveControl.SWITCH, 90)).executed)
+        val manual = repository.getActiveRuntime() as ActiveActivityRuntime
+        assertEquals(instant(90), manual.execution.startedAt)
+        assertTrue(preview.measurementEnabled())
+        assertNull(preview.measurementDeadline())
+        preview.setMeasurement(false, instant(100), "Loss", ZoneOffset.UTC)
+        assertEquals(manual, repository.getActiveRuntime())
+    }
+
+    @Test
+    fun exactStandaloneDeadlineConsumesLateSwitchWithoutCreatingAnyStopwatch() {
+        val timer =
+            repository.startStandaloneTimedActivityFromSnapshot(
+                ActivitySnapshotId("timer"),
+                instant(0),
+                instant(0),
+                ZoneOffset.UTC,
+            )
+        val token = capturedTarget()
+        val result = requireNotNull(control(token, LiveControl.SWITCH, 60))
+        assertFalse(result.executed)
+        assertEquals(instant(60), result.latestDeadline?.deadline?.at)
+        assertEquals(instant(60), repositoryExecution(timer.id.value).completedAt)
+        assertNull(repository.getActiveSession())
+        assertNull(control(token, LiveControl.SWITCH, 61))
+        assertEquals(1, count("activity_executions"))
+    }
 
     @Test
     fun noLiveUndoRemovesItsCompletionAndRecreatesOneFactAtTheCorrectedBoundary() {
@@ -220,7 +361,8 @@ class LiveSessionRepositoryTest {
                 instant(0),
             )
         val running = store.live.startActivityFromPlan(plan.id, instant(0), instant(0), ZoneOffset.UTC)
-        val expected = requireNotNull(store.live.getActiveSession())
+        val session = requireNotNull(store.live.getActiveSession())
+        val expected = RuntimeDisplayIdentity.capture(requireNotNull(store.live.getActiveRuntime()))
 
         fun startTimer() =
             store.activityCommands.startLive(
@@ -237,7 +379,7 @@ class LiveSessionRepositoryTest {
             }
         }
         assertTrue(receipts.isEmpty())
-        assertEquals(expected, store.live.getActiveSession())
+        assertEquals(session, store.live.getActiveSession())
         assertEquals(PlanEntryStatus.PLANNED, store.plans.getPlan(plan.id)?.status)
 
         val started = store.live.finishAndStart(expected, instant(10), ::startTimer)
@@ -249,9 +391,34 @@ class LiveSessionRepositoryTest {
     }
 
     @Test
+    fun confirmationBeforeAWatchAdvanceCannotReplaceAnotherOccurrenceOfTheSameSequence() {
+        val old = startRecoverySequence("sequence-navigation")
+        val expected = capturedTarget()
+        assertTrue(requireNotNull(control(capturedTarget(), LiveControl.COMPLETE_STEP, 5)).executed)
+        val afterAdvance = activeSequence()
+        assertEquals(old.execution.id, afterAdvance.execution.id)
+        assertTrue(old.execution.currentOccurrenceId != afterAdvance.execution.currentOccurrenceId)
+
+        fun launch() =
+            repository.startStandaloneTimedActivityFromSnapshot(
+                ActivitySnapshotId("stopwatch"),
+                instant(10),
+                instant(10),
+                ZoneOffset.UTC,
+            )
+        assertThrows(LiveSessionConflictException::class.java) {
+            repository.finishAndStart(expected, instant(10), ::launch)
+        }
+        assertEquals(afterAdvance, activeSequence())
+        val current = capturedTarget()
+        val destination = repository.finishAndStart(current, instant(10), ::launch)
+        assertEquals(destination.id, repository.getActiveSession()?.activityExecutionId)
+    }
+
+    @Test
     fun switchingRollsBackAnInvalidTargetAndRejectsRepeatedConfirmationForAnotherRoot() {
         val first = startRecoverySequence("sequence")
-        val expected = requireNotNull(repository.getActiveSession())
+        val expected = capturedTarget()
 
         fun start(snapshot: String) =
             repository.startStandaloneTimedActivityFromSnapshot(

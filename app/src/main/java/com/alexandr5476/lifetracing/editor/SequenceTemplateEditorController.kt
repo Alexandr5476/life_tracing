@@ -88,7 +88,7 @@ data class SequenceTemplateEditorState(
     val activityPickerLoading: Boolean = false,
     val activityPickerCanLoadMore: Boolean = false,
     val activityPickerFailed: Boolean = false,
-    val textInputs: Map<String, SequenceEditorTextInput> = emptyMap(),
+    val textInputs: Map<String, EditorTextInput> = emptyMap(),
     val manipulation: SequenceManipulationUiState? = null,
     val stepSourceIds: Map<SequenceNodeId, ActivityTemplateId?> = emptyMap(),
     val sourceStatuses: Map<ActivityTemplateId, ActivityTemplateSourceStatus> = emptyMap(),
@@ -126,12 +126,6 @@ data class SequenceEditorActivityChoice(
     val mainValueUnit: String? = null,
     val mainValueDisplayPrecision: Int? = null,
     val mainValueDefaultNumberScaled: Long? = null,
-)
-
-data class SequenceEditorTextInput(
-    val text: String,
-    val originalText: String,
-    val isValid: Boolean,
 )
 
 class SequenceTemplateEditorController internal constructor(
@@ -174,7 +168,7 @@ class SequenceTemplateEditorController internal constructor(
     private val newIdentity = AtomicLong()
     private var durableTarget = target
     private var manipulationSession: SequenceManipulationSession? = null
-    private var manipulationTextInputsBaseline: Map<String, SequenceEditorTextInput>? = null
+    private var manipulationTextInputsBaseline: Map<String, EditorTextInput>? = null
     private var recordingManipulationInput = false
     private var destinationOffer: SequenceDestinationOffer? = null
     private var stepInsertionOffer: SequenceStepInsertionOffer? = null
@@ -404,9 +398,9 @@ class SequenceTemplateEditorController internal constructor(
         currentPrecision: Int?,
         text: String,
         editingPrecision: Boolean,
-    ): SequenceNumberFieldValue {
+    ): NumberFieldValue {
         val edit =
-            sequenceNumberFieldEdit(
+            numberFieldEdit(
                 mutableState.value.textInputs,
                 defaultKey,
                 precisionKey,
@@ -443,7 +437,7 @@ class SequenceTemplateEditorController internal constructor(
             mutableState.update { state ->
                 val originalText = state.textInputs[key]?.originalText ?: originalValue.toString()
                 state.copy(
-                    textInputs = state.textInputs + (key to SequenceEditorTextInput(text, originalText, valid)),
+                    textInputs = state.textInputs + (key to EditorTextInput(text, originalText, valid)),
                     sourceActionEpoch = state.sourceActionEpoch + 1,
                     sourceAttempt = null,
                     save = SequenceTemplateEditorSave.Idle,

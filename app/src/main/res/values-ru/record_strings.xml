@@ -1,7 +1,25 @@
 <resources>
-    <string name="record_hours">%1$,d ч</string>
-    <string name="record_minutes">%1$d мин</string>
-    <string name="record_seconds">%1$d с</string>
+    <string name="record_hours">%1$,d\u00a0ч</string>
+    <string name="record_minutes">%1$d\u00a0мин</string>
+    <string name="record_seconds">%1$d\u00a0с</string>
+    <plurals name="spoken_hours">
+        <item quantity="one">%1$d час</item>
+        <item quantity="few">%1$d часа</item>
+        <item quantity="many">%1$d часов</item>
+        <item quantity="other">%1$d часа</item>
+    </plurals>
+    <plurals name="spoken_minutes">
+        <item quantity="one">%1$d минута</item>
+        <item quantity="few">%1$d минуты</item>
+        <item quantity="many">%1$d минут</item>
+        <item quantity="other">%1$d минуты</item>
+    </plurals>
+    <plurals name="spoken_seconds">
+        <item quantity="one">%1$d секунда</item>
+        <item quantity="few">%1$d секунды</item>
+        <item quantity="many">%1$d секунд</item>
+        <item quantity="other">%1$d секунды</item>
+    </plurals>
     <string name="record_group_select">Выбрать последовательные дела</string>
     <string name="record_group_more">Раскрыть группу</string>
     <string name="record_group_less">Свернуть группу</string>
@@ -16,15 +34,14 @@
     <string name="group_non_contiguous">Нужны соседние самостоятельные дела одного дня. Снимайте выделение с края диапазона.</string>
     <string name="group_save_failed">Не удалось объединить записи. Проверьте дело и состав группы.</string>
     <string name="group_reselect">К выбору дела</string>
-    <string name="group_check_fields">Проверьте название и настройки полей.</string>
+    <string name="activity_editor_check_draft">Проверьте название и настройки полей.</string>
     <string name="catalog_contents">Содержимое папки</string>
     <string name="sequence_elapsed">Уже прошло</string>
     <string name="sequence_elapsed_invalid">Введите минуты или длительность, например 0:07:00.</string>
-    <string name="sequence_start_zone">Начало в зоне %1$s</string>
     <string name="history_recorded">Записано в историю</string>
     <string name="launcher_sequence_options_for">Параметры запуска последовательности %1$s</string>
     <string name="history_field_title">Новые поля в истории</string>
-    <string name="history_field_scope">Завершённые записи дела «%1$s» (%2$d), включая группы и шаги завершённых последовательностей. Выберите для каждого поля.</string>
+    <string name="history_field_scope">Завершённых записей — %1$d, включая группы и шаги завершённых последовательностей.</string>
     <string name="history_field_fill">Заполнить значением «%1$s»</string>
     <string name="history_field_empty">Оставить пустым</string>
     <string name="history_field_choice">%1$s. %2$s</string>
@@ -36,4 +53,14 @@
     <string name="sequence_elapsed_format">Минуты или Ч:ММ:СС</string>
     <string name="group_edit_failed">Не удалось загрузить или сохранить группу. Откройте её снова, чтобы проверить данные.</string>
     <string name="entry_precision">Знаков после запятой: %1$d</string>
+    <string name="runtime_previous">К предыдущему</string>
+    <string name="runtime_switch">Сменить</string>
+    <string name="runtime_remaining">Осталось</string>
+    <string name="runtime_overtime">Сверх времени</string>
+    <string name="live_jump_wait">Шаг начнётся сразу, без ожидания.</string>
+    <string name="live_jump_current">Текущий шаг завершится. Его результаты сохранятся.</string>
+    <string name="live_jump_skipped">Будет пропущено шагов · %1$d</string>
+    <string name="runtime_done">Готово</string>
+    <string name="runtime_back">Назад</string>
+    <string name="live_draft_stale">Активное дело изменилось. Введённые данные остались здесь, сохранить их уже нельзя.</string>
 </resources>

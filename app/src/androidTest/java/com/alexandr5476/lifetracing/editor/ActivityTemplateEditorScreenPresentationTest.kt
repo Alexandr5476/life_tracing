@@ -9,10 +9,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -20,13 +23,17 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -76,6 +83,23 @@ class ActivityTemplateEditorScreenPresentationTest {
     @get:Rule val keyboard = KeyboardInputFixture(composeTestRule)
 
     @Test
+    fun draftSubmissionStaysAvailableAtTheLastField() {
+        val draft =
+            fieldsDraft(
+                *Array(8) { index ->
+                    ActivityFieldDraft(DraftIdentity.New("text-$index"), index, "Notes $index", CustomFieldType.TEXT)
+                },
+            )
+        val controller = controller(draft)
+        composeTestRule.setContent { LifeTracingTheme { ActivityTemplateEditorRoute(controller) {} } }
+        awaitReady(controller)
+        val last = composeTestRule.onNodeWithTag("editor-add-checkbox").revealInViewport().assertIsDisplayed()
+        val save = composeTestRule.onNodeWithTag("activity-editor-save").assertIsDisplayed().assertIsEnabled()
+        assertFalse(last.fetchSemanticsNode().touchBoundsInRoot.overlaps(save.fetchSemanticsNode().touchBoundsInRoot))
+        controller.close()
+    }
+
+    @Test
     fun cleanSystemBackExitsAndFocusedEditorHasNoPrimaryNavigation() {
         var exits = 0
         val controller = controller()
@@ -103,11 +127,12 @@ class ActivityTemplateEditorScreenPresentationTest {
         composeTestRule.runOnIdle { controller.updateDraft { it.copy(name = "Draft") } }
 
         composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_discard_title)).assertIsDisplayed()
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_continue_editing)).performClick()
+        composeTestRule.onNodeWithText(text(R.string.editor_discard_title)).assertIsDisplayed()
+        composeTestRule.onNode(hasText("Draft") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.editor_continue)).performClick()
         composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_discard_title)).assertIsDisplayed()
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_continue_editing)).performClick()
+        composeTestRule.onNodeWithText(text(R.string.editor_discard_title)).assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.editor_continue)).performClick()
 
         assertEquals(0, exits)
         assertEquals(
@@ -277,6 +302,33 @@ class ActivityTemplateEditorScreenPresentationTest {
     }
 
     @Test
+    fun inspectingAnExistingTemplateByTouchDoesNotOpenTheKeyboardBeforeEditing() {
+        val id = ActivityTemplateId("touch-existing")
+        val template = template(ActivityTemplateDraft("Morning walk", null, TimeTrackingMode.STOPWATCH, null))
+        val controller =
+            advancedController(ActivityTemplateEditorTarget.Existing(id), load = { template.copy(id = it) })
+        val touch =
+            object : InputModeManager {
+                override val inputMode get() = InputMode.Touch
+
+                override fun requestInputMode(inputMode: InputMode) = inputMode == InputMode.Touch
+            }
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalInputModeManager provides touch) {
+                LifeTracingTheme { ActivityTemplateEditorRoute(controller) {} }
+            }
+        }
+        awaitReady(controller)
+        val name = composeTestRule.onNodeWithTag("activity-editor-name")
+        keyboard.awaitWindowFocus(name)
+        composeTestRule.waitForIdle()
+        name.assertIsDisplayed().assertIsNotFocused()
+        input(R.string.activity_editor_short_comment).performClick().assertIsFocused()
+        assertFalse(controller.state.value.dirty)
+        controller.close()
+    }
+
+    @Test
     fun existingContextLoadingFailureKeyboardRetryAndReadyKeepExactTarget() {
         val first = CompletableDeferred<Unit>()
         var reads = 0
@@ -338,6 +390,7 @@ class ActivityTemplateEditorScreenPresentationTest {
             )
         }
         input(R.string.activity_editor_timer_seconds).revealInViewport().performTextReplacement("90")
+        composeTestRule.onNodeWithText(text(R.string.activity_editor_timer_guidance)).assertDoesNotExist()
         assertEquals(
             java.time.Duration.ofSeconds(90),
             controller.state.value
@@ -394,6 +447,9 @@ class ActivityTemplateEditorScreenPresentationTest {
         default.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
         composeTestRule.onNodeWithTag("activity-editor-save").revealInViewport().assertIsNotEnabled()
         control(R.string.activity_editor_precision, context).revealInViewport().performTextReplacement("9")
+        control(R.string.activity_editor_precision, context)
+            .assert(hasText("9"))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
         assertEquals(
             2,
             controller.state.value
@@ -415,6 +471,9 @@ class ActivityTemplateEditorScreenPresentationTest {
                 text(R.string.activity_editor_precision_guidance),
             ).revealInViewport()
             .assertIsDisplayed()
+        control(R.string.activity_editor_precision, context).revealInViewport().performTextReplacement("2")
+        composeTestRule.onNodeWithText(text(R.string.activity_editor_precision_guidance)).assertDoesNotExist()
+        default.revealInViewport().assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
         controller.close()
     }
 
@@ -690,12 +749,12 @@ class ActivityTemplateEditorScreenPresentationTest {
         input(R.string.activity_editor_name).awaitKeyboardFocus().performTextReplacement("Unsaved")
         keyboard.closeKeyboard(input(R.string.activity_editor_name))
         composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
-        val keep = composeTestRule.onNodeWithText(text(R.string.activity_editor_continue_editing))
+        val keep = composeTestRule.onNodeWithText(text(R.string.editor_continue))
         keep.awaitKeyboardFocus()
         val discard =
             composeTestRule
                 .onNodeWithText(
-                    text(R.string.activity_editor_discard),
+                    text(R.string.editor_discard),
                 ).fetchSemanticsNode()
                 .config[SemanticsActions.OnClick]
                 .action!!
@@ -880,12 +939,7 @@ class ActivityTemplateEditorScreenPresentationTest {
                         SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick),
                     ).fetchSemanticsNodes()
             val minimum = 48 * context.resources.displayMetrics.density
-            val visibleBounds = targets.map { it.touchBoundsInRoot }.filter { it.width > 0 && it.height > 0 }
-            visibleBounds.forEachIndexed { index, bounds ->
-                visibleBounds.drop(index + 1).forEach { other ->
-                    assertFalse("Interactive targets overlap", bounds.overlaps(other))
-                }
-            }
+            assertEditorTargetsSeparate(targets, scale)
             targets.forEach { target ->
                 val node = composeTestRule.onNode(SemanticsMatcher("id") { it.id == target.id })
                 node.revealInViewport().assertIsDisplayed()
@@ -902,7 +956,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         }
         keyboard.closeKeyboard(composeTestRule.onNodeWithTag("activity-editor-name"))
         composeTestRule.runOnIdle { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
-        val keep = composeTestRule.onNodeWithText(context.getString(R.string.activity_editor_continue_editing))
+        val keep = composeTestRule.onNodeWithText(context.getString(R.string.editor_continue))
         keep.awaitKeyboardFocus()
         keyboard.sendKey(keep, android.view.KeyEvent.KEYCODE_ENTER)
         composeTestRule.waitUntil { !controller.state.value.discardConfirmationVisible }

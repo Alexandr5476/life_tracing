@@ -3,9 +3,7 @@
 package com.alexandr5476.lifetracing.statistics
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,12 +20,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.SemanticsPropertyKey
@@ -43,6 +38,8 @@ import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesSummary
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.SectionHeading
+import com.alexandr5476.lifetracing.ui.components.readingFocus
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 internal val DetailSeriesIdentity = SemanticsPropertyKey<StatisticsSeriesId>("Statistics Series identity")
@@ -194,11 +191,7 @@ private fun DetailSectionHeading(
     focus: StatisticsOverviewFocus,
     admission: StatisticsActionAdmission,
 ) {
-    Text(
-        stringResource(label),
-        detailReadTarget(focus, anchor, admission).semantics { heading() },
-        style = MaterialTheme.typography.titleMedium,
-    )
+    SectionHeading(stringResource(label), detailReadTarget(focus, anchor, admission))
 }
 
 @Composable
@@ -207,17 +200,13 @@ internal fun detailReadTarget(
     id: Any,
     admission: StatisticsActionAdmission,
     context: String? = null,
-): Modifier {
-    var focused by remember { mutableStateOf(false) }
-    return focus
+): Modifier =
+    focus
         .target(id)
-        .onFocusChanged { focused = it.isFocused }
         .focusProperties { canFocus = admission.isCurrent() }
-        .focusable(enabled = admission.isCurrent())
+        .readingFocus(enabled = admission.isCurrent())
         .fillMaxWidth()
-        .then(if (focused) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier)
         .semantics { if (context != null) stateDescription = context }
-}
 
 private fun StatisticsSeriesDetail.seriesSummary(): StatisticsSeriesSummary =
     when (this) {

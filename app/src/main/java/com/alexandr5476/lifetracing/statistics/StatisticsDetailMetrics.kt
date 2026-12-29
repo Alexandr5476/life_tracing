@@ -9,38 +9,38 @@ import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.DurationDistribution
 import com.alexandr5476.lifetracing.domain.ExactValue
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesDetail
-import com.alexandr5476.lifetracing.ui.shortDuration
+import com.alexandr5476.lifetracing.ui.DisplayValue
+import com.alexandr5476.lifetracing.ui.datedClock
+import com.alexandr5476.lifetracing.ui.durationValue
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.Locale
 
 @Composable
 internal fun seriesMetric(
     detail: StatisticsSeriesDetail,
     metric: DetailSeriesMetric,
-): Pair<String, String> {
+): Pair<String, DisplayValue> {
     val locale = LocalConfiguration.current.locales[0]
-    val unavailable = stringResource(R.string.statistics_unavailable)
-    val noSamples = stringResource(R.string.statistics_no_duration_samples)
+    val unavailable = DisplayValue(stringResource(R.string.statistics_unavailable))
+    val noSamples = DisplayValue(stringResource(R.string.statistics_no_duration_samples))
     val value =
         when (metric) {
             DetailSeriesMetric.EXECUTIONS ->
-                statisticsCount(detail.fact({ executionCount }, { executionCount }), locale)
+                DisplayValue(statisticsCount(detail.fact({ executionCount }, { executionCount }), locale))
             DetailSeriesMetric.ACTIVE_DAYS ->
-                statisticsCount(detail.fact({ activeDayCount }, { activeDayCount }), locale)
+                DisplayValue(statisticsCount(detail.fact({ activeDayCount }, { activeDayCount }), locale))
             DetailSeriesMetric.FREQUENCY ->
                 detail
                     .fact({ averageExecutionsPerActiveDay }, { averageExecutionsPerActiveDay })
-                    ?.let { statisticsExact(it, locale) } ?: unavailable
+                    ?.let { DisplayValue(statisticsExact(it, locale)) }
             DetailSeriesMetric.FIRST_PERFORMED ->
                 performed(detail.fact({ firstPerformedAt }, { firstPerformedAt }), locale)
             DetailSeriesMetric.LAST_PERFORMED ->
                 performed(detail.fact({ lastPerformedAt }, { lastPerformedAt }), locale)
             DetailSeriesMetric.PAUSE_TOTAL -> {
                 val sequence = (detail as StatisticsSeriesDetail.Sequence).statistics
-                shortDuration(sequence.totalPauseIdleDuration)
+                durationValue(sequence.totalPauseIdleDuration)
             }
             DetailSeriesMetric.PAUSE_AVERAGE -> {
                 val sequence = (detail as StatisticsSeriesDetail.Sequence).statistics
@@ -57,30 +57,27 @@ private fun durationMetric(
     distribution: DurationDistribution,
     metric: DetailSeriesMetric,
     locale: Locale,
-    noSamples: String,
-): String? =
+    noSamples: DisplayValue,
+): DisplayValue? =
     when (metric) {
-        DetailSeriesMetric.DURATION_SAMPLES -> statisticsCount(distribution.sampleCount, locale)
+        DetailSeriesMetric.DURATION_SAMPLES -> DisplayValue(statisticsCount(distribution.sampleCount, locale))
         DetailSeriesMetric.DURATION_TOTAL ->
-            if (distribution.sampleCount == 0L) noSamples else shortDuration(distribution.total)
+            if (distribution.sampleCount == 0L) noSamples else durationValue(distribution.total)
         DetailSeriesMetric.DURATION_AVERAGE -> averageDuration(distribution.averageMilliseconds)
         DetailSeriesMetric.DURATION_MEDIAN -> averageDuration(distribution.medianMilliseconds)
-        DetailSeriesMetric.DURATION_MINIMUM -> distribution.minimum?.let { shortDuration(it) }
-        DetailSeriesMetric.DURATION_MAXIMUM -> distribution.maximum?.let { shortDuration(it) }
+        DetailSeriesMetric.DURATION_MINIMUM -> distribution.minimum?.let { durationValue(it) }
+        DetailSeriesMetric.DURATION_MAXIMUM -> distribution.maximum?.let { durationValue(it) }
         else -> error("Expected a duration metric, found $metric")
     }
 
 @Composable
-private fun averageDuration(value: ExactValue?): String? = value?.let { statisticsAverageDuration(it) }
+private fun averageDuration(value: ExactValue?): DisplayValue? =
+    value?.let { durationValue(statisticsAverageDuration(it)) }
 
 private fun performed(
     value: Instant?,
     locale: Locale,
-): String? =
+): DisplayValue? =
     value?.let {
-        DateTimeFormatter
-            .ofLocalizedDateTime(FormatStyle.MEDIUM)
-            .withLocale(locale)
-            .withZone(ZoneId.systemDefault())
-            .format(it)
+        DisplayValue(datedClock(locale, seconds = true).withZone(ZoneId.systemDefault()).format(it))
     }

@@ -53,6 +53,7 @@ internal inline fun withRuntimeNotificationsEnabled(
         } else {
             null
         }
+    val publisher = AndroidRuntimeNotificationPublisher(context)
     try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             // Persisted revocation kills instrumentation. Delegate the real framework permission instead.
@@ -64,11 +65,12 @@ internal inline fun withRuntimeNotificationsEnabled(
         } else {
             runtimeShell("appops set ${context.packageName} POST_NOTIFICATION allow")
         }
-        val publisher = AndroidRuntimeNotificationPublisher(context)
         assertTrue("NotificationManager must allow publication", publisher.canPostRuntimeNotifications())
         assertion(publisher, manager)
     } finally {
         try {
+            // Also cancel a pending update from the disposable graph before restoring app permissions.
+            publisher.publish(null, null)
             manager.cancel(AndroidRuntimeNotificationPublisher.NOTIFICATION_ID)
             awaitRuntimeSystemState("notification cleanup") {
                 manager.activeNotifications.none {

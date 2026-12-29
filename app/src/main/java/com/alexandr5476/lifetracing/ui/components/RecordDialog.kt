@@ -11,7 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
@@ -19,6 +19,35 @@ import com.alexandr5476.lifetracing.ui.theme.spacing
 @Composable
 internal fun RecordDialog(
     title: String,
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) = RecordDialog(
+    title = { RecordDialogHeading(title) },
+    onDismissRequest = onDismissRequest,
+    confirmButton = confirmButton,
+    dismissButton = dismissButton,
+    content = content,
+)
+
+@Composable
+internal fun RecordDialogHeading(
+    title: String,
+    titleDescription: String? = null,
+) {
+    // Opening the dialog must not focus the comment and let the IME pan the title and facts off screen.
+    ScreenHeading(
+        title,
+        Modifier.readingFocus().semantics {
+            if (titleDescription != null) contentDescription = titleDescription
+        },
+    )
+}
+
+@Composable
+internal fun RecordDialog(
+    title: @Composable () -> Unit,
     onDismissRequest: () -> Unit,
     confirmButton: @Composable () -> Unit,
     dismissButton: (@Composable () -> Unit)? = null,
@@ -31,16 +60,28 @@ internal fun RecordDialog(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
             ) {
-                Text(
-                    title,
-                    modifier = Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                title()
                 content()
             }
         },
         confirmButton = confirmButton,
         dismissButton = dismissButton,
     )
+}
+
+/** The object stays distinct from the decision heading and consequences, even when text wraps. */
+@Composable
+internal fun ConfirmationReview(
+    subject: String,
+    modifier: Modifier = Modifier,
+    detail: String? = null,
+    consequences: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium)) {
+        Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
+            Text(subject, style = MaterialTheme.typography.titleMedium)
+            detail?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) { consequences() }
+    }
 }

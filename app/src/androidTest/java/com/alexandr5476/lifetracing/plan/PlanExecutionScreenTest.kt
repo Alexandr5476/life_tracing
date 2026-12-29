@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
@@ -69,7 +70,9 @@ import com.alexandr5476.lifetracing.launcher.PreflightScheduler
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.PrimaryWorkflowAppearance
 import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
+import com.alexandr5476.lifetracing.ui.datedClock
 import com.alexandr5476.lifetracing.ui.revealInViewport
+import com.alexandr5476.lifetracing.ui.spokenDuration
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -188,11 +191,15 @@ class PlanExecutionScreenTest {
                 val resources = mode.resourcesContext(context)
                 compose.onNodeWithText(name).assertTextFullyVisible()
                 val local = at.atZone(java.time.ZoneId.systemDefault())
+                val rowTime =
+                    DateTimeFormatter
+                        .ofPattern(
+                            "HH:mm",
+                            resources.resources.configuration.locales[0],
+                        ).format(local)
+                compose.onNode(hasText(rowTime, substring = true)).assertExists()
                 val clock =
-                    java.time.format.DateTimeFormatter
-                        .ofLocalizedDateTime(java.time.format.FormatStyle.SHORT)
-                        .withLocale(resources.resources.configuration.locales[0])
-                        .format(local)
+                    datedClock(resources.resources.configuration.locales[0], seconds = false).format(local)
                 val label =
                     if (local.zone.rules
                             .getValidOffsets(local.toLocalDateTime())
@@ -258,7 +265,9 @@ class PlanExecutionScreenTest {
         try {
             val action = focusedSequence(activity())
             val controller = controller(sequenceScope, action)
-            val session = PlanExecutionRouteSession(action.identity, PlanExecutionOrigin.PLAN, controller)
+            val zone = ZoneId.of("Asia/Yekaterinburg")
+            val session =
+                PlanExecutionRouteSession(action.identity, PlanExecutionOrigin.PLAN, controller, deviceZone = { zone })
             compose.setContent {
                 LifeTracingTheme {
                     PlanExecutionScreen(
@@ -280,6 +289,7 @@ class PlanExecutionScreenTest {
             compose.onNode(hasText("Enter time") and hasClickAction()).assertDoesNotExist()
             compose.onNodeWithTag("plan-sequence-options").assertIsEnabled().performClick()
             compose.onNodeWithTag("launcher-options-start").assertExists()
+            compose.onNodeWithText(zone.id, substring = true).assertExists()
             compose.onNodeWithTag("launcher-elapsed").assertExists().performTextReplacement("7")
             compose.onNodeWithTag("plan-time-end").assertDoesNotExist()
             compose.onNodeWithTag("plan-execution-submit").assertDoesNotExist()
@@ -320,7 +330,11 @@ class PlanExecutionScreenTest {
             assertEquals(NumberExecutionValue(number.id, -1250), session.quickDraft!!.values[number.id])
             set(numberLabel, "invalid")
             compose.onNode(hasText("Complete") and hasClickAction()).assertIsNotEnabled()
-            invoke("Amount kg, Main Value: Set missing")
+            compose
+                .onNode(hasContentDescription("Clear $numberLabel") and hasClickAction())
+                .revealInViewport()
+                .performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNode(hasContentDescription("Clear $numberLabel")).assertDoesNotExist()
             assertNull(session.quickDraft!!.values[number.id])
             compose
                 .onNode(hasText(numberLabel) and hasSetTextAction())
@@ -335,12 +349,14 @@ class PlanExecutionScreenTest {
             keyboard.closeKeyboard(compose.onNode(hasText(numberLabel) and hasSetTextAction()))
             invoke("Effort: A")
             compose
-                .onNode(hasText("Selected: Effort: A") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
-                .assertIsSelected()
+                .onNode(
+                    hasContentDescription("Effort: A") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected),
+                ).assertIsSelected()
             val category = fields.last()
             compose
-                .onNode(hasText("Effort: B") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
-                .assertIsNotSelected()
+                .onNode(
+                    hasContentDescription("Effort: B") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected),
+                ).assertIsNotSelected()
                 .performSemanticsAction(SemanticsActions.RequestFocus)
             assertEquals(
                 CategoryExecutionValue(category.id, category.categoryOptions.first().id),
@@ -350,27 +366,31 @@ class PlanExecutionScreenTest {
             dismissCategoryMenu(compose.onNode(isPopup()))
             compose
                 .onNode(
-                    hasText("Effort: B") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected),
+                    hasContentDescription("Effort: B") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected),
                 ).assertDoesNotExist()
             invoke("Effort: A")
             compose
                 .onNode(
-                    hasText("Effort: B") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected),
+                    hasContentDescription("Effort: B") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected),
                 ).performSemanticsAction(SemanticsActions.OnClick)
             assertEquals(
                 CategoryExecutionValue(category.id, category.categoryOptions.last().id),
                 session.quickDraft!!.values[category.id],
             )
-            invoke("Effort: Set missing")
+            invoke("Effort: B")
+            compose
+                .onNode(hasContentDescription("Effort: Set missing") and hasClickAction())
+                .performSemanticsAction(SemanticsActions.OnClick)
             invoke("Effort: Missing")
             compose
                 .onNode(
-                    hasText("Selected: Effort: Set missing") and
+                    hasContentDescription("Effort: Set missing") and
                         SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected),
                 ).assertIsSelected()
             compose
-                .onNode(hasText("Effort: B") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
-                .assertIsNotSelected()
+                .onNode(
+                    hasContentDescription("Effort: B") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected),
+                ).assertIsNotSelected()
             compose.runOnIdle { session.prepareQuickDraft(snapshot) }
             assertEquals(3, session.quickDraft!!.overrides(fields).size)
             assertEquals(PlanExecutionCommandState.Idle, controller.state.value.command)
@@ -421,13 +441,19 @@ class PlanExecutionScreenTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         compose
             .onNodeWithContentDescription(
-                context.getString(R.string.launcher_countdown_remaining, "0:05"),
+                context.getString(
+                    R.string.launcher_countdown_remaining,
+                    context.resources.spokenDuration(Duration.ofSeconds(5)),
+                ),
             ).assertExists()
         for (instant in listOf(deadline, deadline.plusSeconds(2))) {
             compose.runOnIdle { clock.value = instant }
             compose
                 .onNodeWithContentDescription(
-                    context.getString(R.string.launcher_countdown_remaining, "0:00"),
+                    context.getString(
+                        R.string.launcher_countdown_remaining,
+                        context.resources.spokenDuration(Duration.ZERO),
+                    ),
                 ).assertExists()
             compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertCountEquals(0)
             compose
@@ -565,14 +591,12 @@ class PlanExecutionScreenTest {
                         sourceState = PlanSourceState.CHANGED,
                     )
             }
-            val clock =
-                java.time.format.DateTimeFormatter
-                    .ofLocalizedDateTime(java.time.format.FormatStyle.SHORT)
-                    .withLocale(
-                        androidx.test.platform.app.InstrumentationRegistry
-                            .getInstrumentation()
-                            .targetContext.resources.configuration.locales[0],
-                    ).format(now.atZone(java.time.ZoneId.systemDefault()))
+            val locale =
+                InstrumentationRegistry
+                    .getInstrumentation()
+                    .targetContext.resources.configuration.locales[0]
+            val local = now.atZone(java.time.ZoneId.systemDefault())
+            val clock = datedClock(locale, seconds = local.second != 0).format(local)
             compose
                 .onNodeWithText(
                     androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.getString(
@@ -685,11 +709,17 @@ class PlanExecutionScreenTest {
                 keyboard.closeKeyboard(
                     compose.onNodeWithTag("plan-execution-heading"),
                 )
-                invoke(context.getString(R.string.plan_execution_category_value, "Effort", "A"))
+                invoke(context.getString(R.string.field_value, "Effort", "A"))
                 val missing =
                     compose
                         .onNode(
-                            hasText(context.getString(R.string.plan_execution_field_missing, "Effort")) and
+                            hasContentDescription(
+                                context.getString(
+                                    R.string.field_value,
+                                    "Effort",
+                                    context.getString(R.string.manual_history_set_missing),
+                                ),
+                            ) and
                                 SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected),
                         ).assertIsDisplayed()
                         .assertIsNotSelected()
@@ -739,11 +769,17 @@ class PlanExecutionScreenTest {
             keyboard.closeKeyboard(
                 compose.onNodeWithTag("plan-execution-heading"),
             )
-            invoke(context.getString(R.string.plan_execution_category_value, "Effort", "A"))
+            invoke(context.getString(R.string.field_value, "Effort", "A"))
             val missingBounds =
                 compose
                     .onNode(
-                        hasText(context.getString(R.string.plan_execution_field_missing, "Effort")) and
+                        hasContentDescription(
+                            context.getString(
+                                R.string.field_value,
+                                "Effort",
+                                context.getString(R.string.manual_history_set_missing),
+                            ),
+                        ) and
                             SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected),
                     ).assertIsDisplayed()
                     .fetchSemanticsNode()
@@ -751,13 +787,10 @@ class PlanExecutionScreenTest {
             val selectedBounds =
                 compose
                     .onNode(
-                        hasText(
-                            context.getString(
-                                R.string.plan_execution_selected_category,
-                                context.getString(R.string.plan_execution_category_value, "Effort", "A"),
-                            ),
-                        ) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected),
+                        hasContentDescription(context.getString(R.string.field_value, "Effort", "A")) and
+                            SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected),
                     ).assertIsDisplayed()
+                    .assertIsSelected()
                     .fetchSemanticsNode()
                     .touchBoundsInRoot
             assertTrue(missingBounds.height >= minimum - 1 && selectedBounds.height >= minimum - 1)
@@ -833,7 +866,7 @@ class PlanExecutionScreenTest {
                     second: Boolean,
                 ): String =
                     context.getString(
-                        R.string.plan_execution_offset,
+                        R.string.offset_choice,
                         context.getString(
                             if (start) R.string.plan_time_entry_start else R.string.plan_time_entry_completion,
                         ),
@@ -860,15 +893,19 @@ class PlanExecutionScreenTest {
                 }
 
                 for (label in listOf(start, end)) {
-                    val node = compose.onNode(hasText(label) and hasClickAction())
+                    val node = compose.onNode(hasContentDescription(label) and hasClickAction())
                     focusChoice(node).assertIsNotSelected()
                 }
                 assertNull(session.timeDraft?.startedOffset)
                 assertNull(session.timeDraft?.completedOffset)
-                invoke(start)
-                invoke(end)
                 for (label in listOf(start, end)) {
-                    val node = compose.onNode(hasText(label, substring = true) and hasClickAction())
+                    compose
+                        .onNode(hasContentDescription(label) and hasClickAction())
+                        .revealInViewport()
+                        .performSemanticsAction(SemanticsActions.OnClick)
+                }
+                for (label in listOf(start, end)) {
+                    val node = compose.onNode(hasContentDescription(label) and hasClickAction())
                     focusChoice(node).assertIsSelected()
                 }
                 compose.runOnIdle {

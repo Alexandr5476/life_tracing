@@ -36,6 +36,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
@@ -61,6 +62,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -121,6 +123,7 @@ import com.alexandr5476.lifetracing.history.ActivityHistoryMutationController
 import com.alexandr5476.lifetracing.history.ActivityHistoryMutationIssue
 import com.alexandr5476.lifetracing.history.HistoryDetailLoad
 import com.alexandr5476.lifetracing.history.HistoryRootsLoad
+import com.alexandr5476.lifetracing.history.ManualActivityEntryAction
 import com.alexandr5476.lifetracing.history.ManualActivityEntryController
 import com.alexandr5476.lifetracing.history.ManualEntryCommand
 import com.alexandr5476.lifetracing.history.ManualEntryIssue
@@ -150,6 +153,7 @@ import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferencesRepository
 import com.alexandr5476.lifetracing.ui.appearance.ThemeMode
 import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
+import com.alexandr5476.lifetracing.ui.nativeFailureReport
 import com.alexandr5476.lifetracing.ui.onLazyNode
 import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.showHistoryDate
@@ -567,11 +571,16 @@ class PrimaryExecutionJourneyTest {
             compose.onNodeWithContentDescription(identity).assertTextFullyVisible()
             f.expand()
             awaitExpanded(ActiveSequenceState.RUNNING_CURRENT)
-            val stopwatch = f.text(R.string.expanded_sequence_stopwatch_elapsed, "").trim()
-            val timing = compose.onLazyNode(hasText(stopwatch, substring = true)).assertTextFullyVisible()
+            val stopwatch = f.text(R.string.daily_stopwatch_elapsed, "").trim()
+            val timing =
+                compose
+                    .onLazyNode(
+                        hasContentDescription(stopwatch, substring = true),
+                        useUnmergedTree = true,
+                    ).assertTextFullyVisible()
             val renderedTiming = timing.layoutInput.text
             assertTrue(renderedTiming.any(Char::isDigit))
-            expandedAction(R.string.expanded_sequence_pause, ActiveSequenceState.RUNNING_CURRENT)
+            expandedAction(R.string.daily_pause, ActiveSequenceState.RUNNING_CURRENT)
             f.await {
                 (f.store.live.getActiveRuntime() as? ActiveSequenceRuntime)?.let(
                     ActiveSequenceStateResolver::resolve,
@@ -587,8 +596,8 @@ class PrimaryExecutionJourneyTest {
                     .sequenceExecutionId,
             )
             f.expand()
-            expandedAction(R.string.expanded_sequence_resume, ActiveSequenceState.PAUSED_CURRENT)
-            expandedAction(R.string.expanded_sequence_complete, ActiveSequenceState.RUNNING_CURRENT)
+            expandedAction(R.string.daily_resume, ActiveSequenceState.PAUSED_CURRENT)
+            expandedAction(R.string.daily_complete_step, ActiveSequenceState.RUNNING_CURRENT)
             f.await {
                 (f.store.live.getActiveRuntime() as? ActiveSequenceRuntime)?.let(
                     ActiveSequenceStateResolver::resolve,
@@ -600,7 +609,7 @@ class PrimaryExecutionJourneyTest {
             f.systemBack()
             f.dailyLanding()
             f.expand()
-            expandedAction(R.string.expanded_sequence_start_next, ActiveSequenceState.WAITING_NEXT)
+            expandedAction(R.string.daily_start_next, ActiveSequenceState.WAITING_NEXT)
             f.await {
                 (f.store.live.getActiveRuntime() as? ActiveSequenceRuntime)?.let(
                     ActiveSequenceStateResolver::resolve,
@@ -611,7 +620,7 @@ class PrimaryExecutionJourneyTest {
             assertEquals(original.execution.id, second.execution.id)
             assertEquals(original.execution.snapshotId, second.execution.snapshotId)
             assertEquals(original.execution.occurrences.map { it.id }, second.execution.occurrences.map { it.id })
-            expandedAction(R.string.expanded_sequence_complete, ActiveSequenceState.RUNNING_CURRENT)
+            expandedAction(R.string.daily_complete_step, ActiveSequenceState.RUNNING_CURRENT)
             f.awaitDailyTerminal()
             val completed = f.store.sequence(original.execution.id)
             assertEquals(SequenceExecutionStatus.COMPLETED, completed.status)
@@ -724,7 +733,7 @@ class PrimaryExecutionJourneyTest {
                     .engaged,
             )
             f.expand()
-            f.invoke(R.string.expanded_sequence_complete)
+            f.invoke(R.string.daily_complete_step)
             f.await {
                 (f.store.live.getActiveRuntime() as? ActiveSequenceRuntime)?.let(
                     ActiveSequenceStateResolver::resolve,
@@ -862,7 +871,7 @@ class PrimaryExecutionJourneyTest {
             assertEquals(7_000L, field.defaultNumberScaled)
             assertEquals("7", session.quickDraft!!.numberTexts[field.id])
             assertTrue(session.quickDraft!!.changed.isEmpty())
-            val label = f.text(R.string.plan_execution_main_value, "Journey amount")
+            val label = f.text(R.string.field_main_value, "Journey amount")
             val input = compose.onNode(hasText(label) and hasSetTextAction())
             input.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
             input.performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString("0")) }
@@ -1365,9 +1374,9 @@ class PrimaryExecutionJourneyTest {
                     !state.commandInFlight &&
                     state.confirmedSequence?.state == ActiveSequenceState.WAITING_NEXT
             }
-            val startNext = fixture.text(R.string.expanded_sequence_start_next)
+            val startNext = fixture.text(R.string.daily_start_next)
             compose.onLazyNode(hasText(startNext) and hasClickAction()).assertIsDisplayed()
-            fixture.invoke(R.string.expanded_sequence_start_next)
+            fixture.invoke(R.string.daily_start_next)
             fixture.await { platform.status() != TimerOpportunityStatus.UNSEEN }
             val runtime = fixture.store.live.getActiveRuntime() as ActiveSequenceRuntime
             val child = checkNotNull(runtime.currentChild)
@@ -3203,12 +3212,9 @@ class PrimaryExecutionJourneyTest {
             f.await { tryInvokeCurrent(hasTestTag("manual-history-activity-${source.id.value}")) }
             f.await { controller.state.value.selected is ManualEntryLoad.Content }
             val invalidField = fields[1]
-            f.await {
-                tryInvokeCurrent(
-                    hasTestTag("entry-field-${invalidField.id.value}-missing"),
-                    focusBeforeScroll = true,
-                )
-            }
+            // Inject the former SetPresent request without an answer. Recovery still targets the second
+            // of two identically named fields, through real localized UI and a physical database reopen.
+            compose.runOnIdle { controller.dispatch(ManualActivityEntryAction.SetPresent(invalidField.id)) }
             f.await { tryInvokeCurrent(hasTestTag("manual-history-save")) }
             f.await {
                 controller.state.value.command ==
@@ -3844,9 +3850,11 @@ class PrimaryExecutionJourneyTest {
                 f.store.authoring.saveActivityTemplate(
                     source.id,
                     source.revision,
-                    source.toAuthoringDraft().copy(name = "Reviewed current source"),
+                    // Renaming alone does not invalidate a source revision. An updated default does.
+                    source.toAuthoringDraft().copy(name = "Reviewed current source", shortComment = "New default"),
                     f.seedTime.plusMillis(1),
                 )
+            assertEquals(source.revision + 1, changed.revision)
             val beforeStale = f.store.durableFacts()
             f.await { tryInvokeCurrent(hasTestTag("manual-history-save")) }
             f.await { controller.state.value.command == ManualEntryCommand.Failure(ManualEntryIssue.TEMPLATE_STALE) }
@@ -5109,11 +5117,16 @@ class PrimaryExecutionJourneyTest {
                         "sequence-history-detail-list",
                     ).performScrollToKey("occurrence:${target.occurrenceId.value}")
                 compose.onNodeWithTag("history-occurrence-${target.occurrenceId.value}").performClick()
-                compose
-                    .onNodeWithTag(
-                        "sequence-deleted-${target.occurrenceId.value}",
-                    ).revealInViewport()
-                    .assertIsDisplayed()
+                val deleted = compose.onNodeWithTag("sequence-deleted-${target.occurrenceId.value}")
+                try {
+                    // Opening the record must not pan the dialog to the empty comment or start input.
+                    compose.onNodeWithTag("timeline-comment").assertIsNotFocused()
+                    deleted.assertIsDisplayed()
+                } catch (failure: AssertionError) {
+                    val tree = compose.onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE)
+                    val report = nativeFailureReport("Deleted step status in the reopened dialog\n$tree")
+                    throw AssertionError("${failure.message}\n$report", failure)
+                }
                 childBefore.values.forEach { value ->
                     compose.onNodeWithTag("timeline-field-${value.snapshotFieldId.value}").assertDoesNotExist()
                 }
@@ -5524,8 +5537,8 @@ class PrimaryExecutionJourneyTest {
             compose
                 .onNodeWithText(
                     f.text(
-                        R.string.sequence_timing_committed_read_failure,
-                        f.text(R.string.sequence_timing_correction),
+                        R.string.history_correction_reload_failure,
+                        f.text(R.string.history_changes_saved),
                     ),
                 ).assertIsDisplayed()
             assertEquals(1, attempts.get())

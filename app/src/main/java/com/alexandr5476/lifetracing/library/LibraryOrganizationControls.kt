@@ -4,7 +4,6 @@ package com.alexandr5476.lifetracing.library
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -25,10 +24,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.Folder
-import com.alexandr5476.lifetracing.domain.LibraryTrackable
-import com.alexandr5476.lifetracing.domain.LibraryTrackableKind
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
+import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.RecordDialog
+import com.alexandr5476.lifetracing.ui.describedByParent
 
 internal class LibraryOrganizationScope(
     val state: LibraryPresentationState,
@@ -85,7 +84,7 @@ internal fun OrganizationButton(
     onClick: () -> Unit,
 ) {
     val callback = libraryOrganizationCallback(enabled, requiresOrganization = requiresOrganization, block = onClick)
-    TextButton(
+    LifeTracingTextButton(
         enabled = enabled && LocalLibraryOrganization.current.admits(requiresOrganization),
         onClick = callback,
         modifier =
@@ -93,30 +92,8 @@ internal fun OrganizationButton(
                 contentDescription = description
                 selected?.let { this.selected = it }
             },
-    ) { Text(label) }
+    ) { Text(label, Modifier.describedByParent()) }
 }
-
-@Composable
-internal fun libraryTemplateContext(
-    item: LibraryTrackable,
-    section: Int,
-    position: Int,
-): String =
-    stringResource(
-        R.string.library_template_context,
-        stringResource(
-            if (item.kind ==
-                LibraryTrackableKind.ACTIVITY
-            ) {
-                R.string.library_activity
-            } else {
-                R.string.library_sequence
-            },
-        ),
-        item.name,
-        stringResource(section),
-        position,
-    )
 
 @Composable
 internal fun libraryFolderContext(
@@ -182,7 +159,7 @@ internal fun FolderNameAction(
                 )
             },
             confirmButton = {
-                TextButton(
+                LifeTracingTextButton(
                     enabled = value.isNotBlank() && enabled,
                     onClick = accept,
                     modifier =
@@ -191,12 +168,19 @@ internal fun FolderNameAction(
                                 confirmDescription
                         },
                 ) {
-                    Text(stringResource(confirm))
+                    Text(stringResource(confirm), Modifier.describedByParent())
                 }
             },
             dismissButton = {
-                TextButton(onClick = close, modifier = Modifier.semantics { contentDescription = cancelDescription }) {
-                    Text(stringResource(R.string.library_cancel))
+                LifeTracingTextButton(
+                    onClick = close,
+                    modifier =
+                        Modifier.semantics {
+                            contentDescription =
+                                cancelDescription
+                        },
+                ) {
+                    Text(stringResource(R.string.library_cancel), Modifier.describedByParent())
                 }
             },
         )
@@ -206,7 +190,7 @@ internal fun FolderNameAction(
         trigger(libraryFocusTarget().focusRequester(handle.requester), enabled, openDialog)
         return
     }
-    TextButton(
+    LifeTracingTextButton(
         enabled = enabled,
         onClick = openDialog,
         modifier =
@@ -214,5 +198,5 @@ internal fun FolderNameAction(
                 contentDescription =
                     context
             },
-    ) { Text(stringResource(label)) }
+    ) { Text(stringResource(label), Modifier.describedByParent()) }
 }

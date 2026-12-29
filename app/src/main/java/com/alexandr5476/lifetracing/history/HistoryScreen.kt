@@ -12,15 +12,17 @@
 package com.alexandr5476.lifetracing.history
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.focusable
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,15 +33,17 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.alexandr5476.lifetracing.R
@@ -50,21 +54,28 @@ import com.alexandr5476.lifetracing.domain.ActivityHistoryField
 import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.CompletedHistoryRoot
 import com.alexandr5476.lifetracing.domain.CompletedSequenceHistoryRoot
-import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceStatus
 import com.alexandr5476.lifetracing.domain.SequenceExecutionStatus
 import com.alexandr5476.lifetracing.domain.SequenceHistoryDetail
 import com.alexandr5476.lifetracing.domain.SequenceIntervalKind
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
+import com.alexandr5476.lifetracing.ui.DurationMetric
 import com.alexandr5476.lifetracing.ui.HistoricalRange
 import com.alexandr5476.lifetracing.ui.components.CompletedContent
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.PeriodButton
 import com.alexandr5476.lifetracing.ui.components.RecordList
+import com.alexandr5476.lifetracing.ui.components.RecordReading
 import com.alexandr5476.lifetracing.ui.components.RecordStyle
-import com.alexandr5476.lifetracing.ui.durationText
+import com.alexandr5476.lifetracing.ui.components.ScreenHeading
+import com.alexandr5476.lifetracing.ui.components.SectionHeading
+import com.alexandr5476.lifetracing.ui.components.periodHeading
+import com.alexandr5476.lifetracing.ui.components.readingFocus
+import com.alexandr5476.lifetracing.ui.describedByParent
+import com.alexandr5476.lifetracing.ui.spokenDuration
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.Duration
 import java.time.Instant
@@ -332,20 +343,10 @@ private fun HistoryScreenContent(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(MaterialTheme.spacing.large),
             verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
         ) {
-            FlowRow(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
-            ) {
-                Text(
-                    stringResource(R.string.history_title),
-                    modifier =
-                        historyFocusTarget(
-                            focus.back,
-                            enabled,
-                        ).testTag("history-heading").focusable().semantics { heading() },
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-            }
+            ScreenHeading(
+                stringResource(R.string.history_title),
+                historyFocusTarget(focus.back, enabled).testTag("history-heading").readingFocus(),
+            )
             LifeTracingPrimaryButton(
                 onClick = add,
                 enabled = enabled,
@@ -354,31 +355,33 @@ private fun HistoryScreenContent(
                         .historyActionSemantics(add)
                         .testTag("history-add-completed-activity"),
             ) { Text(stringResource(R.string.manual_history_title)) }
-            Text(
-                historyDateRange(state.window.startDate, state.window.endDate),
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.labelLarge,
-            )
-            FlowRow(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
-            ) {
-                LifeTracingSecondaryButton(
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                PeriodButton(
+                    previous = true,
+                    label = stringResource(R.string.history_older),
                     onClick = older,
                     enabled = enabled,
                     modifier =
                         historyFocusTarget(enabled = enabled)
                             .historyActionSemantics(older, olderLabel)
                             .testTag("history-older"),
-                ) { Text(olderLabel) }
-                LifeTracingSecondaryButton(
+                )
+                Text(
+                    historyDateRange(state.window.startDate, state.window.endDate),
+                    modifier = Modifier.weight(1f).periodHeading(),
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                PeriodButton(
+                    previous = false,
+                    label = stringResource(R.string.history_newer),
                     onClick = newer,
                     enabled = enabled && state.canNavigateNewer,
                     modifier =
                         historyFocusTarget(enabled = enabled && state.canNavigateNewer)
                             .historyActionSemantics(newer, newerLabel)
                             .testTag("history-newer"),
-                ) { Text(newerLabel) }
+                )
             }
             when (val load = state.load) {
                 HistoryRootsLoad.Loading -> RecordList { HistoryReadStatus(R.string.history_loading) }
@@ -397,11 +400,7 @@ private fun HistoryScreenContent(
                         // Canonical page order already groups dates newest first. No UI sorting or history reads.
                         load.roots.groupBy(CompletedHistoryRoot::primaryLocalDate).forEach { (date, roots) ->
                             key(date) {
-                                Text(
-                                    historyDate(date),
-                                    modifier = Modifier.semantics { heading() },
-                                    style = MaterialTheme.typography.titleMedium,
-                                )
+                                SectionHeading(historyDate(date))
                             }
                             roots.forEach { root ->
                                 key(root.identity()) { HistoryRootRow(root, onOpenActivity, onOpenSequence) }
@@ -464,7 +463,7 @@ private fun HistoryRootRow(
                 ),
         onClick = open,
         enabled = enabled,
-    ) { CompletedContent(root, describedByParent = true) }
+    ) { CompletedContent(root, reading = RecordReading.ON_PARENT) }
 }
 
 @Composable
@@ -476,14 +475,12 @@ internal fun historyRootDescription(
     val facts =
         when (root) {
             is CompletedActivityHistoryRoot ->
-                listOfNotNull(
-                    stringResource(R.string.history_completed),
-                    root.activeDuration?.let { stringResource(R.string.history_active_duration, durationText(it)) },
-                    historyTracking(root.timeTrackingMode, root.timerTarget),
-                )
+                listOf(stringResource(R.string.history_completed)) +
+                    recordMetrics(root.activeDuration).map { it.spoken() } +
+                    historyTracking(root.timeTrackingMode, root.timerTarget)
             is CompletedSequenceHistoryRoot ->
                 listOf(stringResource(sequenceStatusResource(root.status))) +
-                    sequenceMetrics(root.activeDuration, root.pauseDuration, root.wallDuration)
+                    recordMetrics(root.activeDuration, root.pauseDuration, root.wallDuration).map { it.spoken() }
         }
     return (listOf(record, root.title, timing) + facts + root.shortComment.orEmpty())
         .filter(String::isNotBlank)
@@ -491,68 +488,23 @@ internal fun historyRootDescription(
 }
 
 @Composable
-internal fun sequenceMetrics(
-    active: Duration,
-    pause: Duration,
-    wall: Duration,
-): List<String> =
-    buildList {
-        add(stringResource(R.string.history_active_duration, durationText(active)))
-        if (!pause.isZero) {
-            add(stringResource(R.string.history_pause_duration, durationText(pause)))
-            add(stringResource(R.string.history_wall_duration, durationText(wall)))
-        }
-    }
-
-@Composable
 internal fun ActivityDetail(
     detail: ActivityHistoryDetail,
     showTitle: Boolean = true,
 ) {
     if (showTitle) {
-        Text(
-            detail.root.title,
-            Modifier.semantics { heading() },
-            style = MaterialTheme.typography.headlineSmall,
-        )
+        ScreenHeading(detail.root.title)
     }
     detail.root.shortComment
         ?.takeIf(String::isNotBlank)
         ?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
-    Text(
-        historyRootTimingInZone(
-            detail.root.startedAt,
-            detail.root.completedAt,
-            detail.originalZoneId,
-            detail.root.endZoneId,
-        ),
-    )
-    detail.root.activeDuration?.let { Text(stringResource(R.string.history_active_duration, durationText(it))) }
-    Text(
-        historyTracking(detail.root.timeTrackingMode, detail.root.timerTarget),
-        style = MaterialTheme.typography.labelLarge,
-    )
+    val range =
+        HistoricalRange(detail.root.startedAt, detail.root.completedAt, detail.originalZoneId, detail.root.endZoneId)
+    RecordTiming(range, range.activityMetrics(detail.root.activeDuration, detail.pauses))
+    detail.PauseComments()
+    HistoryTrackingLabel(detail.root.timeTrackingMode, detail.root.timerTarget, MaterialTheme.typography.labelLarge)
     if (detail.fields.isNotEmpty()) {
-        Text(
-            stringResource(R.string.history_fields),
-            modifier = Modifier.semantics { heading() },
-            style = MaterialTheme.typography.titleMedium,
-        )
-    }
-    detail.pauses.forEach { pause ->
-        pause.comment?.let { text ->
-            Text(
-                stringResource(
-                    R.string.live_pause_detail,
-                    HistoricalRange(
-                        pause.startedAt,
-                        pause.endedAt ?: pause.startedAt,
-                        detail.originalZoneId,
-                    ).clocks(LocalConfiguration.current.locales[0]),
-                    text,
-                ),
-            )
-        }
+        SectionHeading(stringResource(R.string.history_fields))
     }
     detail.fields.forEach { HistoryField(it) }
 }
@@ -569,47 +521,38 @@ private fun ActivityHistoryMutationSurface(
         }
     BackHandler(enabled = LocalActivityCorrectionAdmission.current.canFocus(), onBack = onBack)
     ActivityDeletionReturnFocus(state, deleteFocus)
+    val editorScroll = rememberScrollState()
+    val scroll = if (state.deleteConfirmation) rememberScrollState() else editorScroll
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(MaterialTheme.spacing.large),
+            Modifier.fillMaxSize().verticalScroll(scroll).padding(MaterialTheme.spacing.large),
             verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
         ) {
-            Text(
-                (state.load as? HistoryDetailLoad.Content)?.value?.root?.title
-                    ?: stringResource(R.string.daily_completed),
+            ScreenHeading(
+                if (state.deleteConfirmation) {
+                    stringResource(R.string.history_delete_title)
+                } else {
+                    (state.load as? HistoryDetailLoad.Content)?.value?.root?.title
+                        ?: stringResource(R.string.daily_completed)
+                },
                 historyFocusTarget(
                     LocalHistoryFocus.current.back,
                     !state.isMutating,
-                ).testTag("history-heading").focusable().semantics {
-                    heading()
-                },
-                style = MaterialTheme.typography.headlineSmall,
+                ).testTag("history-heading").readingFocus(),
             )
             when (val load = state.load) {
-                HistoryDetailLoad.Loading ->
-                    RecordList {
-                        HistoryReadStatus(
-                            if (state.correctionCommitted) {
-                                R.string.history_correction_reloading
-                            } else {
-                                R.string.history_detail_loading
-                            },
+                HistoryDetailLoad.Loading, HistoryDetailLoad.Unavailable, is HistoryDetailLoad.Failure -> {
+                    if (load != HistoryDetailLoad.Loading) state.issue?.let { MutationIssue(it) }
+                    if (state.deleted) {
+                        RecordList { HistoryReadStatus(R.string.history_deleted_returning) }
+                    } else {
+                        HistoryReadFeedback(
+                            load,
+                            R.string.history_changes_saved.takeIf { state.correctionCommitted },
+                            LocalActivityCorrectionAdmission.current.action(ActivityHistoryMutationAction.Retry),
+                            LocalActivityCorrectionAdmission.current.canFocus(),
                         )
                     }
-                HistoryDetailLoad.Unavailable ->
-                    RecordList {
-                        state.issue?.let { MutationIssue(it) }
-                        HistoryReadStatus(
-                            if (state.deleted) R.string.history_deleted_returning else R.string.history_unavailable,
-                        )
-                    }
-                is HistoryDetailLoad.Failure -> {
-                    state.issue?.let { MutationIssue(it) }
-                    if (state.correctionCommitted) HistoryReadStatus(R.string.history_correction_reload_failure)
-                    FailureCard(
-                        LocalActivityCorrectionAdmission.current.action(ActivityHistoryMutationAction.Retry),
-                        enabled = LocalActivityCorrectionAdmission.current.canFocus(),
-                    )
                 }
                 is HistoryDetailLoad.Content -> {
                     when {
@@ -623,7 +566,6 @@ private fun ActivityHistoryMutationSurface(
                         }
                         else -> {
                             state.issue?.let { MutationIssue(it) }
-                            if (state.correctionCommitted) HistoryReadStatus(R.string.history_correction_reloaded)
                             ActivityDetail(load.value, showTitle = false)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
                                 if (load.value.root.planEntryId == null || state.supportsPlanDetails) {
@@ -724,22 +666,24 @@ internal fun MutationIssue(issue: ActivityHistoryMutationIssue) {
 }
 
 @Composable
-private fun HistoryField(field: ActivityHistoryField) {
+internal fun HistoryField(field: ActivityHistoryField) {
     val actual = historyActual(field.actualValue, field.displayPrecision, field.unit)
-    val configured = field.configuredText()
     val actualDescription = stringResource(R.string.history_actual_field, field.name, actual)
-    val configuredDescription = stringResource(R.string.history_configured_value, configured)
-    Column(
-        Modifier.semantics(mergeDescendants = true) {
-            contentDescription = "$actualDescription. $configuredDescription"
-        },
-    ) {
+    val configured =
+        if (field.configuredValue.differsFrom(field.actualValue)) {
+            stringResource(R.string.history_configured_value, field.configuredText())
+        } else {
+            null
+        }
+    val description = if (configured == null) actualDescription else "$actualDescription. $configured"
+    Column(Modifier.semantics(mergeDescendants = true) { contentDescription = description }) {
         Text(
             stringResource(R.string.history_field_value, field.name, actual),
+            Modifier.describedByParent(),
             style = MaterialTheme.typography.bodyLarge,
         )
-        if (field.configuredValue.differsFrom(field.actualValue)) {
-            Text(configuredDescription, style = MaterialTheme.typography.bodySmall)
+        if (configured != null) {
+            Text(configured, Modifier.describedByParent(), style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -780,19 +724,61 @@ internal fun historyActual(
             }
     }
 
+// A committed change survives read failures. One announcement per state keeps Retry unambiguous.
+// The loaded record replaces the transient status, including after a read-only retry.
 @Composable
-internal fun HistoryReadStatus(resource: Int) {
-    Text(stringResource(resource), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+internal fun HistoryReadFeedback(
+    load: HistoryDetailLoad<*>,
+    @StringRes saved: Int?,
+    onRetry: () -> Unit,
+    retryEnabled: Boolean,
+) {
+    val confirmation = saved?.let { stringResource(it) }
+    when (load) {
+        HistoryDetailLoad.Loading ->
+            RecordList {
+                HistoryReadStatus(
+                    confirmation?.let { stringResource(R.string.history_correction_reloading, it) }
+                        ?: stringResource(R.string.history_detail_loading),
+                )
+            }
+        HistoryDetailLoad.Unavailable ->
+            RecordList {
+                HistoryReadStatus(
+                    confirmation?.let { stringResource(R.string.history_saved_unavailable, it) }
+                        ?: stringResource(R.string.history_unavailable),
+                )
+            }
+        is HistoryDetailLoad.Failure ->
+            FailureCard(
+                onRetry,
+                retryEnabled,
+                confirmation?.let { stringResource(R.string.history_correction_reload_failure, it) }
+                    ?: stringResource(R.string.history_read_failure),
+            )
+        is HistoryDetailLoad.Content -> Unit
+    }
+}
+
+@Composable
+internal fun HistoryReadStatus(
+    @StringRes resource: Int,
+) = HistoryReadStatus(stringResource(resource))
+
+@Composable
+private fun HistoryReadStatus(message: String) {
+    Text(message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
 @Composable
 internal fun FailureCard(
     onRetry: () -> Unit,
     enabled: Boolean = true,
+    message: String = stringResource(R.string.history_read_failure),
 ) {
     RecordList(style = RecordStyle.ERROR) {
         Text(
-            stringResource(R.string.history_read_failure),
+            message,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             color = MaterialTheme.colorScheme.onErrorContainer,
         )
@@ -828,19 +814,32 @@ internal fun historyRootTimingInZone(
 ): String = HistoricalRange(start, end, zoneId, endZoneId).details(LocalConfiguration.current.locales[0])
 
 @Composable
-internal fun historyTracking(
+internal fun HistoryTrackingLabel(
+    mode: TimeTrackingMode,
+    target: Duration?,
+    style: TextStyle = LocalTextStyle.current,
+) {
+    if (mode == TimeTrackingMode.TIMER && target != null) {
+        DurationMetric(R.string.history_timer_target, target, style)
+    } else {
+        Text(historyTracking(mode, target), style = style)
+    }
+}
+
+@Composable
+private fun historyTracking(
     mode: TimeTrackingMode,
     target: Duration?,
 ): String =
     when (mode) {
         TimeTrackingMode.NO_LIVE_TRACKING -> stringResource(R.string.history_no_live)
-        TimeTrackingMode.TIMER -> stringResource(R.string.history_timer_target, durationOrMissing(target))
+        TimeTrackingMode.TIMER ->
+            stringResource(
+                R.string.history_timer_target,
+                target?.let { spokenDuration(it) } ?: stringResource(R.string.history_missing_value),
+            )
         TimeTrackingMode.STOPWATCH -> stringResource(R.string.history_stopwatch)
     }
-
-@Composable
-internal fun durationOrMissing(value: Duration?): String =
-    value?.let(::durationText) ?: stringResource(R.string.history_missing_value)
 
 internal fun sequenceStatusResource(status: SequenceExecutionStatus): Int =
     when (status) {
@@ -849,15 +848,6 @@ internal fun sequenceStatusResource(status: SequenceExecutionStatus): Int =
         SequenceExecutionStatus.RUNNING,
         SequenceExecutionStatus.PAUSED,
         -> error("Only terminal Sequence status is representable in History")
-    }
-
-internal fun occurrenceStatusResource(status: RuntimeOccurrenceStatus): Int =
-    when (status) {
-        RuntimeOccurrenceStatus.NOT_STARTED -> R.string.history_occurrence_not_started
-        RuntimeOccurrenceStatus.CURRENT -> R.string.history_occurrence_current
-        RuntimeOccurrenceStatus.COMPLETED -> R.string.history_occurrence_performed
-        RuntimeOccurrenceStatus.SKIPPED -> R.string.history_occurrence_skipped
-        RuntimeOccurrenceStatus.DELETED_EXECUTION -> R.string.history_occurrence_deleted_execution
     }
 
 internal fun intervalKindResource(kind: SequenceIntervalKind): Int =

@@ -34,6 +34,20 @@ class SequenceTimelinePreviewTest {
         assertEquals(TimelineSpan(at(-10), at(120)), preview.span)
         assertEquals(RecordedTime(at(-10), at(120), zone, endZone, seconds(90)), preview.performed[stepId])
         assertEquals(SequenceTimelineDurations(seconds(90), seconds(40), seconds(130)), preview.durations)
+        val secondEdit = TimelineSpan(at(-10), at(121))
+        val step = detail.occurrences.single()
+        assertEquals(
+            preview.performed[stepId],
+            detail.previewStepTime(step, adjusted, adjusted.stepTimes.getValue(stepId)),
+        )
+        assertEquals(
+            RecordedTime(at(-10), at(121), zone, endZone, seconds(91)),
+            detail.previewStepTime(step, adjusted, secondEdit),
+        )
+        assertEquals(
+            RecordedTime(at(0), at(100), zone, endZone, seconds(60)),
+            detail.previewStepTime(step, adjusted, TimelineSpan(at(0), at(100))),
+        )
         assertEquals(initial, detail.previewTimeline(SequenceTimelineEdit()))
     }
 
@@ -43,6 +57,9 @@ class SequenceTimelinePreviewTest {
         val preview = detail().previewTimeline(invalid)
         assertNull(preview.durations)
         assertNull(requireNotNull(preview.performed[stepId]).duration)
+        val source = detail()
+        val span = invalid.stepTimes.getValue(stepId)
+        assertNull(source.previewStepTime(source.occurrences.single(), SequenceTimelineEdit(), span)?.duration)
     }
 
     @Test

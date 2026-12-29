@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -27,6 +28,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -56,12 +58,14 @@ import com.alexandr5476.lifetracing.domain.SequenceExecutionId
 import com.alexandr5476.lifetracing.domain.SequenceExecutionStatus
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotId
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.ui.HistoricalRange
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.PrimaryWorkflowAppearance
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
 import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
 import com.alexandr5476.lifetracing.ui.revealInViewport
+import com.alexandr5476.lifetracing.ui.spokenDuration
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -88,7 +92,8 @@ class HistoryAccessibilityPresentationTest {
     @Test
     fun detailDistinguishesMissingPresentEmptyAndNonemptyTextInEnglishAndRussian() {
         val language = mutableStateOf("en")
-        val values = listOf<String?>(null, "", "Frozen text")
+        val values = listOf<String?>(null, "", "Frozen text", "User note")
+        val configured = listOf<String?>(null, "", "Frozen text", "Earlier default")
         val detail =
             ActivityHistoryDetail(
                 activity("text-states"),
@@ -103,11 +108,8 @@ class HistoryAccessibilityPresentationTest {
                         null,
                         null,
                         false,
-                        value?.let {
-                            ActivityHistoryConfiguredValue.Text(
-                                it,
-                            )
-                        } ?: ActivityHistoryConfiguredValue.Missing,
+                        configured[index]?.let { ActivityHistoryConfiguredValue.Text(it) }
+                            ?: ActivityHistoryConfiguredValue.Missing,
                         value?.let { ActivityHistoryActualValue.Text(it) } ?: ActivityHistoryActualValue.Missing,
                         emptyList(),
                     )
@@ -146,10 +148,14 @@ class HistoryAccessibilityPresentationTest {
                             else -> value
                         }
                     val actual = context.getString(R.string.history_actual_field, "Text $index", presented)
-                    val configured = context.getString(R.string.history_configured_value, presented)
-                    "$actual. $configured"
+                    if (value == configured[index]) {
+                        actual
+                    } else {
+                        val initial = context.getString(R.string.history_configured_value, configured[index])
+                        "$actual. $initial"
+                    }
                 }
-            assertEquals(3, descriptions.toSet().size)
+            assertEquals(values.size, descriptions.toSet().size)
             for (description in descriptions) {
                 for (unmerged in listOf(false, true)) {
                     compose.onNode(hasContentDescription(description), useUnmergedTree = unmerged).assertExists()
@@ -231,18 +237,19 @@ class HistoryAccessibilityPresentationTest {
                 .fetchSemanticsNode()
                 .config[SemanticsProperties.ContentDescription]
                 .single()
+        val resources = compose.activity.resources
         val absent = description(noLive)
         assertTrue(absent.contains(text(R.string.history_no_live)))
         assertTrue(!absent.contains(text(R.string.history_active_duration, text(R.string.history_missing_value))))
-        assertTrue(!absent.contains(text(R.string.history_active_duration, "00:00")))
+        assertTrue(!absent.contains(text(R.string.history_active_duration, resources.spokenDuration(Duration.ZERO))))
         val startLabel = text(R.string.history_timed_range, "START", "END").substringBefore("START")
         assertTrue(!absent.contains(startLabel))
         val timed = description(zero)
         assertTrue(timed.contains("UTC+02:00"))
         assertTrue(timed.contains("UTC+01:00"))
         assertEquals(ZoneId.of("Europe/Berlin"), zero.originalZoneId)
-        assertTrue(timed.contains(text(R.string.history_active_duration, "00:00")))
-        assertTrue(timed.contains(text(R.string.history_timer_target, "05:00")))
+        assertTrue(timed.contains(text(R.string.history_active_duration, resources.spokenDuration(Duration.ZERO))))
+        assertTrue(timed.contains(text(R.string.history_timer_target, resources.spokenDuration(Duration.ofMinutes(5)))))
         val crossing = description(midnight)
         val dates =
             java.time.format.DateTimeFormatter
@@ -330,6 +337,15 @@ class HistoryAccessibilityPresentationTest {
                 compose.onNodeWithText(text, useUnmergedTree = true).assertTextFullyVisible()
             }
 
+            val displayedRange = "${date.format(window.startDate)} – ${date.format(window.endDate)}"
+            compose
+                .onNodeWithText(displayedRange)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .assertTextFullyVisible()
+            compose
+                .onNodeWithTag(
+                    "history-older",
+                ).assert(hasContentDescription(resources.getString(R.string.history_older)))
             visible(resources.getString(R.string.history_empty))
             compose.runOnIdle { publication.value = populated }
             visible(overlap.title)
@@ -874,6 +890,20 @@ class HistoryAccessibilityPresentationTest {
                     delete.performKeyInput { pressKey(Key.Enter) }
                     val cancel = compose.onNodeWithTag("history-delete-cancel")
                     keyboard.awaitFocus(cancel)
+                    val interval =
+                        HistoricalRange(
+                            START,
+                            END,
+                            ZONE,
+                        ).details(localized.resources.configuration.locales[0], seconds = true)
+                    compose.onNodeWithText(interval).revealInViewport().assertIsDisplayed()
+                    compose
+                        .onAllNodesWithText(
+                            root.title,
+                            substring = true,
+                            useUnmergedTree = true,
+                        ).assertCountEquals(1)
+                    compose.onNodeWithText(root.title, useUnmergedTree = true).revealInViewport().assertIsDisplayed()
                     compose
                         .onNodeWithText(
                             localized.getString(R.string.history_delete_plan_preserved),

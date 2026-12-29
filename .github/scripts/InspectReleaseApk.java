@@ -46,10 +46,13 @@ class InspectReleaseApk {
     private static final String LAUNCHER_CLASS = "com.alexandr5476.lifetracing.MainActivity";
     private static final String DEADLINE_CLASS = "com.alexandr5476.lifetracing.runtime.RuntimeDeadlineReceiver";
     private static final String RECOVERY_CLASS = "com.alexandr5476.lifetracing.runtime.RuntimeRecoveryReceiver";
+    private static final String NOTIFICATION_CLASS = "com.alexandr5476.lifetracing.runtime.RuntimeNotificationReceiver";
     private static final List<String> RECOVERY_ACTIONS = List.of(
             "android.intent.action.BOOT_COMPLETED",
             "android.intent.action.TIME_SET",
             "android.intent.action.TIMEZONE_CHANGED",
+            "android.intent.action.MY_PACKAGE_REPLACED",
+            "android.intent.action.LOCALE_CHANGED",
             "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED");
     private static final List<String> RUNTIME_PERMISSIONS = List.of(
             "android.permission.SCHEDULE_EXACT_ALARM",
@@ -314,6 +317,7 @@ class InspectReleaseApk {
         require(foundLauncher, "Missing production launcher with a MAIN/LAUNCHER intent filter");
         require(runtimeReceivers.contains(DEADLINE_CLASS), "Missing production deadline receiver");
         require(runtimeReceivers.contains(RECOVERY_CLASS), "Missing production recovery receiver");
+        require(runtimeReceivers.contains(NOTIFICATION_CLASS), "Missing production notification receiver");
     }
 
     private static void inspectRuntimeReceiver(AndroidBinXmlParser xml, String packageId, boolean inheritedPermission,
@@ -322,6 +326,7 @@ class InspectReleaseApk {
         String role = switch (name) {
             case DEADLINE_CLASS -> "deadline";
             case RECOVERY_CLASS -> "recovery";
+            case NOTIFICATION_CLASS -> "notification";
             default -> null;
         };
         if (role == null) {

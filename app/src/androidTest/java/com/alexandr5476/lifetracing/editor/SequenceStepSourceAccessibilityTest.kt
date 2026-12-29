@@ -197,10 +197,11 @@ class SequenceStepSourceAccessibilityTest {
         assertTrue(controller.state.value.discardConfirmationVisible)
         activate(
             compose.onNode(
-                hasText(text(R.string.sequence_editor_continue)) and hasClickAction() and hasAnyAncestor(isDialog()),
+                hasText(text(R.string.editor_continue)) and hasClickAction() and hasAnyAncestor(isDialog()),
             ),
         )
         compose.runOnIdle { attachment.value++ }
+        compose.enterSequenceForm(keyboard)
         open()
         input().assertTextContains(rejected).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
         input().performTextReplacement(if (precision) "2" else "-1.25")
@@ -380,7 +381,10 @@ class SequenceStepSourceAccessibilityTest {
             assertEquals(change, 0, writes)
             compose.runOnIdle { visible.value = true }
             compose.waitForIdle()
-            if (change == "attachment") open()
+            if (change == "attachment") {
+                compose.enterSequenceForm(keyboard)
+                open()
+            }
         }
         assertEquals(0L, controller.state.value.appliedGeneration)
     }
@@ -555,6 +559,7 @@ class SequenceStepSourceAccessibilityTest {
             }
         }
         ready(controller)
+        compose.enterSequenceForm(keyboard)
         return controller
     }
 

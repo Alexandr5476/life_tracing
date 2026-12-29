@@ -1,11 +1,9 @@
 package com.alexandr5476.lifetracing.ui
 
-import android.text.format.DateUtils
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import com.alexandr5476.lifetracing.R
-import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -42,7 +40,14 @@ internal fun historicalTimestampParts(
 internal fun exactHistoricalTimestamp(
     instant: Instant,
     zoneId: ZoneId,
-): String = DateTimeFormatter.ISO_ZONED_DATE_TIME.format(instant.atZone(zoneId).withNano(0))
+    locale: Locale = Locale.getDefault(),
+): String = HistoricalRange(null, instant, zoneId).review(locale)
+
+@Composable
+internal fun reviewMoment(
+    instant: Instant,
+    zoneId: ZoneId,
+) = exactHistoricalTimestamp(instant, zoneId, LocalConfiguration.current.locales[0])
 
 @Composable
 internal fun historicalTimestamp(
@@ -87,6 +92,3 @@ internal fun historicalTimestampRange(
 @Composable
 private fun historicalTimestamp(parts: HistoricalTimestamp): String =
     stringResource(R.string.history_timestamp_context, parts.localText, parts.utcOffset, parts.zoneId)
-
-/** Elapsed clocks shared by runtime, editing and details. The underlying facts retain milliseconds. */
-internal fun durationText(value: Duration): String = DateUtils.formatElapsedTime(value.seconds.coerceAtLeast(0))

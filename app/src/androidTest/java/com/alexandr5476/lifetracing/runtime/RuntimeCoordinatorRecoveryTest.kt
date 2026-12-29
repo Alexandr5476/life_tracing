@@ -543,11 +543,37 @@ class RuntimeCoordinatorRecoveryTest(
         }
 
     @Test
+    fun packageUpdateRestoresPausedControlsFromDiskWithoutAdvancingOrReplayingFeedback() =
+        runBlocking {
+            startActivity()
+            store.live.pauseActiveActivity(ActivityExecutionPauseId("pause"), at(10))
+            val paused = requireNotNull(store.live.getActiveRuntime())
+            val counts = store.executionCounts()
+            discard()
+            open()
+            createProcess(100, 900_000)
+
+            val recovery =
+                requireNotNull(RuntimeBroadcastOperation.recovery(android.content.Intent.ACTION_MY_PACKAGE_REPLACED))
+            repeat(2) {
+                recovery.dispatch(process.coordinator)
+                assertEquals(paused, process.notifications.lastRuntime)
+                assertEquals(paused, store.live.getActiveRuntime())
+                assertEquals(counts, store.executionCounts())
+                assertNull(process.local.deadline)
+                assertTrue(process.scheduler.deadlines.isEmpty())
+                assertTrue(process.notifications.completions.isEmpty())
+                process.assertNoFeedback()
+            }
+        }
+
+    @Test
     fun supportedReceiverActionsReconcileSilentlyAndDeadlineRoutingFinishesAfterFailure() =
         runBlocking {
             val actions =
                 listOf(
                     android.content.Intent.ACTION_BOOT_COMPLETED,
+                    android.content.Intent.ACTION_MY_PACKAGE_REPLACED,
                     android.content.Intent.ACTION_TIME_CHANGED,
                     android.content.Intent.ACTION_TIMEZONE_CHANGED,
                 ) +
@@ -559,6 +585,7 @@ class RuntimeCoordinatorRecoveryTest(
             val expectedOperations =
                 listOf(
                     RuntimeBroadcastOperation.Boot,
+                    RuntimeBroadcastOperation.Reschedule,
                     RuntimeBroadcastOperation.TimeChanged,
                     RuntimeBroadcastOperation.TimeChanged,
                 ) +

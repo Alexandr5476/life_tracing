@@ -62,6 +62,8 @@ import com.alexandr5476.lifetracing.ui.PrimaryWorkflowAppearance
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
 import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
+import com.alexandr5476.lifetracing.ui.datedClock
+import com.alexandr5476.lifetracing.ui.spokenDuration
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -81,7 +83,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.Locale
 
 class StatisticsSeriesDetailAccessibilityTest {
@@ -376,29 +377,51 @@ class StatisticsSeriesDetailAccessibilityTest {
             assertMetric(R.string.statistics_active_days, "2")
             assertMetric(R.string.statistics_average_per_active_day_count, "2")
             val timestamp =
-                DateTimeFormatter
-                    .ofLocalizedDateTime(FormatStyle.MEDIUM)
-                    .withLocale(locale)
+                datedClock(locale, seconds = true)
                     .withZone(ZoneId.systemDefault())
-            assertMetric(R.string.statistics_first_performed, timestamp.format(Instant.EPOCH))
+            val first = assertMetric(R.string.statistics_first_performed, timestamp.format(Instant.EPOCH))
+            val clock =
+                DateTimeFormatter
+                    .ofPattern(
+                        "HH:mm:ss",
+                        locale,
+                    ).withZone(ZoneId.systemDefault())
+                    .format(Instant.EPOCH)
+            first.assertTextContains(clock, substring = true)
             assertMetric(R.string.statistics_last_performed, timestamp.format(Instant.EPOCH.plusSeconds(86_400)))
             if (sequence) {
                 assertMetric(R.string.statistics_active_duration_samples, "1")
                 val total = R.string.statistics_active_duration_total
                 val zero = context.getString(R.string.record_seconds, 0L)
-                assertMetric(total, zero)
-                val group = hasParent(hasText(context.getString(total, zero)))
+                val spokenZero = context.resources.spokenDuration(Duration.ZERO)
+                assertMetric(total, spokenZero)
+                val group = hasParent(hasText(context.getString(total, spokenZero)))
                 val title = context.getString(total, "").trimEnd().trimEnd(':')
                 for (line in listOf(title, zero)) {
                     compose.onNode(hasText(line) and group, useUnmergedTree = true).assertTextFullyVisible()
                 }
             } else {
                 assertMetric(R.string.statistics_duration_samples, "3")
-                assertMetric(R.string.statistics_duration_total, "1 min 30 s")
-                assertMetric(R.string.statistics_duration_average, "30 s")
-                assertMetric(R.string.statistics_duration_median, "30 s")
-                assertMetric(R.string.statistics_duration_minimum, "15 s")
-                assertMetric(R.string.statistics_duration_maximum, "45 s")
+                assertMetric(
+                    R.string.statistics_duration_total,
+                    context.resources.spokenDuration(Duration.ofSeconds(90)),
+                )
+                assertMetric(
+                    R.string.statistics_duration_average,
+                    context.resources.spokenDuration(Duration.ofSeconds(30)),
+                )
+                assertMetric(
+                    R.string.statistics_duration_median,
+                    context.resources.spokenDuration(Duration.ofSeconds(30)),
+                )
+                assertMetric(
+                    R.string.statistics_duration_minimum,
+                    context.resources.spokenDuration(Duration.ofSeconds(15)),
+                )
+                assertMetric(
+                    R.string.statistics_duration_maximum,
+                    context.resources.spokenDuration(Duration.ofSeconds(45)),
+                )
             }
         }
 

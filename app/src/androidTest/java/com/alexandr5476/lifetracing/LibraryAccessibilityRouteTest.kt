@@ -149,9 +149,16 @@ class LibraryAccessibilityRouteTest {
                         val session = f.host().activityTemplateEditorRouteSessions.activeSession!!
                         assertEquals(ActivityTemplateEditorTarget.Existing(id.id), session.target)
                         assertNull(f.host().sequenceTemplateEditorRouteSessions.activeSession)
+                        // The name field owns the IME. Traverse as a keyboard user so its ongoing
+                        // bring-into-view request cannot undo a test-only scroll to the toolbar.
+                        compose.onNodeWithTag("activity-editor-name").awaitKeyboardFocus().performKeyInput {
+                            keyDown(Key.ShiftLeft)
+                            pressKey(Key.Tab)
+                            keyUp(Key.ShiftLeft)
+                        }
                         compose
                             .onNodeWithText(f.text(R.string.activity_editor_done))
-                            .revealInViewport()
+                            .awaitKeyboardFocus()
                             .assertIsDisplayed()
                             .assertIsEnabled()
                     }
@@ -653,7 +660,7 @@ class LibraryAccessibilityRouteTest {
             compose.onNodeWithText(f.text(R.string.library_mutation_failure)).revealInViewport().assertIsDisplayed()
             assertEquals(generation, f.library.state.value.mutationSuccessGeneration)
             assertEquals(before, f.store.durableFacts())
-            f.invoke(R.string.library_retry)
+            f.invoke(R.string.library_reload)
             f.awaitOrganization()
             f.await { f.library.state.value.mutationFailure == null }
             compose.onNodeWithContentDescription(move).assertDoesNotExist()
@@ -909,7 +916,7 @@ class LibraryAccessibilityRouteTest {
             f.await { !f.library.state.value.isMutating && f.library.state.value.mutationFailure != null }
             assertEquals(beforeMove, f.store.durableFacts())
             assertEquals(generation, f.library.state.value.mutationSuccessGeneration)
-            f.invoke(R.string.library_retry)
+            f.invoke(R.string.library_reload)
             f.awaitOrganization()
             f.reopenOrganization {
                 assertEquals(listOf(source), library.getFolders().map { it.id })
@@ -1323,10 +1330,10 @@ class LibraryAccessibilityRouteTest {
             assertEquals("Concurrent writer", f.editorDraft().shortComment)
             f.editorInput(R.string.activity_editor_short_comment).performTextReplacement("Discarded")
             f.systemBack()
-            f.invoke(R.string.activity_editor_continue_editing)
+            f.invoke(R.string.editor_continue)
             assertEquals("Discarded", f.editorDraft().shortComment)
             f.systemBack()
-            f.invoke(R.string.activity_editor_discard)
+            f.invoke(R.string.editor_discard)
             f.libraryLanding()
             f.invoke(R.string.library_new_activity)
             f.awaitEditor()
@@ -1334,7 +1341,7 @@ class LibraryAccessibilityRouteTest {
             f.invoke(R.string.activity_editor_timer)
             f.editorInput(R.string.activity_editor_timer_seconds).performTextReplacement("invalid")
             f.systemBack()
-            f.invoke(R.string.activity_editor_discard)
+            f.invoke(R.string.editor_discard)
             f.libraryLanding()
             f.reopenUnchanged(concurrent)
         }
@@ -2169,14 +2176,14 @@ class LibraryAccessibilityRouteTest {
             f.invoke(R.string.sequence_editor_back)
             compose.onNode(isDialog()).assertIsDisplayed()
             assertTrue(session.controller.state.value.discardConfirmationVisible)
-            f.invoke(R.string.sequence_editor_continue)
+            f.invoke(R.string.editor_continue)
             assertFalse(session.controller.state.value.discardConfirmationVisible)
             assertSame(session, f.host().sequenceTemplateEditorRouteSessions.activeSession)
             assertEquals("Discard me", f.sequenceDraft().shortComment)
             assertEquals(before, f.store.durableFacts())
             f.invoke(R.string.sequence_editor_back)
             compose.onNode(isDialog()).assertIsDisplayed()
-            f.invoke(R.string.sequence_editor_discard)
+            f.invoke(R.string.editor_discard)
             f.await { f.host().sequenceTemplateEditorRouteSessions.activeSession == null }
             f.reopenUnchanged(before)
         }

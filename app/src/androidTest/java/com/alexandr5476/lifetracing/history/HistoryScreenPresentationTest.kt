@@ -20,12 +20,15 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -185,8 +188,9 @@ class HistoryScreenPresentationTest {
         composeTestRule.runOnIdle { click() }
         composeTestRule
             .onNodeWithText(
-                text(R.string.sequence_timing_committed_read_failure, text(R.string.sequence_timing_child_deleted)),
+                text(R.string.history_correction_reload_failure, text(R.string.sequence_timing_child_deleted)),
             ).assertExists()
+        composeTestRule.onNodeWithText(text(R.string.history_read_failure)).assertDoesNotExist()
         val retry = composeTestRule.onNodeWithTag("history-retry").revealInViewport().assertIsEnabled()
         val oldRetry = retry.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         retry.performClick()
@@ -274,7 +278,8 @@ class HistoryScreenPresentationTest {
                     "sequence-history-confirm-delete-child",
                 ).revealInViewport()
                 .assertIsEnabled()
-        confirm.assertTextEquals(
+        confirm.assertTextEquals(text(R.string.history_delete))
+        confirm.assertContentDescriptionEquals(
             text(
                 R.string.sequence_child_deletion_confirm,
                 second.activity.title,
@@ -779,7 +784,7 @@ class HistoryScreenPresentationTest {
         assertEquals(SequenceHistoryCommittedMutation.STRUCTURAL, f.controller.state.value.committedMutation)
         composeTestRule
             .onNodeWithText(
-                text(R.string.sequence_timing_committed_read_failure, text(R.string.sequence_timing_structure_changed)),
+                text(R.string.history_correction_reload_failure, text(R.string.sequence_timing_structure_changed)),
             ).assertExists()
         composeTestRule.runOnIdle {
             stale()
@@ -1161,8 +1166,9 @@ class HistoryScreenPresentationTest {
                     .onAllNodesWithText(resources.getString(R.string.history_active_duration, missing))
                     .assertCountEquals(0)
                 composeTestRule
-                    .onAllNodesWithText(resources.getString(R.string.history_active_duration, "00:00"))
-                    .assertCountEquals(0)
+                    .onAllNodesWithText(
+                        resources.getString(R.string.history_active_duration, text(R.string.record_seconds, 0)),
+                    ).assertCountEquals(0)
             }
             composeTestRule.runOnIdle { detailMode.value = true }
             composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("occurrence:performed")
@@ -1172,19 +1178,41 @@ class HistoryScreenPresentationTest {
             val range = listOf(first, second).joinToString("–") { clock.format(it.atZone(child.originalZoneId)) }
             childSummary.assert(hasText(range))
             childSummary.performClick()
-            composeTestRule.onNodeWithText(child.originalZoneId.id).revealInViewport().assertIsDisplayed()
-            composeTestRule.onNodeWithTag("timeline-start").assertExists()
-            composeTestRule.onNodeWithTag("timeline-end").assertExists()
+            composeTestRule
+                .onNodeWithText(
+                    child.originalZoneId.id,
+                    substring = true,
+                ).revealInViewport()
+                .assertIsDisplayed()
+            for (at in listOf(first, second)) {
+                assertReadOnlyMoment(at, child.originalZoneId, locale.value)
+            }
             composeTestRule.onNodeWithTag("timeline-apply").performClick()
             composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:root")
             val rootSummary = composeTestRule.onNodeWithTag("sequence-history-root")
             for (endpoint in listOf(first, second)) {
-                rootSummary.assert(hasText("UTC" + endpoint.atZone(berlin).offset.id, substring = true))
+                val offset = "UTC" + endpoint.atZone(berlin).offset.id
+                rootSummary.assert(hasAnyDescendant(hasText(offset, substring = true)))
             }
             sequenceItem("occurrence:tombstone", "history-occurrence-tombstone").assertIsDisplayed()
         } finally {
             TimeZone.setDefault(previousZone)
         }
+    }
+
+    private fun assertReadOnlyMoment(
+        at: Instant,
+        zone: ZoneId,
+        locale: Locale,
+    ) {
+        val local = at.atZone(zone)
+        val date = DateTimeFormatter.ofPattern("d MMMM yyyy", locale).format(local)
+        val time = DateTimeFormatter.ofPattern("HH:mm:ss", locale).format(local)
+        composeTestRule
+            .onNode(hasText(date, substring = true) and hasText(time, substring = true))
+            .revealInViewport()
+            .assertIsDisplayed()
+            .assertHasNoClickAction()
     }
 
     @Test
@@ -1196,19 +1224,24 @@ class HistoryScreenPresentationTest {
             val detail = activityDetail(TimeTrackingMode.TIMER, Duration.ofMinutes(5), Duration.ofMinutes(2), zone)
             setDetail { ActivityDetail(detail) }
 
-            composeTestRule
-                .onNodeWithText(
-                    HistoricalRange(detail.root.startedAt, detail.root.completedAt, zone)
-                        .details(composeTestRule.activity.resources.configuration.locales[0]),
-                    substring = true,
-                ).assertIsDisplayed()
+            val locale = composeTestRule.activity.resources.configuration.locales[0]
+            for (at in listOf(requireNotNull(detail.root.startedAt), detail.root.completedAt)) {
+                assertReadOnlyMoment(at, zone, locale)
+            }
+            composeTestRule.onAllNodesWithText(zone.id, substring = true).assertCountEquals(1)
             composeTestRule
                 .onNodeWithText(
                     historicalTime(requireNotNull(detail.root.startedAt), ZoneId.of("Asia/Tokyo")),
                     substring = true,
                 ).assertDoesNotExist()
-            composeTestRule.onNodeWithText(text(R.string.history_active_duration, "02:00")).assertIsDisplayed()
-            composeTestRule.onNodeWithText(text(R.string.history_timer_target, "05:00")).assertIsDisplayed()
+            composeTestRule
+                .onNodeWithText(
+                    text(R.string.history_active_duration, text(R.string.record_minutes, 2)),
+                ).assertIsDisplayed()
+            composeTestRule
+                .onNodeWithText(
+                    text(R.string.history_timer_target, text(R.string.record_minutes, 5)),
+                ).assertIsDisplayed()
             composeTestRule
                 .onNodeWithText(text(R.string.history_field_value, "Weight", "0 kg"))
                 .revealInViewport()
@@ -1297,9 +1330,18 @@ class HistoryScreenPresentationTest {
 
         composeTestRule.onNodeWithText(text(R.string.timeline_root_details)).assertDoesNotExist()
         composeTestRule.onNodeWithText(text(R.string.history_ended_early)).assertExists()
-        composeTestRule.onNodeWithText(text(R.string.history_active_duration, "10:00")).assertExists()
-        composeTestRule.onNodeWithText(text(R.string.history_pause_duration, "02:00")).assertExists()
-        composeTestRule.onNodeWithText(text(R.string.history_wall_duration, "15:00")).assertExists()
+        composeTestRule
+            .onNodeWithText(
+                text(R.string.history_active_duration, text(R.string.record_minutes, 10)),
+            ).assertExists()
+        composeTestRule
+            .onNodeWithText(
+                text(R.string.history_pause_duration, text(R.string.record_minutes, 2)),
+            ).assertExists()
+        composeTestRule
+            .onNodeWithText(
+                text(R.string.history_wall_duration, text(R.string.record_minutes, 15)),
+            ).assertExists()
         sequenceItem("occurrence:tombstone", "history-occurrence-tombstone").performClick()
         composeTestRule.onNodeWithTag("sequence-deleted-tombstone").assertExists()
         composeTestRule.onNodeWithTag("timeline-apply").performClick()
@@ -1376,10 +1418,7 @@ class HistoryScreenPresentationTest {
                 text(
                     R.string.sequence_history_ownerless_interval,
                     text(R.string.history_interval_explicit_pause),
-                    com.alexandr5476.lifetracing.ui.exactHistoricalTimestamp(
-                        START.plusSeconds(300),
-                        detail.originalZoneId,
-                    ),
+                    detail.intervals.indexOfFirst { it.id.value == "ownerless" } + 1,
                 ),
             ).revealInViewport()
             .assertIsDisplayed()
@@ -1445,10 +1484,7 @@ class HistoryScreenPresentationTest {
                 text(
                     R.string.sequence_history_ownerless_selection,
                     text(R.string.history_interval_explicit_pause),
-                    com.alexandr5476.lifetracing.ui.exactHistoricalTimestamp(
-                        START.plusSeconds(300),
-                        detail.originalZoneId,
-                    ),
+                    detail.intervals.indexOfFirst { it.id.value == "ownerless" } + 1,
                     text(R.string.sequence_history_fixed),
                     mutationPreviewInterval(START.plusSeconds(300), START.plusSeconds(310), detail.originalZoneId),
                 ),
@@ -1460,10 +1496,7 @@ class HistoryScreenPresentationTest {
                 text(
                     R.string.sequence_history_ownerless_selection,
                     text(R.string.history_interval_implicit_idle),
-                    com.alexandr5476.lifetracing.ui.exactHistoricalTimestamp(
-                        START.plusSeconds(330),
-                        detail.originalZoneId,
-                    ),
+                    detail.intervals.indexOfFirst { it.id.value == "ownerless-2" } + 1,
                     text(R.string.sequence_history_translated),
                     mutationPreviewInterval(START.plusSeconds(270), START.plusSeconds(280), detail.originalZoneId),
                 ),
@@ -1508,10 +1541,6 @@ class HistoryScreenPresentationTest {
                 text(
                     R.string.sequence_history_removed_interval,
                     text(R.string.history_interval_active_step),
-                    com.alexandr5476.lifetracing.ui.exactHistoricalTimestamp(
-                        START.plusSeconds(10),
-                        detail.originalZoneId,
-                    ),
                     mutationPreviewInterval(START.plusSeconds(10), START.plusSeconds(70), detail.originalZoneId),
                 ),
             ).revealInViewport()

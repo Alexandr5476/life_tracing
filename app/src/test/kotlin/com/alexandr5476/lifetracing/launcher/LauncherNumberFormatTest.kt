@@ -4,7 +4,6 @@ import com.alexandr5476.lifetracing.domain.ActivityLaunchMainValue
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
-import com.alexandr5476.lifetracing.ui.shortClock
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -26,13 +25,6 @@ class LauncherNumberFormatTest {
         assertNull(parseLauncherNumber("1.234", 2))
         assertNull(parseLauncherNumber("1.2345", null))
         assertNull(parseLauncherNumber("not a number", 3))
-    }
-
-    @Test
-    fun countdownClampsAtZero() {
-        assertEquals("0:00", shortClock(java.time.Duration.ofSeconds(-1)))
-        assertEquals("1:05", shortClock(Duration.ofSeconds(65)))
-        assertEquals("1:05:01", shortClock(Duration.ofMillis(3_901_999)))
     }
 
     @Test

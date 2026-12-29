@@ -2,9 +2,7 @@
 
 package com.alexandr5476.lifetracing.history
 
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -18,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.domain.ActivityHistoryActualValue
 import com.alexandr5476.lifetracing.domain.HistoryLibraryChoice
 import com.alexandr5476.lifetracing.domain.HistoryReplacementActivity
 import com.alexandr5476.lifetracing.domain.SequenceHistoryDetail
@@ -30,26 +29,30 @@ import com.alexandr5476.lifetracing.domain.SequenceIntervalKind
 import com.alexandr5476.lifetracing.domain.SequenceTimelineEdit
 import com.alexandr5476.lifetracing.domain.TimelineSpan
 import com.alexandr5476.lifetracing.domain.uncoveredBy
+import com.alexandr5476.lifetracing.ui.DurationMetric
 import com.alexandr5476.lifetracing.ui.HistoricalRange
 import com.alexandr5476.lifetracing.ui.components.CatalogSearchField
+import com.alexandr5476.lifetracing.ui.components.ConfirmationReview
+import com.alexandr5476.lifetracing.ui.components.LifeTracingFilterChip
+import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.RecordDialog
-import com.alexandr5476.lifetracing.ui.durationText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.Duration
 import java.util.UUID
 
-internal fun SequenceTimelineEdit.staged(op: SequenceHistoryDraftOperation?): SequenceTimelineEdit {
-    val pending = copy(operations = emptyList())
-    return SequenceTimelineEdit(
+internal fun SequenceTimelineEdit.pendingChanges(): SequenceTimelineEdit? =
+    copy(operations = emptyList()).takeUnless { it == SequenceTimelineEdit() }
+
+internal fun SequenceTimelineEdit.staged(op: SequenceHistoryDraftOperation?): SequenceTimelineEdit =
+    SequenceTimelineEdit(
         operations =
             buildList {
                 addAll(this@staged.operations)
-                if (pending != SequenceTimelineEdit()) add(SequenceHistoryDraftOperation.Edit(pending))
+                pendingChanges()?.let { add(SequenceHistoryDraftOperation.Edit(it)) }
                 if (op != null) add(op)
             },
     )
-}
 
 @Composable
 internal fun HistoryStepDeleteDialog(
@@ -75,6 +78,7 @@ internal fun HistoryStepDeleteDialog(
         onDismissRequest = cancel,
         title = step.activity.title,
         content = {
+            StepContext(step, detail.occurrences.size)
             when (mode) {
                 StepChangeMode.CHOOSE ->
                     StepChangeChoices(step.canDeleteChild() && actions.prepare != null, span.isZero, enabled) {
@@ -90,13 +94,13 @@ internal fun HistoryStepDeleteDialog(
         },
         confirmButton = {
             if (needsApproval) {
-                TextButton(
+                LifeTracingTextButton(
                     onClick = { approvedOverlap = true },
                     enabled = enabled && proposal?.command != null,
                     modifier = Modifier.testTag("sequence-history-overlap-proceed"),
                 ) { Text(stringResource(R.string.history_overlap_proceed)) }
             } else if (mode != StepChangeMode.CHOOSE) {
-                TextButton(enabled = enabled && (candidate != null || proposal?.command != null), onClick = {
+                LifeTracingTextButton(enabled = enabled && (candidate != null || proposal?.command != null), onClick = {
                     step.operation(mode, candidate, proposal)?.let(apply)
                 }, modifier = Modifier.testTag("sequence-history-confirm-structural")) {
                     Text(stringResource(R.string.activity_editor_done))
@@ -104,7 +108,7 @@ internal fun HistoryStepDeleteDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = cancel, modifier = Modifier.testTag("sequence-history-overlap-cancel")) {
+            LifeTracingTextButton(onClick = cancel, modifier = Modifier.testTag("sequence-history-overlap-cancel")) {
                 Text(stringResource(R.string.launcher_cancel))
             }
         },
@@ -140,19 +144,19 @@ private fun StepChangeChoices(
     choose: (StepChangeMode) -> Unit,
 ) {
     if (replace) {
-        TextButton(onClick = {
+        LifeTracingTextButton(onClick = {
             choose(StepChangeMode.REPLACE)
         }, enabled = enabled, modifier = Modifier.testTag("history-step-replace")) {
             Text(stringResource(R.string.history_step_replace))
         }
     }
-    TextButton(onClick = {
+    LifeTracingTextButton(onClick = {
         choose(StepChangeMode.PAUSE)
     }, enabled = enabled, modifier = Modifier.testTag("history-step-pause")) {
         Text(stringResource(if (instantaneous) R.string.history_delete else R.string.history_step_pause))
     }
     if (!instantaneous) {
-        TextButton(onClick = {
+        LifeTracingTextButton(onClick = {
             choose(StepChangeMode.CLOSE)
         }, enabled = enabled, modifier = Modifier.testTag("sequence-history-close-gap")) {
             Text(stringResource(R.string.history_step_close))
@@ -170,15 +174,12 @@ private fun ReplacementChoice(
         ReplacementLibrary(actions, choose)
         return
     }
-    Text(stringResource(R.string.history_step_replace_preview, candidate.snapshot.name))
-    candidate.fields.forEach { field ->
-        Text(
-            stringResource(
-                R.string.history_field_value,
-                field.name,
-                historyActual(field.actualValue, field.displayPrecision, field.unit),
-            ),
-        )
+    ConfirmationReview(
+        subject = candidate.snapshot.name,
+        detail = candidate.snapshot.shortComment,
+    ) {
+        Text(stringResource(R.string.history_step_replace_preview))
+        candidate.fields.filterNot { it.actualValue == ActivityHistoryActualValue.Missing }.forEach { HistoryField(it) }
     }
 }
 
@@ -191,21 +192,25 @@ private fun RemovalPreview(
     enabled: Boolean,
     place: (SequenceIntervalId, OwnerlessIntervalPlacement) -> Unit,
 ) {
-    val explanation =
-        when {
-            span.isZero -> stringResource(R.string.history_step_instant_delete_preview)
-            mode == StepChangeMode.PAUSE ->
-                stringResource(
-                    R.string.history_step_pause_preview,
-                    durationText(span),
-                )
-            else -> stringResource(R.string.history_step_close_preview, durationText(span))
-        }
-    Text(explanation)
+    if (span.isZero) {
+        Text(stringResource(R.string.history_step_instant_delete_preview))
+    } else {
+        DurationMetric(
+            if (mode ==
+                StepChangeMode.PAUSE
+            ) {
+                R.string.history_step_pause_preview
+            } else {
+                R.string.history_step_close_preview
+            },
+            span,
+        )
+    }
     if (proposal == null) {
         Text(stringResource(R.string.sequence_history_invalid_proposal))
         return
     }
+    if (proposal.command != null) StructuralResult(detail, proposal)
     if (proposal.hasIntervalOverlap) {
         Text(
             stringResource(R.string.history_step_overlap),
@@ -223,7 +228,7 @@ private fun RemovalPreview(
                     if (fixed) choice.fixedEndedAt else choice.translatedEndedAt,
                     detail.originalZoneId,
                 ).details(locale, seconds = true)
-            FilterChip(
+            LifeTracingFilterChip(
                 choice.selectedPlacement == placement,
                 {
                     place(choice.intervalId, placement)
@@ -291,12 +296,12 @@ internal fun <T> HistoryActivityPicker(
     }
     CatalogSearchField(query, { query = it }, Modifier.testTag("history-replacement-search"), enabled = !preparing)
     entries.forEach { item ->
-        TextButton(
+        LifeTracingTextButton(
             modifier = Modifier.testTag("history-replacement-choice-${item.id}"),
             enabled =
                 !loading && !preparing,
             onClick = {
-                if (preparing) return@TextButton
+                if (preparing) return@LifeTracingTextButton
                 preparing = true
                 scope.launch {
                     try {
@@ -317,16 +322,16 @@ internal fun <T> HistoryActivityPicker(
         ) { Text(item.name) }
     }
     if (!loading && entries.isEmpty() && !failed) Text(stringResource(R.string.history_step_no_results))
-    if (failed) TextButton(onClick = { retry++ }) { Text(stringResource(R.string.history_retry)) }
+    if (failed) LifeTracingTextButton(onClick = { retry++ }) { Text(stringResource(R.string.history_retry)) }
     if (offset >
         0
     ) {
-        TextButton(
+        LifeTracingTextButton(
             onClick = { offset = maxOf(0, offset - LIBRARY_PAGE_SIZE) },
         ) { Text(stringResource(R.string.history_step_previous)) }
     }
     if (entries.size == LIBRARY_PAGE_SIZE) {
-        TextButton(
+        LifeTracingTextButton(
             onClick = { offset += LIBRARY_PAGE_SIZE },
         ) { Text(stringResource(R.string.manual_history_load_more)) }
     }
