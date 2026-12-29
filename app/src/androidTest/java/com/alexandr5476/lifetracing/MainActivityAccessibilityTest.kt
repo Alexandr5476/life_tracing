@@ -21,6 +21,8 @@ class MainActivityAccessibilityTest {
 
     @Test
     fun dayAndOtherDestinationsKeepTheActivatedAccessibilityTab() {
+        var previous: AccessibilityNodeInfo? = null
+
         fun activate(
             tag: String,
             resource: Int,
@@ -32,6 +34,11 @@ class MainActivityAccessibilityTest {
             assertTrue("Lost accessibility target on the way to $name", target.refresh())
             assertTrue("Focused tab must still identify $name", name in target.readings())
             assertTrue("Selected tab must remain available to a screen reader", target.isSelected)
+            previous?.let {
+                assertTrue("Previous tab must still exist", it.refresh())
+                assertTrue("Previous tab must be actionable again", !it.isSelected && it.isClickable)
+            }
+            previous = target
         }
         activate("plan", R.string.daily_plan)
         activate("library", R.string.daily_library)
@@ -60,6 +67,9 @@ internal fun ComposeTestRule.currentAccessibilityNodes(): List<AccessibilityNode
 
 private fun AccessibilityNodeInfo.visibleNodes(): List<AccessibilityNodeInfo> =
     buildList {
+        // Before UiAutomation.clearCache, getChild can still return a formerly selected tab after
+        // the window has settled. Refresh the same virtual node before reading its state or children.
+        if (Build.VERSION.SDK_INT < 33) check(refresh()) { "Accessibility node no longer attached" }
         if (isVisibleToUser) add(this@visibleNodes)
         for (index in 0 until childCount) getChild(index)?.let { addAll(it.visibleNodes()) }
     }
