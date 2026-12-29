@@ -31,6 +31,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.math.BigInteger
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
@@ -206,7 +207,7 @@ class HistoryFieldsMigrationTest {
             assertEquals(ActivityHistoryActualValue.Number(5000), editedField.actualValue)
             val stats = store.statistics.numberFieldStatistics(series, field, StatisticsPeriod.AllTime)
             assertEquals(6L, stats.recordedCount)
-            assertEquals(5000L, stats.values.totalScaled.longValueExact())
+            assertEquals(BigInteger.valueOf(5000), stats.values.totalScaled)
             val facts = db.openHelper.readableDatabase.historicalPlanFacts()
             for (table in listOf(
                 "activity_snapshots",

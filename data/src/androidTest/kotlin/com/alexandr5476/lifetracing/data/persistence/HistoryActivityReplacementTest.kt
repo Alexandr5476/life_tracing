@@ -35,6 +35,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.math.BigInteger
 import java.time.Duration
 import java.time.LocalDate
 import java.time.ZoneId
@@ -185,7 +186,7 @@ class HistoryActivityReplacementTest {
                 StatisticsFieldId.Activity(target.fields.first().id),
                 period,
             )
-        assertEquals(7000L, number.values.totalScaled.longValueExact())
+        assertEquals(BigInteger.valueOf(7000), number.values.totalScaled)
         assertNull(store.live.getActiveRuntime())
         assertThrows(ConcurrentModificationException::class.java) {
             store.activityCommands.correctHistory(live.id, command, at(2700))

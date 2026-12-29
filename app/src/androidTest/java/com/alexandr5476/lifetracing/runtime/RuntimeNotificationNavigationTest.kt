@@ -7,7 +7,6 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.LocaleList
 import androidx.annotation.RequiresApi
-import androidx.annotation.StringRes
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -52,6 +51,7 @@ import com.alexandr5476.lifetracing.domain.StepActivityDraft
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.ui.appearance.AppLanguage
 import com.alexandr5476.lifetracing.ui.appearance.AppLanguageController
+import com.alexandr5476.lifetracing.ui.label
 import com.alexandr5476.lifetracing.ui.showHistoryDate
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -321,14 +321,6 @@ class RuntimeNotificationNavigationTest {
                 }
             }
         }
-
-    private fun ActivityScenario<MainActivity>.label(
-        @StringRes id: Int,
-    ): String {
-        lateinit var value: String
-        onActivity { value = it.getString(id) }
-        return value
-    }
 
     private fun scenarioNotificationVisits(scenario: ActivityScenario<MainActivity>): NotificationVisits {
         lateinit var visits: NotificationVisits

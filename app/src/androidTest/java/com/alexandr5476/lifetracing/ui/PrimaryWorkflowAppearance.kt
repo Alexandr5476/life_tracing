@@ -2,6 +2,7 @@ package com.alexandr5476.lifetracing.ui
 
 import android.content.Context
 import android.content.res.Configuration
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -14,6 +15,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.test.core.app.ActivityScenario
+import com.alexandr5476.lifetracing.MainActivity
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
 import com.alexandr5476.lifetracing.ui.appearance.ThemeMode
@@ -21,6 +24,15 @@ import com.alexandr5476.lifetracing.ui.theme.AccentPaletteId
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import java.util.Locale
+
+/** Resolve the current Activity's locale on each call, including after recreation on pre-33 Android. */
+internal fun ActivityScenario<MainActivity>.label(
+    @StringRes id: Int,
+): String {
+    lateinit var value: String
+    onActivity { value = it.getString(id) }
+    return value
+}
 
 @Suppress("MagicNumber")
 internal enum class PrimaryWorkflowAppearance(

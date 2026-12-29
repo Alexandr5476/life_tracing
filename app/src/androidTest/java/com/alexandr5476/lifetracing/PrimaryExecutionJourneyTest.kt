@@ -2347,14 +2347,13 @@ class PrimaryExecutionJourneyTest {
                     statistics.activitySeries(target.statisticsSeriesId, StatisticsPeriod.AllTime).executionCount,
                 )
                 assertEquals(
-                    7000L,
+                    java.math.BigInteger.valueOf(7000),
                     statistics
                         .numberFieldStatistics(
                             target.statisticsSeriesId,
                             StatisticsFieldId.Activity(target.fields.single().id),
                             StatisticsPeriod.AllTime,
-                        ).values.totalScaled
-                        .longValueExact(),
+                        ).values.totalScaled,
                 )
                 assertNull(live.getActiveRuntime())
             }

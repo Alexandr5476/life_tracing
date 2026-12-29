@@ -31,6 +31,7 @@ import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.runtime.RuntimeIsolationApplication
+import com.alexandr5476.lifetracing.ui.label
 import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.showHistoryDate
 import kotlinx.coroutines.runBlocking
@@ -49,7 +50,6 @@ class GroupRecreationTest {
     private val app get() = ApplicationProvider.getApplicationContext<RuntimeIsolationApplication>()
     private val time = Instant.parse("2026-04-07T09:00:00Z")
     private val query = DailyQuery(LocalDate.parse("2026-04-07"), time.plusSeconds(600), 10, ZoneOffset.UTC)
-    private val comment get() = compose.onNode(hasSetTextAction() and hasText(app.getString(R.string.live_comment)))
     private val field get() = compose.onNode(hasSetTextAction() and hasText("Transport"))
 
     @Test
@@ -68,12 +68,12 @@ class GroupRecreationTest {
                     ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                         showDay()
                         choose(ids, group.id.value)
-                        comment.performTextInput("Across town")
+                        scenario.comment().performTextInput("Across town")
                         field.revealInViewport().performTextInput("Train")
                         scenario.recreate()
                         compose.onNodeWithTag("group-confirm").assertIsDisplayed()
                         field.assertTextContains("Train")
-                        comment.assertTextContains("Across town")
+                        scenario.comment().assertTextContains("Across town")
                         assertEquals(2L to 0L, store.executionCounts())
                         compose.onNodeWithTag("group-confirm").assertIsEnabled().performClick()
                         compose.waitUntil(5_000) {
@@ -112,7 +112,7 @@ class GroupRecreationTest {
                     assertNotNull(before)
                     ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                         showDay()
-                        openGroup()
+                        scenario.openGroup()
                         val note = compose.onNodeWithTag("history-correction-comment")
                         note.revealInViewport().performTextReplacement("Not yet saved")
                         scenario.recreate()
@@ -120,7 +120,7 @@ class GroupRecreationTest {
                         compose.onNodeWithTag("history-correction-cancel").assertIsEnabled().performClick()
                         compose.onNodeWithTag("history-correction-save").assertDoesNotExist()
                         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-                        awaitExpandedGroup()
+                        scenario.awaitExpandedGroup()
                         assertEquals(before, store.preview.groupDetails(id))
                         assertEquals(3L to 0L, store.executionCounts())
                     }
@@ -140,7 +140,7 @@ class GroupRecreationTest {
                     val target = requireNotNull(walk.sourceTemplateId)
                     ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                         showDay()
-                        openGroup()
+                        scenario.openGroup()
                         compose.onNodeWithTag("history-correction-started").assertDoesNotExist()
                         compose.onNodeWithTag("history-correction-completed").assertDoesNotExist()
                         compose.onNodeWithTag("history-delete").assertDoesNotExist()
@@ -164,7 +164,7 @@ class GroupRecreationTest {
                         }
                         compose.onNodeWithTag("history-heading").assertTextContains("Walk")
                         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-                        awaitExpandedGroup()
+                        scenario.awaitExpandedGroup()
                         members.forEach {
                             compose
                                 .onNodeWithTag(
@@ -184,14 +184,17 @@ class GroupRecreationTest {
             }
         }
 
-    private fun openGroup() {
+    private fun ActivityScenario<MainActivity>.comment() =
+        compose.onNode(hasSetTextAction() and hasText(label(R.string.live_comment)))
+
+    private fun ActivityScenario<MainActivity>.openGroup() {
         compose.onNodeWithText("Transfer").revealInViewport().performClick()
-        compose.onNodeWithText(app.getString(R.string.group_edit_activity)).revealInViewport().performClick()
+        compose.onNodeWithText(label(R.string.group_edit_activity)).revealInViewport().performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("history-replace").fetchSemanticsNodes().isNotEmpty() }
     }
 
-    private fun awaitExpandedGroup() {
-        val edit = app.getString(R.string.group_edit_activity)
+    private fun ActivityScenario<MainActivity>.awaitExpandedGroup() {
+        val edit = label(R.string.group_edit_activity)
         compose.waitUntil(5_000) { compose.onAllNodesWithText(edit).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(edit).revealInViewport().assertIsDisplayed()
     }
