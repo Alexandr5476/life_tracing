@@ -80,6 +80,7 @@ import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorTarget
 import com.alexandr5476.lifetracing.editor.SequenceTemplateEditorLoad
 import com.alexandr5476.lifetracing.editor.SequenceTemplateEditorSave
 import com.alexandr5476.lifetracing.editor.SequenceTemplateEditorTarget
+import com.alexandr5476.lifetracing.editor.awaitSequenceFormLanding
 import com.alexandr5476.lifetracing.editor.configuration
 import com.alexandr5476.lifetracing.editor.editorKey
 import com.alexandr5476.lifetracing.editor.findStep
@@ -1449,9 +1450,7 @@ class LibraryAccessibilityRouteTest {
             val before = f.store.durableFacts()
             f.launch()
             f.enterLibrary()
-            f.invoke(R.string.library_new_sequence)
-            f.awaitSequenceEditor()
-            f.editorInput(R.string.sequence_editor_name).performTextReplacement("Foreground picker")
+            f.beginStepAuthoring("Foreground picker")
             val session = f.host().sequenceTemplateEditorRouteSessions.activeSession
             val draft = f.sequenceDraft()
             f.invoke(R.string.sequence_editor_add_step)
@@ -1532,9 +1531,7 @@ class LibraryAccessibilityRouteTest {
             val before = f.store.durableFacts()
             f.launch()
             f.enterLibrary()
-            f.invoke(R.string.library_new_sequence)
-            f.awaitSequenceEditor()
-            f.editorInput(R.string.sequence_editor_name).performTextReplacement("Step authoring")
+            f.beginStepAuthoring("Step authoring")
             f.invoke(R.string.sequence_editor_add_step)
             compose.onNodeWithTag("step-choose-template").performClick()
             val cancelled =
@@ -3082,6 +3079,17 @@ class LibraryAccessibilityRouteTest {
                     ?.value
                     ?.load is SequenceTemplateEditorLoad.Ready
             }
+
+        fun beginStepAuthoring(name: String) {
+            invoke(R.string.library_new_sequence)
+            awaitSequenceEditor()
+            val input = editorInput(R.string.sequence_editor_name).awaitKeyboardFocus()
+            input.performTextReplacement(name)
+            input.assertTextContains(name)
+            // Tab out of the focused text fields before scrolling the lazy form to Add step.
+            compose.awaitSequenceFormLanding(keyboard)
+            assertEquals(name, sequenceDraft().name)
+        }
 
         fun sequenceDraft() =
             host()
