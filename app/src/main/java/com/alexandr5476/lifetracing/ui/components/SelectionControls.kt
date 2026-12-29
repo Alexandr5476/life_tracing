@@ -29,15 +29,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.ui.DisplayValue
 import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.theme.spacing
-
-/** Keep the name on the selectable row even when scrolling hides its child Text. */
-private fun Modifier.controlName(label: String): Modifier = semantics { contentDescription = label }
 
 @Composable
 internal fun LabeledSwitch(

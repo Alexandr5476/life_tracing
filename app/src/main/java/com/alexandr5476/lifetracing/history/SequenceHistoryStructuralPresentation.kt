@@ -535,9 +535,7 @@ private fun StructuralNavigator(
                 ordinal,
                 { if (lease.isCurrent()) ordinal = it },
                 Modifier.testTag("sequence-structural-ordinal"),
-                label = {
-                    Text(stringResource(R.string.sequence_structural_ordinal, count))
-                },
+                label = stringResource(R.string.sequence_structural_ordinal, count),
                 enabled =
                     lease.isCurrent() && count > 0,
             )

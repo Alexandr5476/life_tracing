@@ -3,7 +3,6 @@
 package com.alexandr5476.lifetracing.daily
 
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -139,6 +138,6 @@ internal fun NoteInput(
         Modifier.fillMaxWidth(),
         enabled = enabled,
         readOnly = readOnly,
-        label = { Text(label) },
+        label = label,
     )
 }

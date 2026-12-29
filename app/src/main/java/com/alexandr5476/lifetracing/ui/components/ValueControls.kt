@@ -174,18 +174,8 @@ internal fun SnapshotValueEditor(
         value = input.text,
         onValueChange = edits.input,
         modifier = modifier.fillMaxWidth(),
-        label = {
-            Text(
-                name,
-                Modifier.semantics {
-                    if (labelDescription !=
-                        null
-                    ) {
-                        contentDescription = labelDescription
-                    }
-                },
-            )
-        },
+        label = name,
+        spokenLabel = labelDescription ?: name,
         isError = input.invalid,
         supportingText =
             if (input.invalid) {

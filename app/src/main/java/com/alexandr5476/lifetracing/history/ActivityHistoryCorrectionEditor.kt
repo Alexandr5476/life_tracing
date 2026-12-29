@@ -236,7 +236,7 @@ private fun CorrectionInput(
             target.then(manualEntryInputTarget(enabled)).fillMaxWidth().testTag(tag).semantics {
                 setText { enabled && input(it.text) }
             },
-        label = { Text(label) },
+        label = label,
         enabled = enabled,
         isError = issue != null,
         supportingText = issue?.let { { MutationIssue(it) } },

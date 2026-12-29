@@ -32,7 +32,7 @@ internal fun EditorInput(
     value = value,
     onValueChange = { if (editable) onChange(it) },
     modifier = editorInputFocusTarget(editorDescription(label, context)).fillMaxWidth(),
-    label = { Text(stringResource(label)) },
+    label = stringResource(label),
     enabled = editable,
     isError = error != null,
     supportingText = error?.let { { Text(stringResource(it)) } },

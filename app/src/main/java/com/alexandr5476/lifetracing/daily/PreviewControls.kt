@@ -57,7 +57,7 @@ internal fun SequenceNote(
         content = {
             LifeTracingOutlinedTextField(note, {
                 note = it
-            }, label = { Text(stringResource(R.string.live_comment)) }, enabled = !busy)
+            }, label = stringResource(R.string.live_comment), enabled = !busy)
             if (failed) Text(stringResource(R.string.live_edit_failed))
         },
         dismissButton = {

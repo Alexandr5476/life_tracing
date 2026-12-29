@@ -1907,6 +1907,7 @@
     ],
     "com.alexandr5476.lifetracing.ui.components.AdaptiveInputTest": [
       "adjacentBinaryFieldsHaveSeparateFullSizeTargetsAtReducedInterfaceScale",
+      "editableNameSurvivesClippingThePrintedLabelAndDoesNotReplaceTheValue",
       "multilineLabelReservesSpaceAboveAValueAndBelowItsPreviousField"
     ],
     "com.alexandr5476.lifetracing.ui.components.RecordDialogTest": [

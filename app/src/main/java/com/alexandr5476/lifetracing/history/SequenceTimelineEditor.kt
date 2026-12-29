@@ -563,7 +563,7 @@ private fun TimelineRootFields(
                     change(edit.copy(rootComment = value))
                 },
                 enabled = editable,
-                label = { Text(stringResource(R.string.history_short_comment)) },
+                label = stringResource(R.string.history_short_comment),
                 modifier = Modifier.fillMaxWidth().testTag("timeline-root-comment"),
             )
         }
@@ -856,7 +856,7 @@ private fun TimelineIntervalDialog(
             LifeTracingOutlinedTextField(
                 comment,
                 { comment = it },
-                label = { Text(stringResource(R.string.history_short_comment)) },
+                label = stringResource(R.string.history_short_comment),
             )
         } else {
             interval.comment?.let { Text(it) }
@@ -986,7 +986,7 @@ private fun TimelineStepDialog(
             comment,
             { comment = it },
             enabled = editable,
-            label = { Text(stringResource(R.string.history_short_comment)) },
+            label = stringResource(R.string.history_short_comment),
             modifier = Modifier.fillMaxWidth().testTag("timeline-comment"),
         )
         fields.forEach { field ->

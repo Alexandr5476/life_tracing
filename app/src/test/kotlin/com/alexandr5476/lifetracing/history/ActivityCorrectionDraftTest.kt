@@ -107,6 +107,65 @@ class ActivityCorrectionDraftTest : ActivityHistoryMutationTestFixture() {
             }
         }
 
+    @Test
+    fun reassigningTheTemporaryStopwatchKeepsItsSharedBoundaryWithoutProposingANewInterval() =
+        runBlocking {
+            val handoff = Instant.parse("2026-01-15T09:00:00.431Z")
+            val end = handoff.plusMillis(20111)
+            val original = detail(startedAt = handoff, completedAt = end)
+            val test = fixture(original, overlaps = { start, _, _ -> start <= handoff })
+            try {
+                test.awaitLoaded()
+                val editor = test.controller
+                editor.enterEditor()
+                val reading = candidate("reading")
+                editor.dispatch(ActivityHistoryMutationAction.ChooseActivity(reading))
+                editor.dispatch(ActivityHistoryMutationAction.EditNumber(reading.fields.single().id, "7"))
+                editor.dispatch(ActivityHistoryMutationAction.Save)
+                assertFalse(editor.state.value.overlapWarning)
+                assertTrue(test.overlapCalls.isEmpty())
+                val saved = test.corrections.single()
+                assertEquals(ActivityHistoryTimeCorrection.Timed(handoff, end), saved.time)
+                assertEquals(reading.snapshot, saved.replacement)
+                assertEquals(listOf(NumberExecutionValue(reading.fields.single().id, 7000)), saved.values)
+            } finally {
+                test.close()
+            }
+        }
+
+    @Test
+    fun movingEitherBoundaryDuringReassignmentStillWarnsAndCancelKeepsTheSelection() =
+        runBlocking {
+            val changes =
+                listOf(
+                    ActivityHistoryMutationAction.EditStarted("2026-01-15 09:59"),
+                    ActivityHistoryMutationAction.EditCompleted("2026-01-15 11:01"),
+                )
+            for (change in changes) {
+                val test = fixture(detail(), overlaps = { _, _, _ -> true })
+                try {
+                    test.awaitLoaded()
+                    val editor = test.controller
+                    editor.enterEditor()
+                    val target = candidate("reading")
+                    editor.dispatch(ActivityHistoryMutationAction.ChooseActivity(target))
+                    editor.dispatch(change)
+                    editor.dispatch(ActivityHistoryMutationAction.Save)
+                    assertTrue(editor.state.value.overlapWarning)
+                    assertEquals(1, test.overlapCalls.size)
+                    editor.dispatch(ActivityHistoryMutationAction.CancelOverlap)
+                    assertTrue(test.corrections.isEmpty())
+                    val draft = requireNotNull(editor.state.value.draft)
+                    assertEquals(target, draft.replacement)
+                    editor.dispatch(ActivityHistoryMutationAction.Save)
+                    editor.dispatch(ActivityHistoryMutationAction.ProceedOverlap)
+                    assertEquals(target.snapshot, test.corrections.single().replacement)
+                } finally {
+                    test.close()
+                }
+            }
+        }
+
     private fun candidate(id: String): HistoryReplacementActivity {
         val field =
             detail().fields.first().copy(

@@ -13,8 +13,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActiveSequenceRuntime
 import com.alexandr5476.lifetracing.domain.SequenceInterval
@@ -72,7 +70,8 @@ internal fun PauseNoteDialog(
         LifeTracingOutlinedTextField(
             value = note,
             onValueChange = { note = it },
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = title },
+            modifier = Modifier.fillMaxWidth(),
+            spokenLabel = title,
             enabled = enabled,
         )
         state.commandFailure?.let { CommandFailure(it) }

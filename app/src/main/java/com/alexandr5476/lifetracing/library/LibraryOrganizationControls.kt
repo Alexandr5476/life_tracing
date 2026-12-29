@@ -152,10 +152,9 @@ internal fun FolderNameAction(
                     value = value,
                     onValueChange = { value = it },
                     modifier =
-                        Modifier.fillMaxWidth().focusRequester(input).semantics {
-                            contentDescription = inputDescription
-                        },
-                    label = { Text(stringResource(R.string.library_name)) },
+                        Modifier.fillMaxWidth().focusRequester(input),
+                    spokenLabel = inputDescription,
+                    label = stringResource(R.string.library_name),
                 )
             },
             confirmButton = {

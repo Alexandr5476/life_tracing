@@ -153,11 +153,11 @@ internal fun FactValueField(
                 modifier =
                     focus(true).fillMaxWidth().testTag(targets.input).semantics {
                         stateDescription = presence
-                        contentDescription = field.context
                         warning?.let { this.error(it) }
                         setText { enabled && actions.input(it.text) }
                     },
-                label = { Text(field.name, Modifier.describedByParent()) },
+                label = field.name,
+                spokenLabel = field.context,
                 supportingText =
                     warning?.let {
                         { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }

@@ -527,7 +527,7 @@ private fun OneOffPanel(
             onValueChange = { onAction(StartActivityAction.EditOneOffName(it)) },
             modifier = Modifier.fillMaxWidth().focusRequester(initialFocus).testTag("launcher-one-off-name"),
             enabled = enabled,
-            label = { Text(stringResource(R.string.launcher_one_off_name)) },
+            label = stringResource(R.string.launcher_one_off_name),
             isError = draft.name.isBlank(),
         )
         LifeTracingOutlinedTextField(
@@ -535,7 +535,7 @@ private fun OneOffPanel(
             onValueChange = { onAction(StartActivityAction.EditOneOffComment(it)) },
             modifier = Modifier.fillMaxWidth().testTag("launcher-one-off-comment"),
             enabled = enabled,
-            label = { Text(stringResource(R.string.launcher_one_off_comment)) },
+            label = stringResource(R.string.launcher_one_off_comment),
         )
         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
             listOf(
@@ -556,7 +556,7 @@ private fun OneOffPanel(
                 onValueChange = { onAction(StartActivityAction.EditOneOffTimerMinutes(it)) },
                 modifier = Modifier.fillMaxWidth().testTag("launcher-one-off-timer"),
                 enabled = enabled,
-                label = { Text(stringResource(R.string.launcher_one_off_timer_minutes)) },
+                label = stringResource(R.string.launcher_one_off_timer_minutes),
                 isError = !valid && draft.name.isNotBlank(),
             )
         }
@@ -884,7 +884,7 @@ private fun QuickMainValueCard(
                     stateDescription =
                         valueState
                 },
-            label = { Text(mainValue.label()) },
+            label = mainValue.label(),
             enabled = enabled,
             isError = !valid,
             supportingText = { Text(valueState) },
@@ -1019,7 +1019,7 @@ internal fun SequenceStartInputs(
         value = draft.elapsed.orEmpty(),
         onValueChange = onElapsed,
         enabled = enabled,
-        label = { Text(stringResource(R.string.sequence_elapsed)) },
+        label = stringResource(R.string.sequence_elapsed),
         supportingText = { Text(stringResource(R.string.sequence_elapsed_format)) },
         modifier = Modifier.fillMaxWidth().testTag("launcher-elapsed"),
         singleLine = true,
@@ -1089,7 +1089,7 @@ private fun StartOptionsForm(
     LifeTracingOutlinedTextField(
         value = draft.comment,
         onValueChange = { onAction(StartActivityAction.EditOptionComment(it)) },
-        label = { Text(stringResource(R.string.live_comment)) },
+        label = stringResource(R.string.live_comment),
         enabled = enabled,
         modifier = Modifier.fillMaxWidth(),
     )

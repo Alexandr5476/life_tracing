@@ -275,14 +275,14 @@ private fun ActivityEditorFields(
                     "activity-editor-name",
                 ).focusRequester(LocalEditorFocus.current.landing)
                 .fillMaxWidth(),
-        label = { Text(stringResource(R.string.activity_editor_name)) },
+        label = stringResource(R.string.activity_editor_name),
         enabled = editable,
     )
     LifeTracingOutlinedTextField(
         value = draft.shortComment.orEmpty(),
         onValueChange = { value -> actions.update { it.copy(shortComment = value.ifBlank { null }) } },
         modifier = editorInputFocusTarget().fillMaxWidth(),
-        label = { Text(stringResource(R.string.activity_editor_short_comment)) },
+        label = stringResource(R.string.activity_editor_short_comment),
         enabled = editable,
     )
     RecordList {
@@ -309,7 +309,7 @@ private fun ActivityEditorFields(
                 value = state.timerTargetText,
                 onValueChange = { value -> actions.invoke { controller.setTimerTargetSeconds(value) } },
                 modifier = editorInputFocusTarget().then(inputFocus("timer")).fillMaxWidth(),
-                label = { Text(stringResource(R.string.activity_editor_timer_seconds)) },
+                label = stringResource(R.string.activity_editor_timer_seconds),
                 enabled = editable,
                 isError = state.timerTargetError,
                 supportingText =

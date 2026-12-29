@@ -402,7 +402,7 @@ private fun SequenceEditorForm(
                                 .testTag("sequence-editor-name")
                                 .then(if (recoveryPending) Modifier else Modifier.focusRequester(focus.landing))
                                 .fillMaxWidth(),
-                        label = { Text(stringResource(R.string.sequence_editor_name)) },
+                        label = stringResource(R.string.sequence_editor_name),
                         enabled = formEditable,
                     )
                     LifeTracingOutlinedTextField(
@@ -411,9 +411,7 @@ private fun SequenceEditorForm(
                             formActions.update { it.copy(shortComment = value.ifBlank { null }) }
                         },
                         modifier = editorInputFocusTarget().fillMaxWidth(),
-                        label = {
-                            Text(stringResource(R.string.sequence_editor_short_comment))
-                        },
+                        label = stringResource(R.string.sequence_editor_short_comment),
                         enabled = formEditable,
                     )
                 }
@@ -1280,7 +1278,7 @@ private fun LocalActivityDetails(
         value = activity.name,
         onValueChange = { name -> if (editable) actions.activity { it.copy(name = name) } },
         modifier = editorInputFocusTarget(stepControlDescription(R.string.sequence_editor_name)).fillMaxWidth(),
-        label = { Text(stringResource(R.string.sequence_editor_name)) },
+        label = stringResource(R.string.sequence_editor_name),
         enabled = editable,
     )
     LifeTracingOutlinedTextField(
@@ -1292,7 +1290,7 @@ private fun LocalActivityDetails(
             editorInputFocusTarget(
                 stepControlDescription(R.string.sequence_editor_short_comment),
             ).fillMaxWidth(),
-        label = { Text(stringResource(R.string.sequence_editor_short_comment)) },
+        label = stringResource(R.string.sequence_editor_short_comment),
         enabled = editable,
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
@@ -1504,7 +1502,7 @@ internal fun ChoiceButton(
             if (enabled) actions.invoke(update)
         },
         editorInputFocusTarget(stepControlDescription(label, context)).fillMaxWidth(),
-        label = { Text(stringResource(label)) },
+        label = stringResource(label),
         enabled = enabled,
         isError = invalid,
         supportingText =

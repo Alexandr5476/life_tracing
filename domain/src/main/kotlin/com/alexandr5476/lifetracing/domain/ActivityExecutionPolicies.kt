@@ -443,6 +443,22 @@ object ActivityHistoryCorrectionPolicy {
             snapshot.shortComment == correction.shortComment
     }
 
+    /** Reassigning an existing fact does not propose its original interval a second time. */
+    fun intervalToCheck(
+        detail: ActivityHistoryDetail,
+        correction: ActivityHistoryCorrection,
+    ): ActivityHistoryTimeCorrection.Timed? {
+        val time = correction.time
+        if (!detail.canEditTime || time !is ActivityHistoryTimeCorrection.Timed) return null
+        val root = detail.root
+        return time.takeUnless { correction.replacement != null && it.matches(root.startedAt, root.completedAt) }
+    }
+
+    private fun ActivityHistoryTimeCorrection.Timed.matches(
+        retainedStart: Instant?,
+        retainedEnd: Instant?,
+    ): Boolean = retainedStart == startedAt.toPersistenceInstant() && retainedEnd == completedAt.toPersistenceInstant()
+
     internal fun sameTime(
         execution: ActivityExecution,
         correction: ActivityHistoryCorrection,
@@ -450,8 +466,7 @@ object ActivityHistoryCorrectionPolicy {
         execution.originalZoneId == correction.eventZoneId &&
             when (val time = correction.time) {
                 is ActivityHistoryTimeCorrection.Timed ->
-                    execution.startedAt == time.startedAt.toPersistenceInstant() &&
-                        execution.completedAt == time.completedAt.toPersistenceInstant()
+                    time.matches(execution.startedAt, execution.completedAt)
                 is ActivityHistoryTimeCorrection.NoLive ->
                     execution.startedAt == null && execution.completedAt == time.completedAt.toPersistenceInstant()
             }

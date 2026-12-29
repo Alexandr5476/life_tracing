@@ -13,6 +13,7 @@ package com.alexandr5476.lifetracing.history
 import androidx.lifecycle.ViewModel
 import com.alexandr5476.lifetracing.domain.ActivityExecutionId
 import com.alexandr5476.lifetracing.domain.ActivityHistoryCorrection
+import com.alexandr5476.lifetracing.domain.ActivityHistoryCorrectionPolicy
 import com.alexandr5476.lifetracing.domain.ActivityHistoryDetail
 import com.alexandr5476.lifetracing.domain.ActivityHistoryTimeCorrection
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotCategoryOptionId
@@ -447,11 +448,8 @@ class ActivityHistoryMutationController internal constructor(
         operation =
             scope.launch {
                 try {
-                    val timed = correction.time as? ActivityHistoryTimeCorrection.Timed
-                    if (detail.canEditTime &&
-                        timed != null &&
-                        overlaps(timed.startedAt, timed.completedAt, executionId)
-                    ) {
+                    val timed = ActivityHistoryCorrectionPolicy.intervalToCheck(detail, correction)
+                    if (timed != null && overlaps(timed.startedAt, timed.completedAt, executionId)) {
                         pendingCorrection = PendingCorrection(correction, commandAt)
                         mutableState.update { it.copy(isMutating = false, overlapWarning = true) }
                     } else {

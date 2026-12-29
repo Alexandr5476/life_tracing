@@ -1,12 +1,12 @@
 package com.alexandr5476.lifetracing.ui.components
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +16,7 @@ import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.HorizontalAlignmentLine
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.constrainHeight
+import com.alexandr5476.lifetracing.ui.describedByParent
 
 @Composable
 @Suppress("FunctionNaming", "LongParameterList")
@@ -23,7 +24,8 @@ fun LifeTracingOutlinedTextField(
     value: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
-    label: @Composable (() -> Unit)? = null,
+    label: String? = null,
+    spokenLabel: String? = label,
     readOnly: Boolean = false,
     enabled: Boolean = true,
     isError: Boolean = false,
@@ -44,8 +46,14 @@ fun LifeTracingOutlinedTextField(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = (if (label == null) modifier else modifier.reserveLabelSpace()).bringIntoViewRequester(field),
-        label = label?.let { content -> { Box(Modifier.publishLabelTop()) { content() } } },
+        modifier =
+            (if (label == null) modifier else modifier.reserveLabelSpace())
+                .controlName(spokenLabel)
+                .bringIntoViewRequester(field),
+        label =
+            label?.let {
+                { Text(it, Modifier.publishLabelTop().describedByParent(!spokenLabel.isNullOrBlank())) }
+            },
         keyboardOptions = keyboardOptions,
         readOnly = readOnly,
         enabled = enabled,
