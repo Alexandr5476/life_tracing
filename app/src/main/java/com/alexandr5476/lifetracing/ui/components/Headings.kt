@@ -32,7 +32,8 @@ internal fun TextStyle.readableWords(): TextStyle {
     return remember(this, language) {
         copy(
             localeList = LocaleList(Locale(language)),
-            lineBreak = LineBreak.Paragraph,
+            // A dictionary may be absent. Balance short labels even then to avoid a lone final letter.
+            lineBreak = LineBreak.Heading,
             hyphens = Hyphens.Auto,
         )
     }

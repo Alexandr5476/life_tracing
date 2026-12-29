@@ -106,7 +106,7 @@ class PlanCatalogPresentationTest {
                 }
             }
         }
-        for (space in listOf(208, 196, 184, 232)) {
+        for (space in listOf(208, 196, 184, 160, 112, 232)) {
             compose.runOnIdle { width.value = space.dp }
             val layout = compose.onNodeWithText(kind, useUnmergedTree = true).renderedTextLayout()
             layout.assertTextFitsLayout()
