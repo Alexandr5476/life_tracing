@@ -85,7 +85,8 @@ internal class ActivityCorrectionAdmission(
             ActivityHistoryMutationAction.Cancel -> return state.draft != null || state.deleteConfirmation
             else -> Unit
         }
-        if (detail.root.planEntryId != null && (!state.supportsPlanDetails || action.editsTime())) return false
+        if (!detail.canEditTime && action.editsTime()) return false
+        if (detail.root.planEntryId != null && !state.supportsPlanDetails) return false
         if (state.deleteConfirmation) return false
         if (action == ActivityHistoryMutationAction.BeginCorrection) return state.draft == null && !state.overlapWarning
         if (state.draft?.executionId != executionId) return false
@@ -104,15 +105,16 @@ internal class ActivityCorrectionAdmission(
             is ActivityHistoryMutationAction.EditText -> draft.values[action.id]?.type == CustomFieldType.TEXT
             is ActivityHistoryMutationAction.SetMissing -> action.id in draft.values
             is ActivityHistoryMutationAction.SelectCategory ->
-                detail.fields.any { field ->
+                draft.fields(detail).any { field ->
                     field.id == action.id &&
                         field.type == CustomFieldType.CATEGORY &&
                         field.categoryOptions.any { it.id == action.optionId }
                 }
             is ActivityHistoryMutationAction.EditCompleted,
             is ActivityHistoryMutationAction.EditComment,
-            ActivityHistoryMutationAction.Save,
+            is ActivityHistoryMutationAction.ChooseActivity,
             -> true
+            ActivityHistoryMutationAction.Save -> state.unsavedChanges
             else -> false
         }
     }
@@ -128,9 +130,9 @@ internal fun ActivityHistoryMutationState.canConfirmActivityDeletion(id: Activit
 private fun ActivityHistoryMutationState.deletionDetailIsCurrent(id: ActivityExecutionId): Boolean =
     !deleted &&
         !isMutating &&
-        (draft == null || directEditor) &&
+        (draft == null || directEditor && !unsavedChanges) &&
         !overlapWarning &&
-        (load as? HistoryDetailLoad.Content)?.value?.root?.executionId == id
+        (load as? HistoryDetailLoad.Content)?.value?.let { !it.isGroup && it.root.executionId == id } == true
 
 internal val LocalActivityCorrectionAdmission =
     staticCompositionLocalOf<ActivityCorrectionAdmission> {

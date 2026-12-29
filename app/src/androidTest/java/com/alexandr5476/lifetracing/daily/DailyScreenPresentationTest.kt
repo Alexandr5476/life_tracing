@@ -193,13 +193,13 @@ class DailyScreenPresentationTest {
                 ZoneOffset.UTC,
                 0,
             )
-        var opened: com.alexandr5476.lifetracing.domain.CompletedHistoryRoot? = null
+        var opened: ActivityExecutionId? = null
         composeTestRule.setContent {
             LifeTracingTheme {
                 DailyScreen(
                     state(DailyDateRelation.PAST, DailyRead(emptyList(), emptyList(), listOf(record), null), day),
                     {},
-                    onOpenCompleted = { opened = it },
+                    onOpenCompletedActivity = { opened = it },
                 )
             }
         }
@@ -209,7 +209,7 @@ class DailyScreenPresentationTest {
                 composeTestRule.activity.getString(R.string.daily_start_activity),
             ).assertDoesNotExist()
         composeTestRule.onNodeWithText("Walk").performClick()
-        composeTestRule.runOnIdle { assertEquals(record, opened) }
+        composeTestRule.runOnIdle { assertEquals(record.executionId, opened) }
     }
 
     @Test
@@ -978,9 +978,20 @@ class DailyScreenPresentationTest {
         val runningBaseline = baseline(running.runtime, 12)
         val expanded = mutableListOf<SequenceExecutionId>()
         val harness = screen(daily(running, runningBaseline), actions, 12_000, expanded)
+
+        fun assertTotal(seconds: Int) {
+            // The combined spoken label replaces both visual text fragments in the accessible tree.
+            composeTestRule.onNodeWithText(durationText(seconds.toLong()), useUnmergedTree = true).assertIsDisplayed()
+            composeTestRule
+                .onNodeWithContentDescription(
+                    string(R.string.daily_sequence_total, spokenSeconds(seconds)),
+                    useUnmergedTree = true,
+                ).assertIsDisplayed()
+        }
+
         // The second step starts ten seconds later in the same minute. One start label is sufficient.
         composeTestRule.onNodeWithText(string(R.string.day_started_at, localizedTime(at))).assertIsDisplayed()
-        composeTestRule.onNodeWithText(durationText(12)).assertIsDisplayed()
+        assertTotal(12)
         composeTestRule.onNodeWithText(durationText(2)).assertIsDisplayed()
         // A card-wide centre tap may hit a child command. Tap the title as a user would.
         composeTestRule
@@ -991,7 +1002,7 @@ class DailyScreenPresentationTest {
         assertEquals(listOf(running.runtime.execution.id), expanded)
 
         composeTestRule.runOnIdle { harness.tick.longValue = 15_000 }
-        composeTestRule.onNodeWithText(durationText(15)).assertIsDisplayed()
+        assertTotal(15)
         composeTestRule.onNodeWithText(durationText(5)).assertIsDisplayed()
         composeTestRule.onNodeWithText(string(R.string.daily_complete_step)).performClick()
         assertEquals(
@@ -1007,10 +1018,10 @@ class DailyScreenPresentationTest {
         val pausedBaseline = baseline(paused.runtime, 20)
         harness.state.value = daily(paused, pausedBaseline)
         composeTestRule.runOnIdle { harness.tick.longValue = 20_000 }
-        composeTestRule.onNodeWithText(durationText(20)).assertIsDisplayed()
+        assertTotal(20)
         composeTestRule.onNodeWithText(durationText(2)).assertIsDisplayed()
         composeTestRule.runOnIdle { harness.tick.longValue = 200_000 }
-        composeTestRule.onNodeWithText(durationText(200)).assertIsDisplayed()
+        assertTotal(200)
         composeTestRule.onNodeWithText(durationText(2)).assertIsDisplayed()
         composeTestRule.onNodeWithText(string(R.string.daily_resume)).assertIsDisplayed()
         composeTestRule.onNodeWithText(string(R.string.daily_complete_step)).assertDoesNotExist()
@@ -1072,6 +1083,8 @@ class DailyScreenPresentationTest {
         val prior = stopwatchAfterPriorStep(paused = true).active()
         harness.state.value = daily(prior, baseline(prior.runtime, 15))
         composeTestRule.onNodeWithText("Prior timer", useUnmergedTree = true).assertExists()
+        composeTestRule.onNodeWithContentDescription("Prior timer", substring = true).assertExists()
+        composeTestRule.onNodeWithText(string(R.string.timeline_marker)).assertDoesNotExist()
         composeTestRule.onNodeWithText(string(R.string.day_wall_time), useUnmergedTree = true).assertExists()
         val priorBounds =
             composeTestRule
@@ -1667,6 +1680,16 @@ class DailyScreenPresentationTest {
             }
         }
         composeTestRule.onNodeWithText(steps[1].name, useUnmergedTree = true).assertIsDisplayed()
+
+        val time = localizedTime(requireNotNull(sequence.current?.occurrence?.enteredAt), config.locales[0])
+        composeTestRule
+            .onNodeWithContentDescription(
+                context.getString(R.string.day_step_started_at, time),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+        composeTestRule
+            .onNodeWithText(context.getString(R.string.day_step_since, time), useUnmergedTree = true)
+            .assertIsDisplayed()
 
         fun action(id: Int) = composeTestRule.onNode(hasText(context.getString(id)) and hasClickAction())
         val start = action(R.string.daily_start_activity).fetchSemanticsNode().touchBoundsInRoot

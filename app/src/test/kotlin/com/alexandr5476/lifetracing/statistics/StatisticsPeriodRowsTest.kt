@@ -1,8 +1,15 @@
 package com.alexandr5476.lifetracing.statistics
 
 import com.alexandr5476.lifetracing.domain.ActivitySeriesStatistics
+import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
+import com.alexandr5476.lifetracing.domain.CountRatio
+import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.LibraryKindFilter
+import com.alexandr5476.lifetracing.domain.NumberFieldStatistics
 import com.alexandr5476.lifetracing.domain.StatisticsDistributionCalculator
+import com.alexandr5476.lifetracing.domain.StatisticsFieldDescriptor
+import com.alexandr5476.lifetracing.domain.StatisticsFieldDetail
+import com.alexandr5476.lifetracing.domain.StatisticsFieldId
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesDetail
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesKind
@@ -74,10 +81,45 @@ class StatisticsPeriodRowsTest {
         assertEquals(listOf(noLive, system), catalog.rowsForPeriod(LibraryKindFilter.ACTIVITIES))
     }
 
+    @Test
+    fun fieldDistributionAndFocusFollowRecordedValuesIncludingZero() {
+        val field =
+            StatisticsFieldDescriptor(
+                StatisticsFieldId.Activity(ActivityTemplateFieldId("pages")),
+                CustomFieldType.NUMBER,
+                "Pages",
+                "pp",
+                0,
+            )
+        val key = DetailFieldKey(field.id)
+        val median = DetailFieldMetricKey(key, FieldMetric.MEDIAN)
+        for (count in 0L..3L) {
+            val amounts = StatisticsDistributionCalculator.numbers(List(count.toInt()) { 0L })
+            val numbers =
+                StatisticsFieldDetail.Number(
+                    NumberFieldStatistics(field, 3L, count, 3L - count, CountRatio(count, 3L), amounts),
+                )
+            val metrics = numbers.displayMetrics()
+            assertTrue(FieldMetric.COVERAGE in metrics && FieldMetric.MISSING in metrics)
+            assertTrue(FieldMetric.TOTAL in metrics)
+            assertEquals(count == 0L, FieldMetric.UNIT in metrics)
+            assertEquals(count > 1, FieldMetric.PRECISION in metrics)
+            val layout = rows(3L, emptyList(), listOf(numbers))
+            assertEquals(count > 1, layout.index(median) != null)
+            assertEquals(if (count > 1) median else key, layout.survivingTarget(median))
+        }
+    }
+
     private fun metrics(
         count: Long,
         samples: List<Long>,
-    ): List<DetailSeriesMetric> {
+    ): List<DetailSeriesMetric> = rows(count, samples).metrics
+
+    private fun rows(
+        count: Long,
+        samples: List<Long>,
+        fields: List<StatisticsFieldDetail> = emptyList(),
+    ): StatisticsDetailRows {
         val series =
             StatisticsSeriesSummary(
                 StatisticsSeriesId("walk"),
@@ -97,6 +139,6 @@ class StatisticsPeriodRowsTest {
                 date,
                 date?.plusSeconds(count - 1),
             )
-        return StatisticsDetailRows(StatisticsSeriesDetail.Activity(facts, emptyList())).metrics
+        return StatisticsDetailRows(StatisticsSeriesDetail.Activity(facts, fields))
     }
 }

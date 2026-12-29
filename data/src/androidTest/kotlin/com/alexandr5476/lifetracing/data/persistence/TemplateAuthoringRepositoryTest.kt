@@ -20,6 +20,8 @@ import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateSourceStatus
+import com.alexandr5476.lifetracing.domain.CatalogLocation
+import com.alexandr5476.lifetracing.domain.CatalogRequest
 import com.alexandr5476.lifetracing.domain.CategoryOptionId
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DraftIdentity
@@ -90,9 +92,10 @@ class TemplateAuthoringRepositoryTest {
             assertEquals(
                 created.id,
                 repositories.library
-                    .getReusableActivityCatalog(1)
+                    .stepChoices(CatalogRequest(limit = 1))
+                    .items
                     .single()
-                    .id,
+                    .activityId,
             )
         }
     }
@@ -231,14 +234,19 @@ class TemplateAuthoringRepositoryTest {
             )
         observedQueries.clear()
 
-        val choice = database.libraryDao().getReusableActivityCatalog(50).single()
+        val choice =
+            LibraryRepository
+                .create(database)
+                .stepChoices(CatalogRequest(CatalogLocation(folderId = FolderId("folder")), limit = 50))
+                .items
+                .single()
         val catalogSql = observedQueriesSnapshot().map(Pair<String, Int>::first)
         val sequence =
             repository.createSequenceTemplate(
                 SequenceTemplateDraft(
                     "From picker",
                     null,
-                    nodes = listOf(sourceStep("picked", 0, ActivityTemplateId(choice.id))),
+                    nodes = listOf(sourceStep("picked", 0, choice.activityId)),
                 ),
                 createdAt = at(2),
             )
@@ -249,7 +257,7 @@ class TemplateAuthoringRepositoryTest {
         assertEquals(source.statisticsSeriesId, snapshot.statisticsSeriesId)
         assertEquals(
             1,
-            catalogSql.count { "FROM activity_templates AS templates LEFT JOIN activity_template_fields" in it },
+            catalogSql.count { "LEFT JOIN activity_template_fields" in it },
         )
         assertEquals(0, catalogSql.count { it.startsWith("SELECT * FROM activity_templates WHERE id =") })
     }

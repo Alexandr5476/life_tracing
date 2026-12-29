@@ -221,13 +221,20 @@
       "authenticV8CompletedSkippedAndDeletedHistorySurvivesUpgrade",
       "authenticV8EndedEarlySkippedAndDeletedHistorySurvivesUpgrade"
     ],
+    "com.alexandr5476.lifetracing.data.persistence.HistoryActivityReplacementTest": [
+      "fulfilledGroupedMemberRetainsFrozenPlanAndMembershipAcrossReplacementCommentAndReopen",
+      "pausedOneOffMovesToTimedSeriesWithoutReplayingTimerOrChangingAnotherExecution",
+      "staleTemplateCannotChangeAnExecutionOrAllocateSnapshots",
+      "untimedAndZeroAreIncompatibleAndOldFieldGrantsAreDetachedOnlyOnCommit"
+    ],
     "com.alexandr5476.lifetracing.data.persistence.HistoryDiscoveryIndexMigrationTest": [
       "existingRecordsSurviveAddingExecutionComments",
       "freshAndMigratedDatabasesShareVisibleHistoryDiscoveryIndexes",
       "v9ToV10RetainsRootsAndAddsLatestDiscoveryIndexes"
     ],
     "com.alexandr5476.lifetracing.data.persistence.HistoryFieldsMigrationTest": [
-      "populatedPreview15OpensWithoutRewritingFactsAndHistoricalFieldsReachOnlyEditedOccurrenceAfterReopen"
+      "populatedPreview15OpensWithoutRewritingFactsAndHistoricalFieldsReachOnlyEditedOccurrenceAfterReopen",
+      "populatedPreview16UpgradesWithoutInferringAnyReplacement"
     ],
     "com.alexandr5476.lifetracing.data.persistence.HistoryGroupMigrationTest": [
       "preview13FoldersBecomeLibraryPerformancesAndKeepMembersAndMeasurement",
@@ -288,6 +295,7 @@
       "reusableActivityCatalogIncludesFolderedTemplatesInOneBoundedProjection",
       "reusableActivityCatalogUsesBoundedKeysetPages",
       "reusablePlanCatalogUsesTypedDeterministicBoundedKeysetWithoutGraphHydration",
+      "selectionPagesKeepPinnedOrderFolderMembershipAndGlobalSearchAcrossTypedCursors",
       "semanticAuthoringSavesInvalidateOldLauncherTargetsBeforeAnyDurableResidue",
       "sourceLinkedPlanUseStillFeedsTheMixedRecentProjection",
       "staleLauncherRevisionsRollbackAllWriterResidueAndAcceptedSnapshotsKeepAuthorizedRevision",
@@ -525,6 +533,7 @@
       "groupsRequireAdjacentUnownedFactsAndSummarizeFullSpanOnPartialPage",
       "nestedRangesCanBeCreatedInEitherDirectionAndCannotCrossOrExceedThreeLevels",
       "ordinaryPausedActivityAndReplacementNeverGetStoppedAsAutomatic",
+      "reassignmentOfTheGroupItselfKeepsDerivedTimeEvenForAnUntimedTemplate",
       "recoveryAfterFiveHoursStopsAtLogicalDeadlineOnce",
       "removingLatestMemberChangesGroupEndZoneAsWellAsItsInstant"
     ],
@@ -847,7 +856,8 @@
       "sameTurnBackRejectsCalendarAndCatalogCallbacksAndRetainsReentryDefaults",
       "focusedExecutionTransitionRejectsRetainedCalendarAndManagementActionsAndReturns",
       "currentRouteCancelRestoreUpdateAndSubmitPersistThroughPhysicalReopen",
-      "writerAdmittedBeforeBackCompletesOnceWithoutReplayOnReentry"
+      "writerAdmittedBeforeBackCompletesOnceWithoutReplayOnReentry",
+      "planSelectionShowsPinnedFolderItemsOnceAndReturnsToFolderAfterGlobalSearch"
     ],
     "com.alexandr5476.lifetracing.MainActivityAccessibilityTest": [
       "dayAndOtherDestinationsKeepTheActivatedAccessibilityTab",
@@ -1178,7 +1188,7 @@
       "structuralModesAndConfirmRevokeAcrossCancelHidePauseDisposalAndReplacement",
       "structuralOverlapApprovalRetiresHeldProceedAndCapturedApprovalCannotConfirm",
       "noLiveActivityOmitsUnavailableDurationAndShowsTrackingMode",
-      "productionActivityOpensInEditorWithDeletionAndSaveAvailable"
+      "productionActivityOpensWithDeleteAndNoPendingChanges"
     ],
     "com.alexandr5476.lifetracing.history.ManualActivityEntryScreenTest": [
       "failedTerminalCatalogRetryRestoresSelectableLastPageAndRevokesRetry",
@@ -1201,6 +1211,7 @@
       "initiallyMissingValuesHaveNoSpuriousRestoreCommand"
     ],
     "com.alexandr5476.lifetracing.history.SequenceHistoryMutationRepositoryIntegrationTest": [
+      "cancelStepChangeAfterEditingRootDoesNotFreezeTheOriginalCommentOutOfReach",
       "onlySecondRepeatedValueChangesAcrossRecreationAndSaveAtAnAmbiguousMillisecondBoundary",
       "overlapChoicesIdentifyEachBoundaryAndDoNotRoundAnUntouchedStep",
       "productionControllerCloseGapPersistsMovedNoLiveChildWithoutTimedFacts",
@@ -1377,7 +1388,8 @@
       "nativePaginationPreservesTypedNodesAndFocusedResultAcrossAppendAndReordering",
       "nativeFirstPageAndAppendRetriesRetainRawQueryAndNeverReplaySelection",
       "visibleCloseNativeBackAndRouteExitInvalidatePendingCatalogAndRestoreEntry",
-      "englishRussianScaleExtremesKeepSearchAllLoadedResultsMoreRetryAndCloseReachable"
+      "englishRussianScaleExtremesKeepSearchAllLoadedResultsMoreRetryAndCloseReachable",
+      "russianCatalogKindKeepsWholeSyllablesWithLargeTextInANarrowPicker"
     ],
     "com.alexandr5476.lifetracing.plan.PlanLifecycleAccessibilityTest": [
       "recoveryRetryReadsBothSurfacesWithoutReplayingRestoreAndCloseRemainsNativeEnabled",
@@ -1766,7 +1778,9 @@
       "nativeStructuralPauseRemovesChildTombstoneAndPhysicallyReopensCanonicalProjections",
       "nativeTimedChildTombstonePreservesFulfilledPlanAndCanonicalProjectionsAfterDiscardAndReopen",
       "russianDarkSlateReachesPreflightCancelAndLiveTimerWithoutUnrelatedWrites",
-      "russianScaledEndedEarlyNoLiveChildTombstoneSurvivesDiscardAndPhysicalReopen"
+      "russianScaledEndedEarlyNoLiveChildTombstoneSurvivesDiscardAndPhysicalReopen",
+      "completedReplacementUsesTheCatalogAndOnlyTransfersOneFactOnSave",
+      "manualEntryKeepsTypedDateAndTimeAcrossPinnedFolderAndGlobalChoices"
     ],
     "com.alexandr5476.lifetracing.ui.NativeWindowDiagnosticsTest": [
       "capturesOnlySystemUiObstructionsOnceAndKeepsEveryReadOnlyCommand",
@@ -1821,7 +1835,8 @@
       "pendingTemplateDisclosureHasNativeGuidanceAndRetiredDisclosureCannotReopenOrCloseCurrentContent",
       "nativeSnapshotInputFocusSurvivesUnrelatedRemovalAndInsertion",
       "stepConfigurationAndPickerReflowAtEnglishAndRussianCombinedScalingExtremes",
-      "linkedTimerSupportsExplicitAndInheritedOverrides"
+      "linkedTimerSupportsExplicitAndInheritedOverrides",
+      "pickerKeepsTheFolderAndIgnoresALateSearchBeforeKeyboardInsertion"
     ],
     "com.alexandr5476.lifetracing.plan.PlanScheduleAccessibilityTest": [
       "obsoleteCalendarAndAddCallbacksPreserveDialogDefaultAndPhysicalTarget",
@@ -1846,7 +1861,9 @@
       "resumedRouteReenablesControlsAndRevokesCallbacksCapturedBeforePause",
       "staleDeletedTargetRequiresCanonicalRecoveryAndHasNoCorrectionControls",
       "combinedAppearanceKeepsCorrectionErrorAndFrozenOriginalOffsetsReachable",
-      "editedBoundariesPreviewActiveTimeWithoutWritingOrLosingPauses"
+      "editedBoundariesPreviewActiveTimeWithoutWritingOrLosingPauses",
+      "onlyRealEditsOfferSaveAndDiscardIncludingInvalidInput",
+      "openingMeasuredHistoryKeepsKeyboardFocusAtTheHeadingBeforeReplacementAndAfterDiscard"
     ],
     "com.alexandr5476.lifetracing.history.SequenceHistoryRestoreTest": [
       "fieldEditAfterReloadCannotOverlapThePreviousRepeat"
@@ -1869,7 +1886,9 @@
       "restoringATemporarilyClearedStepUsesTheActualOptionEvenWithDuplicateLabels",
       "restoringASequenceFieldRecoversItsExactNumberAfterRecreation",
       "deletingARepeatedStepIdentifiesTheOccurrenceUntilTheChoiceIsAppliedOrCancelled",
-      "earlyEndIsVisibleEvenWithCompletedStatusAndSameName"
+      "earlyEndIsVisibleEvenWithCompletedStatusAndSameName",
+      "changingTheStepBackToItsVisibleSecondClearsTheEditAndRestoresHiddenPrecision",
+      "invalidSequenceInputKeepsDiscardAvailableAndManualUndoRestoresDelete"
     ],
     "com.alexandr5476.lifetracing.daily.GroupSelectionPersistenceTest": [
       "collapsedSelectionSpansPagesAndSurvivesReloadBeforeOneConfirmation",
@@ -1917,7 +1936,8 @@
     ],
     "com.alexandr5476.lifetracing.daily.GroupRecreationTest": [
       "chosenActivityAndInitialFactsSurviveRecreationBeforeOneAtomicConfirmation",
-      "editingAnExpandedGroupSurvivesRecreationAndCancelLeavesStoredFactsUntouched"
+      "editingAnExpandedGroupSurvivesRecreationAndCancelLeavesStoredFactsUntouched",
+      "replacingTheGroupActivityKeepsTheSameExpandedMembersAndReadOnlyInterval"
     ],
     "com.alexandr5476.lifetracing.runtime.RuntimeNotificationControlAndroidTest": [
       "applyingALocalStepNameToTheSourceRefreshesTheRunningOccurrenceOnThePhone",

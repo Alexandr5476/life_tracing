@@ -56,8 +56,6 @@ import com.alexandr5476.lifetracing.daily.DailyAction
 import com.alexandr5476.lifetracing.daily.DailyRoute
 import com.alexandr5476.lifetracing.daily.SaveLiveDetails
 import com.alexandr5476.lifetracing.domain.ActivityExecutionStatistics
-import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
-import com.alexandr5476.lifetracing.domain.CompletedSequenceHistoryRoot
 import com.alexandr5476.lifetracing.domain.PlanActionIdentity
 import com.alexandr5476.lifetracing.domain.PlanTarget
 import com.alexandr5476.lifetracing.domain.SequenceExecutionId
@@ -734,20 +732,11 @@ internal fun LifeTracingApp(
                                             backStack.openPlan()
                                         }
                                     },
-                                    onOpenCompleted = onOpenCompleted@{ root ->
-                                        if (!ownsDay()) return@onOpenCompleted
-                                        when (root) {
-                                            is CompletedActivityHistoryRoot ->
-                                                backStack
-                                                    .openActivityHistoryDetail(
-                                                        root.executionId.value,
-                                                    )
-                                            is CompletedSequenceHistoryRoot ->
-                                                backStack
-                                                    .openSequenceHistoryDetail(
-                                                        root.executionId.value,
-                                                    )
-                                        }
+                                    onOpenCompletedActivity = { id ->
+                                        if (ownsDay()) backStack.openActivityHistoryDetail(id.value)
+                                    },
+                                    onOpenCompletedSequence = { id ->
+                                        if (ownsDay()) backStack.openSequenceHistoryDetail(id.value)
                                     },
                                     onReplace = onReplace@{ runtime ->
                                         if (!ownsDay()) return@onReplace

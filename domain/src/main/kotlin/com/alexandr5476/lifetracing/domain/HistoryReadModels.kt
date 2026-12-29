@@ -111,7 +111,14 @@ data class ActivityHistoryDetail(
     val settings: ActivityTemplateSettings,
     val fields: List<ActivityHistoryField>,
     val pauses: List<ActivityExecutionPause> = emptyList(),
-)
+    val sourceTemplateId: ActivityTemplateId? = null,
+    val isGroup: Boolean = false,
+) {
+    // A member remains an ordinary record. Only the group itself derives its interval from other facts.
+    val canEditTime: Boolean get() = !isGroup && root.planEntryId == null
+
+    fun canReplaceWith(mode: TimeTrackingMode): Boolean = isGroup || root.timeTrackingMode.canReplaceInHistory(mode)
+}
 
 data class ActivityHistoryField(
     val id: ActivitySnapshotFieldId,

@@ -370,13 +370,14 @@ class LibraryScreenPresentationTest {
         assertEquals(listOf(item.id), started)
         open.performSemanticsAction(SemanticsActions.RequestFocus)
         open.performKeyInput { pressKey(Key.Menu) }
-        composeTestRule
-            .onNode(
+        val menu =
+            composeTestRule.onNode(
                 androidx.compose.ui.test
                     .isDialog(),
-            ).assertExists()
-        androidx.test.espresso.Espresso
-            .pressBack()
+            )
+        keyboardInput.sendKey(menu, android.view.KeyEvent.KEYCODE_BACK)
+        menu.assertDoesNotExist()
+        keyboardInput.awaitWindowFocus(open)
         assertTrue(opened.isEmpty())
         assertTrue(actions.isEmpty())
         open.performSemanticsAction(SemanticsActions.RequestFocus)

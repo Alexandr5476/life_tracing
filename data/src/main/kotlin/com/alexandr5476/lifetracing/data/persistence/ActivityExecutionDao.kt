@@ -748,6 +748,10 @@ internal abstract class ActivityExecutionDao {
     ) {
         val row = after.execution
         check(row.copy(snapshotId = before.snapshotId, updatedAtMs = before.updatedAtMs) == before)
+        if (before.planEntryId != null && before.snapshotId != row.snapshotId) {
+            require(matchingActivityConfiguration(before.snapshotId, row.snapshotId))
+            movePlanReplacement(row.id, before.snapshotId, row.snapshotId)
+        }
         requireValidAggregate(after)
         check(
             updateActualDetailsRow(row.id, before.snapshotId, before.updatedAtMs, row.snapshotId, row.updatedAtMs) == 1,
@@ -782,7 +786,7 @@ internal abstract class ActivityExecutionDao {
     ): Int
 
     @Transaction
-    open fun replaceLiveActivity(after: ActivityExecutionAggregateEntity) {
+    open fun replaceActivityAggregate(after: ActivityExecutionAggregateEntity) {
         val id = after.execution.id
         requireValidAggregate(after)
         deleteValuesUnchecked(id)
@@ -792,6 +796,29 @@ internal abstract class ActivityExecutionDao {
         if (pausesChanged && after.pauses.isNotEmpty()) insertPausesUnchecked(after.pauses)
         if (after.values.isNotEmpty()) insertValuesUnchecked(after.values)
     }
+
+    @androidx.room.Upsert
+    abstract fun authorizeReplacement(link: PlanActivityReplacement)
+
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM plan_activity_replacements WHERE execution_id = :id " +
+            "AND plan_id = :plan AND snapshot_id = :snapshot)",
+    )
+    abstract fun isPlanReplacement(
+        id: String,
+        plan: String,
+        snapshot: String,
+    ): Boolean
+
+    @Query(
+        "UPDATE plan_activity_replacements SET snapshot_id = :snapshot " +
+            "WHERE execution_id = :id AND snapshot_id = :previous",
+    )
+    protected abstract fun movePlanReplacement(
+        id: String,
+        previous: String,
+        snapshot: String,
+    ): Int
 
     fun matchingActivityConfiguration(
         original: String,
@@ -1293,23 +1320,33 @@ internal abstract class ActivityExecutionDao {
     private fun validActivityPlanLink(
         execution: ActivityExecutionEntity,
         plan: ExecutionPlanLinkRow,
-    ): Boolean =
-        plan.trackableKind == "ACTIVITY" &&
-            plan.activitySnapshotId?.let { frozenSnapshotId ->
-                frozenSnapshotId == execution.snapshotId ||
-                    (
-                        (
-                            (plan.status == "FULFILLED" && plan.fulfilledActivityExecutionId == execution.id) ||
-                                (
-                                    plan.status == "PLANNED" &&
-                                        getById(
-                                            execution.id,
-                                        )?.planEntryId == execution.planEntryId
-                                )
-                        ) &&
-                            matchingActivityConfiguration(frozenSnapshotId, execution.snapshotId)
-                    )
-            } == true
+    ): Boolean {
+        val original = plan.activitySnapshotId
+        return when {
+            plan.trackableKind != "ACTIVITY" || original == null -> false
+            original == execution.snapshotId -> true
+            else -> validSnapshotChange(execution, plan, original)
+        }
+    }
+
+    private fun validSnapshotChange(
+        execution: ActivityExecutionEntity,
+        plan: ExecutionPlanLinkRow,
+        original: String,
+    ): Boolean {
+        val linked = plan.status == "FULFILLED" && plan.fulfilledActivityExecutionId == execution.id
+        val active = plan.status == "PLANNED" && getById(execution.id)?.planEntryId == execution.planEntryId
+        if (!linked && !active) return false
+        val authorized =
+            linked &&
+                execution.status == "COMPLETED" &&
+                isPlanReplacement(execution.id, requireNotNull(execution.planEntryId), execution.snapshotId)
+        return ActivityHistoricalSnapshotPolicy.matchesFulfillment(
+            loadSnapshotForCorrectionValidation(original),
+            loadSnapshotForCorrectionValidation(execution.snapshotId),
+            authorized,
+        )
+    }
 
     private fun loadSnapshotForCorrectionValidation(id: String) =
         ActivitySnapshotAggregateEntity(

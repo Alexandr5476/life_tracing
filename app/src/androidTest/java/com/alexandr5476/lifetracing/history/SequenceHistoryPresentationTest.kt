@@ -28,6 +28,8 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
@@ -42,6 +44,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
@@ -281,6 +284,10 @@ class SequenceHistoryPresentationTest {
             }
         }
         compose.onNodeWithTag("history-occurrence-o0").revealInViewport().performClick()
+        compose.onNodeWithTag("timeline-comment").performTextReplacement("  ${step.activity.shortComment.orEmpty()}  ")
+        compose.onNodeWithTag("timeline-apply").performClick()
+        compose.runOnIdle { assertEquals(SequenceTimelineEdit(), draft.value) }
+        compose.onNodeWithTag("history-occurrence-o0").revealInViewport().performClick()
         compose.onNodeWithTag("timeline-comment").performTextReplacement("Only comment")
         repeat(2) {
             compose.onNodeWithTag("timeline-field-${field.id.value}-missing").revealInViewport().performClick()
@@ -317,11 +324,7 @@ class SequenceHistoryPresentationTest {
                 }
             }
         }
-        compose
-            .onNodeWithText(
-                compose.activity.getString(R.string.timeline_root_details),
-            ).revealInViewport()
-            .performClick()
+        compose.onNodeWithTag("timeline-root-comment").assertExists()
         val tag = "timeline-root-field-${field.id.value}"
         compose.onNodeWithTag(tag).revealInViewport().assertTextContains("7")
         compose.onNodeWithTag("$tag-missing").revealInViewport().performClick()
@@ -330,6 +333,107 @@ class SequenceHistoryPresentationTest {
         compose.onNodeWithTag("$tag-missing").revealInViewport().performClick()
         compose.onNodeWithTag(tag).revealInViewport().assertTextContains("7")
         compose.runOnIdle { assertEquals(SequenceTimelineEdit(), draft.value) }
+    }
+
+    @Test
+    fun changingTheStepBackToItsVisibleSecondClearsTheEditAndRestoresHiddenPrecision() {
+        val step = occurrence(0)
+        val detail = detail(listOf(step)).copy(intervals = emptyList())
+        val draft = mutableStateOf(SequenceTimelineEdit())
+        var writes = 0
+        compose.setContent {
+            TestTheme {
+                CompositionLocalProvider(
+                    LocalTimelineActions provides
+                        TimelineActions({ _, edit -> draft.value = edit }, { writes++ }, { writes++ }),
+                ) { SequenceDetail(detail, edit = draft.value) }
+            }
+        }
+
+        fun applyStart(instant: Instant) {
+            val text =
+                instant
+                    .toHistoricalLocalDateTime(
+                        requireNotNull(step.child).originalZoneId,
+                    ).text
+                    .substringBefore('.')
+            compose.onNodeWithTag("history-occurrence-o0").revealInViewport().performClick()
+            compose.onNodeWithTag("timeline-start").performSemanticsAction(SemanticsActions.SetText) {
+                assertTrue(it(AnnotatedString(text)))
+            }
+            compose.onNodeWithTag("timeline-apply").performClick()
+        }
+        applyStart(start.plusSeconds(10))
+        compose.onNodeWithTag("timeline-save").assertIsEnabled()
+        compose.onNodeWithTag("history-delete-sequence").assertDoesNotExist()
+        applyStart(start)
+        compose.runOnIdle {
+            assertEquals(SequenceTimelineEdit(), draft.value)
+            assertEquals(0, writes)
+        }
+        compose.onNodeWithTag("timeline-save").assertDoesNotExist()
+        compose.onNodeWithTag("timeline-discard").assertDoesNotExist()
+        compose.onNodeWithTag("history-delete-sequence").assertIsEnabled()
+    }
+
+    @Test
+    fun invalidSequenceInputKeepsDiscardAvailableAndManualUndoRestoresDelete() {
+        val field =
+            SequenceHistoryField(
+                SequenceSnapshotFieldId("precise"),
+                "Distance",
+                CustomFieldType.NUMBER,
+                "km",
+                0,
+                false,
+                SequenceHistoryConfiguredValue.Missing,
+                SequenceHistoryActualValue.Number(7_123),
+                emptyList(),
+            )
+        val detail = detail().copy(intervals = emptyList(), fields = listOf(field))
+        val draft = mutableStateOf(SequenceTimelineEdit())
+        var writes = 0
+        compose.setContent {
+            TestTheme {
+                CompositionLocalProvider(
+                    LocalTimelineActions provides
+                        TimelineActions({ _, edit -> draft.value = edit }, { writes++ }, { writes++ }),
+                ) { SequenceDetail(detail, edit = draft.value) }
+            }
+        }
+        val comment = compose.onNodeWithTag("timeline-root-comment")
+        val input = compose.onNodeWithTag("timeline-root-field-precise")
+        val delete = compose.onNodeWithTag("history-delete-sequence")
+        val discard = compose.onNodeWithTag("timeline-discard")
+        val save = compose.onNodeWithTag("timeline-save")
+        delete.assertIsEnabled()
+        comment.revealInViewport().performTextReplacement("  ${detail.root.shortComment.orEmpty()}  ")
+        delete.assertIsEnabled()
+        save.assertDoesNotExist()
+        comment.revealInViewport().performTextReplacement("Edited")
+        input.revealInViewport().performTextReplacement("12")
+        save.assertIsEnabled()
+        delete.assertDoesNotExist()
+        input.performTextReplacement("7")
+        comment.revealInViewport().performTextReplacement(detail.root.shortComment.orEmpty())
+        delete.assertIsEnabled()
+        discard.assertDoesNotExist()
+        input.revealInViewport().performTextReplacement("12.3.4")
+        save.assertIsNotEnabled()
+        delete.assertDoesNotExist()
+        discard.assertIsEnabled().performClick()
+        save.assertDoesNotExist()
+        input.revealInViewport().assertTextContains("7")
+        delete.assertIsEnabled()
+        comment.revealInViewport().performTextReplacement("Discard with Back")
+        save.assertIsEnabled()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        delete.assertIsEnabled()
+        comment.revealInViewport().assertTextContains(detail.root.shortComment.orEmpty())
+        compose.runOnIdle {
+            assertEquals(SequenceTimelineEdit(), draft.value)
+            assertEquals(0, writes)
+        }
     }
 
     @Test

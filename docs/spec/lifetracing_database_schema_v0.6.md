@@ -3162,3 +3162,9 @@ supplement links and their values within the same transaction.
 Update the edit versions of the affected executions and their terminal Sequence parents in the same
 transaction. Statistics resolve the same source IDs in either physical schema. No additional
 ownership is inferred from labels, statistics series, timestamps or the current template's defaults.
+
+### Room v17 · explicit replacement of a fulfilled Activity
+
+Add `plan_activity_replacements` without changing existing executions or plans. One row per explicitly reassigned fulfilled Activity links its execution ID, Plan ID and current replacement snapshot ID. Require an exact match when permitting the differing configuration of an already fulfilled Plan. Other checks still require the original Plan type, fulfilled execution, timestamp, completed standalone state and reverse link. Update this row atomically with a subsequent reassignment or replacement of its short comment. A live execution can never rely on this row. Normal deletion is soft and preserves the linkage.
+
+Update the execution snapshot and series in place in the same transaction as field values, removal of old supplemental field links and the successful use of the selected template. Preserve the existing immutable Plan snapshot. Reuse the same identifier for the execution, with no pause rewrites or synthetic completion. Changing a field or comment alone never establishes authorization for another source. No migration infers replacement from different names.

@@ -38,6 +38,7 @@ internal data class PlanActivityExecutionLinkRow(
     @androidx.room.ColumnInfo(name = "context_type") val contextType: String,
     val status: String,
     @androidx.room.ColumnInfo(name = "completed_at_ms") val completedAtMs: Long?,
+    val reassigned: Boolean = false,
 )
 
 internal data class PlanSequenceExecutionLinkRow(
@@ -147,7 +148,8 @@ internal abstract class PlanEntryDao {
     abstract fun hasLiveSequence(id: String): Boolean
 
     @Query(
-        "SELECT id, snapshot_id, plan_entry_id, context_type, status, completed_at_ms FROM activity_executions " +
+        "SELECT id, snapshot_id, plan_entry_id, context_type, status, completed_at_ms, 0 AS reassigned " +
+            "FROM activity_executions " +
             "WHERE plan_entry_id IN (:planIds) AND context_type = 'STANDALONE' AND status IN ('RUNNING', 'PAUSED')",
     )
     abstract fun liveActivityLinks(planIds: List<String>): List<PlanActivityExecutionLinkRow>
@@ -159,7 +161,10 @@ internal abstract class PlanEntryDao {
     abstract fun liveSequenceLinks(planIds: List<String>): List<PlanSequenceExecutionLinkRow>
 
     @Query(
-        "SELECT id, snapshot_id, plan_entry_id, context_type, status, completed_at_ms FROM activity_executions WHERE id IN (:ids)",
+        """SELECT e.id, e.snapshot_id, e.plan_entry_id, e.context_type, e.status, e.completed_at_ms,
+            EXISTS(SELECT 1 FROM plan_activity_replacements r WHERE r.execution_id = e.id
+                AND r.plan_id = e.plan_entry_id AND r.snapshot_id = e.snapshot_id) AS reassigned
+            FROM activity_executions e WHERE e.id IN (:ids)""",
     )
     abstract fun activityExecutionLinks(ids: List<String>): List<PlanActivityExecutionLinkRow>
 

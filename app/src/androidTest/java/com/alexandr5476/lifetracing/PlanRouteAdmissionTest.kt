@@ -8,11 +8,14 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.alexandr5476.lifetracing.daily.LocalDateBoundaryScheduler
 import com.alexandr5476.lifetracing.data.persistence.RuntimeRecoveryStore
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
+import com.alexandr5476.lifetracing.domain.FolderId
+import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanSchedule
 import com.alexandr5476.lifetracing.domain.PlanSourceState
@@ -86,6 +89,44 @@ class PlanRouteAdmissionTest {
             assertFalse(requireNotNull(f.controller.state.value.form).preservesExistingSchedule)
             f.rejectAfterBack(f.capture("plan-schedule-save"), back)
             f.reopenUnchanged()
+        }
+
+    @Test
+    fun planSelectionShowsPinnedFolderItemsOnceAndReturnsToFolderAfterGlobalSearch() =
+        journey { f ->
+            val library = f.store.library
+            val folder = FolderId("study")
+            val selected = LibraryTemplateId.Activity(f.source.id)
+            val at = Instant.now()
+            library.createFolder(folder, "Study", null, at)
+            library.moveActivityTemplateToFolder(f.source.id, folder, at)
+            library.pin(selected)
+            val date = f.controller.state.value.selectedDate
+            f.click("plan-add")
+
+            fun ready() =
+                f.controller.state.value.catalog
+                    ?.takeUnless { it.loading }
+            f.await { ready()?.folders?.any { it.id == folder } == true }
+            assertEquals(listOf(selected), ready()?.items?.map { it.id })
+            f.click("catalog-folder-study")
+            f.await { ready()?.folder?.id == folder }
+            assertEquals(listOf(selected), ready()?.items?.map { it.id })
+            compose.onNodeWithTag("plan-catalog-search").performTextReplacement("authority")
+            f.await { ready()?.location?.searching == true }
+            assertEquals(listOf(selected), ready()?.items?.map { it.id })
+            compose.onNodeWithTag("plan-catalog-search").performTextReplacement("")
+            f.await { ready()?.folder?.id == folder && ready()?.location?.searching == false }
+            f.click(catalogResultTag(selected))
+            assertEquals(
+                selected,
+                f.controller.state.value.form
+                    ?.source
+                    ?.id,
+            )
+            assertEquals(date, f.controller.state.value.selectedDate)
+            assertTrue(f.writes.isEmpty())
+            assertNull(f.store.daily.getActive())
         }
 
     @Test
@@ -308,9 +349,9 @@ class PlanRouteAdmissionTest {
                     reads++
                     withContext(Dispatchers.IO) { store.planReads.getWeek(query) }
                 },
-                { query, limit, after ->
+                { request ->
                     reads++
-                    withContext(Dispatchers.IO) { store.library.getReusablePlanCatalog(query, limit, after) }
+                    withContext(Dispatchers.IO) { store.library.choices(request) }
                 },
                 { query ->
                     reads++

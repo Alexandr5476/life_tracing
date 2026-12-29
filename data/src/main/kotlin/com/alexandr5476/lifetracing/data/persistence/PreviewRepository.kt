@@ -3,11 +3,8 @@ package com.alexandr5476.lifetracing.data.persistence
 import android.content.Context
 import com.alexandr5476.lifetracing.domain.ActiveSessionKind
 import com.alexandr5476.lifetracing.domain.ActivityExecutionFactory
-import com.alexandr5476.lifetracing.domain.ActivityExecutionFieldValue
 import com.alexandr5476.lifetracing.domain.ActivityExecutionId
-import com.alexandr5476.lifetracing.domain.ActivityHistoryCorrection
 import com.alexandr5476.lifetracing.domain.ActivityHistoryItem
-import com.alexandr5476.lifetracing.domain.ActivityHistoryTimeCorrection
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.CompletedActivityGroup
@@ -237,34 +234,6 @@ class PreviewRepository internal constructor(
 
     fun groupDetails(id: ActivityExecutionId): ActivityHistoryItem? =
         commands.getHistory(id)?.takeIf { dao.isGroup(id.value) && it.execution.deletedAt == null }
-
-    fun saveGroupDetails(
-        item: ActivityHistoryItem,
-        comment: String?,
-        values: List<ActivityExecutionFieldValue>,
-    ) = db.runInTransaction {
-        val execution = item.execution
-        val latest = requireNotNull(groupDetails(execution.id)).execution
-        require(
-            latest.startedAt == execution.startedAt &&
-                latest.completedAt == execution.completedAt &&
-                latest.originalZoneId == execution.originalZoneId,
-        )
-        commands.correctHistory(
-            execution.id,
-            ActivityHistoryCorrection(
-                execution.updatedAt,
-                ActivityHistoryTimeCorrection.Timed(
-                    requireNotNull(execution.startedAt),
-                    requireNotNull(execution.completedAt),
-                ),
-                execution.originalZoneId,
-                values,
-                comment?.trim()?.ifEmpty { null },
-            ),
-            maxOf(Instant.now(), execution.updatedAt.plusMillis(1)),
-        )
-    }
 
     companion object {
         private val GRACE = Duration.ofMinutes(1)

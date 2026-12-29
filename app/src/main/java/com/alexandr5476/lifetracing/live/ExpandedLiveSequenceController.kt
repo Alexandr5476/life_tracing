@@ -19,13 +19,14 @@ import com.alexandr5476.lifetracing.domain.ActivitySnapshotField
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
+import com.alexandr5476.lifetracing.domain.CatalogLocation
 import com.alexandr5476.lifetracing.domain.CategoryExecutionValue
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.ExpandedLiveSequence
 import com.alexandr5476.lifetracing.domain.ExpandedLiveSequenceOccurrence
 import com.alexandr5476.lifetracing.domain.ExpandedLiveSequenceRead
 import com.alexandr5476.lifetracing.domain.NumberExecutionValue
-import com.alexandr5476.lifetracing.domain.ReusableActivityCatalogItem
+import com.alexandr5476.lifetracing.domain.ReadCatalog
 import com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline
 import com.alexandr5476.lifetracing.domain.RuntimeDisplayIdentity
 import com.alexandr5476.lifetracing.domain.RuntimeInsertionPlacement
@@ -43,6 +44,7 @@ import com.alexandr5476.lifetracing.domain.previousCompletedStep
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
 import com.alexandr5476.lifetracing.launcher.parseLauncherNumber
 import com.alexandr5476.lifetracing.runtime.RuntimeMutationGate
+import com.alexandr5476.lifetracing.ui.components.ActivityCatalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -95,11 +97,12 @@ internal data class ExpandedLiveSequenceState(
     val commandFailure: ExpandedSequenceFailure? = null,
     val currentValueDraft: CurrentValueDraft? = null,
     val confirmation: ExpandedSequenceConfirmation? = null,
-    val catalog: List<ReusableActivityCatalogItem>? = null,
-    val catalogLoading: Boolean = false,
-    val catalogCanLoadMore: Boolean = false,
-    val catalogFailure: String? = null,
+    val stepCatalog: ActivityCatalog = ActivityCatalog(),
 ) {
+    val catalog get() = stepCatalog.page?.items
+    val catalogLoading get() = stepCatalog.loading
+    val catalogCanLoadMore get() = stepCatalog.canLoadMore
+
     // Retained data is not command authority until the latest canonical read succeeds.
     val confirmedSequence: ExpandedLiveSequence?
         get() = sequence.takeUnless { loading || stale || readFailure != null }
@@ -247,7 +250,7 @@ internal class ExpandedLiveSequenceController(
     private val coordinateRuntimeStateChanged: suspend () -> Unit,
     semanticGeneration: StateFlow<Long>,
     private val displayBaseline: () -> RuntimeDisplayBaseline?,
-    private val readCatalog: suspend (ReusableActivityCatalogItem?) -> List<ReusableActivityCatalogItem>,
+    private val readCatalog: ReadCatalog,
     private val wallClock: WallClock,
     private val onCurrentValueCommandCaptured: (() -> Unit)? = null,
     private val mutationGate: RuntimeMutationGate = RuntimeMutationGate(),
@@ -315,34 +318,20 @@ internal class ExpandedLiveSequenceController(
         }
     }
 
-    fun loadRuntimeAddCatalog() {
-        if (mutableState.value.catalog != null || mutableState.value.catalogLoading) return
-        loadRuntimeAddCatalogPage(null)
-    }
+    fun loadRuntimeAddCatalog(location: CatalogLocation? = null) = loadRuntimeAddCatalogPage(location)
 
-    fun loadMoreRuntimeAddCatalog() {
-        val catalog = mutableState.value.catalog ?: return
-        if (!mutableState.value.catalogCanLoadMore || mutableState.value.catalogLoading) return
-        loadRuntimeAddCatalogPage(catalog.last())
-    }
+    fun loadMoreRuntimeAddCatalog() = loadRuntimeAddCatalogPage(append = true)
 
-    private fun loadRuntimeAddCatalogPage(after: ReusableActivityCatalogItem?) {
-        mutableState.update { it.copy(catalogLoading = true) }
+    private fun loadRuntimeAddCatalogPage(
+        location: CatalogLocation? = null,
+        append: Boolean = false,
+    ) {
+        val pending = mutableState.value.stepCatalog.request(location, append) ?: return
+        mutableState.update { it.copy(stepCatalog = pending) }
         scope.launch {
-            try {
-                val page = readCatalog(after)
-                mutableState.update {
-                    it.copy(
-                        catalog = if (after == null) page else it.catalog.orEmpty() + page,
-                        catalogLoading = false,
-                        catalogCanLoadMore = page.size == ACTIVITY_PICKER_PAGE_SIZE,
-                        catalogFailure = null,
-                    )
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                mutableState.update { it.copy(catalogLoading = false, catalogFailure = failure.message()) }
+            val result = pending.read(readCatalog)
+            mutableState.update { state ->
+                if (state.stepCatalog === pending) state.copy(stepCatalog = result) else state
             }
         }
     }
@@ -778,5 +767,3 @@ internal class ExpandedLiveSequenceController(
 
     private fun Throwable.message(): String = message ?: javaClass.simpleName
 }
-
-private const val ACTIVITY_PICKER_PAGE_SIZE = 50

@@ -173,12 +173,7 @@ internal fun deletionHeadingFocus(lease: SequenceHistoryNavigation): Modifier {
         if (!landed && available && lease.isCurrent()) {
             withFrameNanos { }
             if (attached && window.isWindowFocused && lease.isCurrent()) {
-                landed = requester.requestFocus()
-                if (landed) {
-                    focus.removed = null
-                    focus.awaitingRead = false
-                    focus.landingPending = false
-                }
+                landed = focus.landOn(requester)
             }
         }
     }

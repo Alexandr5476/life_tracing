@@ -37,12 +37,11 @@ internal fun RecordDialogHeading(
     titleDescription: String? = null,
 ) {
     // Opening the dialog must not focus the comment and let the IME pan the title and facts off screen.
-    ScreenHeading(
-        title,
+    DialogHeading(
         Modifier.readingFocus().semantics {
             if (titleDescription != null) contentDescription = titleDescription
         },
-    )
+    ) { Text(title, color = MaterialTheme.colorScheme.onSurface) }
 }
 
 @Composable

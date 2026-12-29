@@ -4,10 +4,13 @@ package com.alexandr5476.lifetracing.plan
 
 import android.content.res.Configuration
 import android.view.KeyEvent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -24,19 +27,25 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.daily.LocalDateBoundaryScheduler
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.CancelledPlanPage
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
-import com.alexandr5476.lifetracing.domain.ReusablePlanCatalogItem
 import com.alexandr5476.lifetracing.domain.SequenceTemplateId
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.WeekPlanRead
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
+import com.alexandr5476.lifetracing.ui.assertTextFitsLayout
+import com.alexandr5476.lifetracing.ui.components.CatalogTap
+import com.alexandr5476.lifetracing.ui.components.CatalogTitle
+import com.alexandr5476.lifetracing.ui.renderedTextLayout
 import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
 import kotlinx.coroutines.CompletableDeferred
@@ -66,7 +75,7 @@ class PlanCatalogPresentationTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val fixtures = mutableListOf<Fixture>()
     private val activity =
-        ReusablePlanCatalogItem(LibraryTemplateId.Activity(ActivityTemplateId("same")), "Same", null, null)
+        TemplateChoice(LibraryTemplateId.Activity(ActivityTemplateId("same")), "Same", null, null)
     private val sequence = activity.copy(id = LibraryTemplateId.Sequence(SequenceTemplateId("same")))
     private val secondActivity = activity.copy(id = LibraryTemplateId.Activity(ActivityTemplateId("second")))
     private val sources get() = listOf(activity, secondActivity, sequence)
@@ -76,6 +85,35 @@ class PlanCatalogPresentationTest {
         fixtures.forEach {
             it.controller.close()
             it.scope.cancel()
+        }
+    }
+
+    @Test
+    fun russianCatalogKindKeepsWholeSyllablesWithLargeTextInANarrowPicker() {
+        val ru = localized("ru")
+        val width = mutableStateOf(208.dp)
+        val kind = ru.getString(R.string.library_sequence)
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalContext provides ru,
+                LocalConfiguration provides ru.resources.configuration,
+                LocalDensity provides Density(LocalDensity.current.density, 1.5f),
+            ) {
+                LifeTracingTheme {
+                    Column(Modifier.width(width.value)) {
+                        CatalogTitle(sequence.asTrackable(), CatalogTap(kind, {}), menu = null, enabled = true)
+                    }
+                }
+            }
+        }
+        for (space in listOf(208, 196, 184, 232)) {
+            compose.runOnIdle { width.value = space.dp }
+            val layout = compose.onNodeWithText(kind, useUnmergedTree = true).renderedTextLayout()
+            layout.assertTextFitsLayout()
+            for (line in 0 until layout.lineCount) {
+                val visible = kind.substring(layout.getLineStart(line), layout.getLineEnd(line, visibleEnd = true))
+                assertTrue("Detached letter in $kind at $space dp: $visible", visible.count(Char::isLetter) > 1)
+            }
         }
     }
 
@@ -101,7 +139,9 @@ class PlanCatalogPresentationTest {
         for (language in listOf("en", "ru")) {
             compose.runOnIdle { fixture.language.value = language }
             val localized = localized(language)
-            compose.onNodeWithText(localized.getString(R.string.plan_choose_template)).assertIsDisplayed()
+            val heading = compose.onNodeWithText(localized.getString(R.string.plan_choose_template))
+            heading.assertIsDisplayed()
+            assertTrue(heading.fetchSemanticsNode().config.contains(SemanticsProperties.Heading))
             val labels =
                 sources.map { item ->
                     val kind =
@@ -139,8 +179,7 @@ class PlanCatalogPresentationTest {
                 assertEquals(listOf(labels[index]), config[SemanticsProperties.ContentDescription])
             }
         }
-        val search = compose.onNodeWithTag("plan-catalog-search")
-        keyboard.sendKey(search, KeyEvent.KEYCODE_TAB)
+        tabThroughSection("ru", R.string.library_all)
         val first = compose.onNodeWithTag(catalogResultTag(activity.id))
         keyboard.awaitFocus(first)
         keyboard.sendKey(first, KeyEvent.KEYCODE_TAB)
@@ -232,7 +271,7 @@ class PlanCatalogPresentationTest {
             fixture.controller.state.value.catalog
                 ?.items,
         )
-        keyboard.sendKey(search, KeyEvent.KEYCODE_TAB)
+        tabThroughSection("en", R.string.library_search_results)
         val result = compose.onNodeWithTag(catalogResultTag(sequence.id))
         keyboard.awaitFocus(result)
         assertEquals(
@@ -256,7 +295,7 @@ class PlanCatalogPresentationTest {
         val page = page()
         val appendEntered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        val requests = CopyOnWriteArrayList<Pair<Int, ReusablePlanCatalogItem?>>()
+        val requests = CopyOnWriteArrayList<Pair<Int, TemplateChoice?>>()
         val fixture =
             launch { _, limit, after ->
                 requests += limit to after
@@ -510,6 +549,8 @@ class PlanCatalogPresentationTest {
                         0
                     ) {
                         focus(tag)
+                    } else if (index == 1) {
+                        tabThroughSection(language, R.string.library_all)
                     } else {
                         keyboard.sendKey(compose.onNodeWithTag(tags[index - 1]), KeyEvent.KEYCODE_TAB)
                     }
@@ -556,6 +597,17 @@ class PlanCatalogPresentationTest {
             },
         )
 
+    private fun tabThroughSection(
+        language: String,
+        title: Int,
+    ) {
+        keyboard.sendKey(compose.onNodeWithTag("plan-catalog-search"), KeyEvent.KEYCODE_TAB)
+        val heading = compose.onNodeWithText(localized(language).getString(title))
+        keyboard.awaitFocus(heading)
+        assertTrue(heading.fetchSemanticsNode().config.contains(SemanticsProperties.Heading))
+        keyboard.sendKey(heading, KeyEvent.KEYCODE_TAB)
+    }
+
     private fun assertNative(tag: String) {
         for (unmerged in listOf(false, true)) {
             val config = compose.onNodeWithTag(tag, useUnmergedTree = unmerged).fetchSemanticsNode().config
@@ -596,7 +648,7 @@ class PlanCatalogPresentationTest {
             }
 
     private fun launch(
-        read: suspend (String, Int, ReusablePlanCatalogItem?) -> List<ReusablePlanCatalogItem> = { _, _, _ -> sources },
+        read: suspend (String, Int, TemplateChoice?) -> List<TemplateChoice> = { _, _, _ -> sources },
     ): Fixture {
         val fixture = Fixture(read)
         fixtures += fixture
@@ -631,7 +683,7 @@ class PlanCatalogPresentationTest {
     }
 
     private class Fixture(
-        read: suspend (String, Int, ReusablePlanCatalogItem?) -> List<ReusablePlanCatalogItem>,
+        read: suspend (String, Int, TemplateChoice?) -> List<TemplateChoice>,
     ) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val mutations = CopyOnWriteArrayList<PlanMutation>()
@@ -644,7 +696,7 @@ class PlanCatalogPresentationTest {
             PlanController(
                 scope,
                 { WeekPlanRead(it.weekStart, it.selectedDate, emptyList(), emptyList(), emptyList()) },
-                read,
+                { request -> CatalogPage(read(request.location.query, request.limit, request.after)) },
                 { CancelledPlanPage(emptyList(), false) },
                 { mutations += it },
                 { Instant.parse("2026-09-15T10:00:00Z") },

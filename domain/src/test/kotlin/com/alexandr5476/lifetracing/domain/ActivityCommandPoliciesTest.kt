@@ -178,6 +178,73 @@ class ActivityCommandPoliciesTest {
     }
 
     @Test
+    fun replacementRequiresTheSameMeasurementShape() {
+        for (mode in TimeTrackingMode.entries) {
+            for (target in TimeTrackingMode.entries) {
+                assertEquals(
+                    (mode == TimeTrackingMode.NO_LIVE_TRACKING) == (target == TimeTrackingMode.NO_LIVE_TRACKING),
+                    mode.canReplaceInHistory(target),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun replacementPreservesTheFactAndRequiresAnExplicitCurrentSource() {
+        val source = timedSnapshot().copy(shortComment = "Private")
+        val target =
+            timedSnapshot(TimeTrackingMode.TIMER, Duration.ofMinutes(1)).copy(
+                sourceTemplateId = ActivityTemplateId("other"),
+                sourceRevision = 1,
+                statisticsSeriesId = StatisticsSeriesId("new"),
+                shortComment = "Default",
+            )
+        val fact = executions.createManualTimed(source, instant(10), instant(10), instant(25), ZoneOffset.UTC)
+        val original = ActivityHistoryItem(fact, source)
+        val change =
+            ActivityHistoryCorrection(
+                fact.updatedAt,
+                ActivityHistoryTimeCorrection.Timed(instant(10), instant(10)),
+                ZoneOffset.UTC,
+                emptyList(),
+                source.shortComment,
+                target,
+            )
+        val after = original.replacePerformedActivity(change, instant(30))
+        assertEquals(source.shortComment, after.snapshot.shortComment)
+        assertEquals(target.statisticsSeriesId, after.execution.statisticsSeriesId)
+        assertEquals(Duration.ZERO, after.execution.activeDuration)
+        assertEquals(
+            after,
+            after.replacePerformedActivity(
+                change.copy(expectedUpdatedAt = after.execution.updatedAt, shortComment = null),
+                instant(35),
+            ),
+        )
+        assertThrows(ConcurrentModificationException::class.java) {
+            after.replacePerformedActivity(change, instant(35))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ActivityHistoryCorrectionPolicy.correct(fact, source, change, instant(30))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            original.replacePerformedActivity(change.copy(replacement = timedSnapshot()), instant(30))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            original.replacePerformedActivity(
+                change.copy(
+                    replacement =
+                        target.copy(
+                            timeTrackingMode = TimeTrackingMode.NO_LIVE_TRACKING,
+                            timerTarget = null,
+                        ),
+                ),
+                instant(30),
+            )
+        }
+    }
+
+    @Test
     fun `Plan-linked Activity history is never correction-eligible`() {
         val snapshot = timedSnapshot()
         val execution =

@@ -15,6 +15,7 @@ import com.alexandr5476.lifetracing.domain.ActiveSessionKind
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateSettings
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.CompletedHistoryQuery
 import com.alexandr5476.lifetracing.domain.CurrentZoneIdProvider
@@ -153,7 +154,7 @@ class ProductionLauncherCoordinationTest {
                     coordinator::onRuntimeStateChanged,
                     coordinator.semanticGeneration,
                     { coordinator.displayBaseline },
-                    { _ -> emptyList() },
+                    { CatalogPage() },
                     FixedWallClock(pauseAt),
                     mutationGate = coordinator.mutationGate,
                 )

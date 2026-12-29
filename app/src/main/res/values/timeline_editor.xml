@@ -1,8 +1,6 @@
 <resources>
     <string name="timeline_add_pause">Add pause</string>
-    <string name="timeline_save">Save sequence</string>
     <string name="timeline_discard">Discard changes</string>
     <string name="timeline_overlap">Two intervals overlap. Adjust their times and save the sequence again.</string>
-    <string name="timeline_root_details">Sequence details</string>
     <string name="timeline_invalid_pause">Choose an end after the start of the pause.</string>
 </resources>

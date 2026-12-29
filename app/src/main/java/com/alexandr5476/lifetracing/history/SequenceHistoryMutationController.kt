@@ -69,6 +69,7 @@ data class SequenceHistoryMutationState(
     val timelineEdit: SequenceTimelineEdit = SequenceTimelineEdit(),
     val deleted: Boolean = false,
     val draftDetail: SequenceHistoryDetail? = null,
+    val stepPreview: SequenceHistoryDetail? = null,
     val conflict: TimelineConflict? = null,
 )
 
@@ -139,11 +140,7 @@ class SequenceHistoryMutationController internal constructor(
             SequenceTimelineEdit,
         ) -> SequenceHistoryDetail?
     )? = null,
-    internal val choices: suspend (
-        String,
-        Int,
-    ) -> List<com.alexandr5476.lifetracing.domain.HistoryLibraryChoice> = { _, _ -> emptyList() },
-    internal val prepare: (suspend (String) -> com.alexandr5476.lifetracing.domain.HistoryReplacementActivity)? = null,
+    internal val replacements: HistoryReplacementSource? = null,
 ) {
     private val mutableState = MutableStateFlow(SequenceHistoryMutationState())
     val state: StateFlow<SequenceHistoryMutationState> = mutableState
@@ -212,15 +209,29 @@ class SequenceHistoryMutationController internal constructor(
                     timelineEdit = edit,
                     conflict = null,
                     draftDetail = it.draftDetail.takeIf { edit.operations.isNotEmpty() },
+                    stepPreview = null,
                     issue = null,
                 )
             }
         }
     }
 
+    /** Opening a step choice validates the current draft without making any of its edits permanent. */
+    internal fun prepareStepChange(expected: SequenceHistoryDetail) {
+        project(expected, state.value.timelineEdit, previewOnly = true)
+    }
+
     internal fun stageDraft(
         expected: SequenceHistoryDetail,
         edit: SequenceTimelineEdit,
+    ) {
+        project(expected, edit, previewOnly = false)
+    }
+
+    private fun project(
+        expected: SequenceHistoryDetail,
+        edit: SequenceTimelineEdit,
+        previewOnly: Boolean,
     ) {
         val preview = previewDraft ?: return
         if (closed || state.value.isMutating || detail() !== expected) return
@@ -228,12 +239,17 @@ class SequenceHistoryMutationController internal constructor(
             val projected = requireNotNull(preview(executionId, expected.updatedAt, edit))
             if (!closed) {
                 mutableState.update {
-                    it.copy(
-                        timelineEdit = edit,
-                        conflict = null,
-                        draftDetail = projected,
-                        isMutating = false,
-                    )
+                    if (previewOnly) {
+                        it.copy(stepPreview = projected, conflict = null, isMutating = false)
+                    } else {
+                        it.copy(
+                            timelineEdit = edit,
+                            conflict = null,
+                            draftDetail = projected,
+                            stepPreview = null,
+                            isMutating = false,
+                        )
+                    }
                 }
             }
         }
@@ -243,6 +259,7 @@ class SequenceHistoryMutationController internal constructor(
     internal val supportsDraftPreview get() = previewDraft != null
 
     internal fun deleteSequence(expected: SequenceHistoryDetail) {
+        if (state.value.timelineEdit != SequenceTimelineEdit()) return
         val delete = deleteRoot ?: return
         if (closed || state.value.isMutating || detail() !== expected) return
         mutate(SequenceHistoryMutationIssue.STRUCTURAL_FAILURE, deletingRoot = true) { at ->
@@ -546,6 +563,7 @@ class SequenceHistoryMutationController internal constructor(
                         load = if (deletingRoot) HistoryDetailLoad.Unavailable else HistoryDetailLoad.Loading,
                         timelineEdit = SequenceTimelineEdit(),
                         draftDetail = null,
+                        stepPreview = null,
                         timingDraft = null,
                         timingProposal = null,
                         noTimingChanges = false,
@@ -652,6 +670,7 @@ class SequenceHistoryMutationController internal constructor(
                 load = load,
                 timelineEdit = SequenceTimelineEdit(),
                 draftDetail = null,
+                stepPreview = null,
                 timingDraft = null,
                 timingProposal = null,
                 noTimingChanges = false,

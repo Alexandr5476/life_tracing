@@ -1,4 +1,5 @@
 <resources>
+    <string name="timeline_marker">•</string>
     <string name="record_hours">%1$,d\u00a0ч</string>
     <string name="record_minutes">%1$d\u00a0мин</string>
     <string name="record_seconds">%1$d\u00a0с</string>
@@ -51,7 +52,6 @@
     <string name="group_loading">Загружаю все дела группы…</string>
     <string name="timeline_check_times">Проверьте границы интервалов для расчёта длительности.</string>
     <string name="sequence_elapsed_format">Минуты или Ч:ММ:СС</string>
-    <string name="group_edit_failed">Не удалось загрузить или сохранить группу. Откройте её снова, чтобы проверить данные.</string>
     <string name="entry_precision">Знаков после запятой: %1$d</string>
     <string name="runtime_previous">К предыдущему</string>
     <string name="runtime_switch">Сменить</string>
@@ -63,4 +63,8 @@
     <string name="runtime_done">Готово</string>
     <string name="runtime_back">Назад</string>
     <string name="live_draft_stale">Активное дело изменилось. Введённые данные остались здесь, сохранить их уже нельзя.</string>
+    <string name="catalog_up">На уровень выше</string>
+    <string name="history_replace">Заменить</string>
+    <string name="history_replace_would_lose_time">У записи есть замер. Чтобы сохранить время и паузы, выберите дело с секундомером или таймером.</string>
+    <string name="history_replace_missing_time">У записи нет времени начала. Выберите дело без замера времени.</string>
 </resources>

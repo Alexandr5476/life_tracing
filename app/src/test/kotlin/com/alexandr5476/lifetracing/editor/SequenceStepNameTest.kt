@@ -4,8 +4,10 @@ import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateSourceStatus
+import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.SequenceNodeId
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -30,10 +32,13 @@ class SequenceStepNameTest {
 
     @Test
     fun missingSourceUsesTheStoredNameAndAnUnrelatedPickerChoiceCannotSupplyIt() {
-        val other = SequenceEditorActivityChoice(ActivityTemplateId("other"), "Walking outside")
+        val other = TemplateChoice(ActivityTemplateId("other"), "Walking outside")
         assertEquals("Walking", edited.displayName(emptyMap(), other))
         val pending = StepActivityDraft.FromTemplate(source)
         assertNull(pending.displayName(emptyMap(), other))
-        assertEquals("Walking outside", pending.displayName(emptyMap(), other.copy(id = source)))
+        assertEquals(
+            "Walking outside",
+            pending.displayName(emptyMap(), other.copy(id = LibraryTemplateId.Activity(source))),
+        )
     }
 }

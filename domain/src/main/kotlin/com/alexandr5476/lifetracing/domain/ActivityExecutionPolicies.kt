@@ -437,12 +437,13 @@ object ActivityHistoryCorrectionPolicy {
         correction: ActivityHistoryCorrection,
     ): Boolean {
         requireEligible(execution)
+        require(correction.replacement == null)
         return sameTime(execution, correction) &&
             sameValues(execution.values, correction.values) &&
             snapshot.shortComment == correction.shortComment
     }
 
-    private fun sameTime(
+    internal fun sameTime(
         execution: ActivityExecution,
         correction: ActivityHistoryCorrection,
     ): Boolean =
@@ -462,6 +463,7 @@ object ActivityHistoryCorrectionPolicy {
         correctedAt: Instant,
     ): ActivityExecution {
         requireEligible(execution)
+        require(correction.replacement == null)
         val persistedCorrectionTime = correctedAt.toPersistenceInstant()
         require(persistedCorrectionTime > execution.updatedAt) { "Historical correction time must advance" }
         val timed =

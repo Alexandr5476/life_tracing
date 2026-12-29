@@ -445,6 +445,10 @@ class ActivityCommandRepository internal constructor(
             is ActivityHistoryTimeCorrection.NoLive ->
                 require(current.startedAt == null && time.completedAt == current.completedAt)
         }
+        if (correction.replacement != null) {
+            replaceCompleted(item, correction, at)
+            return@transaction
+        }
         database.writeActualDetails(
             snapshotFactory,
             ::pruneActivitySnapshot,
@@ -469,6 +473,7 @@ class ActivityCommandRepository internal constructor(
             }
             if (database.previewDao().isGroup(id.value)) requireDerivedGroupTime(current.execution, correction)
             ActivityHistoryCorrectionPolicy.requireEligible(current.execution)
+            if (correction.replacement != null) return@transaction replaceCompleted(current, correction, correctedAt)
             if (ActivityHistoryCorrectionPolicy.isNoOp(current.execution, current.snapshot, correction)) {
                 return@transaction current
             }
@@ -517,6 +522,16 @@ class ActivityCommandRepository internal constructor(
             ActivityHistoryItem(corrected, snapshot)
         }
 
+    private fun replaceCompleted(
+        item: ActivityHistoryItem,
+        correction: ActivityHistoryCorrection,
+        at: Instant,
+    ): ActivityHistoryItem {
+        val saved = database.reassignHistory(item, correction, at)
+        if (saved.snapshot.id != item.snapshot.id) pruneActivitySnapshot(item.snapshot.id)
+        return saved
+    }
+
     private fun requireDerivedGroupTime(
         execution: ActivityExecution,
         correction: ActivityHistoryCorrection,
@@ -537,6 +552,7 @@ class ActivityCommandRepository internal constructor(
         deletedAt: Instant,
     ): ActivityExecution =
         transaction {
+            require(!database.previewDao().isGroup(id.value)) { "A group is maintained through its members" }
             database.activityExecutionDao().softDeleteCompletedStandalone(
                 id.value,
                 expectedUpdatedAt.toEpochMilli(),
@@ -766,7 +782,7 @@ private fun LifeTracingDatabase.saveLiveReplacement(
     templateId: String?,
 ) {
     val editedAt = replacement.updatedAt.toEpochMilli()
-    activityExecutionDao().replaceLiveActivity(replacement.toEntityAggregate())
+    activityExecutionDao().replaceActivityAggregate(replacement.toEntityAggregate())
     if (replacement.completedAt != null) {
         check(activeSessionDao().clear() == 1)
     } else {

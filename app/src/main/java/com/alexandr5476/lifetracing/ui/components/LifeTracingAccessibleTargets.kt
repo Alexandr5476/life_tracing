@@ -13,7 +13,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -146,10 +145,7 @@ internal fun LifeTracingAlertDialog(
                     horizontal = MaterialTheme.spacing.large,
                 ).widthIn(max = maxDialogWidth)
                 .fillMaxWidth(),
-        title =
-            title?.let { heading ->
-                { present { ProvideTextStyle(MaterialTheme.typography.titleLarge) { heading() } } }
-            },
+        title = title?.let { header -> { present { DialogHeading(content = header) } } },
         text = { present { text() } },
         confirmButton = { present { confirmButton() } },
         dismissButton = dismissButton?.let { cancel -> { present { cancel() } } },

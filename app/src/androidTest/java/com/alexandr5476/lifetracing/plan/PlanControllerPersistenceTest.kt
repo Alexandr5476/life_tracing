@@ -415,7 +415,7 @@ class PlanControllerPersistenceTest {
     ) = PlanController(
         scope,
         reads::getWeek,
-        library::getReusablePlanCatalog,
+        library::choices,
         reads::getCancelledPage,
         { executePlanMutation(it, plans) },
         now,

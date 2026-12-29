@@ -14,6 +14,7 @@ import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
 import com.alexandr5476.lifetracing.domain.SequenceNodeId
 import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 
 /** Resolves current physical ownership at an action boundary; never retains a draft graph. */
@@ -39,8 +40,8 @@ internal class SequenceStepActions(
                 ?.get(identity) ?: return null
         val pending = current.activity as? StepActivityDraft.FromTemplate
         return current.configuration()?.timeTrackingMode ?: pending?.let { source ->
-            controller.state.value.availableActivities
-                .firstOrNull { it.id == source.templateId }
+            controller.state.value.stepSources[source.templateId]
+                ?.activityMetadata
                 ?.timeTrackingMode
         }
     }
@@ -230,11 +231,11 @@ internal class SequenceStepInsertionOffer(
 /** The editable local name is retained for Save as new and Update source only. */
 internal fun StepActivityDraft.displayName(
     sources: Map<ActivityTemplateId, ActivityTemplateSourceStatus>,
-    choice: SequenceEditorActivityChoice?,
+    choice: TemplateChoice?,
 ): String? =
     when (this) {
         is StepActivityDraft.Existing -> sources[sourceTemplateId]?.name ?: configuration.name
         is StepActivityDraft.Duplicate -> sources[sourceTemplateId]?.name ?: configuration.name
         is StepActivityDraft.Local -> configuration.name
-        is StepActivityDraft.FromTemplate -> choice?.takeIf { it.id == templateId }?.name
+        is StepActivityDraft.FromTemplate -> choice?.takeIf { it.activityId == templateId }?.name
     }

@@ -13,6 +13,7 @@ import com.alexandr5476.lifetracing.data.persistence.PlanRepository
 import com.alexandr5476.lifetracing.data.persistence.TemplateAuthoringRepository
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.CancelledPlanPage
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.PlanEntryId
 import com.alexandr5476.lifetracing.domain.PlanSchedule
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
@@ -225,7 +226,7 @@ class PlanExecuteNavigationAuthorityTest {
                     readPermit.await()
                     withContext(Dispatchers.IO) { reads.getWeek(query) }
                 },
-                { _, _, _ -> emptyList() },
+                { CatalogPage() },
                 { CancelledPlanPage(emptyList(), false) },
                 { managementWrites++ },
                 now = { now },

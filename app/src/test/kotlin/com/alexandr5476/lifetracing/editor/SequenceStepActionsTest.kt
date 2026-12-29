@@ -5,11 +5,13 @@ import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldDraft
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
 import com.alexandr5476.lifetracing.domain.SequenceRepeatBlockDraft
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -218,10 +220,10 @@ class SequenceStepActionsTest {
     @Test
     fun obsoletePickerReadCannotPublishIntoReopenedPickerAndSameNamesKeepExactIds() =
         runBlocking {
-            val first = CompletableDeferred<List<SequenceEditorActivityChoice>>()
+            val first = CompletableDeferred<List<TemplateChoice>>()
             var reads = 0
-            val a = SequenceEditorActivityChoice(ActivityTemplateId("a"), "Same")
-            val b = a.copy(id = ActivityTemplateId("b"))
+            val a = TemplateChoice(ActivityTemplateId("a"), "Same")
+            val b = TemplateChoice(ActivityTemplateId("b"), "Same")
             val controller = controller(this) { if (++reads == 1) first.await() else listOf(a, b) }
             assertEquals(0, reads)
             val old = requireNotNull(controller.offerStepInsertion(null))
@@ -232,7 +234,7 @@ class SequenceStepActionsTest {
             first.complete(listOf(a))
             kotlinx.coroutines.yield()
             assertEquals(listOf(a, b), controller.state.value.availableActivities)
-            controller.chooseStepInsertion(current, b.id)
+            controller.chooseStepInsertion(current, b.activityId)
             val value =
                 (
                     controller.state.value
@@ -240,7 +242,7 @@ class SequenceStepActionsTest {
                         ?.nodes
                         ?.single() as SequenceNodeDraft.Step
                 ).value
-            assertEquals(StepActivityDraft.FromTemplate(b.id), value.activity)
+            assertEquals(StepActivityDraft.FromTemplate(b.activityId), value.activity)
         }
 
     @Test
@@ -443,39 +445,43 @@ class SequenceStepActionsTest {
     @Test
     fun obsoleteContinuationCannotPublishIntoNewOfferAndRepeatedPageActionStaysBounded() =
         runBlocking {
-            val first = List(50) { SequenceEditorActivityChoice(ActivityTemplateId("first-$it"), "Same") }
-            val obsolete = CompletableDeferred<List<SequenceEditorActivityChoice>>()
-            val later = List(50) { SequenceEditorActivityChoice(ActivityTemplateId("later-$it"), "Same") }
+            val first = List(50) { TemplateChoice(ActivityTemplateId("first-$it"), "Same") }
+            val obsolete = CompletableDeferred<List<TemplateChoice>>()
+            val later = List(50) { TemplateChoice(ActivityTemplateId("later-$it"), "Same") }
             var pageReads = 0
             val controller =
                 SequenceTemplateEditorController(
                     this,
                     SequenceTemplateEditorTarget.New,
                     { null },
-                    { first },
+                    { request ->
+                        val cursor = request.after
+                        if (cursor == null) {
+                            CatalogPage(first)
+                        } else {
+                            assertEquals(first.last(), cursor)
+                            CatalogPage(if (++pageReads == 1) obsolete.await() else later)
+                        }
+                    },
                     { _, _, _ -> error("No write") },
                     { _, _, _, _ -> error("No write") },
                     { Instant.EPOCH },
-                    loadMoreActivities = { cursor ->
-                        assertEquals(first.last(), cursor)
-                        if (++pageReads == 1) obsolete.await() else later
-                    },
                 )
             withTimeout(2_000) { controller.state.first { it.load is SequenceTemplateEditorLoad.Ready } }
             val old = requireNotNull(controller.offerStepInsertion(null))
             withTimeout(2_000) { controller.state.first { it.availableActivities.size == 50 } }
-            controller.loadMoreStepInsertion(old, first.last().id)
+            controller.loadMoreStepInsertion(old, first.last().activityId)
             kotlinx.coroutines.yield()
-            controller.loadMoreStepInsertion(old, first.last().id)
+            controller.loadMoreStepInsertion(old, first.last().activityId)
             assertEquals(1, pageReads)
             controller.dismissStepInsertion(old)
             val current = requireNotNull(controller.offerStepInsertion(null))
-            controller.loadMoreStepInsertion(current, first.last().id)
+            controller.loadMoreStepInsertion(current, first.last().activityId)
             withTimeout(2_000) { controller.state.first { it.availableActivities.size == 100 } }
-            obsolete.complete(listOf(SequenceEditorActivityChoice(ActivityTemplateId("obsolete"), "Wrong")))
+            obsolete.complete(listOf(TemplateChoice(ActivityTemplateId("obsolete"), "Wrong")))
             kotlinx.coroutines.yield()
             assertEquals(first + later, controller.state.value.availableActivities)
-            controller.loadMoreStepInsertion(current, first.last().id)
+            controller.loadMoreStepInsertion(current, first.last().activityId)
             assertEquals(2, pageReads)
             assertEquals(first + later, controller.state.value.availableActivities)
         }
@@ -509,14 +515,14 @@ class SequenceStepActionsTest {
 
     private suspend fun controller(
         scope: CoroutineScope,
-        catalog: suspend () -> List<SequenceEditorActivityChoice> = { emptyList() },
+        catalog: suspend () -> List<TemplateChoice> = { emptyList() },
     ): SequenceTemplateEditorController {
         val controller =
             SequenceTemplateEditorController(
                 scope,
                 SequenceTemplateEditorTarget.New,
                 { null },
-                catalog,
+                { CatalogPage(catalog()) },
                 { _, _, _ ->
                     error("No writer admitted")
                 },

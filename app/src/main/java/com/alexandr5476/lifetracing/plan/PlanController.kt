@@ -16,6 +16,11 @@ import com.alexandr5476.lifetracing.daily.nextPlanTemporalBoundary
 import com.alexandr5476.lifetracing.domain.CalendarTemporalContext
 import com.alexandr5476.lifetracing.domain.CancelledPlanPage
 import com.alexandr5476.lifetracing.domain.CancelledPlanPageQuery
+import com.alexandr5476.lifetracing.domain.CatalogLocation
+import com.alexandr5476.lifetracing.domain.CatalogRequest
+import com.alexandr5476.lifetracing.domain.Folder
+import com.alexandr5476.lifetracing.domain.FolderId
+import com.alexandr5476.lifetracing.domain.LibraryKindFilter
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LocalDateTimeResolutionException
 import com.alexandr5476.lifetracing.domain.PlanActionIdentity
@@ -23,8 +28,9 @@ import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanReadRow
 import com.alexandr5476.lifetracing.domain.PlanSchedule
 import com.alexandr5476.lifetracing.domain.PlanTarget
-import com.alexandr5476.lifetracing.domain.ReusablePlanCatalogItem
+import com.alexandr5476.lifetracing.domain.ReadCatalog
 import com.alexandr5476.lifetracing.domain.StalePlanActionException
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.UnsupportedPlanTimePrecisionException
 import com.alexandr5476.lifetracing.domain.WeekPlanQuery
 import com.alexandr5476.lifetracing.domain.WeekPlanRead
@@ -82,13 +88,18 @@ data class PlanCatalogContext(
 
 data class PlanCatalogState(
     val query: String = "",
-    val items: List<ReusablePlanCatalogItem> = emptyList(),
+    val items: List<TemplateChoice> = emptyList(),
     val hasNextPage: Boolean = false,
     val loading: Boolean = false,
     val failure: PlanMessage? = null,
     val context: PlanCatalogContext = PlanCatalogContext(),
     val retrying: Boolean = false,
-)
+    val folderId: FolderId? = null,
+    val folder: Folder? = null,
+    val folders: List<Folder> = emptyList(),
+) {
+    val location get() = CatalogLocation(query, folderId)
+}
 
 /** Dialog lifetime and published collection authority are independent of read generations. */
 data class PlanCancelledContext(
@@ -141,12 +152,17 @@ sealed interface PlanAction {
         val editSequence: Long = 0,
     ) : PlanAction
 
+    data class BrowseCatalog(
+        val folderId: FolderId?,
+        val context: PlanCatalogContext,
+    ) : PlanAction
+
     data class LoadMoreCatalog(
         val context: PlanCatalogContext,
     ) : PlanAction
 
     data class SelectCatalogItem(
-        val item: ReusablePlanCatalogItem,
+        val item: TemplateChoice,
         val context: PlanCatalogContext,
     ) : PlanAction
 
@@ -266,7 +282,7 @@ sealed interface PlanMutation {
 class PlanController internal constructor(
     private val scope: CoroutineScope,
     private val readWeek: suspend (WeekPlanQuery) -> WeekPlanRead,
-    private val readCatalog: suspend (String, Int, ReusablePlanCatalogItem?) -> List<ReusablePlanCatalogItem>,
+    private val readCatalog: ReadCatalog,
     private val readCancelled: suspend (CancelledPlanPageQuery) -> CancelledPlanPage,
     private val commitMutation: suspend (PlanMutation) -> Unit,
     private val now: () -> Instant = Instant::now,
@@ -330,6 +346,7 @@ class PlanController internal constructor(
                 PlanAction.OpenCatalog -> openCatalog()
                 is PlanAction.DismissCatalog -> if (ownsCatalogDialog(action.context)) dismissCatalog()
                 is PlanAction.SearchCatalog -> searchCatalog(action)
+                is PlanAction.BrowseCatalog -> browseCatalog(action)
                 is PlanAction.LoadMoreCatalog ->
                     if (ownsCatalog(action.context)) {
                         mutableState.value.catalog?.let {
@@ -574,6 +591,16 @@ class PlanController internal constructor(
     private fun ownsCatalog(context: PlanCatalogContext): Boolean =
         ownsCatalogDialog(context) && mutableState.value.catalog?.context == context
 
+    private fun browseCatalog(action: PlanAction.BrowseCatalog) {
+        val current = mutableState.value.catalog ?: return
+        val folder = action.folderId
+        val reachable = folder == current.folder?.parentFolderId || current.folders.any { it.id == folder }
+        val browsing = !current.location.searching && !current.loading
+        if (!ownsCatalog(action.context) || !browsing || !reachable) return
+        catalogSearchContext = null
+        loadCatalog("", null, false, action.folderId)
+    }
+
     private fun searchCatalog(action: PlanAction.SearchCatalog) {
         if (!ownsCatalogDialog(action.context)) return
         val sameProducer = action.context == catalogSearchContext
@@ -608,8 +635,9 @@ class PlanController internal constructor(
 
     private fun loadCatalog(
         query: String,
-        after: ReusablePlanCatalogItem?,
+        after: TemplateChoice?,
         append: Boolean,
+        folderId: FolderId? = mutableState.value.catalog?.folderId,
     ): Unit =
         synchronized(recoveryLock) {
             val current = mutableState.value.catalog ?: return
@@ -619,6 +647,9 @@ class PlanController internal constructor(
                         catalog =
                             current.copy(
                                 query = query,
+                                folderId = folderId,
+                                folder = current.folder?.takeIf { it.id == folderId },
+                                folders = if (append) current.folders else emptyList(),
                                 loading = true,
                                 items = if (append) current.items else emptyList(),
                                 hasNextPage = append && current.hasNextPage,
@@ -640,15 +671,24 @@ class PlanController internal constructor(
             }
             scope.launch {
                 try {
-                    val page = readCatalog(query, CATALOG_PAGE_SIZE + 1, after)
+                    val request =
+                        CatalogRequest(
+                            CatalogLocation(query, folderId),
+                            LibraryKindFilter.ALL,
+                            CATALOG_PAGE_SIZE + 1,
+                            after,
+                        )
+                    val page = readCatalog(request)
                     publishIfOwned(catalogGeneration, generation) { state ->
                         val catalog = state.catalog?.takeIf { it.query == query } ?: return@publishIfOwned null
                         val prior = if (append) catalog.items else emptyList()
                         state.copy(
                             catalog =
                                 catalog.copy(
-                                    items = (prior + page.take(CATALOG_PAGE_SIZE)).distinctBy { it.id },
-                                    hasNextPage = page.size > CATALOG_PAGE_SIZE,
+                                    items = (prior + page.items.take(CATALOG_PAGE_SIZE)).distinctBy { it.id },
+                                    folder = page.folder,
+                                    folders = if (append) catalog.folders else page.folders,
+                                    hasNextPage = page.items.size > CATALOG_PAGE_SIZE,
                                     loading = false,
                                     failure = null,
                                     retrying = false,
@@ -673,7 +713,7 @@ class PlanController internal constructor(
             }
         }
 
-    private fun selectCatalogItem(item: ReusablePlanCatalogItem) {
+    private fun selectCatalogItem(item: TemplateChoice) {
         if (closed || !visible || mutationInFlight.get()) return
         catalogGeneration.incrementAndGet()
         val state = mutableState.value

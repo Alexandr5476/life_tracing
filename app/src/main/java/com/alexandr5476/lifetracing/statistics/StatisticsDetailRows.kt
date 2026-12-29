@@ -99,7 +99,7 @@ private enum class DetailOptionKind(
 
 internal data class DetailFieldMetricKey(
     val field: DetailFieldKey,
-    val label: Int,
+    val metric: FieldMetric,
 )
 
 internal sealed interface DetailFieldRow {
@@ -142,7 +142,11 @@ internal class StatisticsDetailRows(
                 }
             is DetailAnchor -> target.ordinal
             is DetailSeriesMetric -> metricIndices[target]
-            is DetailFieldMetricKey -> fieldIndices[target.field]
+            is DetailFieldMetricKey ->
+                fieldIndices[target.field]?.takeIf { index ->
+                    val row = fields[index - fieldsHeadingIndex - 1] as DetailFieldRow.Field
+                    target.metric in row.detail.displayMetrics()
+                }
             else -> fieldIndices[target]
         }
 
@@ -150,6 +154,7 @@ internal class StatisticsDetailRows(
         when {
             index(target) != null -> target
             target is DetailCategoryKey && index(target.field) != null -> target.field
+            target is DetailFieldMetricKey && index(target.field) != null -> target.field
             fields.isNotEmpty() -> DetailAnchor.FIELDS
             metrics.isNotEmpty() -> DetailAnchor.METRICS
             else -> DetailAnchor.STATUS

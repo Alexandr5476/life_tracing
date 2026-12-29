@@ -128,6 +128,19 @@ object ActivityConfigSnapshotValidator {
 }
 
 object ActivityHistoricalSnapshotPolicy {
+    fun matchesFulfillment(
+        planned: ActivityConfigSnapshot,
+        performed: ActivityConfigSnapshot,
+        explicitlyReassigned: Boolean,
+    ): Boolean =
+        isCommentOnlyReplacement(planned, performed) ||
+            (
+                explicitlyReassigned &&
+                    performed.sourceTemplateId != null &&
+                    performed.statisticsSeriesId != null &&
+                    planned.timeTrackingMode.canReplaceInHistory(performed.timeTrackingMode)
+            )
+
     fun isCommentOnlyReplacement(
         previous: ActivityConfigSnapshot,
         replacement: ActivityConfigSnapshot,

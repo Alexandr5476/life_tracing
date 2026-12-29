@@ -24,11 +24,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -898,12 +900,14 @@ class HistoryAccessibilityPresentationTest {
                         ).details(localized.resources.configuration.locales[0], seconds = true)
                     compose.onNodeWithText(interval).revealInViewport().assertIsDisplayed()
                     compose
-                        .onAllNodesWithText(
-                            root.title,
-                            substring = true,
+                        .onAllNodes(
+                            hasText(root.title, substring = true) and hasAnyAncestor(isDialog()),
                             useUnmergedTree = true,
                         ).assertCountEquals(1)
-                    compose.onNodeWithText(root.title, useUnmergedTree = true).revealInViewport().assertIsDisplayed()
+                    compose
+                        .onNode(hasText(root.title) and hasAnyAncestor(isDialog()), useUnmergedTree = true)
+                        .revealInViewport()
+                        .assertIsDisplayed()
                     compose
                         .onNodeWithText(
                             localized.getString(R.string.history_delete_plan_preserved),

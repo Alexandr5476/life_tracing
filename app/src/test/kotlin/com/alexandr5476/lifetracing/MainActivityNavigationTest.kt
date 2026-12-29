@@ -6,6 +6,7 @@ import com.alexandr5476.lifetracing.domain.ActivityExecutionStatistics
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
 import com.alexandr5476.lifetracing.domain.CalendarTemporalContext
 import com.alexandr5476.lifetracing.domain.CancelledPlanPage
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.CompletedSequenceHistoryRoot
 import com.alexandr5476.lifetracing.domain.NoLiveTimeAccounting
 import com.alexandr5476.lifetracing.domain.PlanActionIdentity
@@ -114,7 +115,7 @@ class MainActivityNavigationTest {
                                     ),
                                 )
                             },
-                            { _, _, _ -> emptyList() },
+                            { CatalogPage() },
                             { CancelledPlanPage(emptyList(), false) },
                             {},
                             { now },

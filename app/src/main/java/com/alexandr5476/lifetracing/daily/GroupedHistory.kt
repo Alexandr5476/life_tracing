@@ -18,7 +18,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -62,8 +61,7 @@ internal fun rememberDayGroups(date: LocalDate): DayGroups =
         val selected = rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
         val open = rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
         val pending = rememberSaveable { mutableStateOf<String?>(null) }
-        val editing = retain { mutableStateOf<CompletedActivityGroup?>(null) }
-        remember { DayGroups(selected, open, pending, editing) }
+        remember { DayGroups(selected, open, pending) }
     }
 
 @Composable
@@ -143,24 +141,9 @@ internal fun GroupedHistory(
                     if (node.hasUnloadedMembers) groups.pendingId = node.group?.id else groups.select(roots, node.range)
                 }
             },
-            edit = { groups.editing = it },
+            edit = LocalOpenCompletedActivity.current,
         )
     HistoryNodes(roots, tree, state, 0)
-}
-
-@Composable
-internal fun GroupEditor(
-    groups: DayGroups,
-    onChanged: () -> Unit,
-) {
-    val repo = LocalGroupRepository.current ?: return
-    val editing = groups.editing ?: return
-    key(editing.id) {
-        GroupDetailsEditor(repo, editing, onDismiss = { groups.editing = null }, onSaved = {
-            groups.editing = null
-            onChanged()
-        })
-    }
 }
 
 @Composable
@@ -223,7 +206,7 @@ private data class GroupTreeState(
     val editable: Boolean,
     val toggle: (String) -> Unit,
     val select: (HistoryNode) -> Unit,
-    val edit: (CompletedActivityGroup) -> Unit,
+    val edit: (ActivityExecutionId) -> Unit,
 ) {
     fun selectionAction(
         root: CompletedHistoryRoot,
@@ -279,7 +262,7 @@ private fun HistoryNodes(
                 if (expanded) {
                     if (state.editable && !groups.selecting) {
                         LifeTracingTextButton(
-                            onClick = { state.edit(group) },
+                            onClick = { state.edit(ActivityExecutionId(group.id)) },
                         ) { Text(stringResource(R.string.group_edit_activity)) }
                     }
                     HorizontalDivider()

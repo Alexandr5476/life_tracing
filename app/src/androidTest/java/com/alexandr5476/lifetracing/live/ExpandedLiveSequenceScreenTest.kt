@@ -35,6 +35,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -64,6 +65,8 @@ import com.alexandr5476.lifetracing.domain.ActivitySnapshotCategoryOptionId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotField
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
+import com.alexandr5476.lifetracing.domain.ActivityTemplateId
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.CategoryExecutionValue
 import com.alexandr5476.lifetracing.domain.EffectiveSequenceStepSettings
 import com.alexandr5476.lifetracing.domain.ExpandedLiveSequence
@@ -84,11 +87,13 @@ import com.alexandr5476.lifetracing.domain.SequenceOccurrenceId
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotId
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotNodeId
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotSettings
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.TimerZeroBehavior
 import com.alexandr5476.lifetracing.ui.PrimaryWorkflowAppearance
 import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
+import com.alexandr5476.lifetracing.ui.components.ActivityCatalog
 import com.alexandr5476.lifetracing.ui.onLazyNode
 import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
@@ -904,7 +909,7 @@ class ExpandedLiveSequenceScreenTest {
                 {},
                 MutableStateFlow(0L),
                 { null },
-                { emptyList() },
+                { CatalogPage() },
                 { Instant.EPOCH },
             )
         composeRule.setContent { LifeTracingTheme { ExpandedLiveSequenceRoute(controller, {}, { exits++ }) } }
@@ -1263,8 +1268,8 @@ class ExpandedLiveSequenceScreenTest {
         val last = catalogItem("later-template", "Later page activity")
         val secondPage =
             kotlinx.coroutines
-                .CompletableDeferred<List<com.alexandr5476.lifetracing.domain.ReusableActivityCatalogItem>>()
-        val cursors = mutableListOf<com.alexandr5476.lifetracing.domain.ReusableActivityCatalogItem?>()
+                .CompletableDeferred<List<TemplateChoice>>()
+        val cursors = mutableListOf<TemplateChoice?>()
         val controller =
             controller(expanded, commands) { after ->
                 cursors += after
@@ -1277,13 +1282,13 @@ class ExpandedLiveSequenceScreenTest {
         composeRule.setContent { LifeTracingTheme { ExpandedLiveSequenceRoute(controller, {}, {}) } }
         composeRule.onNodeWithTag("expanded-sequence-global-actions").performClick()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_runtime_add)).performClick()
-        composeRule.onNodeWithText(string(R.string.expanded_sequence_catalog_failure)).assertExists()
+        composeRule.onNodeWithText(string(R.string.sequence_step_picker_failure)).assertExists()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_retry)).performClick()
         composeRule.onNodeWithTag("expanded-sequence-add-catalog").performScrollToNode(
             hasText(string(R.string.sequence_editor_load_more)),
         )
         composeRule.onNodeWithText(string(R.string.sequence_editor_load_more)).performClick()
-        composeRule.onNodeWithText(string(R.string.expanded_sequence_catalog_loading)).assertExists()
+        composeRule.onNodeWithText(string(R.string.sequence_step_picker_loading)).assertExists()
         assertTrue(commands.isEmpty())
         composeRule.runOnIdle { secondPage.complete(listOf(last)) }
         composeRule.onNodeWithTag("expanded-sequence-add-catalog").performScrollToNode(hasText(last.name))
@@ -1292,7 +1297,7 @@ class ExpandedLiveSequenceScreenTest {
         val command = commands.single() as ExpandedSequenceCommand.RuntimeAdd
         assertEquals(
             com.alexandr5476.lifetracing.domain.ActivityEntrySource
-                .Template(last.id),
+                .Template(last.activityId),
             command.source,
         )
     }
@@ -1306,7 +1311,10 @@ class ExpandedLiveSequenceScreenTest {
                 ExpandedLiveSequenceState(
                     sequence = expanded,
                     loading = false,
-                    catalog = listOf(catalogItem("template", "Reusable target")),
+                    stepCatalog =
+                        ActivityCatalog(
+                            page = CatalogPage(listOf(catalogItem("template", "Reusable target"))),
+                        ),
                 ),
             )
         val controller = controller(expanded, commands)
@@ -1324,7 +1332,7 @@ class ExpandedLiveSequenceScreenTest {
         composeRule.onNodeWithText(string(R.string.expanded_sequence_to_end)).assertIsNotEnabled()
         composeRule
             .onNode(
-                hasText(string(R.string.expanded_sequence_stopwatch)) and hasAnyAncestor(isDialog()),
+                hasText(string(R.string.activity_editor_stopwatch)) and isSelected() and hasAnyAncestor(isDialog()),
             ).assertIsNotEnabled()
         composeRule.onNodeWithTag("expanded-sequence-add-catalog").revealInViewport()
         composeRule.onNodeWithText("Reusable target").assertIsNotEnabled().performClick()
@@ -1545,7 +1553,7 @@ class ExpandedLiveSequenceScreenTest {
         val second = catalogItem("second", "Same activity")
         val later = catalogItem("later", "Same activity")
         val page = listOf(first, second) + (2 until 50).map { catalogItem("filler-$it", "Filler $it") }
-        val cursors = mutableListOf<com.alexandr5476.lifetracing.domain.ReusableActivityCatalogItem?>()
+        val cursors = mutableListOf<TemplateChoice?>()
         val controller =
             controller(expanded(5), commands) { after ->
                 cursors += after
@@ -1614,7 +1622,7 @@ class ExpandedLiveSequenceScreenTest {
                 later,
             ).map {
                 com.alexandr5476.lifetracing.domain.ActivityEntrySource
-                    .Template(it.id)
+                    .Template(it.activityId)
             },
             commands.map { (it as ExpandedSequenceCommand.RuntimeAdd).source },
         )
@@ -1629,17 +1637,7 @@ class ExpandedLiveSequenceScreenTest {
     private fun catalogItem(
         id: String,
         name: String,
-    ) = com.alexandr5476.lifetracing.domain.ReusableActivityCatalogItem(
-        com.alexandr5476.lifetracing.domain
-            .ActivityTemplateId(id),
-        name,
-        TimeTrackingMode.STOPWATCH,
-        null,
-        null,
-        null,
-        null,
-        null,
-    )
+    ) = TemplateChoice(ActivityTemplateId(id), name)
 
     @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
     @Test
@@ -1717,7 +1715,7 @@ class ExpandedLiveSequenceScreenTest {
                 {},
                 MutableStateFlow(0L),
                 { null },
-                { emptyList() },
+                { CatalogPage() },
                 { Instant.EPOCH },
             )
         composeRule.setContent { LifeTracingTheme { ExpandedLiveSequenceRoute(controller, { backs++ }, {}) } }
@@ -2168,7 +2166,7 @@ class ExpandedLiveSequenceScreenTest {
                 {},
                 generation,
                 { null },
-                { emptyList() },
+                { CatalogPage() },
                 { Instant.EPOCH },
             )
 
@@ -2409,8 +2407,8 @@ class ExpandedLiveSequenceScreenTest {
     private fun controller(
         expanded: ExpandedLiveSequence,
         commands: MutableList<ExpandedSequenceCommand> = mutableListOf(),
-        readCatalog: suspend (com.alexandr5476.lifetracing.domain.ReusableActivityCatalogItem?) ->
-        List<com.alexandr5476.lifetracing.domain.ReusableActivityCatalogItem> = { emptyList() },
+        readCatalog: suspend (TemplateChoice?) ->
+        List<TemplateChoice> = { emptyList() },
     ) = ExpandedLiveSequenceController(
         CoroutineScope(Dispatchers.Unconfined),
         expanded.runtime.execution.id,
@@ -2419,7 +2417,7 @@ class ExpandedLiveSequenceScreenTest {
         {},
         MutableStateFlow(0L),
         { null },
-        readCatalog,
+        { request -> CatalogPage(readCatalog(request.after)) },
         { Instant.EPOCH },
     )
 

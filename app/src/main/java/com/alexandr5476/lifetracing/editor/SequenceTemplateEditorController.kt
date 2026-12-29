@@ -16,11 +16,13 @@ import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateRevisionPolicy
 import com.alexandr5476.lifetracing.domain.ActivityTemplateSourceStatus
+import com.alexandr5476.lifetracing.domain.CatalogLocation
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.HistoricalFieldChoiceRequired
 import com.alexandr5476.lifetracing.domain.HistoricalFieldDecision
 import com.alexandr5476.lifetracing.domain.HistoricalFieldReview
+import com.alexandr5476.lifetracing.domain.ReadCatalog
 import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
 import com.alexandr5476.lifetracing.domain.SequenceNodeId
 import com.alexandr5476.lifetracing.domain.SequenceTemplate
@@ -30,9 +32,11 @@ import com.alexandr5476.lifetracing.domain.SequenceTemplateFieldId
 import com.alexandr5476.lifetracing.domain.SequenceTemplateId
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
 import com.alexandr5476.lifetracing.domain.TemplateAuthoringDraftValidator
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.TemplateLibraryPlacement
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.toAuthoringDraft
+import com.alexandr5476.lifetracing.ui.components.ActivityCatalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -84,10 +88,8 @@ data class SequenceTemplateEditorState(
     val load: SequenceTemplateEditorLoad = SequenceTemplateEditorLoad.Loading,
     val save: SequenceTemplateEditorSave = SequenceTemplateEditorSave.Idle,
     val discardConfirmationVisible: Boolean = false,
-    val availableActivities: List<SequenceEditorActivityChoice> = emptyList(),
-    val activityPickerLoading: Boolean = false,
-    val activityPickerCanLoadMore: Boolean = false,
-    val activityPickerFailed: Boolean = false,
+    val stepCatalog: ActivityCatalog = ActivityCatalog(),
+    val insertedSources: Map<ActivityTemplateId, TemplateChoice> = emptyMap(),
     val textInputs: Map<String, EditorTextInput> = emptyMap(),
     val manipulation: SequenceManipulationUiState? = null,
     val stepSourceIds: Map<SequenceNodeId, ActivityTemplateId?> = emptyMap(),
@@ -101,6 +103,10 @@ data class SequenceTemplateEditorState(
     val sourceAttempt: SequenceStepSourceAttempt? = null,
     val historyReview: HistoricalFieldReview? = null,
 ) {
+    val availableActivities get() = stepCatalog.page?.items.orEmpty()
+    val activityPickerFailed get() = stepCatalog.failed
+    internal val stepSources by lazy { availableActivities.associateBy { it.activityId } + insertedSources }
+
     internal val invalidInput by lazy {
         val ready = load as? SequenceTemplateEditorLoad.Ready
         ready != null && ready.presentation.numberInputKeys.any { textInputs[it]?.isValid == false }
@@ -117,22 +123,11 @@ data class SequenceTemplateEditorState(
     }
 }
 
-data class SequenceEditorActivityChoice(
-    val id: ActivityTemplateId,
-    val name: String,
-    val timeTrackingMode: TimeTrackingMode = TimeTrackingMode.STOPWATCH,
-    val timerTarget: java.time.Duration? = null,
-    val mainValueName: String? = null,
-    val mainValueUnit: String? = null,
-    val mainValueDisplayPrecision: Int? = null,
-    val mainValueDefaultNumberScaled: Long? = null,
-)
-
 class SequenceTemplateEditorController internal constructor(
     private val scope: CoroutineScope,
     val target: SequenceTemplateEditorTarget,
     private val loadSequence: suspend (SequenceTemplateId) -> SequenceTemplateAuthoringState?,
-    private val loadActivities: suspend () -> List<SequenceEditorActivityChoice>,
+    private val loadActivities: ReadCatalog,
     private val createSequence: suspend (SequenceTemplateDraft, TemplateLibraryPlacement, Instant) -> SequenceTemplate,
     private val saveSequence: suspend (SequenceTemplateId, Long, SequenceTemplateDraft, Instant) -> SequenceTemplate,
     private val now: () -> Instant,
@@ -157,8 +152,6 @@ class SequenceTemplateEditorController internal constructor(
     private val saveAsNewSource: suspend (SequenceTemplateId, SequenceNodeId, Long, Instant) -> Unit = { _, _, _, _ ->
         error("Source actions are unavailable")
     },
-    private val loadMoreActivities:
-        suspend (SequenceEditorActivityChoice) -> List<SequenceEditorActivityChoice> = { emptyList() },
 ) {
     private val mutableState = MutableStateFlow(SequenceTemplateEditorState())
     val state: StateFlow<SequenceTemplateEditorState> = mutableState
@@ -509,7 +502,7 @@ class SequenceTemplateEditorController internal constructor(
             val offer = SequenceStepInsertionOffer(parent, loadGeneration, modeGeneration)
             pickerReadGeneration++
             stepInsertionOffer = offer
-            mutableState.update { it.copy(activityPickerLoading = false) }
+            mutableState.update { it.copy(stepCatalog = it.stepCatalog.copy(loading = false)) }
             loadActivityPicker()
             offer
         }
@@ -535,7 +528,7 @@ class SequenceTemplateEditorController internal constructor(
             if (stepInsertionOffer === offer) {
                 stepInsertionOffer = null
                 pickerReadGeneration++
-                mutableState.update { it.copy(activityPickerLoading = false) }
+                mutableState.update { it.copy(stepCatalog = it.stepCatalog.copy(loading = false)) }
             }
         }
 
@@ -544,7 +537,10 @@ class SequenceTemplateEditorController internal constructor(
         templateId: ActivityTemplateId?,
     ) = synchronized(commandLock) {
         if (!ownsStepInsertion(offer)) return
-        if (templateId != null && mutableState.value.availableActivities.none { it.id == templateId }) return
+        if (templateId != null) {
+            val choice = mutableState.value.availableActivities.singleOrNull { it.activityId == templateId } ?: return
+            mutableState.update { it.copy(insertedSources = it.insertedSources + (templateId to choice)) }
+        }
         dismissStepInsertion(offer)
         val activity =
             templateId?.let { StepActivityDraft.FromTemplate(it) }
@@ -557,72 +553,45 @@ class SequenceTemplateEditorController internal constructor(
         cursor: ActivityTemplateId? =
             mutableState.value.availableActivities
                 .lastOrNull()
-                ?.id,
+                ?.activityId,
     ) = synchronized(commandLock) {
         if (ownsStepInsertion(offer) &&
             mutableState.value.availableActivities
                 .lastOrNull()
-                ?.id == cursor
+                ?.activityId == cursor
         ) {
             loadMoreActivityPicker()
         }
     }
 
-    fun loadActivityPicker() {
-        val generation =
-            synchronized(commandLock) {
-                if (commandsBlocked()) return
-                if (mutableState.value.availableActivities.isNotEmpty() ||
-                    mutableState.value.activityPickerLoading
-                ) {
-                    return
-                }
-                mutableState.update { it.copy(activityPickerLoading = true, activityPickerFailed = false) }
-                loadGeneration to pickerReadGeneration
-            }
-        scope.launch {
-            try {
-                val activities = loadActivities()
-                publishPicker(generation) {
-                    it.copy(
-                        availableActivities = activities,
-                        activityPickerLoading = false,
-                        activityPickerCanLoadMore = activities.size == ACTIVITY_PICKER_PAGE_SIZE,
-                    )
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                publishPicker(generation) { it.copy(activityPickerLoading = false, activityPickerFailed = true) }
-            }
+    internal fun browseStepInsertion(
+        offer: SequenceStepInsertionOffer,
+        location: CatalogLocation,
+    ) {
+        synchronized(commandLock) {
+            if (ownsStepInsertion(offer)) loadPicker(location)
         }
     }
 
-    fun loadMoreActivityPicker() {
-        val (last, generation) =
+    fun loadActivityPicker() = loadPicker()
+
+    fun loadMoreActivityPicker() = loadPicker(append = true)
+
+    private fun loadPicker(
+        location: CatalogLocation? = null,
+        append: Boolean = false,
+    ) {
+        val (pending, generation) =
             synchronized(commandLock) {
                 if (commandsBlocked()) return
-                val state = mutableState.value
-                val last = state.availableActivities.lastOrNull() ?: return
-                if (state.activityPickerLoading || !state.activityPickerCanLoadMore) return
-                mutableState.update { it.copy(activityPickerLoading = true, activityPickerFailed = false) }
-                last to (loadGeneration to pickerReadGeneration)
+                val next = mutableState.value.stepCatalog.request(location, append) ?: return
+                pickerReadGeneration++
+                mutableState.update { it.copy(stepCatalog = next) }
+                next to (loadGeneration to pickerReadGeneration)
             }
         scope.launch {
-            try {
-                val activities = loadMoreActivities(last)
-                publishPicker(generation) {
-                    it.copy(
-                        availableActivities = it.availableActivities + activities,
-                        activityPickerLoading = false,
-                        activityPickerCanLoadMore = activities.size == ACTIVITY_PICKER_PAGE_SIZE,
-                    )
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                publishPicker(generation) { it.copy(activityPickerLoading = false, activityPickerFailed = true) }
-            }
+            val result = pending.read(loadActivities)
+            publishPicker(generation) { it.copy(stepCatalog = result) }
         }
     }
 
@@ -1312,8 +1281,6 @@ internal fun SequenceTemplateEditorState.sourceActionsAllowed(): Boolean {
     if ((save as? SequenceTemplateEditorSave.Failure)?.committedAwaitingReload == true) return false
     return !hasInvalidInput(ready.draft) && !isDirty(ready)
 }
-
-private const val ACTIVITY_PICKER_PAGE_SIZE = 50
 
 private data class SourceActionCommand(
     val sequenceId: SequenceTemplateId,

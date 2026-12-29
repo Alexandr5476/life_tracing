@@ -37,6 +37,7 @@ import com.alexandr5476.lifetracing.domain.ActivityStepDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.CancelledPlanPage
 import com.alexandr5476.lifetracing.domain.CancelledPlanPageQuery
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.CurrentZoneIdProvider
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.FocusedPlanAction
@@ -879,7 +880,7 @@ class PlanLifecycleAccessibilityTest {
                 PlanController(
                     scope,
                     { weekReader(it) },
-                    { _, _, _ -> emptyList() },
+                    { CatalogPage() },
                     {
                         requests += it
                         reader(it)

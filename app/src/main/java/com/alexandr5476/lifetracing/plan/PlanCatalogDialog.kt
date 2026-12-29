@@ -34,18 +34,19 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.domain.CatalogPage
+import com.alexandr5476.lifetracing.domain.FolderId
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
-import com.alexandr5476.lifetracing.domain.ReusablePlanCatalogItem
-import com.alexandr5476.lifetracing.ui.components.CatalogSearchField
+import com.alexandr5476.lifetracing.ui.components.CatalogTap
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
+import com.alexandr5476.lifetracing.ui.components.PickerControls
+import com.alexandr5476.lifetracing.ui.components.TemplatePicker
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
-import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.util.concurrent.atomic.AtomicLong
 
@@ -99,8 +100,18 @@ internal fun PlanCatalogDialog(
     val focus = remember { CatalogFocus() }
     val searchEvents = remember(catalog.context) { AtomicLong() }
     val scroll = rememberScrollState()
+    val search: (String) -> Unit = {
+        onAction(PlanAction.SearchCatalog(it, catalog.context, editSequence = searchEvents.incrementAndGet()))
+    }
+    val browse: (FolderId?) -> Unit = { onAction(PlanAction.BrowseCatalog(it, catalog.context)) }
     LifeTracingAlertDialog(
-        onDismissRequest = { onAction(PlanAction.DismissCatalog(catalog.context)) },
+        onDismissRequest = {
+            when {
+                catalog.location.searching -> search("")
+                catalog.folderId != null -> browse(catalog.folder?.parentFolderId)
+                else -> onAction(PlanAction.DismissCatalog(catalog.context))
+            }
+        },
         title = { Text(stringResource(R.string.plan_choose_template)) },
         text = {
             com.alexandr5476.lifetracing.ui.components
@@ -122,38 +133,17 @@ internal fun PlanCatalogDialog(
                 Modifier.fillMaxWidth().verticalScroll(scroll).focusGroup(),
                 verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
             ) {
-                CatalogSearchField(
-                    catalog.query,
-                    {
-                        onAction(
-                            PlanAction.SearchCatalog(
-                                it,
-                                catalog.context,
-                                editSequence = searchEvents.incrementAndGet(),
-                            ),
-                        )
-                    },
-                    modifier = catalogSearchFocusTarget(focus),
-                )
-                Text(
-                    catalogStatus(catalog),
-                    Modifier.semantics {
-                        liveRegion = LiveRegionMode.Polite
-                        testTag = "plan-catalog-status"
-                    },
-                )
-                val descriptions = catalogDescriptions(catalog.items)
-                catalog.items.forEachIndexed { index, item ->
-                    key(item.id) {
-                        LifeTracingTextButton(
-                            modifier =
-                                catalogFocusTarget(focus).fillMaxWidth().semantics {
-                                    contentDescription = descriptions[index]
-                                    testTag = catalogResultTag(item.id)
-                                },
-                            onClick = { onAction(PlanAction.SelectCatalogItem(item, catalog.context)) },
-                        ) { Text(descriptions[index], Modifier.describedByParent()) }
-                    }
+                TemplatePicker(
+                    catalog.location,
+                    CatalogPage(catalog.items, catalog.folders, catalog.folder),
+                    PickerControls(search, browse, catalogSearchFocusTarget(focus)),
+                    status = { CatalogStatus(catalog) },
+                ) { item, label ->
+                    CatalogTap(
+                        label,
+                        { onAction(PlanAction.SelectCatalogItem(item, catalog.context)) },
+                        catalogFocusTarget(focus).semantics { testTag = catalogResultTag(item.id) },
+                    )
                 }
                 if (catalog.failure != null || catalog.retrying) {
                     LifeTracingTextButton(
@@ -193,47 +183,32 @@ internal fun PlanCatalogDialog(
 }
 
 @Composable
-private fun catalogStatus(catalog: PlanCatalogState): String =
-    stringResource(
+private fun CatalogStatus(catalog: PlanCatalogState) {
+    val message =
         when {
             catalog.retrying -> R.string.plan_catalog_retrying
-            catalog.loading && catalog.items.isNotEmpty() -> R.string.plan_catalog_appending
-            catalog.loading && catalog.query.isNotEmpty() -> R.string.plan_catalog_searching
-            catalog.loading -> R.string.plan_catalog_loading
+            catalog.loading -> catalog.loadingMessage()
             catalog.failure != null && catalog.items.isNotEmpty() -> R.string.plan_catalog_append_failed
             catalog.failure != null -> R.string.plan_catalog_search_failed
-            catalog.items.isEmpty() -> R.string.plan_catalog_empty
-            else -> R.string.plan_catalog_results
-        },
-        catalog.items.size,
-    )
-
-/** Two linear passes over loaded pages, with no source hydration or identity derived from names. */
-@Composable
-private fun catalogDescriptions(items: List<ReusablePlanCatalogItem>): List<String> {
-    val names =
-        items.map { item ->
-            stringResource(
-                R.string.plan_catalog_result,
-                item.name,
-                stringResource(
-                    if (item.id is LibraryTemplateId.Activity) {
-                        R.string.plan_execution_activity_kind
-                    } else {
-                        R.string.plan_execution_sequence
-                    },
-                ),
-            )
+            catalog.items.isEmpty() && catalog.folders.isEmpty() -> R.string.plan_catalog_empty
+            catalog.location.searching || catalog.hasNextPage -> R.string.plan_catalog_results
+            else -> return
         }
-    val counts = names.groupingBy { it }.eachCount()
-    val positions = mutableMapOf<String, Int>()
-    return names.map { name ->
-        val count = counts.getValue(name)
-        val ordinal = positions.getOrDefault(name, 0) + 1
-        positions[name] = ordinal
-        if (count == 1) name else stringResource(R.string.plan_catalog_ordinal, name, ordinal, count)
-    }
+    Text(
+        stringResource(message, catalog.items.size + catalog.folders.size),
+        Modifier.semantics {
+            liveRegion = LiveRegionMode.Polite
+            testTag = "plan-catalog-status"
+        },
+    )
 }
+
+private fun PlanCatalogState.loadingMessage(): Int =
+    when {
+        items.isNotEmpty() -> R.string.plan_catalog_appending
+        location.searching -> R.string.plan_catalog_searching
+        else -> R.string.plan_catalog_loading
+    }
 
 internal fun catalogResultTag(id: LibraryTemplateId): String =
     "plan-catalog-${if (id is LibraryTemplateId.Activity) "activity" else "sequence"}-${id.value}"

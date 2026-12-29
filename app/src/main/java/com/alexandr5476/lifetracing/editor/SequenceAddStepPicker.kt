@@ -5,16 +5,12 @@ package com.alexandr5476.lifetracing.editor
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -26,14 +22,13 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.ui.components.CatalogTap
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
+import com.alexandr5476.lifetracing.ui.components.StepCatalogActions
+import com.alexandr5476.lifetracing.ui.components.StepCatalogPicker
 
 /** The dialog owns native focus; the controller's single-use offer owns insertion and pagination. */
 @Composable
@@ -67,122 +62,61 @@ internal fun SequenceAddStepPicker(
     LifeTracingAlertDialog(
         onDismissRequest = dismiss,
         title = {
-            locals { Text(stringResource(R.string.sequence_editor_pick_activity), Modifier.semantics { heading() }) }
+            locals { Text(stringResource(R.string.sequence_editor_pick_activity)) }
         },
         text = {
             locals {
                 // Track the focus of the choices separately from Cancel, the fallback landing target.
                 Column(focus.root) {
-                    Text(destination)
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 400.dp)) {
-                        itemsIndexed(state.availableActivities, key = {
-                            _,
-                            choice,
-                            ->
-                            choice.id.value
-                        }) { ordinal, choice ->
-                            val fact = choice.compactFact()
-                            val description =
-                                stringResource(
-                                    R.string.sequence_step_picker_choice,
-                                    ordinal + 1,
-                                    choice.name,
-                                    fact.spoken,
-                                    destination,
-                                )
-                            LifeTracingTextButton(
-                                onClick = {
-                                    lease.invoke {
-                                        controller.chooseStepInsertion(offer, choice.id)
-                                        closed()
-                                    }
-                                },
-                                modifier = editorFocusTarget(description).fillMaxWidth(),
-                            ) {
-                                Column(Modifier.fillMaxWidth()) {
-                                    Text(choice.name)
-                                    Text(fact.visible, style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        }
-                        if (state.activityPickerLoading) {
-                            item {
-                                Text(
-                                    stringResource(R.string.sequence_step_picker_loading),
-                                    Modifier.semantics {
-                                        liveRegion =
-                                            LiveRegionMode.Polite
-                                    },
-                                )
-                            }
-                        }
-                        if (!state.activityPickerLoading &&
-                            state.availableActivities.isEmpty() &&
-                            !state.activityPickerFailed
-                        ) {
-                            item {
-                                Text(stringResource(R.string.sequence_step_picker_empty))
-                            }
-                        }
-                        if (state.activityPickerFailed) {
-                            item {
-                                Text(
-                                    stringResource(R.string.sequence_step_picker_failure),
-                                    Modifier.semantics {
-                                        liveRegion =
-                                            LiveRegionMode.Polite
-                                    },
-                                )
-                                CompositionLocalProvider(
-                                    LocalEditorTargetExists provides {
-                                        controller.ownsStepInsertion(offer) &&
-                                            controller.state.value.activityPickerFailed
-                                    },
-                                ) {
-                                    LifeTracingTextButton(modifier = editorFocusTarget(), onClick = {
-                                        lease.invoke {
-                                            if (!controller.state.value.activityPickerFailed) return@invoke
-                                            if (state.availableActivities.isEmpty()) {
-                                                controller.loadActivityPicker()
-                                            } else {
-                                                controller.loadMoreStepInsertion(
-                                                    offer,
-                                                )
-                                            }
-                                        }
-                                    }) { Text(stringResource(R.string.sequence_editor_retry)) }
-                                }
-                            }
-                        }
-                        if (state.activityPickerCanLoadMore) {
-                            item {
-                                val cursor = state.availableActivities.lastOrNull()?.id
-                                key(cursor, state.activityPickerLoading) {
-                                    CompositionLocalProvider(
-                                        LocalEditorTargetExists provides {
-                                            controller.ownsStepInsertion(offer) &&
-                                                controller.state.value.availableActivities
+                    val catalog = state.stepCatalog
+                    StepCatalogPicker(
+                        catalog,
+                        StepCatalogActions(
+                            browse = { location ->
+                                lease.invoke { controller.browseStepInsertion(offer, location) }
+                            },
+                            nextPage = {
+                                lease.invoke {
+                                    if (controller.state.value.stepCatalog === catalog) {
+                                        if (catalog.page == null) {
+                                            controller.loadActivityPicker()
+                                        } else {
+                                            controller.loadMoreStepInsertion(
+                                                offer,
+                                                catalog.page.items
                                                     .lastOrNull()
-                                                    ?.id == cursor &&
-                                                controller.state.value.activityPickerLoading ==
-                                                state.activityPickerLoading
-                                        },
-                                    ) {
-                                        LifeTracingTextButton(
-                                            onClick = {
-                                                if (!state.activityPickerLoading) {
-                                                    lease.invoke {
-                                                        controller.loadMoreStepInsertion(offer, cursor)
-                                                    }
-                                                }
-                                            },
-                                            enabled = !state.activityPickerLoading,
-                                            modifier = editorFocusTarget().fillMaxWidth(),
-                                        ) { Text(stringResource(R.string.sequence_editor_load_more)) }
+                                                    ?.activityId,
+                                            )
+                                        }
                                     }
                                 }
-                            }
-                        }
+                            },
+                            destination = parentContext,
+                            retryTarget = { editorFocusTarget() },
+                        ),
+                        modifier = Modifier.heightIn(max = 400.dp),
+                    ) { choice, ordinal ->
+                        val fact = choice.compactFact()
+                        val description =
+                            stringResource(
+                                R.string.sequence_step_picker_choice,
+                                ordinal,
+                                choice.name,
+                                fact.spoken,
+                                destination,
+                            )
+                        CatalogTap(
+                            description,
+                            {
+                                lease.invoke {
+                                    if (controller.state.value.stepCatalog !== catalog) return@invoke
+                                    controller.chooseStepInsertion(offer, choice.activityId)
+                                    closed()
+                                }
+                            },
+                            editorFocusTarget(description).fillMaxWidth(),
+                            supportingText = fact.visible,
+                        )
                     }
                 }
             }

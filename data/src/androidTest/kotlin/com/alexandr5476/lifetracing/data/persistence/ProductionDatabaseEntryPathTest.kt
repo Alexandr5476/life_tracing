@@ -20,6 +20,7 @@ import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateSettings
+import com.alexandr5476.lifetracing.domain.CatalogRequest
 import com.alexandr5476.lifetracing.domain.CompletedHistoryQuery
 import com.alexandr5476.lifetracing.domain.CurrentZoneIdProvider
 import com.alexandr5476.lifetracing.domain.CustomFieldType
@@ -99,13 +100,13 @@ class ProductionDatabaseEntryPathTest {
     @Test
     fun unsupportedVersionRefusesRepeatedOpeningWithoutReplacingCommittedFacts() {
         createHistoricalV1(names[2])
-        val newerVersion = HISTORY_FIELDS_VERSION + 1
+        val newerVersion = HISTORY_REPLACEMENT_VERSION + 1
         independent(names[2], writable = true).use { it.version = newerVersion }
         val original = sourceState(names[2])
         repeat(2) {
             withDatabase(names[2]) { database ->
                 val failure = assertThrows(IllegalStateException::class.java) { database.openHelper.writableDatabase }
-                assertTrue(failure.message.orEmpty().contains("$newerVersion to $HISTORY_FIELDS_VERSION"))
+                assertTrue(failure.message.orEmpty().contains("$newerVersion to $HISTORY_REPLACEMENT_VERSION"))
             }
             assertEquals(original, sourceState(names[2]))
             assertSourceFacts(names[2], expectedVersion = newerVersion)
@@ -237,11 +238,11 @@ class ProductionDatabaseEntryPathTest {
                 assertEquals(authored.revision, target.revision)
                 assertEquals(authored.fields.single().id, target.mainValue?.fieldId)
                 assertEquals(12_345L, target.mainValue?.defaultNumberScaled)
-                val catalogItem = library.getReusableActivityCatalog(limit = 5).single()
-                assertEquals(authored.id, catalogItem.id)
-                assertEquals(authored.timerTarget, catalogItem.timerTarget)
-                assertEquals("km", catalogItem.mainValueUnit)
-                assertEquals(3, catalogItem.mainValueDisplayPrecision)
+                val catalogItem = library.stepChoices(CatalogRequest(limit = 5)).items.single()
+                assertEquals(authored.id, catalogItem.activityId)
+                assertEquals(authored.timerTarget, catalogItem.activityMetadata?.timerTarget)
+                assertEquals("km", catalogItem.mainValue?.unit)
+                assertEquals(3, catalogItem.mainValue?.displayPrecision)
                 assertNull(row.lastUsedAt)
             }
         }

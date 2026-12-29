@@ -121,6 +121,7 @@ private fun TransitionTime(clock: LiveClock?) {
 
 @Composable
 internal fun CurrentStep(
+    runtime: ActiveSequenceRuntime,
     occurrence: RuntimeOccurrence,
     activity: ActivityConfigSnapshot,
     clock: LiveClock?,
@@ -141,6 +142,7 @@ internal fun CurrentStep(
                     style = MaterialTheme.typography.labelMedium,
                 )
             }
+            StepStart(runtime, occurrence)
         }
         ItemHeading(activity.name, Modifier.semantics { contentDescription = identity })
         MainReadout(activity, clock, mainValue)

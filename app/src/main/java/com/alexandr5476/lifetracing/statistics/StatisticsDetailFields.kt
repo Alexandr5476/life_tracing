@@ -54,122 +54,84 @@ private fun FieldMetrics(
     admission: StatisticsActionAdmission,
 ) {
     val locale = LocalConfiguration.current.locales[0]
-    val metrics =
-        when (field) {
-            is StatisticsFieldDetail.Number -> numberMetrics(field.statistics, locale)
-            is StatisticsFieldDetail.Category -> {
-                val s = field.statistics
-                sampleMetrics(s.recordedCount, s.missingCount, s.relevantExecutionCount, s.coverage, locale) +
-                    (R.string.statistics_category_values to null)
-            }
-            is StatisticsFieldDetail.Text -> listOf(R.string.statistics_field_text to null)
-        }
-    for ((label, value) in metrics) {
-        val metricId =
-            if (label == R.string.statistics_detail_default_precision) R.string.statistics_detail_precision else label
-        val target = DetailFieldMetricKey(fieldKey, metricId)
+    for (metric in field.displayMetrics()) {
+        val target = DetailFieldMetricKey(fieldKey, metric)
         key(target) {
             val modifier = detailReadTarget(focus, target, admission, context)
             Text(
-                if (value == null) stringResource(label) else stringResource(label, value),
-                if (label == R.string.statistics_category_values) modifier.semantics { heading() } else modifier,
+                field.describe(metric, locale),
+                if (metric == FieldMetric.OPTIONS) modifier.semantics { heading() } else modifier,
             )
         }
     }
 }
 
 @Composable
-private fun numberMetrics(
-    statistics: NumberFieldStatistics,
+private fun StatisticsFieldDetail.describe(
+    metric: FieldMetric,
     locale: Locale,
-): List<Pair<Int, String>> {
-    val s = statistics.values
-    val unit = statistics.field.unit
-    val precision = statistics.field.displayPrecision
-    val unavailable = stringResource(R.string.statistics_unavailable)
-    return sampleMetrics(
-        statistics.recordedCount,
-        statistics.missingCount,
-        statistics.relevantExecutionCount,
-        statistics.coverage,
-        locale,
-    ) + numberMetadata(unit, precision) +
-        listOf(
-            R.string.statistics_number_total to
-                numberWithUnit(
-                    s.totalScaled
-                        .takeIf {
-                            s.sampleCount > 0
-                        }?.let { statisticsScaledInteger(it, locale) },
-                    unit,
-                    unavailable,
-                ),
-            R.string.statistics_number_average to
-                numberWithUnit(
-                    s.averageScaled?.let { statisticsScaledExact(it, precision, locale) },
-                    unit,
-                    unavailable,
-                ),
-            R.string.statistics_number_median to
-                numberWithUnit(s.medianScaled?.let { statisticsScaledExact(it, precision, locale) }, unit, unavailable),
-            R.string.statistics_number_minimum to
-                numberWithUnit(
-                    s.minimumScaled?.let { statisticsScaledInteger(BigInteger.valueOf(it), locale) },
-                    unit,
-                    unavailable,
-                ),
-            R.string.statistics_number_maximum to
-                numberWithUnit(
-                    s.maximumScaled?.let { statisticsScaledInteger(BigInteger.valueOf(it), locale) },
-                    unit,
-                    unavailable,
-                ),
-        )
+): String =
+    when (this) {
+        is StatisticsFieldDetail.Text -> stringResource(metric.label)
+        is StatisticsFieldDetail.Category ->
+            when (metric) {
+                FieldMetric.OPTIONS -> stringResource(metric.label)
+                else -> sampleMetric(metric, statistics.coverage, statistics.missingCount, locale)
+            }
+        is StatisticsFieldDetail.Number ->
+            when (metric) {
+                FieldMetric.COVERAGE, FieldMetric.MISSING ->
+                    sampleMetric(metric, statistics.coverage, statistics.missingCount, locale)
+                FieldMetric.UNIT -> stringResource(metric.label, requireNotNull(field.unit))
+                FieldMetric.PRECISION -> {
+                    val precision = field.displayPrecision
+                    val label = if (precision == null) R.string.statistics_detail_default_precision else metric.label
+                    stringResource(label, (precision ?: DETAIL_NUMBER_STORAGE_SCALE).toString())
+                }
+                else -> stringResource(metric.label, statistics.quantity(metric, locale))
+            }
+    }
+
+@Composable
+private fun sampleMetric(
+    metric: FieldMetric,
+    coverage: CountRatio,
+    missing: Long,
+    locale: Locale,
+): String {
+    val value =
+        when (metric) {
+            FieldMetric.COVERAGE -> ratioText(coverage, locale)
+            FieldMetric.MISSING -> statisticsCount(missing, locale)
+            else -> error("Not a field sample count")
+        }
+    return stringResource(metric.label, value)
 }
 
-private fun numberMetadata(
-    unit: String?,
-    precision: Int?,
-): List<Pair<Int, String>> =
-    buildList {
-        if (!unit.isNullOrBlank()) add(R.string.statistics_detail_unit to unit)
-        val label =
-            if (precision ==
-                null
-            ) {
-                R.string.statistics_detail_default_precision
-            } else {
-                R.string.statistics_detail_precision
-            }
-        add(label to (precision ?: DETAIL_NUMBER_STORAGE_SCALE).toString())
-    }
-
 @Composable
-private fun numberWithUnit(
-    value: String?,
-    unit: String?,
-    unavailable: String,
-): String =
-    when {
-        value == null -> unavailable
-        unit.isNullOrBlank() -> value
-        else -> stringResource(R.string.statistics_detail_number_unit, value, unit)
-    }
-
-@Composable
-private fun sampleMetrics(
-    recorded: Long,
-    missing: Long,
-    relevant: Long,
-    coverage: CountRatio,
+private fun NumberFieldStatistics.quantity(
+    metric: FieldMetric,
     locale: Locale,
-): List<Pair<Int, String>> =
-    listOf(
-        R.string.statistics_detail_relevant to statisticsCount(relevant, locale),
-        R.string.statistics_field_recorded to statisticsCount(recorded, locale),
-        R.string.statistics_field_missing to statisticsCount(missing, locale),
-        R.string.statistics_field_coverage to ratioText(coverage, locale),
-    )
+): String {
+    val precision = field.displayPrecision
+    val value =
+        when (metric) {
+            FieldMetric.TOTAL ->
+                values.totalScaled.takeIf { values.sampleCount > 0 }?.let {
+                    statisticsScaledInteger(
+                        it,
+                        locale,
+                    )
+                }
+            FieldMetric.AVERAGE -> values.averageScaled?.let { statisticsScaledExact(it, precision, locale) }
+            FieldMetric.MEDIAN -> values.medianScaled?.let { statisticsScaledExact(it, precision, locale) }
+            FieldMetric.MINIMUM -> values.minimumScaled?.let { statisticsScaledInteger(BigInteger.valueOf(it), locale) }
+            FieldMetric.MAXIMUM -> values.maximumScaled?.let { statisticsScaledInteger(BigInteger.valueOf(it), locale) }
+            else -> error("Not a numeric field quantity")
+        } ?: return stringResource(R.string.statistics_unavailable)
+    val unit = field.unit
+    return if (unit.isNullOrBlank()) value else stringResource(R.string.statistics_detail_number_unit, value, unit)
+}
 
 @Composable
 internal fun CategoryContent(
@@ -197,7 +159,6 @@ internal fun CategoryContent(
         stringResource(
             R.string.statistics_category_recorded_share,
             label,
-            statisticsCount(option.count, locale),
             ratioText(option.recordedShare, locale),
         ),
         detailReadTarget(focus, row.key, admission, context)

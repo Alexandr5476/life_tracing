@@ -5,7 +5,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.alexandr5476.lifetracing.domain.ActivityExecutionId
-import com.alexandr5476.lifetracing.domain.CompletedActivityGroup
 import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.CompletedHistoryRoot
 
@@ -13,12 +12,10 @@ internal class DayGroups(
     selected: MutableState<List<String>>,
     open: MutableState<List<String>>,
     pending: MutableState<String?>,
-    editingGroup: MutableState<CompletedActivityGroup?>,
 ) {
     var selectedIds by selected
     var openIds by open
     var pendingId by pending
-    var editing by editingGroup
     var rejected by mutableStateOf(false)
     val selecting: Boolean get() = selectedIds.isNotEmpty() || pendingId != null
 

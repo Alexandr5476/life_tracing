@@ -5,18 +5,49 @@ package com.alexandr5476.lifetracing.ui.components
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.intl.Locale
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.isSpecified
 import com.alexandr5476.lifetracing.ui.theme.spacing
+
+/** The app language can differ from Android's default. Keep the original string for speech and search. */
+@Composable
+internal fun TextStyle.readableWords(): TextStyle {
+    val language = LocalConfiguration.current.locales[0].toLanguageTag()
+    return remember(this, language) {
+        copy(
+            localeList = LocaleList(Locale(language)),
+            lineBreak = LineBreak.Paragraph,
+            hyphens = Hyphens.Auto,
+        )
+    }
+}
+
+/** Fixed titles and titles that scroll with a long form use the same visual and accessibility role. */
+@Composable
+internal fun DialogHeading(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Box(modifier.semantics(mergeDescendants = true) { heading() }) {
+        ProvideTextStyle(MaterialTheme.typography.headlineSmall.readableWords(), content)
+    }
+}
 
 /** Navigation and focus belong to the host. A heading alone has no click action. */
 @Composable
@@ -45,7 +76,7 @@ private fun Heading(
     modifier: Modifier = Modifier,
     color: Color = Color.Unspecified,
 ) {
-    Text(title, modifier.semantics { heading() }, style = style, color = color)
+    Text(title, modifier.semantics { heading() }, style = style.readableWords(), color = color)
 }
 
 /**

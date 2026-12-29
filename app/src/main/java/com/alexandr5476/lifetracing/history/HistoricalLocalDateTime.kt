@@ -45,6 +45,21 @@ internal fun Instant.toHistoricalLocalDateTime(zone: ZoneId): HistoricalLocalDat
     )
 }
 
+/** Re-entering the displayed second restores the exact stored instant and its side of a DST fold. */
+internal fun Instant.restoredSecond(
+    text: String,
+    zone: ZoneId,
+): HistoricalLocalDateTime? {
+    if ('.' in text) return null
+    val local =
+        try {
+            LocalDateTime.parse(text.trim().replace(' ', 'T'), HISTORICAL_DATE_TIME_FORMATTER)
+        } catch (_: DateTimeParseException) {
+            return null
+        }
+    return if (local == atZone(zone).toLocalDateTime().withNano(0)) toHistoricalLocalDateTime(zone) else null
+}
+
 internal fun resolveHistoricalLocalDateTime(
     text: String,
     zone: ZoneId,

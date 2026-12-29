@@ -95,6 +95,66 @@ class ActivityHistoryCorrectionAccessibilityTest {
     }
 
     @Test
+    fun openingMeasuredHistoryKeepsKeyboardFocusAtTheHeadingBeforeReplacementAndAfterDiscard() {
+        val read = CompletableDeferred<ActivityHistoryDetail>()
+        val editor =
+            ActivityHistoryMutationController(
+                scope,
+                detail().root.executionId,
+                { read.await() },
+                { _, _, _ -> error("No edit command") },
+                { _, _, _ -> error("No delete command") },
+                replacements = HistoryReplacementSource({ error("No catalog read") }) { error("No change") },
+            )
+        controllers += editor
+        show(editor)
+        keyboard.enter()
+        val heading = compose.onNodeWithTag("history-heading")
+        keyboard.awaitFocus(heading)
+        read.complete(detail())
+        compose.waitUntil(5_000) { editor.state.value.draft != null }
+        compose.onNodeWithTag("history-replace").assertIsEnabled()
+        keyboard.awaitFocus(heading)
+        heading.performKeyInput { pressKey(Key.Tab) }
+        compose.onNodeWithTag("history-replace").assertIsFocused()
+        input("history-correction-comment", "Not saved")
+        val cancel = compose.onNodeWithTag("history-correction-cancel")
+        cancel.performSemanticsAction(SemanticsActions.RequestFocus)
+        keyboard.awaitFocus(cancel)
+        cancel.performKeyInput { pressKey(Key.Enter) }
+        keyboard.awaitFocus(heading)
+        compose.onNodeWithTag("history-delete").assertIsEnabled()
+        assertFalse(editor.state.value.unsavedChanges)
+    }
+
+    @Test
+    fun onlyRealEditsOfferSaveAndDiscardIncludingInvalidInput() {
+        val editor = controller(correct = { error("No writes while editing") })
+        show(editor)
+        compose.waitUntil(5_000) { editor.state.value.draft != null }
+        val save = compose.onNodeWithTag("history-correction-save")
+        val discard = compose.onNodeWithTag("history-correction-cancel")
+        save.assertDoesNotExist()
+        discard.assertDoesNotExist()
+        compose.onNodeWithTag("history-delete").assertIsEnabled()
+        input("history-correction-comment", "Changed")
+        compose.onNodeWithTag("history-delete").assertDoesNotExist()
+        compose.runOnIdle { editor.dispatch(ActivityHistoryMutationAction.RequestDelete) }
+        assertFalse(editor.state.value.deleteConfirmation)
+        save.assertIsEnabled()
+        discard.assertIsEnabled()
+        input("history-correction-comment", detail().root.shortComment.orEmpty())
+        save.assertDoesNotExist()
+        discard.assertDoesNotExist()
+        input("history-correction-field-number", "invalid")
+        discard.assertIsEnabled()
+        click("history-correction-cancel")
+        save.assertDoesNotExist()
+        discard.assertDoesNotExist()
+        assertEquals(0L, editor.state.value.refreshGeneration)
+    }
+
+    @Test
     fun setTextReturnsFalseForUnavailableCorrectionAndTrueForRepeatedCurrentEditsInBothTrees() {
         val gate = CompletableDeferred<Unit>()
         val writes = AtomicInteger()
@@ -120,7 +180,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
                 }
             }
         }
-        compose.onNodeWithTag("history-correction-save").assertExists()
+        compose.onNodeWithTag("history-correction-comment").assertExists()
         val tags =
             listOf(
                 "history-correction-started",
@@ -201,7 +261,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
         val controller = controller()
         show(controller)
         keyboard.enter()
-        compose.onNodeWithTag("history-correction-save").assertExists()
+        compose.onNodeWithTag("history-correction-comment").assertExists()
         val heading = compose.onNodeWithTag("history-heading")
         keyboard.awaitFocus(heading)
         heading.performKeyInput { pressKey(Key.Tab) }
@@ -273,7 +333,8 @@ class ActivityHistoryCorrectionAccessibilityTest {
             controller.state.value.draft
                 ?.shortComment,
         )
-        compose.onNodeWithTag("history-correction-save").revealInViewport().assertIsDisplayed()
+        compose.onNodeWithTag("history-correction-save").assertDoesNotExist()
+        compose.onNodeWithTag("history-delete").revealInViewport().assertIsEnabled()
     }
 
     @Test
@@ -343,7 +404,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
             }
         val controller = controller(original)
         show(controller)
-        compose.onNodeWithTag("history-correction-save").assertExists()
+        compose.onNodeWithTag("history-correction-comment").assertExists()
         compose.onNodeWithTag("history-correction-started-offset-0").revealInViewport().assertIsSelected()
         compose.onNodeWithTag("history-correction-completed-offset-1").revealInViewport().assertIsSelected()
         input("history-correction-started", "2026-10-25 02:20:00.123")
@@ -402,7 +463,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
         val session = ActivityHistoryMutationRouteSession(original.root.executionId, controller)
         val appearance = mutableStateOf(PrimaryWorkflowAppearance.EnglishMinimum)
         compose.setContent { appearance.value.Content { ActivityHistoryDetailRoute(session, {}, {}, {}) } }
-        compose.onNodeWithTag("history-correction-save").assertExists()
+        compose.onNodeWithTag("history-correction-comment").assertExists()
         compose.onNodeWithTag("history-correction-started-offset-0").revealInViewport().assertIsSelected()
         compose.onNodeWithTag("history-correction-completed-offset-1").revealInViewport().assertIsSelected()
         input("history-correction-started", "2024-03-10 02:30")
@@ -449,7 +510,8 @@ class ActivityHistoryCorrectionAccessibilityTest {
                 }, {}, {}, visible.value, { visible.value })
             }
         }
-        compose.onNodeWithTag("history-correction-save").assertExists()
+        compose.onNodeWithTag("history-correction-comment").assertExists()
+        input("history-correction-comment", "Edited")
         val edit =
             compose
                 .onNodeWithTag(
@@ -472,7 +534,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
             selected.value = second
             visible.value = true
         }
-        compose.onNodeWithTag("history-correction-save").assertExists()
+        compose.onNodeWithTag("history-correction-comment").assertExists()
         val draft = second.state.value.draft
         compose.runOnIdle {
             edit(AnnotatedString("wrong target"))
@@ -487,7 +549,8 @@ class ActivityHistoryCorrectionAccessibilityTest {
         val writes = AtomicInteger()
         val controller = controller(overlap = true, correct = { writes.incrementAndGet() })
         show(controller)
-        compose.onNodeWithTag("history-correction-save").assertExists()
+        compose.onNodeWithTag("history-correction-comment").assertExists()
+        input("history-correction-comment", "Edited")
         click("history-correction-save")
         compose.waitUntil(5_000) { controller.state.value.overlapWarning }
         val oldProceed =
@@ -548,7 +611,8 @@ class ActivityHistoryCorrectionAccessibilityTest {
                 )
             }
         }
-        compose.onNodeWithTag("history-correction-save").assertExists()
+        compose.onNodeWithTag("history-correction-comment").assertExists()
+        input("history-correction-comment", "Edited")
         click("history-correction-save")
         compose.waitUntil(5_000) { controller.state.value.isMutating }
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
@@ -577,7 +641,8 @@ class ActivityHistoryCorrectionAccessibilityTest {
                 throw ConcurrentModificationException()
             })
         show(controller)
-        compose.onNodeWithTag("history-correction-save").assertExists()
+        compose.onNodeWithTag("history-correction-comment").assertExists()
+        input("history-correction-comment", "Edited")
         click("history-correction-save")
         compose.waitUntil(5_000) { controller.state.value.load is HistoryDetailLoad.Unavailable }
         assertNull(controller.state.value.draft)
@@ -637,7 +702,8 @@ class ActivityHistoryCorrectionAccessibilityTest {
                 }
             }
         }
-        compose.onNodeWithTag("history-correction-save").assertExists()
+        compose.onNodeWithTag("history-correction-comment").assertExists()
+        input("history-correction-comment", "Edited")
         keyboard.enter()
         for (locale in listOf("en", "ru")) {
             for (size in 0..1) {
@@ -686,7 +752,8 @@ class ActivityHistoryCorrectionAccessibilityTest {
                 LifeTracingTheme { ActivityHistoryDetailRoute(session, {}, {}, {}) }
             }
         }
-        compose.onNodeWithTag("history-correction-save").assertExists()
+        compose.onNodeWithTag("history-correction-comment").assertExists()
+        input("history-correction-comment", "Edited")
         val save =
             compose
                 .onNodeWithTag(
@@ -727,7 +794,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
         val writes = mutableListOf<ActivityHistoryCorrection>()
         val controller = controller(initial, correct = { writes += it })
         show(controller)
-        compose.onNodeWithTag("history-correction-save").assertExists()
+        compose.onNodeWithTag("history-correction-comment").assertExists()
         compose.onNodeWithTag("history-correction-option-first").revealInViewport().assertExists()
         compose.onNodeWithTag("history-correction-field-category-missing").assertDoesNotExist()
         // Exercise a legacy request to restore a category with no retained option. The UI no longer offers it.

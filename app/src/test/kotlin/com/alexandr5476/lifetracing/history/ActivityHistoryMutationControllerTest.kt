@@ -26,6 +26,33 @@ import java.time.ZoneOffset
 
 class ActivityHistoryMutationControllerTest : ActivityHistoryMutationTestFixture() {
     @Test
+    fun groupRejectsIndividualTimeAndDeleteCommandsAndDoesNotWarnAboutItsOwnMembers() =
+        runBlocking {
+            val group = detail().copy(isGroup = true)
+            val fixture = fixture(group, overlaps = { _, _, _ -> true })
+            fixture.awaitLoaded()
+            val controller = fixture.controller
+            controller.enterEditor()
+            val initial = requireNotNull(controller.state.value.draft)
+            controller.dispatch(ActivityHistoryMutationAction.RequestDelete)
+            assertFalse(controller.state.value.deleteConfirmation)
+            controller.dispatch(ActivityHistoryMutationAction.ConfirmDelete)
+            assertEquals(0, fixture.deleteAttempts)
+            controller.dispatch(ActivityHistoryMutationAction.EditStarted("2000-01-01T00:00"))
+            controller.dispatch(ActivityHistoryMutationAction.EditCompleted("2000-01-01T01:00"))
+            assertEquals(initial, controller.state.value.draft)
+            controller.dispatch(ActivityHistoryMutationAction.EditComment("One group"))
+            controller.dispatch(ActivityHistoryMutationAction.Save)
+            fixture.awaitRefresh()
+            assertTrue(fixture.overlapCalls.isEmpty())
+            assertEquals("One group", fixture.corrections.single().shortComment)
+            val time = fixture.corrections.single().time as ActivityHistoryTimeCorrection.Timed
+            assertEquals(group.root.startedAt, time.startedAt)
+            assertEquals(group.root.completedAt, time.completedAt)
+            fixture.close()
+        }
+
+    @Test
     fun completedPlanEditsOnlyActualValuesAndComment() =
         runBlocking {
             val initial = detail(planEntryId = PlanEntryId("plan"))

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,10 +28,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.data.persistence.PreviewRepository
-import com.alexandr5476.lifetracing.domain.ActivityExecutionId
-import com.alexandr5476.lifetracing.domain.ActivityHistoryItem
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
-import com.alexandr5476.lifetracing.domain.CompletedActivityGroup
 import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.GroupActivityDraft
 import com.alexandr5476.lifetracing.domain.GroupRestriction
@@ -45,10 +41,8 @@ import com.alexandr5476.lifetracing.ui.components.DisclosureIndicator
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.RecordDialog
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
@@ -209,7 +203,7 @@ private fun GroupActivityPicker(
             onClick = { creator.creating = true },
         ) { Text(stringResource(R.string.group_create_activity)) }
         HistoryActivityPicker(
-            { query, offset -> withContext(Dispatchers.IO) { repo.groupActivities.choices(query, offset) } },
+            { request -> withContext(Dispatchers.IO) { repo.groupActivities.choices(request) } },
             { id -> withContext(Dispatchers.IO) { repo.groupActivities.prepare(ActivityTemplateId(id)) } },
             { creator.chosen = it },
         )
@@ -253,52 +247,4 @@ private fun RecordSubmission.GroupDialog(
             )
         }
     }
-}
-
-@Composable
-internal fun GroupDetailsEditor(
-    repo: PreviewRepository,
-    group: CompletedActivityGroup,
-    onDismiss: () -> Unit,
-    onSaved: () -> Unit,
-) {
-    val submission = rememberRecordSubmission(R.string.group_edit_failed, onSaved)
-    var item by retain(group.id) { mutableStateOf<ActivityHistoryItem?>(null) }
-    LaunchedEffect(group.id) {
-        if (item != null) return@LaunchedEffect
-        try {
-            item = withContext(Dispatchers.IO) { requireNotNull(repo.groupDetails(ActivityExecutionId(group.id))) }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            submission.failed = true
-        }
-    }
-    val loaded = item
-    val draft =
-        retain(loaded) {
-            ActivityFactsDraft(loaded?.snapshot?.shortComment, loaded?.execution?.values.orEmpty())
-        }
-    submission
-        .GroupDialog(
-            loaded?.snapshot?.name ?: group.name,
-            R.string.manual_history_cancel,
-            onDismiss,
-            confirm = {
-                LifeTracingTextButton(
-                    enabled = loaded != null && !submission.saving && draft.valid,
-                    onClick = {
-                        val values = draft.values
-                        val note = draft.comment
-                        submission.submitWrite { repo.saveGroupDetails(requireNotNull(loaded), note, values) }
-                    },
-                ) { Text(stringResource(R.string.activity_editor_done)) }
-            },
-        ) {
-            if (loaded != null) {
-                draft.Inputs(loaded.snapshot, !submission.saving)
-            } else if (!submission.failed) {
-                Text(stringResource(R.string.group_loading))
-            }
-        }
 }

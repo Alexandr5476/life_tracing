@@ -2,8 +2,10 @@ package com.alexandr5476.lifetracing.history
 
 import com.alexandr5476.lifetracing.domain.ActivityTemplate
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
-import com.alexandr5476.lifetracing.domain.ReusableActivityCatalogItem
+import com.alexandr5476.lifetracing.domain.LibraryTemplateId
+import com.alexandr5476.lifetracing.domain.PlanActivityRowMetadata
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -37,13 +39,13 @@ class ManualActivityEntryAdmissionTest {
         var current = ManualActivityEntryState(catalog = ManualEntryLoad.Content(listOf(first)))
         val actions = mutableListOf<ManualActivityEntryAction>()
         val old = ManualEntryAdmission(current, { current }, { true }, actions::add)
-        val select = old.action(ManualActivityEntryAction.Select(first.id))
+        val select = old.action(ManualActivityEntryAction.Select(first.activityId))
         current = current.copy(catalog = ManualEntryLoad.Content(listOf(second)))
         select()
         assertEquals(emptyList<ManualActivityEntryAction>(), actions)
         val visible = ManualEntryAdmission(current, { current }, { true }, actions::add)
-        visible.action(ManualActivityEntryAction.Select(second.id))()
-        assertEquals(listOf(ManualActivityEntryAction.Select(second.id)), actions)
+        visible.action(ManualActivityEntryAction.Select(second.activityId))()
+        assertEquals(listOf(ManualActivityEntryAction.Select(second.activityId)), actions)
     }
 
     @Test
@@ -116,14 +118,10 @@ class ManualActivityEntryAdmissionTest {
     }
 
     private fun item(id: String) =
-        ReusableActivityCatalogItem(
-            ActivityTemplateId(id),
+        TemplateChoice(
+            LibraryTemplateId.Activity(ActivityTemplateId(id)),
             "Same",
-            TimeTrackingMode.STOPWATCH,
             null,
-            null,
-            null,
-            null,
-            null,
+            PlanActivityRowMetadata(TimeTrackingMode.STOPWATCH, null),
         )
 }

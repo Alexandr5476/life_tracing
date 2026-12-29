@@ -164,6 +164,15 @@ internal class HistoryFocus {
     var recovering = false
     var landingPending by mutableStateOf(true)
 
+    /** An explicit navigation target supersedes recovery from the previous surface. */
+    fun landOn(target: FocusRequester): Boolean {
+        if (!target.requestFocus()) return false
+        removed = null
+        awaitingRead = false
+        landingPending = false
+        return true
+    }
+
     fun needsRecovery(loading: Boolean): Boolean = removed != null || awaitingRead && !loading
 }
 

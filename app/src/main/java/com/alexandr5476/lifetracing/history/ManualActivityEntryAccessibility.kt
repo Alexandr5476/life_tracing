@@ -87,11 +87,17 @@ internal class ManualEntryAdmission(
                     state.draftVersion == expected.draftVersion &&
                     state.catalog === expected.catalog &&
                     (
-                        (state.catalog as? ManualEntryLoad.Content)?.value?.any { it.id == action.id } == true ||
+                        (state.catalog as? ManualEntryLoad.Content)?.value?.any {
+                            it.activityId == action.id
+                        } == true ||
                             state.selectedTemplateId == action.id &&
                             (state.selected as? ManualEntryLoad.Failure)?.issue ==
                             ManualEntryIssue.TEMPLATE_READ_FAILURE
                     )
+            is ManualActivityEntryAction.Browse ->
+                selection &&
+                    state.publicationVersion == expected.publicationVersion &&
+                    state.catalog === expected.catalog
             ManualActivityEntryAction.RetryCatalog ->
                 state.catalog === expected.catalog &&
                     state.catalog is ManualEntryLoad.Failure

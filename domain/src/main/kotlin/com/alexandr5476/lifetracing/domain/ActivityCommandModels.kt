@@ -83,6 +83,7 @@ data class ActivityHistoryCorrection(
     val eventZoneId: ZoneId,
     val values: List<ActivityExecutionFieldValue>,
     val shortComment: String?,
+    val replacement: ActivityConfigSnapshot? = null,
 )
 
 data class ActivityHistoryItem(

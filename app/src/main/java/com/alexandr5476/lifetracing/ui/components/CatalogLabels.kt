@@ -5,6 +5,7 @@ import androidx.compose.ui.res.stringResource
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
+import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 
 /** Controls that already name their target only need the type and position to disambiguate namesakes. */
 internal data class CatalogLabels(
@@ -35,3 +36,13 @@ internal fun LibraryTrackable.startOptionsLabel() =
         if (id is LibraryTemplateId.Sequence) R.string.launcher_sequence_options_for else R.string.launcher_options_for,
         name,
     )
+
+/** Prefer the kind of measurement to a redundant Activity caption. */
+@Composable
+internal fun LibraryTrackable.catalogSummary(): String =
+    when (timeTrackingMode) {
+        TimeTrackingMode.STOPWATCH -> stringResource(R.string.activity_editor_stopwatch)
+        TimeTrackingMode.TIMER -> stringResource(R.string.activity_editor_timer)
+        TimeTrackingMode.NO_LIVE_TRACKING -> stringResource(R.string.history_no_live)
+        null -> kindLabel()
+    }

@@ -48,8 +48,13 @@ internal class PinnedOrder(
 internal fun LibraryContents.catalogItems(
     folder: FolderId?,
     order: PinnedOrder,
+): List<LibraryTrackable> = (activities + sequences).catalogItems(folder, order)
+
+internal fun List<LibraryTrackable>.catalogItems(
+    folder: FolderId?,
+    order: PinnedOrder,
 ): List<LibraryTrackable> =
-    (activities + sequences).catalogMatches(order.filter).filter {
+    catalogMatches(order.filter).filter {
         // The folder query already scopes its rows to direct descendants. Pins stay visible there.
         folder != null || (it.folderId == null && it.pinnedRank == null && !order.contains(it.id))
     }

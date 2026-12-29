@@ -331,25 +331,13 @@ class StatisticsSeriesDetailScreenTest {
         compose
             .scrollToText(compose.activity.getString(R.string.statistics_number_total, "0 kg"))
             .assertIsDisplayed()
-        compose
-            .scrollToText(
-                compose.activity.getString(R.string.statistics_number_average, "0.00 kg"),
-            ).assertIsDisplayed()
-        compose
-            .scrollToText(
-                compose.activity.getString(R.string.statistics_number_median, "0.00 kg"),
-            ).assertIsDisplayed()
-        compose
-            .scrollToText(
-                compose.activity.getString(R.string.statistics_number_minimum, "0 kg"),
-            ).assertIsDisplayed()
-        compose
-            .scrollToText(
-                compose.activity.getString(R.string.statistics_number_maximum, "0 kg"),
-            ).assertIsDisplayed()
-        compose
-            .scrollToText(compose.activity.getString(R.string.statistics_field_recorded, "1"))
-            .assertIsDisplayed()
+        // A single recorded zero still has a sum. There is no distribution to repeat four times.
+        for (label in listOf(R.string.statistics_number_average, R.string.statistics_number_median)) {
+            compose.onNodeWithText(compose.activity.getString(label, "0.00 kg")).assertDoesNotExist()
+        }
+        for (label in listOf(R.string.statistics_number_minimum, R.string.statistics_number_maximum)) {
+            compose.onNodeWithText(compose.activity.getString(label, "0 kg")).assertDoesNotExist()
+        }
         compose
             .scrollToText(compose.activity.getString(R.string.statistics_field_missing, "1"))
             .assertIsDisplayed()
@@ -361,9 +349,6 @@ class StatisticsSeriesDetailScreenTest {
                 ),
             ).assertIsDisplayed()
         compose
-            .scrollToText(compose.activity.getString(R.string.statistics_field_recorded, "0"))
-            .assertIsDisplayed()
-        compose
             .scrollToText(compose.activity.getString(R.string.statistics_field_missing, "2"))
             .assertIsDisplayed()
         compose
@@ -374,17 +359,14 @@ class StatisticsSeriesDetailScreenTest {
                 ),
             ).assertIsDisplayed()
         val unavailable = compose.activity.getString(R.string.statistics_unavailable)
-        listOf(
-            R.string.statistics_number_total,
-            R.string.statistics_number_average,
-            R.string.statistics_number_median,
-            R.string.statistics_number_minimum,
-            R.string.statistics_number_maximum,
-        ).forEach { resource ->
-            compose
-                .scrollToText(compose.activity.getString(resource, unavailable))
-                .assertIsDisplayed()
-        }
+        compose
+            .scrollToText(
+                compose.activity.getString(R.string.statistics_number_total, unavailable),
+            ).assertIsDisplayed()
+        compose
+            .onNodeWithText(
+                compose.activity.getString(R.string.statistics_number_average, unavailable),
+            ).assertDoesNotExist()
 
         compose.runOnIdle {
             detailState.value =
@@ -402,7 +384,10 @@ class StatisticsSeriesDetailScreenTest {
         compose
             .scrollToText(compose.activity.getString(R.string.statistics_field_text))
             .assertIsDisplayed()
-        compose.onNodeWithText(compose.activity.getString(R.string.statistics_field_recorded, "1")).assertDoesNotExist()
+        compose
+            .onNodeWithText(
+                compose.activity.getString(R.string.statistics_field_coverage, ratio("1", "2", 0.5)),
+            ).assertDoesNotExist()
         compose.onNodeWithText(compose.activity.getString(R.string.statistics_number_total, "0")).assertDoesNotExist()
     }
 
@@ -573,7 +558,7 @@ class StatisticsSeriesDetailScreenTest {
             ).assertIsDisplayed()
         compose
             .scrollToText(
-                compose.activity.getString(R.string.statistics_category_recorded_share, value.displayLabel, "0", ratio),
+                compose.activity.getString(R.string.statistics_category_recorded_share, value.displayLabel, ratio),
             ).assertIsDisplayed()
     }
 

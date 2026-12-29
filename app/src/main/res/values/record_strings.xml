@@ -1,4 +1,5 @@
 <resources>
+    <string name="timeline_marker">•</string>
     <string name="record_hours">%1$,d\u00a0h</string>
     <string name="record_minutes">%1$d\u00a0min</string>
     <string name="record_seconds">%1$d\u00a0s</string>
@@ -45,7 +46,6 @@
     <string name="group_loading">Loading all group members…</string>
     <string name="timeline_check_times">Review the edited intervals to calculate the duration.</string>
     <string name="sequence_elapsed_format">Minutes or H:MM:SS</string>
-    <string name="group_edit_failed">Could not load or save this group. Reopen it to check the current values.</string>
     <string name="entry_precision">Decimal places: %1$d</string>
     <string name="runtime_previous">Previous step</string>
     <string name="runtime_switch">Switch</string>
@@ -57,4 +57,8 @@
     <string name="runtime_done">Done</string>
     <string name="runtime_back">Back</string>
     <string name="live_draft_stale">The active activity has changed. These edits are still here for reference and cannot be saved.</string>
+    <string name="catalog_up">Go to parent folder</string>
+    <string name="history_replace">Replace</string>
+    <string name="history_replace_would_lose_time">This record has a measured duration. Choose a stopwatch or timer to keep its times and pauses.</string>
+    <string name="history_replace_missing_time">This record has no start time. Choose an activity without time tracking.</string>
 </resources>

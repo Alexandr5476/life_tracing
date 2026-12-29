@@ -67,10 +67,7 @@ internal fun TemporalInput(
         enabled = enabled,
         modifier = modifier.fillMaxWidth().calendarTextAction(enabled, optional, part, validation, acceptText),
     ) {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
-            ProvideTextStyle(MaterialTheme.typography.labelMedium) { label() }
-            TemporalValue(parsed, part, minutePrecision)
-        }
+        TemporalContent(parsed, part, minutePrecision, label)
     }
     supportingText?.invoke()
     val chosen = selection ?: return
@@ -124,6 +121,31 @@ private fun rememberPickerSelection(
             },
         )
     return rememberSaveable(owner, saver = saver) { mutableStateOf<LocalDateTime?>(null) }
+}
+
+@Composable
+internal fun ReadOnlyMoment(
+    time: TemporalAccessor,
+    label: String,
+) {
+    LifeTracingReadOnlyOutline(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+        TemporalContent(time, TemporalPart.MOMENT, false) {
+            Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun TemporalContent(
+    time: TemporalAccessor?,
+    part: TemporalPart,
+    minutesOnly: Boolean,
+    label: @Composable () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
+        ProvideTextStyle(MaterialTheme.typography.labelMedium) { label() }
+        TemporalValue(time, part, minutesOnly)
+    }
 }
 
 @Composable

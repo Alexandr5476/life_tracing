@@ -13,6 +13,7 @@ import com.alexandr5476.lifetracing.data.persistence.PlanRepository
 import com.alexandr5476.lifetracing.data.persistence.TemplateAuthoringRepository
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.CancelledPlanPage
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.PlanSchedule
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.WeekPlanQuery
@@ -101,7 +102,7 @@ class MainActivityPlanVisibilityTest {
                     }
                     result
                 },
-                { _, _, _ -> emptyList() },
+                { CatalogPage() },
                 { CancelledPlanPage(emptyList(), false) },
                 {},
                 zoneId = { zone },

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -79,7 +78,9 @@ import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorController
 import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorTarget
 import com.alexandr5476.lifetracing.editor.EmbeddedActivityEditor
 import com.alexandr5476.lifetracing.editor.SaveToLibrarySwitch
+import com.alexandr5476.lifetracing.editor.compactFact
 import com.alexandr5476.lifetracing.ui.DurationMetric
+import com.alexandr5476.lifetracing.ui.components.CatalogTap
 import com.alexandr5476.lifetracing.ui.components.CompletedContent
 import com.alexandr5476.lifetracing.ui.components.ConfirmationReview
 import com.alexandr5476.lifetracing.ui.components.FieldEdits
@@ -102,6 +103,8 @@ import com.alexandr5476.lifetracing.ui.components.RecordStyle
 import com.alexandr5476.lifetracing.ui.components.RecordedResult
 import com.alexandr5476.lifetracing.ui.components.SnapshotInput
 import com.alexandr5476.lifetracing.ui.components.SnapshotValueEditor
+import com.alexandr5476.lifetracing.ui.components.StepCatalogActions
+import com.alexandr5476.lifetracing.ui.components.StepCatalogPicker
 import com.alexandr5476.lifetracing.ui.components.caption
 import com.alexandr5476.lifetracing.ui.components.contextKey
 import com.alexandr5476.lifetracing.ui.components.readingFocus
@@ -204,6 +207,7 @@ private fun ExpandedSequenceContent(
                 var edit by remember(runtime?.execution?.id) { mutableStateOf(false) }
                 SequenceHeader(
                     sequence,
+                    displayTime,
                     backFocus,
                     !state.commandInFlight,
                     edit = { callbacks.runIfActive { edit = true } },
@@ -487,36 +491,46 @@ private fun GlobalActions(
 @Composable
 private fun SequenceHeader(
     sequence: ExpandedLiveSequence,
+    displayTime: DisplayTime,
     backFocus: FocusRequester,
     enabled: Boolean,
     edit: () -> Unit,
     menu: @Composable () -> Unit,
 ) {
     val runtimeState = sequenceStateDescription(sequence.state)
-    Row(
-        Modifier.fillMaxWidth().padding(
-            start = MaterialTheme.spacing.xLarge,
-            end = MaterialTheme.spacing.medium,
-            top = MaterialTheme.spacing.small,
-        ),
-    ) {
-        Column(
-            Modifier
-                .weight(1f)
-                .heightIn(min = LocalMinimumInteractiveComponentSize.current)
-                .testTag("expanded-heading")
-                .focusRequester(backFocus)
-                .clip(MaterialTheme.shapes.small)
-                .clickable(enabled = enabled, onClickLabel = stringResource(R.string.live_comment), onClick = edit)
-                .semantics {
-                    heading()
-                    stateDescription = runtimeState
-                },
-            verticalArrangement = Arrangement.Center,
+    Column {
+        Row(
+            Modifier.fillMaxWidth().padding(
+                start = MaterialTheme.spacing.xLarge,
+                end = MaterialTheme.spacing.medium,
+                top = MaterialTheme.spacing.small,
+            ),
         ) {
-            SequenceHeading(sequence.runtime, MaterialTheme.typography.headlineSmall)
+            Column(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = LocalMinimumInteractiveComponentSize.current)
+                    .testTag("expanded-heading")
+                    .focusRequester(backFocus)
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(enabled = enabled, onClickLabel = stringResource(R.string.live_comment), onClick = edit)
+                    .semantics {
+                        heading()
+                        stateDescription = runtimeState
+                    },
+                verticalArrangement = Arrangement.Center,
+            ) {
+                SequenceHeading(sequence.runtime, MaterialTheme.typography.headlineSmall)
+            }
+            menu()
         }
-        menu()
+        Column(
+            Modifier.padding(horizontal = MaterialTheme.spacing.xLarge),
+            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
+        ) {
+            SequenceTimes(sequence.runtime, displayTime, Modifier.padding(top = MaterialTheme.spacing.xSmall))
+            SequencePauseSummary(displayTime.forRuntime(sequence.runtime), displayTime.now)
+        }
     }
 }
 
@@ -551,14 +565,12 @@ private fun CurrentPanel(
         }
         if (current) {
             OccurrenceMenu(sequence, row, busy, controller, editorFocus, isSuspended) {
-                CurrentStep(row.occurrence, row.activity, baseline?.mainClock(tick), mainValue = null)
+                CurrentStep(sequence.runtime, row.occurrence, row.activity, baseline?.mainClock(tick), mainValue = null)
             }
         } else if (expandedActions(sequence.state).editCurrentValues) {
             Text(stringResource(R.string.daily_timing_unavailable))
         }
         PrimaryControls(sequence, draft, busy, controller)
-        SequenceTimes(sequence.runtime, displayTime)
-        SequencePauseSummary(baseline, tick)
         if (row != null) {
             row.commentIn(sequence)?.takeIf(String::isNotBlank)?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium)
@@ -591,8 +603,14 @@ private fun SequencePauseSummary(
 ) {
     val paused = baseline?.pauseElapsed(tick)?.takeUnless { it.isZero } ?: return
     FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium)) {
-        DurationMetric(R.string.expanded_sequence_active_time, baseline.activeElapsed(tick))
-        if (baseline.currentPauseElapsed(tick) != paused) DurationMetric(R.string.expanded_sequence_pause_time, paused)
+        DurationMetric(
+            R.string.expanded_sequence_active_time,
+            baseline.activeElapsed(tick),
+            MaterialTheme.typography.labelMedium,
+        )
+        if (baseline.currentPauseElapsed(tick) != paused) {
+            DurationMetric(R.string.expanded_sequence_pause_time, paused, MaterialTheme.typography.labelMedium)
+        }
     }
 }
 
@@ -1243,65 +1261,50 @@ private fun RuntimeAddCatalog(
     onDismiss: () -> Unit,
 ) {
     Text(stringResource(R.string.expanded_sequence_reusable_activity))
-    if (state.catalogLoading) FeedbackText(stringResource(R.string.expanded_sequence_catalog_loading))
-    if (state.catalogFailure != null) {
-        FeedbackText(stringResource(R.string.expanded_sequence_catalog_failure))
-        LifeTracingTextButton(
-            onClick = {
-                callbacks.runIfActive {
-                    if (state.catalog == null) {
-                        controller.loadRuntimeAddCatalog()
-                    } else {
-                        controller.loadMoreRuntimeAddCatalog()
+    val catalog = state.stepCatalog
+    StepCatalogPicker(
+        catalog,
+        StepCatalogActions(
+            browse = { location -> callbacks.runIfActive { controller.loadRuntimeAddCatalog(location) } },
+            nextPage =
+                callbacks.wrap {
+                    if (controller.state.value.stepCatalog === catalog) {
+                        if (catalog.page == null) {
+                            controller.loadRuntimeAddCatalog()
+                        } else {
+                            controller.loadMoreRuntimeAddCatalog()
+                        }
                     }
-                }
-            },
-            enabled = !state.catalogLoading && !state.commandInFlight,
-        ) { Text(stringResource(R.string.expanded_sequence_retry)) }
-    }
-    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 180.dp).testTag("expanded-sequence-add-catalog")) {
-        itemsIndexed(state.catalog.orEmpty(), key = { _, item -> item.id.value }) { index, item ->
-            // Appending a page preserves existing positions. Dispatch still captures the Template ID.
-            val identity =
-                stringResource(
-                    R.string.expanded_sequence_catalog_identity,
-                    item.name,
-                    modeLabel(item.timeTrackingMode),
-                    index + 1,
-                )
-            LifeTracingTextButton(
-                modifier = Modifier.semantics { contentDescription = identity },
-                enabled = canAdd,
-                onClick = {
-                    if (!callbacks.active) return@LifeTracingTextButton
+                },
+        ),
+        modifier = Modifier.heightIn(max = 240.dp).testTag("expanded-sequence-add-catalog"),
+        enabled = canAdd,
+    ) { item, ordinal ->
+        val mode = modeLabel(requireNotNull(item.activityMetadata).timeTrackingMode)
+        val fact = item.compactFact()
+        val spoken =
+            if (item.mainValue == null &&
+                item.activityMetadata?.timerTarget == null
+            ) {
+                mode
+            } else {
+                listOf(mode, fact.spoken).distinct().joinToString(", ")
+            }
+        val identity = stringResource(R.string.expanded_sequence_catalog_identity, item.name, spoken, ordinal)
+        CatalogTap(
+            identity,
+            callbacks.wrap {
+                if (controller.state.value.stepCatalog === catalog) {
                     controller.runtimeAddTemplate(
-                        item.id,
+                        item.activityId,
                         placement,
                         expectedSequence = state.confirmedSequence,
                         onAdmitted = onDismiss,
                     )
-                },
-            ) { Text(item.name) }
-        }
-        if (state.catalogCanLoadMore) {
-            item {
-                LifeTracingTextButton(
-                    onClick = callbacks.wrap(controller::loadMoreRuntimeAddCatalog),
-                    enabled = !state.catalogLoading && !state.commandInFlight,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        stringResource(
-                            if (state.catalogLoading) {
-                                R.string.sequence_editor_saving
-                            } else {
-                                R.string.sequence_editor_load_more
-                            },
-                        ),
-                    )
                 }
-            }
-        }
+            },
+            supportingText = fact.visible,
+        )
     }
 }
 

@@ -16,6 +16,9 @@ class SequenceTimelineOverlapException(
     val conflict: TimelineConflict,
 ) : IllegalArgumentException("Timeline intervals overlap: $conflict")
 
+/** Comment overrides persist without surrounding whitespace. Editors compare the same value before submitting. */
+fun String.sequenceCommentValue(): String = trim()
+
 /** Edits are keyed by frozen execution identity. Gaps have no stored interval. */
 data class SequenceTimelineEdit(
     val stepTimes: Map<SequenceOccurrenceId, TimelineSpan> = emptyMap(),

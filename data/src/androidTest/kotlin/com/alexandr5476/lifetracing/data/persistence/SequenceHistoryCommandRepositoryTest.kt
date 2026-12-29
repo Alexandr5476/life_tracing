@@ -18,6 +18,8 @@ import com.alexandr5476.lifetracing.domain.ActivityHistoryActualValue
 import com.alexandr5476.lifetracing.domain.ActivityHistoryTimeCorrection
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
+import com.alexandr5476.lifetracing.domain.CatalogLocation
+import com.alexandr5476.lifetracing.domain.CatalogRequest
 import com.alexandr5476.lifetracing.domain.CompletedHistoryQuery
 import com.alexandr5476.lifetracing.domain.CompletedSequenceHistoryRoot
 import com.alexandr5476.lifetracing.domain.CurrentZoneIdProvider
@@ -179,8 +181,8 @@ class SequenceHistoryCommandRepositoryTest {
         val read = HistoryReadRepository(database)
         val before = requireNotNull(read.getSequenceDetail(SEQUENCE_ID))
         val original = before.occurrences.first()
-        val choice = repository.replacementChoices("Walk", 0).single()
-        val candidate = repository.prepareReplacement(choice.id, second(40))
+        val choice = database.templateCatalog(CatalogRequest(CatalogLocation("Walk"))).items.single()
+        val candidate = repository.prepareReplacement(choice.id.value, second(40))
         val op =
             com.alexandr5476.lifetracing.domain.SequenceHistoryDraftOperation.Replace(
                 original.occurrenceId,
@@ -216,6 +218,7 @@ class SequenceHistoryCommandRepositoryTest {
         assertEquals(original.completedAt, projected.occurrences.first().completedAt)
         assertEquals(before, read.getSequenceDetail(SEQUENCE_ID))
         assertNull(database.activitySnapshotDao().getAggregate(candidate.snapshot.id.value))
+        assertNull(database.activityTemplateDao().getUserState("new-template"))
         val saved =
             repository.correctTiming(
                 SEQUENCE_ID,
@@ -223,6 +226,10 @@ class SequenceHistoryCommandRepositoryTest {
                 second(45).plusNanos(123),
             )
         assertEquals(second(45), saved.execution.updatedAt)
+        assertEquals(
+            second(45).toEpochMilli(),
+            database.activityTemplateDao().getUserState("new-template")?.lastUsedAtMs,
+        )
         val after = requireNotNull(read.getSequenceDetail(SEQUENCE_ID))
         assertEquals(projected.copy(updatedAt = second(45)), after)
         val stats = StatisticsRepository(database) { StatisticsSeriesId("unused") }

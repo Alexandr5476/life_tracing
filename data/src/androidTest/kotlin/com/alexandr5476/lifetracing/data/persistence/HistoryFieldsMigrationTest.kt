@@ -108,6 +108,24 @@ class HistoryFieldsMigrationTest {
     }
 
     @Test
+    fun populatedPreview16UpgradesWithoutInferringAnyReplacement() {
+        prepare15()
+        val facts =
+            helper
+                .runMigrationsAndValidate(name, HISTORY_FIELDS_VERSION, false, MIGRATION_15_16)
+                .use { it.historicalPlanFacts() }
+        val expected = facts + ("plan_activity_replacements" to emptyList())
+        repeat(2) {
+            open { db ->
+                db.openHelper.readableDatabase.assertCurrentIntegrity()
+                assertEquals(expected, db.openHelper.readableDatabase.historicalPlanFacts())
+                val plan = requireNotNull(LifeTracingRepositories(db).plans.getPlan(PlanEntryId("timed-plan")))
+                assertEquals("timed", plan.fulfilledActivityExecutionId?.value)
+            }
+        }
+    }
+
+    @Test
     fun populatedPreview15OpensWithoutRewritingFactsAndHistoricalFieldsReachOnlyEditedOccurrenceAfterReopen() {
         val original = prepare15()
         val planId = PlanEntryId("sequence-plan")
@@ -115,7 +133,8 @@ class HistoryFieldsMigrationTest {
             open { db ->
                 db.openHelper.readableDatabase.assertCurrentIntegrity()
                 assertEquals(
-                    original + ("activity_history_field_sets" to emptyList()),
+                    original + ("activity_history_field_sets" to emptyList()) +
+                        ("plan_activity_replacements" to emptyList()),
                     db.openHelper.readableDatabase.historicalPlanFacts(),
                 )
                 val store = LifeTracingRepositories(db)

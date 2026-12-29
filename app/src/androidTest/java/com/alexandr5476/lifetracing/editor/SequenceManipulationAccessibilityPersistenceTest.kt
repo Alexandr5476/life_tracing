@@ -26,6 +26,7 @@ import com.alexandr5476.lifetracing.domain.ActivityFieldDraft
 import com.alexandr5476.lifetracing.domain.ActivityStep
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.PlanSchedule
@@ -208,7 +209,7 @@ class SequenceManipulationAccessibilityPersistenceTest {
                     scope,
                     SequenceTemplateEditorTarget.Existing(created.id),
                     { store.authoring.getSequenceTemplateAuthoringState(it) },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("No create") },
                     { id, revision, draft, at ->
                         writerCalls++

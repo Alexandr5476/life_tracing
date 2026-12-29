@@ -10,14 +10,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityExecutionPause
 import com.alexandr5476.lifetracing.domain.ActivityHistoryDetail
 import com.alexandr5476.lifetracing.ui.DurationMetric
 import com.alexandr5476.lifetracing.ui.HistoricalRange
-import com.alexandr5476.lifetracing.ui.components.TemporalPart
-import com.alexandr5476.lifetracing.ui.components.TemporalValue
+import com.alexandr5476.lifetracing.ui.components.ReadOnlyMoment
 import com.alexandr5476.lifetracing.ui.spokenDuration
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.Duration
@@ -122,13 +120,6 @@ private fun RecordMoment(
     if (editor != null) {
         editor(boundary, label)
     } else {
-        Column(Modifier.semantics(mergeDescendants = true) {}) {
-            Text(
-                label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            TemporalValue(time, TemporalPart.MOMENT)
-        }
+        ReadOnlyMoment(time, label)
     }
 }

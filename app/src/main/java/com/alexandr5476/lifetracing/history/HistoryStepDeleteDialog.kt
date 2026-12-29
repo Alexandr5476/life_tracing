@@ -4,12 +4,9 @@ package com.alexandr5476.lifetracing.history
 
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -17,7 +14,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityHistoryActualValue
-import com.alexandr5476.lifetracing.domain.HistoryLibraryChoice
 import com.alexandr5476.lifetracing.domain.HistoryReplacementActivity
 import com.alexandr5476.lifetracing.domain.SequenceHistoryDetail
 import com.alexandr5476.lifetracing.domain.SequenceHistoryDraftOperation
@@ -31,26 +27,23 @@ import com.alexandr5476.lifetracing.domain.TimelineSpan
 import com.alexandr5476.lifetracing.domain.uncoveredBy
 import com.alexandr5476.lifetracing.ui.DurationMetric
 import com.alexandr5476.lifetracing.ui.HistoricalRange
-import com.alexandr5476.lifetracing.ui.components.CatalogSearchField
 import com.alexandr5476.lifetracing.ui.components.ConfirmationReview
 import com.alexandr5476.lifetracing.ui.components.LifeTracingFilterChip
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.RecordDialog
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import java.time.Duration
 import java.util.UUID
 
 internal fun SequenceTimelineEdit.pendingChanges(): SequenceTimelineEdit? =
     copy(operations = emptyList()).takeUnless { it == SequenceTimelineEdit() }
 
-internal fun SequenceTimelineEdit.staged(op: SequenceHistoryDraftOperation?): SequenceTimelineEdit =
+internal fun SequenceTimelineEdit.staged(op: SequenceHistoryDraftOperation): SequenceTimelineEdit =
     SequenceTimelineEdit(
         operations =
             buildList {
                 addAll(this@staged.operations)
                 pendingChanges()?.let { add(SequenceHistoryDraftOperation.Edit(it)) }
-                if (op != null) add(op)
+                add(op)
             },
     )
 
@@ -81,7 +74,7 @@ internal fun HistoryStepDeleteDialog(
             StepContext(step, detail.occurrences.size)
             when (mode) {
                 StepChangeMode.CHOOSE ->
-                    StepChangeChoices(step.canDeleteChild() && actions.prepare != null, span.isZero, enabled) {
+                    StepChangeChoices(step.canDeleteChild() && actions.replacements != null, span.isZero, enabled) {
                         mode =
                             it
                     }
@@ -262,79 +255,6 @@ private fun ReplacementLibrary(
     actions: TimelineActions,
     choose: (HistoryReplacementActivity) -> Unit,
 ) {
-    HistoryActivityPicker(actions.choices, { id -> requireNotNull(actions.prepare).invoke(id) }, choose)
+    val source = requireNotNull(actions.replacements)
+    HistoryActivityPicker(source.choices, source.prepare, choose)
 }
-
-@Composable
-internal fun <T> HistoryActivityPicker(
-    choices: suspend (String, Int) -> List<HistoryLibraryChoice>,
-    prepare: suspend (String) -> T,
-    choose: (T) -> Unit,
-) {
-    var query by rememberSaveable { mutableStateOf("") }
-    var offset by rememberSaveable(query) { mutableIntStateOf(0) }
-    var entries by remember(query, offset) { mutableStateOf(emptyList<HistoryLibraryChoice>()) }
-    var failed by remember(query, offset) { mutableStateOf(false) }
-    var loading by remember(query, offset) { mutableStateOf(true) }
-    var retry by remember { mutableIntStateOf(0) }
-    val scope = rememberCoroutineScope()
-    var preparing by remember { mutableStateOf(false) }
-    LaunchedEffect(query, offset, retry) {
-        try {
-            loading = true
-            failed = false
-            entries = choices(query, offset)
-        } catch (
-            e: CancellationException,
-        ) {
-            throw e
-        } catch (_: Exception) {
-            failed = true
-        } finally {
-            loading = false
-        }
-    }
-    CatalogSearchField(query, { query = it }, Modifier.testTag("history-replacement-search"), enabled = !preparing)
-    entries.forEach { item ->
-        LifeTracingTextButton(
-            modifier = Modifier.testTag("history-replacement-choice-${item.id}"),
-            enabled =
-                !loading && !preparing,
-            onClick = {
-                if (preparing) return@LifeTracingTextButton
-                preparing = true
-                scope.launch {
-                    try {
-                        loading = true
-                        choose(prepare(item.id))
-                    } catch (
-                        e: CancellationException,
-                    ) {
-                        throw e
-                    } catch (_: Exception) {
-                        failed = true
-                    } finally {
-                        preparing = false
-                        loading = false
-                    }
-                }
-            },
-        ) { Text(item.name) }
-    }
-    if (!loading && entries.isEmpty() && !failed) Text(stringResource(R.string.history_step_no_results))
-    if (failed) LifeTracingTextButton(onClick = { retry++ }) { Text(stringResource(R.string.history_retry)) }
-    if (offset >
-        0
-    ) {
-        LifeTracingTextButton(
-            onClick = { offset = maxOf(0, offset - LIBRARY_PAGE_SIZE) },
-        ) { Text(stringResource(R.string.history_step_previous)) }
-    }
-    if (entries.size == LIBRARY_PAGE_SIZE) {
-        LifeTracingTextButton(
-            onClick = { offset += LIBRARY_PAGE_SIZE },
-        ) { Text(stringResource(R.string.manual_history_load_more)) }
-    }
-}
-
-private const val LIBRARY_PAGE_SIZE = 40

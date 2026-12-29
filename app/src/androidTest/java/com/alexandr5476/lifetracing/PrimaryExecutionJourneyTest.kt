@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setText
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -46,6 +47,7 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -60,6 +62,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.printToString
@@ -81,21 +84,25 @@ import com.alexandr5476.lifetracing.domain.ActiveSessionState
 import com.alexandr5476.lifetracing.domain.ActivityCategoryOptionDraft
 import com.alexandr5476.lifetracing.domain.ActivityCompletionReason
 import com.alexandr5476.lifetracing.domain.ActivityEntrySource
+import com.alexandr5476.lifetracing.domain.ActivityExecutionPauseId
 import com.alexandr5476.lifetracing.domain.ActivityFieldDraft
 import com.alexandr5476.lifetracing.domain.ActivityHistoricalSnapshotPolicy
 import com.alexandr5476.lifetracing.domain.ActivityHistoryActualValue
 import com.alexandr5476.lifetracing.domain.ActivityHistoryCorrection
 import com.alexandr5476.lifetracing.domain.ActivityHistoryTimeCorrection
+import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateSettings
+import com.alexandr5476.lifetracing.domain.CatalogRequest
 import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.CompletedHistoryQuery
 import com.alexandr5476.lifetracing.domain.CompletedSequenceHistoryRoot
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DailyQuery
 import com.alexandr5476.lifetracing.domain.DraftIdentity
+import com.alexandr5476.lifetracing.domain.FolderId
 import com.alexandr5476.lifetracing.domain.HistoryDateRange
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.NextRuntimeDeadlineResolver
@@ -2208,6 +2215,152 @@ class PrimaryExecutionJourneyTest {
     }
 
     @Test
+    fun completedReplacementUsesTheCatalogAndOnlyTransfersOneFactOnSave() =
+        journey { f ->
+            val store = f.store
+            val zone = ZoneId.systemDefault()
+            val day =
+                f.seedTime
+                    .atZone(zone)
+                    .toLocalDate()
+                    .minusDays(1)
+            val start = day.atTime(10, 0, 0, 327000000).atZone(zone).toInstant()
+            val source =
+                ActivityEntrySource.OneOff(
+                    ActivitySnapshotDraft("Потеря времени", "Сохранить заметку", TimeTrackingMode.STOPWATCH, null),
+                )
+            val fact = store.activityCommands.startLive(source, start, start, zone)
+            store.live.pauseActiveActivity(ActivityExecutionPauseId("reading-pause"), start.plusSeconds(300))
+            store.live.resumeActiveActivity(start.plusSeconds(600))
+            store.live.completeActiveActivity(start.plusSeconds(2400))
+            val before = requireNotNull(store.activityCommands.getHistory(fact.id))
+            val library = store.library
+            val folder = FolderId("books")
+            library.createFolder(folder, "Книги", null, f.seedTime)
+            val target =
+                store.authoring.createActivityTemplate(
+                    ActivityTemplateDraft(
+                        "Чтение",
+                        "Не копировать",
+                        TimeTrackingMode.STOPWATCH,
+                        null,
+                        fields =
+                            listOf(
+                                ActivityFieldDraft(
+                                    DraftIdentity.New("pages"),
+                                    0,
+                                    "Страницы",
+                                    CustomFieldType.NUMBER,
+                                    displayPrecision = 0,
+                                    defaultNumberScaled = 3000,
+                                ),
+                            ),
+                    ),
+                    createdAt = f.seedTime,
+                )
+            val mark =
+                store.authoring.createActivityTemplate(
+                    ActivityTemplateDraft("Отметка", null, TimeTrackingMode.NO_LIVE_TRACKING, null),
+                    createdAt = f.seedTime,
+                )
+            library.moveActivityTemplateToFolder(target.id, folder, f.seedTime)
+            library.pin(LibraryTemplateId.Activity(target.id))
+            val reusable = store.authoring.getActivityTemplate(target.id)
+            f.launch()
+            f.selectHistoryDay(day)
+            f.openDailyRecord("daily-history-activity-" + fact.id.value)
+
+            fun tap(tag: String) =
+                f.await {
+                    val moveFocus = tag == "history-replace" || tag == "history-correction-cancel"
+                    tryInvokeCurrent(hasTestTag(tag), focusBeforeScroll = moveFocus)
+                }
+
+            fun editing() =
+                requireNotNull(f.host().activityHistoryMutationRouteSessions.activeSession).controller.state.value
+
+            fun draft() = requireNotNull(editing().draft)
+            val choice = "history-replacement-choice-${target.id.value}"
+            tap("history-replace")
+            tap("history-replacement-choice-${mark.id.value}")
+            compose.onNodeWithText(f.text(R.string.history_replace_would_lose_time)).assertExists()
+            assertNull(draft().replacement)
+            tap("catalog-folder-books")
+            tap(choice)
+            f.await { draft().replacement != null }
+            assertEquals("Сохранить заметку", draft().shortComment)
+            assertEquals(
+                "3",
+                draft()
+                    .values.values
+                    .single()
+                    .numberText,
+            )
+            val first = draft().values.keys.single()
+            inputHistoryText("history-correction-field-${first.value}", "7")
+            tap("history-replace")
+            tap(choice)
+            f.await { compose.onAllNodes(hasTestTag("history-replacement-search")).fetchSemanticsNodes().isEmpty() }
+            assertEquals("7", draft().values.getValue(first).numberText)
+            assertEquals(before, store.activityCommands.getHistory(fact.id))
+            tap("history-correction-cancel")
+            assertNull(draft().replacement)
+            assertEquals(before, store.activityCommands.getHistory(fact.id))
+            assertEquals(reusable, store.authoring.getActivityTemplate(target.id))
+            tap("history-replace")
+            compose.onNodeWithTag("history-replacement-search").performTextReplacement("чТеН")
+            f.await { compose.onAllNodes(hasTestTag("catalog-folder-books")).fetchSemanticsNodes().isEmpty() }
+            tap(choice)
+            f.await { draft().replacement != null }
+            val field = draft().values.keys.single()
+            inputHistoryText("history-correction-field-${field.value}", "7")
+            f.recreate()
+            assertEquals("7", draft().values.getValue(field).numberText)
+            tap("history-correction-save")
+            f.await { editing().refreshGeneration == 1L && editing().draft != null }
+            compose.onNodeWithTag("history-correction-save").assertDoesNotExist()
+            assertEquals(target.id, (editing().load as HistoryDetailLoad.Content).value.sourceTemplateId)
+            f.systemBack()
+            f.await { f.host().activityHistoryMutationRouteSessions.activeSession == null }
+            f.openDailyRecord("daily-history-activity-" + fact.id.value)
+            f.await {
+                f
+                    .host()
+                    .activityHistoryMutationRouteSessions.activeSession
+                    ?.controller
+                    ?.state
+                    ?.value
+                    ?.draft != null
+            }
+            assertEquals("7", draft().values.getValue(field).numberText)
+            assertEquals("Сохранить заметку", draft().shortComment)
+            f.systemBack()
+            f.reopen(day, expectedAllTimeCount = 1L) {
+                val after = requireNotNull(activityCommands.getHistory(fact.id))
+                assertEquals(reusable, authoring.getActivityTemplate(target.id))
+                assertEquals(before.execution.startedAt, after.execution.startedAt)
+                assertEquals(before.execution.completedAt, after.execution.completedAt)
+                assertEquals(before.execution.pauses, after.execution.pauses)
+                assertEquals(Duration.ofMinutes(35), statistics.global(StatisticsPeriod.AllTime).totalTrackedDuration)
+                assertEquals(
+                    1L,
+                    statistics.activitySeries(target.statisticsSeriesId, StatisticsPeriod.AllTime).executionCount,
+                )
+                assertEquals(
+                    7000L,
+                    statistics
+                        .numberFieldStatistics(
+                            target.statisticsSeriesId,
+                            StatisticsFieldId.Activity(target.fields.single().id),
+                            StatisticsPeriod.AllTime,
+                        ).values.totalScaled
+                        .longValueExact(),
+                )
+                assertNull(live.getActiveRuntime())
+            }
+        }
+
+    @Test
     fun accessibleTimedCorrectionUsesExactDuplicateExecutionAndSurvivesPhysicalReopen() =
         correctionJourney(CorrectionCase.TIMED)
 
@@ -2514,7 +2667,14 @@ class PrimaryExecutionJourneyTest {
                     (controller.state.value.load as HistoryDetailLoad.Content)
                         .value.root.executionId,
                 )
-                f.await { compose.onAllNodes(hasTestTag("history-correction-save")).fetchSemanticsNodes().isNotEmpty() }
+                f.await {
+                    compose
+                        .onAllNodes(
+                            hasTestTag("history-correction-comment"),
+                        ).fetchSemanticsNodes()
+                        .isNotEmpty()
+                }
+                inputHistoryText("history-correction-comment", "Discard this edit")
                 val obsoleteInput =
                     compose
                         .onNodeWithTag(
@@ -2532,7 +2692,7 @@ class PrimaryExecutionJourneyTest {
                     obsoleteSave()
                 }
                 assertEquals(stableBefore, f.store.durableFacts())
-                f.await { compose.onAllNodes(hasTestTag("history-correction-save")).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("history-correction-save").assertDoesNotExist()
 
                 fun input(
                     tag: String,
@@ -2665,107 +2825,118 @@ class PrimaryExecutionJourneyTest {
                         null
                     }
                 val afterCompeting = if (competing != null) f.store.durableFacts() else null
-                val save = compose.onNodeWithTag("history-correction-save")
-                save.performSemanticsAction(SemanticsActions.RequestFocus)
-                keyboard.awaitFocus(save)
-                reachable(save)
-                val retainedSave = save.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-                save.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
-                f.await {
-                    controller.state.value.isMutating ||
-                        controller.state.value.overlapWarning ||
-                        controller.state.value.issue != null ||
-                        controller.state.value.refreshGeneration > 0
-                }
-                if (case == CorrectionCase.SAVE_FAILURE) {
-                    f.await {
-                        controller.state.value.issue ==
-                            ActivityHistoryMutationIssue.SAVE_FAILURE
-                    }
+                var retainedSave = obsoleteSave
+                if (case == CorrectionCase.UNCHANGED) {
+                    input("history-correction-comment", "temporary change")
+                    input("history-correction-comment", originalSnapshot.shortComment.orEmpty())
+                    compose.onNodeWithTag("history-correction-save").assertDoesNotExist()
+                    compose.onNodeWithTag("history-correction-cancel").assertDoesNotExist()
+                    compose.runOnIdle { obsoleteSave() }
                     assertEquals(0, writes.get())
-                    f.await { tryInvokeCurrent(hasTestTag("history-correction-save")) }
-                }
-                if (case == CorrectionCase.TIMED) {
-                    f.await { entered.isCompleted }
-                    f.systemBack()
-                    assertSame(
-                        controller,
-                        f
-                            .host()
-                            .activityHistoryMutationRouteSessions.activeSession!!
-                            .controller,
-                    )
-                    f.recreate()
-                    assertSame(
-                        controller,
-                        f
-                            .host()
-                            .activityHistoryMutationRouteSessions.activeSession!!
-                            .controller,
-                    )
-                    release.complete(Unit)
-                }
-                f.await { !controller.state.value.isMutating }
-                if (controller.state.value.overlapWarning) {
-                    val oldProceed =
-                        compose
-                            .onNodeWithTag(
-                                "history-overlap-proceed",
-                            ).fetchSemanticsNode()
-                            .config[SemanticsActions.OnClick]
-                            .action!!
-                    f.await { tryInvokeCurrent(hasTestTag("history-overlap-cancel")) }
-                    assertEquals(0, writes.get())
-                    input(
-                        "history-correction-comment",
-                        controller.state.value.draft!!
-                            .shortComment,
-                    )
-                    f.await { tryInvokeCurrent(hasTestTag("history-correction-save")) }
-                    f.await { controller.state.value.overlapWarning }
-                    compose.runOnIdle { oldProceed() }
-                    assertEquals(0, writes.get())
-                    val proceed =
-                        reachable(
-                            compose.onNodeWithTag("history-overlap-proceed"),
-                        ).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-                    compose.runOnIdle {
-                        proceed()
-                        proceed()
-                    }
-                }
-                if (competing != null) {
-                    f.await {
-                        controller.state.value.issue ==
-                            ActivityHistoryMutationIssue.STALE &&
-                            controller.state.value.load is HistoryDetailLoad.Content
-                    }
-                    f.await {
-                        val state = controller.state.value
-                        val canonical = (state.load as? HistoryDetailLoad.Content)?.value
-                        canonical != null && state.draft?.expectedUpdatedAt == canonical.updatedAt
-                    }
-                    assertEquals(afterCompeting, f.store.durableFacts())
+                    assertEquals(0, attempts.get())
                 } else {
-                    f.await { controller.state.value.refreshGeneration == 1L }
-                    if (case == CorrectionCase.RELOAD_FAILURE) {
-                        f.await {
-                            controller.state.value.load is HistoryDetailLoad.Failure
-                        }
-                        assertTrue(controller.state.value.correctionCommitted)
-                        f.await { tryInvokeCurrent(hasTestTag("history-retry")) }
-                    }
+                    val save = compose.onNodeWithTag("history-correction-save")
+                    save.performSemanticsAction(SemanticsActions.RequestFocus)
+                    keyboard.awaitFocus(save)
+                    reachable(save)
+                    retainedSave = save.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+                    save.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
                     f.await {
-                        controller.state.value.load is HistoryDetailLoad.Content
+                        controller.state.value.isMutating ||
+                            controller.state.value.overlapWarning ||
+                            controller.state.value.issue != null ||
+                            controller.state.value.refreshGeneration > 0
                     }
+                    if (case == CorrectionCase.SAVE_FAILURE) {
+                        f.await {
+                            controller.state.value.issue ==
+                                ActivityHistoryMutationIssue.SAVE_FAILURE
+                        }
+                        assertEquals(0, writes.get())
+                        f.await { tryInvokeCurrent(hasTestTag("history-correction-save")) }
+                    }
+                    if (case == CorrectionCase.TIMED) {
+                        f.await { entered.isCompleted }
+                        f.systemBack()
+                        assertSame(
+                            controller,
+                            f
+                                .host()
+                                .activityHistoryMutationRouteSessions.activeSession!!
+                                .controller,
+                        )
+                        f.recreate()
+                        assertSame(
+                            controller,
+                            f
+                                .host()
+                                .activityHistoryMutationRouteSessions.activeSession!!
+                                .controller,
+                        )
+                        release.complete(Unit)
+                    }
+                    f.await { !controller.state.value.isMutating }
+                    if (controller.state.value.overlapWarning) {
+                        val oldProceed =
+                            compose
+                                .onNodeWithTag(
+                                    "history-overlap-proceed",
+                                ).fetchSemanticsNode()
+                                .config[SemanticsActions.OnClick]
+                                .action!!
+                        f.await { tryInvokeCurrent(hasTestTag("history-overlap-cancel")) }
+                        assertEquals(0, writes.get())
+                        input(
+                            "history-correction-comment",
+                            controller.state.value.draft!!
+                                .shortComment,
+                        )
+                        f.await { tryInvokeCurrent(hasTestTag("history-correction-save")) }
+                        f.await { controller.state.value.overlapWarning }
+                        compose.runOnIdle { oldProceed() }
+                        assertEquals(0, writes.get())
+                        val proceed =
+                            reachable(
+                                compose.onNodeWithTag("history-overlap-proceed"),
+                            ).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+                        compose.runOnIdle {
+                            proceed()
+                            proceed()
+                        }
+                    }
+                    if (competing != null) {
+                        f.await {
+                            controller.state.value.issue ==
+                                ActivityHistoryMutationIssue.STALE &&
+                                controller.state.value.load is HistoryDetailLoad.Content
+                        }
+                        f.await {
+                            val state = controller.state.value
+                            val canonical = (state.load as? HistoryDetailLoad.Content)?.value
+                            canonical != null && state.draft?.expectedUpdatedAt == canonical.updatedAt
+                        }
+                        assertEquals(afterCompeting, f.store.durableFacts())
+                    } else {
+                        f.await { controller.state.value.refreshGeneration == 1L }
+                        if (case == CorrectionCase.RELOAD_FAILURE) {
+                            f.await {
+                                controller.state.value.load is HistoryDetailLoad.Failure
+                            }
+                            assertTrue(controller.state.value.correctionCommitted)
+                            f.await { tryInvokeCurrent(hasTestTag("history-retry")) }
+                        }
+                        f.await {
+                            controller.state.value.load is HistoryDetailLoad.Content
+                        }
+                    }
+                    compose.runOnIdle {
+                        retainedSave()
+                        retainedSave()
+                        obsoleteInput(AnnotatedString("obsolete"))
+                    }
+                    assertEquals(1, writes.get())
+                    assertEquals(if (case == CorrectionCase.SAVE_FAILURE) 2 else 1, attempts.get())
                 }
-                compose.runOnIdle {
-                    retainedSave()
-                    retainedSave()
-                    obsoleteInput(AnnotatedString("obsolete"))
-                }
-                assertEquals(1, writes.get())
-                assertEquals(if (case == CorrectionCase.SAVE_FAILURE) 2 else 1, attempts.get())
                 val canonical = f.store.history.getActivityDetail(entry.id)!!
                 assertEquals(
                     canonical,
@@ -2797,7 +2968,7 @@ class PrimaryExecutionJourneyTest {
                     f.await {
                         compose
                             .onAllNodes(
-                                hasTestTag("history-correction-save"),
+                                hasTestTag("history-correction-comment"),
                             ).fetchSemanticsNodes()
                             .isNotEmpty()
                     }
@@ -2969,6 +3140,88 @@ class PrimaryExecutionJourneyTest {
             TimeZone.setDefault(previousZone)
         }
     }
+
+    @Test
+    fun manualEntryKeepsTypedDateAndTimeAcrossPinnedFolderAndGlobalChoices() =
+        journey { f ->
+            val library = f.store.library
+            val home = FolderId("at-home")
+            val shelf = FolderId("reading")
+            val zone = ZoneId.systemDefault()
+            val day =
+                f.seedTime
+                    .atZone(zone)
+                    .toLocalDate()
+                    .minusDays(2)
+            library.createFolder(home, "Дома", null, f.seedTime)
+            library.createFolder(shelf, "Книги", home, f.seedTime)
+
+            fun create(name: String) =
+                f.store.authoring.createActivityTemplate(
+                    ActivityTemplateDraft(name, null, TimeTrackingMode.STOPWATCH, null),
+                    createdAt = f.seedTime,
+                )
+            val first = create("Почта")
+            val second = create("Чтение")
+            val journal = create("Научный журнал")
+            library.pin(LibraryTemplateId.Activity(first.id))
+            library.moveActivityTemplateToFolder(second.id, shelf, f.seedTime)
+            library.moveActivityTemplateToFolder(journal.id, home, f.seedTime)
+            f.launch()
+            f.selectHistoryDay(day)
+            f.invoke(R.string.day_add_record)
+            f.await { f.host().manualActivityEntryRouteSessions.activeSession != null }
+            val controller = requireNotNull(f.host().manualActivityEntryRouteSessions.activeSession).controller
+
+            fun tap(tag: String) = f.await { tryInvokeCurrent(hasTestTag(tag)) }
+
+            fun select(id: ActivityTemplateId) {
+                tap("manual-history-activity-${id.value}")
+                f.await {
+                    (controller.state.value.selected as? ManualEntryLoad.Content)?.value?.id == id
+                }
+            }
+            val from = day.atTime(10, 5)
+            val until = day.atTime(10, 45)
+            select(first.id)
+            assertTrue(
+                controller.state.value.completedText
+                    .startsWith(day.toString()),
+            )
+            inputHistoryText("manual-history-started", from.toString())
+            inputHistoryText("manual-history-completed", until.toString())
+            val typed = controller.state.value
+            tap("manual-history-source")
+            tap("catalog-folder-at-home")
+            tap("catalog-folder-reading")
+            select(second.id)
+            assertEquals(typed.startedText, controller.state.value.startedText)
+            assertEquals(typed.completedText, controller.state.value.completedText)
+            tap("manual-history-source")
+            compose.onNodeWithTag("manual-history-search").performTextReplacement("журнал")
+            f.await {
+                controller.state.value.location.searching &&
+                    controller.state.value.catalog is ManualEntryLoad.Content
+            }
+            f.recreate()
+            select(journal.id)
+            assertEquals(typed.startedText, controller.state.value.startedText)
+            assertEquals(typed.completedText, controller.state.value.completedText)
+            assertEquals(
+                0L,
+                f.store.statistics
+                    .global(StatisticsPeriod.AllTime)
+                    .topLevelExecutionCount,
+            )
+            tap("manual-history-save")
+            f.await { f.host().manualActivityEntryRouteSessions.activeSession == null }
+            f.reopen(day, expectedAllTimeCount = 1L) {
+                val record = statistics.activitySeries(journal.statisticsSeriesId, StatisticsPeriod.AllTime)
+                assertEquals(1L, record.executionCount)
+                assertEquals(Duration.ofMinutes(40), statistics.global(StatisticsPeriod.AllTime).totalTrackedDuration)
+                assertNull(daily.getActive())
+            }
+        }
 
     @Test
     fun untouchedManualNumberDefaultsAndRestorationStayExactAfterPhysicalReopen() =
@@ -3467,6 +3720,12 @@ class PrimaryExecutionJourneyTest {
                 landing.assertIsFocused()
                 // Native Tab moves away from the route landing without selecting or writing.
                 landing.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Tab) }
+                val search = compose.onNodeWithTag("manual-history-search")
+                search.assertIsFocused()
+                search.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Tab) }
+                val section = compose.onNode(isFocused() and hasClickAction())
+                section.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+                section.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Tab) }
                 val firstRow =
                     (entryController.state.value.catalog as ManualEntryLoad.Content)
                         .value
@@ -3748,8 +4007,14 @@ class PrimaryExecutionJourneyTest {
                     createdAt = f.seedTime,
                 )
             }
-            val firstPage = f.store.library.getReusableActivityCatalog(50)
-            val secondPage = f.store.library.getReusableActivityCatalog(50, firstPage.last())
+            val firstPage =
+                f.store.library
+                    .choices(CatalogRequest(limit = 50))
+                    .items
+            val secondPage =
+                f.store.library
+                    .choices(CatalogRequest(limit = 50, after = firstPage.last()))
+                    .items
             val readGate = CompletableDeferred<Unit>()
             val catalogReads = AtomicInteger()
             val sourceReads =
@@ -3766,7 +4031,7 @@ class PrimaryExecutionJourneyTest {
                             error("Catalog read failure")
                         }
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            f.store.library.getReusableActivityCatalog(50, after)
+                            f.store.library.choices(after)
                         }
                     },
                     { id ->
@@ -3840,7 +4105,8 @@ class PrimaryExecutionJourneyTest {
             assertEquals(3, catalogReads.get())
             f.await { tryInvokeCurrent(hasTestTag("manual-history-activity-${secondPage.single().id.value}")) }
             f.await {
-                (controller.state.value.selected as? ManualEntryLoad.Content)?.value?.id == secondPage.single().id
+                (controller.state.value.selected as? ManualEntryLoad.Content)?.value?.id ==
+                    secondPage.single().activityId
             }
             val source = (controller.state.value.selected as ManualEntryLoad.Content).value
             val draft = controller.state.value.completedText

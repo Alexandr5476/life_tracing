@@ -385,9 +385,10 @@ class PlanReadRepository internal constructor(
                             link.completedAtMs == plan.fulfilledAt?.toEpochMilli() &&
                             (
                                 link.snapshotId == summary.id ||
-                                    ActivityHistoricalSnapshotPolicy.isCommentOnlyReplacement(
+                                    ActivityHistoricalSnapshotPolicy.matchesFulfillment(
                                         replacementSnapshots.getValue(requireNotNull(plan.activitySnapshotId)),
                                         replacementSnapshots.getValue(ActivitySnapshotId(link.snapshotId)),
+                                        link.reassigned,
                                     )
                             ),
                     ) { "Plan fulfillment Activity execution linkage is invalid" }

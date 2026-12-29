@@ -28,13 +28,21 @@ class ActivityDeletionAdmissionTest : ActivityHistoryMutationTestFixture() {
         }
 
     @Test
-    fun directEditorDeleteKeepsDraftUntilExplicitConfirmationAndCancelRevokesIt() =
+    fun directEditorRejectsDeleteUntilDraftIsCleanAndCancelRevokesConfirmation() =
         runBlocking {
             val fixture = fixture(detail())
             fixture.awaitLoaded()
             fixture.controller.enterEditor()
             fixture.controller.dispatch(ActivityHistoryMutationAction.EditComment("retain unsaved comment"))
+            val dirty = fixture.controller.state.value.draft
+            fixture.controller.dispatch(ActivityHistoryMutationAction.RequestDelete)
+            fixture.controller.dispatch(ActivityHistoryMutationAction.ConfirmDelete)
+            assertSame(dirty, fixture.controller.state.value.draft)
+            assertFalse(fixture.controller.state.value.deleteConfirmation)
+            assertEquals(0, fixture.deleteAttempts)
+            fixture.controller.dispatch(ActivityHistoryMutationAction.Cancel)
             val draft = fixture.controller.state.value.draft
+            assertEquals(detail().root.shortComment, draft!!.shortComment)
             fixture.controller.dispatch(ActivityHistoryMutationAction.ConfirmDelete)
             fixture.controller.dispatch(ActivityHistoryMutationAction.RequestDelete)
             assertTrue(fixture.controller.state.value.deleteConfirmation)

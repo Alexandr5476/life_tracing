@@ -15,12 +15,15 @@ import com.alexandr5476.lifetracing.domain.ActivityTemplate
 import com.alexandr5476.lifetracing.domain.ActivityTemplateField
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.CategoryOption
 import com.alexandr5476.lifetracing.domain.CategoryOptionId
 import com.alexandr5476.lifetracing.domain.CustomFieldType
-import com.alexandr5476.lifetracing.domain.ReusableActivityCatalogItem
+import com.alexandr5476.lifetracing.domain.LibraryTemplateId
+import com.alexandr5476.lifetracing.domain.PlanActivityRowMetadata
 import com.alexandr5476.lifetracing.domain.StaleLauncherTargetException
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -587,19 +590,17 @@ class ManualActivityEntryControllerTest {
                     val selected = fixture.controller.state.value.selected
                     fixture.controller.dispatch(ManualActivityEntryAction.LoadMore)
                     val lastPage = (fixture.controller.state.value.catalog as ManualEntryLoad.Content).value
-                    assertEquals((50 until 100).map { ActivityTemplateId("catalog-$it") }, lastPage.map { it.id })
+                    assertEquals(
+                        (50 until 100).map { ActivityTemplateId("catalog-$it") },
+                        lastPage.map { it.activityId },
+                    )
                     assertEquals(2, fixture.controller.state.value.catalogPageNumber)
                     fixture.controller.dispatch(ManualActivityEntryAction.LoadMore)
                     val failed = fixture.controller.state.value
                     assertInstanceOf(ManualEntryLoad.Failure::class.java, failed.catalog)
                     assertSame(selected, failed.selected)
                     val retry =
-                        ManualEntryAdmission(
-                            failed,
-                            { fixture.controller.state.value },
-                            { true },
-                            fixture.controller::dispatch,
-                        ).action(ManualActivityEntryAction.RetryCatalog)
+                        fixture.admission(failed).action(ManualActivityEntryAction.RetryCatalog)
                     retry()
                     val recovered = fixture.controller.state.value
                     val shown = (recovered.catalog as ManualEntryLoad.Content).value
@@ -608,7 +609,10 @@ class ManualActivityEntryControllerTest {
                         assertEquals(2, recovered.catalogPageNumber)
                         assertFalse(recovered.canLoadMore)
                     } else {
-                        assertEquals((100 until 150).map { ActivityTemplateId("catalog-$it") }, shown.map { it.id })
+                        assertEquals(
+                            (100 until 150).map { ActivityTemplateId("catalog-$it") },
+                            shown.map { it.activityId },
+                        )
                         assertEquals(3, recovered.catalogPageNumber)
                         assertTrue(recovered.canLoadMore)
                     }
@@ -617,14 +621,9 @@ class ManualActivityEntryControllerTest {
                     assertEquals(listOf<Int?>(null, 49, 99, 99), fixture.catalogAfterIndexes)
                     retry()
                     assertSame(recovered, fixture.controller.state.value)
-                    val target = shown[23].id
+                    val target = shown[23].activityId
                     fixture.currentTemplate = fixture.currentTemplate.copy(id = target)
-                    ManualEntryAdmission(
-                        recovered,
-                        { fixture.controller.state.value },
-                        { true },
-                        fixture.controller::dispatch,
-                    ).action(ManualActivityEntryAction.Select(target))()
+                    fixture.admission(recovered).action(ManualActivityEntryAction.Select(target))()
                     assertEquals(target, fixture.controller.state.value.selectedTemplateId)
                     assertEquals(listOf(TEMPLATE_ID, target), fixture.templateReads)
                     retry()
@@ -645,17 +644,12 @@ class ManualActivityEntryControllerTest {
                 val failed = fixture.controller.state.value
                 assertInstanceOf(ManualEntryLoad.Failure::class.java, failed.catalog)
                 val retry =
-                    ManualEntryAdmission(
-                        failed,
-                        { fixture.controller.state.value },
-                        { true },
-                        fixture.controller::dispatch,
-                    ).action(ManualActivityEntryAction.RetryCatalog)
+                    fixture.admission(failed).action(ManualActivityEntryAction.RetryCatalog)
                 retry()
                 val recovered = fixture.controller.state.value
                 assertEquals(
                     (0 until 50).map { ActivityTemplateId("catalog-$it") },
-                    (recovered.catalog as ManualEntryLoad.Content).value.map { it.id },
+                    (recovered.catalog as ManualEntryLoad.Content).value.map { it.activityId },
                 )
                 assertEquals(1, recovered.catalogPageNumber)
                 assertTrue(recovered.canLoadMore)
@@ -782,7 +776,10 @@ class ManualActivityEntryControllerTest {
             fixture.controller.dispatch(ManualActivityEntryAction.LoadMore)
             fixture.awaitCatalogReads(2)
             assertTrue(
-                (fixture.controller.state.value.catalog as ManualEntryLoad.Content).value.none { it.id == TEMPLATE_ID },
+                (fixture.controller.state.value.catalog as ManualEntryLoad.Content).value.none {
+                    it.activityId ==
+                        TEMPLATE_ID
+                },
             )
 
             fixture.currentTemplate = timedTemplate().copy(name = "Changed", revision = 8)
@@ -949,6 +946,27 @@ class ManualActivityEntryControllerTest {
         (fixture.controller.state.value.command as ManualEntryCommand.Invalid).issue
 
     @Test
+    fun choosingAnotherTemplateKeepsBothTypedDateTimes() =
+        runBlocking {
+            val fixture = fixture(timedTemplate(), catalogPages = true)
+            try {
+                fixture.select()
+                fixture.editTimes("2026-09-15 10:00", "2026-09-15 10:40")
+                val next = ActivityTemplateId("catalog-1")
+                fixture.currentTemplate = timedTemplate().copy(id = next)
+                fixture.controller.dispatch(ManualActivityEntryAction.Select(next))
+                fixture.awaitSelected()
+                val state = fixture.controller.state.value
+                assertEquals(next, state.selectedTemplateId)
+                assertEquals("2026-09-15 10:00", state.startedText)
+                assertEquals("2026-09-15 10:40", state.completedText)
+                assertTrue(fixture.timed.isEmpty())
+            } finally {
+                fixture.close()
+            }
+        }
+
+    @Test
     fun dayEntryPrefillsBothEndpointsOnTheSelectedLocalDate() =
         runBlocking {
             val date = java.time.LocalDate.of(2025, 3, 4)
@@ -962,6 +980,9 @@ class ManualActivityEntryControllerTest {
                 fixture.close()
             }
         }
+
+    private fun Fixture.admission(state: ManualActivityEntryState) =
+        ManualEntryAdmission(state, { controller.state.value }, { true }, controller::dispatch)
 
     private fun fixture(
         template: ActivityTemplate,
@@ -978,7 +999,7 @@ class ManualActivityEntryControllerTest {
         fixture.controller =
             ManualActivityEntryController(
                 fixture.scope,
-                fixture::readCatalog,
+                { request -> CatalogPage(fixture.readCatalog(request.after)) },
                 { id -> fixture.readTemplate(id) },
                 { _, _ ->
                     fixture.overlapChecks++
@@ -1035,7 +1056,7 @@ class ManualActivityEntryControllerTest {
             return currentTemplate.takeIf { it.id == id }
         }
 
-        suspend fun readCatalog(after: ReusableActivityCatalogItem?): List<ReusableActivityCatalogItem> {
+        suspend fun readCatalog(after: TemplateChoice?): List<TemplateChoice> {
             catalogReads++
             val afterIndex =
                 after
@@ -1131,15 +1152,11 @@ class ManualActivityEntryControllerTest {
         private fun catalogItem(
             id: ActivityTemplateId,
             template: ActivityTemplate,
-        ) = ReusableActivityCatalogItem(
-            id,
+        ) = TemplateChoice(
+            LibraryTemplateId.Activity(id),
             "Catalog",
-            template.timeTrackingMode,
-            template.timerTarget,
             null,
-            null,
-            null,
-            null,
+            PlanActivityRowMetadata(template.timeTrackingMode, template.timerTarget),
         )
 
         private fun timedTemplate(mode: TimeTrackingMode = TimeTrackingMode.STOPWATCH) =

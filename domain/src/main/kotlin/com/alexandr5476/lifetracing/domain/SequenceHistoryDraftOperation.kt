@@ -21,11 +21,6 @@ data class HistoryReplacementActivity(
     val fields: List<ActivityHistoryField>,
 )
 
-data class HistoryLibraryChoice(
-    val id: String,
-    val name: String,
-)
-
 /** Only uncovered parts need new pause rows when a performed span becomes a pause. */
 fun TimelineSpan.uncoveredBy(intervals: List<SequenceInterval>): List<TimelineSpan> =
     buildList {

@@ -27,10 +27,11 @@ import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.daily.LocalDateBoundaryScheduler
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.CancelledPlanPage
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.PlanDayPresence
 import com.alexandr5476.lifetracing.domain.PlanTarget
-import com.alexandr5476.lifetracing.domain.ReusablePlanCatalogItem
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.WeekPlanRead
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.PrimaryWorkflowAppearance
@@ -428,13 +429,15 @@ class PlanExactDayPresentationTest {
                         List(7) { day -> PlanDayPresence(it.weekStart.plusDays(day.toLong()), 0) },
                     )
                 },
-                { _, _, _ ->
-                    listOf(
-                        ReusablePlanCatalogItem(
-                            LibraryTemplateId.Activity(ActivityTemplateId("source")),
-                            if (appearance == null) "Activity" else "A longer activity name for the appointment",
-                            null,
-                            null,
+                {
+                    CatalogPage(
+                        listOf(
+                            TemplateChoice(
+                                LibraryTemplateId.Activity(ActivityTemplateId("source")),
+                                if (appearance == null) "Activity" else "A longer activity name for the appointment",
+                                null,
+                                null,
+                            ),
                         ),
                     )
                 },

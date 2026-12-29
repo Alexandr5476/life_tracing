@@ -4,6 +4,7 @@ import com.alexandr5476.lifetracing.daily.LocalDateBoundaryScheduler
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.CancelledPlanPage
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.PlanEntry
 import com.alexandr5476.lifetracing.domain.PlanEntryId
@@ -13,8 +14,8 @@ import com.alexandr5476.lifetracing.domain.PlanSchedule
 import com.alexandr5476.lifetracing.domain.PlanSourceState
 import com.alexandr5476.lifetracing.domain.PlanTarget
 import com.alexandr5476.lifetracing.domain.PlanTrackableKind
-import com.alexandr5476.lifetracing.domain.ReusablePlanCatalogItem
 import com.alexandr5476.lifetracing.domain.SequenceTemplateId
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.WeekPlanRead
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,19 +42,21 @@ internal class PlanScheduleControllerFixture(
                 readCount++
                 WeekPlanRead(it.weekStart, it.selectedDate, publishedRows, emptyList(), emptyList())
             },
-            { _, _, _ ->
-                listOf(
-                    ReusablePlanCatalogItem(
-                        LibraryTemplateId.Activity(ActivityTemplateId("activity")),
-                        "Template",
-                        null,
-                        null,
-                    ),
-                    ReusablePlanCatalogItem(
-                        LibraryTemplateId.Sequence(SequenceTemplateId("sequence")),
-                        "Template",
-                        null,
-                        null,
+            {
+                CatalogPage(
+                    listOf(
+                        TemplateChoice(
+                            LibraryTemplateId.Activity(ActivityTemplateId("activity")),
+                            "Template",
+                            null,
+                            null,
+                        ),
+                        TemplateChoice(
+                            LibraryTemplateId.Sequence(SequenceTemplateId("sequence")),
+                            "Template",
+                            null,
+                            null,
+                        ),
                     ),
                 )
             },

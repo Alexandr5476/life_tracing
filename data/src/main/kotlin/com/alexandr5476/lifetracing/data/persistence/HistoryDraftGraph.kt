@@ -28,6 +28,7 @@ import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.TimelineSpan
 import com.alexandr5476.lifetracing.domain.isStepClassification
 import com.alexandr5476.lifetracing.domain.materializedDefaults
+import com.alexandr5476.lifetracing.domain.sequenceCommentValue
 import com.alexandr5476.lifetracing.domain.stepIntervalKind
 import com.alexandr5476.lifetracing.domain.uncoveredBy
 import java.time.Instant
@@ -80,8 +81,8 @@ internal data class HistoryDraftGraph(
                 stamp,
             )
         val notes = comments.toMutableMap()
-        edit.rootComment?.let { notes[ROOT_COMMENT] = it.trim() }
-        edit.stepComments.forEach { (id, text) -> notes[stepCommentKey(id.value)] = text.trim() }
+        edit.rootComment?.let { notes[ROOT_COMMENT] = it.sequenceCommentValue() }
+        edit.stepComments.forEach { (id, text) -> notes[stepCommentKey(id.value)] = text.sequenceCommentValue() }
         return copy(
             root = result.execution,
             children = withUpdatedExecutions(result.children),

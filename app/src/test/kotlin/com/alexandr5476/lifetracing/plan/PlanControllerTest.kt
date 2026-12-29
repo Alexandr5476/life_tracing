@@ -5,6 +5,7 @@ package com.alexandr5476.lifetracing.plan
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.CancelledPlanPage
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.PlanDayPresence
 import com.alexandr5476.lifetracing.domain.PlanEntry
@@ -14,8 +15,8 @@ import com.alexandr5476.lifetracing.domain.PlanReadRow
 import com.alexandr5476.lifetracing.domain.PlanSourceState
 import com.alexandr5476.lifetracing.domain.PlanTarget
 import com.alexandr5476.lifetracing.domain.PlanTrackableKind
-import com.alexandr5476.lifetracing.domain.ReusablePlanCatalogItem
 import com.alexandr5476.lifetracing.domain.StalePlanActionException
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.WeekPlanQuery
 import com.alexandr5476.lifetracing.domain.WeekPlanRead
 import kotlinx.coroutines.CompletableDeferred
@@ -191,7 +192,7 @@ class PlanControllerTest {
                     if (++reads == 2) release.await()
                     week(query)
                 },
-                { _, _, _ -> emptyList() },
+                { CatalogPage() },
                 { CancelledPlanPage(emptyList(), false) },
                 {},
                 { Instant.parse("2026-09-15T10:00:00Z") },
@@ -247,7 +248,7 @@ class PlanControllerTest {
                         val row = exactRow(exact, completed, exact.atZone(zone).toLocalDate())
                         week(query, row)
                     },
-                    { _, _, _ -> emptyList() },
+                    { CatalogPage() },
                     { CancelledPlanPage(emptyList(), false) },
                     {},
                     { Instant.parse("2026-09-15T10:00:00Z") },
@@ -287,7 +288,7 @@ class PlanControllerTest {
                 PlanController(
                     this,
                     { query -> week(query, exactRow(scheduledAt, now = query.now)) },
-                    { _, _, _ -> emptyList() },
+                    { CatalogPage() },
                     { CancelledPlanPage(emptyList(), false) },
                     {},
                     { clock[0] },
@@ -353,7 +354,7 @@ class PlanControllerTest {
                             (0L..6L).map { PlanDayPresence(query.weekStart.plusDays(it), 0) },
                         )
                     },
-                    { _, _, _ -> emptyList() },
+                    { CatalogPage() },
                     { CancelledPlanPage(emptyList(), false) },
                     {},
                     { clock[0] },
@@ -397,7 +398,7 @@ class PlanControllerTest {
                         }
                         week(query, exactRow(scheduledAt, now = query.now))
                     },
-                    { _, _, _ -> emptyList() },
+                    { CatalogPage() },
                     { CancelledPlanPage(emptyList(), false) },
                     {},
                     { clock[0] },
@@ -452,7 +453,7 @@ class PlanControllerTest {
                             ),
                         )
                     },
-                    { _, _, _ -> emptyList() },
+                    { CatalogPage() },
                     { CancelledPlanPage(emptyList(), false) },
                     {},
                     { clock[0] },
@@ -498,7 +499,7 @@ class PlanControllerTest {
                         }
                         week(query)
                     },
-                    { _, _, _ -> listOf(source) },
+                    { CatalogPage(listOf(source)) },
                     { CancelledPlanPage(emptyList(), false) },
                     { mutations += it },
                     { Instant.parse("2026-09-15T10:00:00Z") },
@@ -1211,7 +1212,7 @@ class PlanControllerTest {
                             name = "Z %02d".format(it),
                         )
                     }
-            val requests = mutableListOf<Triple<String, Int, ReusablePlanCatalogItem?>>()
+            val requests = mutableListOf<Triple<String, Int, TemplateChoice?>>()
             var failFirst = true
             var failAppend = true
             val mutations = mutableListOf<PlanMutation>()
@@ -1431,7 +1432,7 @@ class PlanControllerTest {
 
     private fun kotlinx.coroutines.CoroutineScope.controller(
         readWeek: suspend (WeekPlanQuery) -> WeekPlanRead = ::week,
-        readCatalog: suspend (String, Int, ReusablePlanCatalogItem?) -> List<ReusablePlanCatalogItem> =
+        readCatalog: suspend (String, Int, TemplateChoice?) -> List<TemplateChoice> =
             { _, _, _ -> listOf(source) },
         readCancelled: suspend (com.alexandr5476.lifetracing.domain.CancelledPlanPageQuery) -> CancelledPlanPage = {
             CancelledPlanPage(emptyList(), false)
@@ -1440,7 +1441,7 @@ class PlanControllerTest {
     ) = PlanController(
         this,
         readWeek,
-        readCatalog,
+        { request -> CatalogPage(readCatalog(request.location.query, request.limit, request.after)) },
         readCancelled,
         commit,
         { Instant.parse("2026-09-15T10:00:00Z") },
@@ -1597,6 +1598,6 @@ class PlanControllerTest {
 
     private companion object {
         val source =
-            ReusablePlanCatalogItem(LibraryTemplateId.Activity(ActivityTemplateId("activity")), "Activity", null, null)
+            TemplateChoice(LibraryTemplateId.Activity(ActivityTemplateId("activity")), "Activity", null, null)
     }
 }

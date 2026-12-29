@@ -12,6 +12,7 @@ import com.alexandr5476.lifetracing.domain.ActivityExecutionFactory
 import com.alexandr5476.lifetracing.domain.ActivityExecutionId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateSettings
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.MonotonicClock
 import com.alexandr5476.lifetracing.domain.NextRuntimeDeadlineResolver
 import com.alexandr5476.lifetracing.domain.NoLiveTimeAccounting
@@ -117,7 +118,7 @@ class AndroidRuntimeCoordinatorTest {
                             ),
                         )
                     },
-                    { _, _, _ -> emptyList() },
+                    { CatalogPage() },
                     {
                         com.alexandr5476.lifetracing.domain
                             .CancelledPlanPage(emptyList(), false)

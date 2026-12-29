@@ -3106,11 +3106,9 @@ class LibraryAccessibilityRouteTest {
                     is StepActivityDraft.FromTemplate ->
                         host()
                             .sequenceTemplateEditorRouteSessions.activeSession!!
-                            .controller.state.value.availableActivities
-                            .first {
-                                it.id ==
-                                    activity.templateId
-                            }.name
+                            .controller.state.value.stepSources
+                            .getValue(activity.templateId)
+                            .name
                     else -> ""
                 }
             val parent =

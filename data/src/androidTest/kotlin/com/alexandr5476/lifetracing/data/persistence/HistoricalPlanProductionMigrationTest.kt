@@ -1066,6 +1066,7 @@ class HistoricalPlanProductionMigrationTest {
                 mapOf(
                     "sequence_history_comments" to emptyList(),
                     "activity_history_field_sets" to emptyList(),
+                    "plan_activity_replacements" to emptyList(),
                     "history_groups" to emptyList(),
                     "history_group_members" to emptyList(),
                     "continuous_measurement" to emptyList(),

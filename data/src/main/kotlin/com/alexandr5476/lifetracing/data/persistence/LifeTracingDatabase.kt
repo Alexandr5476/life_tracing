@@ -8,6 +8,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
+        PlanActivityReplacement::class,
         HistoryFieldSet::class,
         HistoryGroupEntity::class,
         HistoryGroupMember::class,
@@ -50,7 +51,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ActiveSessionEntity::class,
         PlanEntryEntity::class,
     ],
-    version = HISTORY_FIELDS_VERSION,
+    version = HISTORY_REPLACEMENT_VERSION,
     exportSchema = true,
 )
 @Suppress("TooManyFunctions")
@@ -106,6 +107,7 @@ internal abstract class LifeTracingDatabase : RoomDatabase() {
                     MIGRATION_13_14,
                     MIGRATION_14_15,
                     MIGRATION_15_16,
+                    MIGRATION_16_17,
                 )
 
         fun builder(
@@ -132,6 +134,7 @@ internal abstract class LifeTracingDatabase : RoomDatabase() {
                     MIGRATION_13_14,
                     MIGRATION_14_15,
                     MIGRATION_15_16,
+                    MIGRATION_16_17,
                 )
 
         // NORMAL can lose a completed transaction on a sudden shutdown, restoring the old live session.
@@ -156,6 +159,7 @@ internal abstract class LifeTracingDatabase : RoomDatabase() {
                 }
 
                 override fun onCreate(db: SupportSQLiteDatabase) {
+                    db.execSQL("DROP TABLE IF EXISTS plan_activity_replacements")
                     db.execSQL("DROP TABLE IF EXISTS activity_history_field_sets")
                     PlanEntrySchemaV9.dropPlan(db)
                     ActiveSessionSchemaV8.drop(db)
@@ -176,6 +180,7 @@ internal abstract class LifeTracingDatabase : RoomDatabase() {
                     MIGRATION_11_12.migrate(db)
                     MIGRATION_14_15.migrate(db)
                     MIGRATION_15_16.migrate(db)
+                    MIGRATION_16_17.migrate(db)
                     installContinuousTriggers(db)
                 }
             }

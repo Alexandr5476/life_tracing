@@ -334,8 +334,8 @@ class ExpandedLiveSequenceAccessibilityPersistenceTest {
             compose.waitUntil(10_000) { fixture.controller.state.value.catalog != null }
             fixture.invoke(R.string.expanded_sequence_start_now)
             val catalog = fixture.controller.state.value.catalog!!
-            val position = catalog.indexOfFirst { it.id == reusable.id } + 1
-            assertTrue(catalog.any { it.id == duplicate.id && it.name == reusable.name })
+            val position = catalog.indexOfFirst { it.activityId == reusable.id } + 1
+            assertTrue(catalog.any { it.activityId == duplicate.id && it.name == reusable.name })
             assertEquals(1, fixture.writes.get())
             compose
                 .onNodeWithContentDescription(
@@ -1162,7 +1162,7 @@ class ExpandedLiveSequenceAccessibilityPersistenceTest {
                 { generation.value++ },
                 generation,
                 { null },
-                { after -> withContext(Dispatchers.IO) { store.library.getReusableActivityCatalog(50, after) } },
+                { request -> withContext(Dispatchers.IO) { store.library.stepChoices(request) } },
                 { clock.get() },
             )
 

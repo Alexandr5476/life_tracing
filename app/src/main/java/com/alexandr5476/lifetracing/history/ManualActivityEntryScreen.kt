@@ -34,6 +34,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -41,20 +42,24 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityTemplate
 import com.alexandr5476.lifetracing.domain.ActivityTemplateField
+import com.alexandr5476.lifetracing.domain.CatalogLocation
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.CategoryOptionId
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.ui.DurationMetric
+import com.alexandr5476.lifetracing.ui.components.CatalogTap
 import com.alexandr5476.lifetracing.ui.components.DisclosureHeading
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
-import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.OffsetChoices
 import com.alexandr5476.lifetracing.ui.components.OffsetTarget
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
+import com.alexandr5476.lifetracing.ui.components.PickerControls
 import com.alexandr5476.lifetracing.ui.components.ScreenHeading
 import com.alexandr5476.lifetracing.ui.components.SectionHeading
+import com.alexandr5476.lifetracing.ui.components.TemplatePicker
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
 import com.alexandr5476.lifetracing.ui.components.readingFocus
 import com.alexandr5476.lifetracing.ui.describedByParent
@@ -128,13 +133,37 @@ internal fun ManualActivityEntryScreen(
 }
 
 @Composable
+private fun EntryBackHandler(
+    owner: ManualEntryAdmission,
+    state: ManualActivityEntryState,
+    enabled: Boolean,
+    browsing: MutableState<Boolean>,
+    onBack: () -> Unit,
+) {
+    val picking = state.selected !is ManualEntryLoad.Content || browsing.value
+    androidx.activity.compose.BackHandler(enabled = enabled) {
+        when {
+            picking && state.location.searching ->
+                owner.action(ManualActivityEntryAction.Browse(state.location.copy(query = "")))()
+            picking && state.location.folderId != null ->
+                owner.action(
+                    ManualActivityEntryAction.Browse(CatalogLocation(folderId = state.folder?.parentFolderId)),
+                )()
+            browsing.value -> browsing.value = false
+            else -> onBack()
+        }
+    }
+}
+
+@Composable
 private fun EntrySurface(
     state: ManualActivityEntryState,
     browsing: MutableState<Boolean>,
     onBack: () -> Unit,
 ) {
     val enabled = !state.blocksExit && LocalManualEntryAdmission.current.canFocus()
-    androidx.activity.compose.BackHandler(enabled = enabled, onBack = onBack)
+    val owner = LocalManualEntryAdmission.current
+    EntryBackHandler(owner, state, enabled, browsing, onBack)
     val recovery = remember { FocusRequester() }
     val sourceRecovery = remember { FocusRequester() }
     EntryRecoveryFocus(state, recovery, sourceRecovery)
@@ -158,7 +187,6 @@ private fun EntrySurface(
                 ).testTag("manual-entry-heading").readingFocus(),
             )
             if (source != null) {
-                val owner = LocalManualEntryAdmission.current
                 val expanded = browsing.value
                 DisclosureHeading(
                     stringResource(R.string.manual_history_selected, source.name),
@@ -189,8 +217,7 @@ private fun EntrySelection(
         (state.catalog as? ManualEntryLoad.Content)
             ?.value
             ?.firstOrNull {
-                it.id ==
-                    state.selectedTemplateId
+                it.activityId == state.selectedTemplateId
             }?.name
     if (state.selected !is ManualEntryLoad.Content) {
         selectedName?.let { name ->
@@ -262,7 +289,66 @@ private fun Catalog(
     enabled: Boolean,
     collapse: () -> Unit,
 ) {
-    SectionHeading(stringResource(R.string.manual_history_choose_activity))
+    val owner = LocalManualEntryAdmission.current
+    val items = (state.catalog as? ManualEntryLoad.Content)?.value.orEmpty()
+    val page = CatalogPage(items, state.folders, state.folder)
+    val active = enabled && state.selected !is ManualEntryLoad.Loading
+    val selectedId = (state.selected as? ManualEntryLoad.Content)?.value?.id
+    val paged = state.canLoadMore || state.catalogPageNumber > 1
+    val search = owner.input { ManualActivityEntryAction.Browse(state.location.copy(query = it)) }
+    TemplatePicker(
+        state.location,
+        page,
+        PickerControls(
+            onQuery = { search(it) },
+            onFolder = { owner.action(ManualActivityEntryAction.Browse(CatalogLocation(folderId = it)))() },
+            searchModifier = manualEntryInputTarget(active).testTag("manual-history-search"),
+            enabled = active,
+        ),
+        status = {
+            CatalogStatus(state, enabled, paged, page.empty)
+        },
+    ) { item, label ->
+        val selected = selectedId == item.activityId
+        val click =
+            if (selected) {
+                owner.back(
+                    collapse,
+                )
+            } else {
+                owner.action(ManualActivityEntryAction.Select(item.activityId))
+            }
+        CatalogTap(
+            label,
+            click,
+            historyFocusTarget(enabled = active)
+                .testTag("manual-history-activity-${item.id.value}")
+                .historyActionSemantics(click, label)
+                .semantics { this.selected = selected },
+        )
+    }
+    if (state.catalog is ManualEntryLoad.Content) {
+        if (state.canLoadMore) {
+            Status(R.string.manual_history_more_pages)
+            EntryButton(
+                ManualActivityEntryAction.LoadMore,
+                stringResource(R.string.manual_history_load_more),
+                enabled,
+                tag = "manual-history-load-more",
+            )
+        } else if (paged && items.isNotEmpty()) {
+            Status(R.string.manual_history_catalog_end)
+        }
+    }
+}
+
+@Composable
+private fun CatalogStatus(
+    state: ManualActivityEntryState,
+    enabled: Boolean,
+    paged: Boolean,
+    empty: Boolean,
+) {
     when (val catalog = state.catalog) {
         ManualEntryLoad.Idle, ManualEntryLoad.Loading ->
             Status(
@@ -284,33 +370,15 @@ private fun Catalog(
             )
         }
         is ManualEntryLoad.Content -> {
-            val paged = state.canLoadMore || state.catalogPageNumber > 1
             if (paged) Text(stringResource(R.string.manual_history_page, state.catalogPageNumber))
-            if (catalog.value.isEmpty()) Status(R.string.manual_history_catalog_empty)
-            val selectedId = (state.selected as? ManualEntryLoad.Content)?.value?.id
-            catalog.value.forEach { item ->
-                key(item.id) {
-                    EntryButton(
-                        ManualActivityEntryAction.Select(item.id),
-                        item.name,
-                        enabled && state.selected !is ManualEntryLoad.Loading,
-                        tag = "manual-history-activity-${item.id.value}",
-                        description = item.name,
-                        selected = selectedId == item.id,
-                        repeatSelection = collapse.takeIf { selectedId == item.id },
-                    )
-                }
-            }
-            if (state.canLoadMore) {
-                Status(R.string.manual_history_more_pages)
-                EntryButton(
-                    ManualActivityEntryAction.LoadMore,
-                    stringResource(R.string.manual_history_load_more),
-                    enabled,
-                    tag = "manual-history-load-more",
+            if (empty) {
+                Status(
+                    if (state.location.searching) {
+                        R.string.launcher_search_empty
+                    } else {
+                        R.string.manual_history_catalog_empty
+                    },
                 )
-            } else if (paged && catalog.value.isNotEmpty()) {
-                Status(R.string.manual_history_catalog_end)
             }
         }
     }
@@ -520,13 +588,11 @@ private fun EntryButton(
     primary: Boolean = false,
     tag: String = "",
     description: String? = null,
-    selected: Boolean? = null,
     requester: FocusRequester? = null,
-    repeatSelection: (() -> Unit)? = null,
 ) {
     val owner = LocalManualEntryAdmission.current
     val actionable = enabled && owner.canFocus()
-    val click = repeatSelection?.let { owner.back(it) } ?: owner.action(action)
+    val click = owner.action(action)
     val modifier =
         historyFocusTarget(requester, actionable)
             .fillMaxWidth()
@@ -536,9 +602,7 @@ private fun EntryButton(
                 if (description != null) contentDescription = description
             }
     val caption = Modifier.describedByParent(description != null)
-    if (selected != null) {
-        LifeTracingChoiceButton(selected, click, modifier, actionable) { Text(label, caption) }
-    } else if (primary) {
+    if (primary) {
         LifeTracingPrimaryButton(click, modifier, actionable) { Text(label, caption) }
     } else {
         LifeTracingSecondaryButton(click, modifier, actionable) { Text(label, caption) }

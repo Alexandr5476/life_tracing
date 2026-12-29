@@ -2,6 +2,7 @@ package com.alexandr5476.lifetracing.editor
 
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
@@ -115,7 +116,7 @@ class SequenceTemplateEditorRouteSessionOwnerTest {
             scope,
             SequenceTemplateEditorTarget.New,
             { null },
-            { emptyList() },
+            { CatalogPage() },
             { _, _, _ -> error("Save is not used") },
             { _, _, _, _ -> error("Save is not used") },
             { Instant.EPOCH },

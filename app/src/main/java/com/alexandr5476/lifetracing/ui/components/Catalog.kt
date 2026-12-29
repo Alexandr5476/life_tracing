@@ -96,6 +96,30 @@ internal fun CatalogKindSelector(
     }
 }
 
+internal class CatalogDisclosure(
+    val title: Int,
+    val expanded: Boolean,
+    private val toggle: () -> Unit,
+) {
+    @Composable
+    fun Heading() {
+        DisclosureHeading(stringResource(title), expanded) { toggle() }
+    }
+}
+
+@Composable
+internal fun catalogDisclosure(
+    title: Int,
+    location: String?,
+): CatalogDisclosure {
+    val collapsed = LocalCollapsedSections.current
+    val key = title.toString() + "/" + location.orEmpty()
+    val expanded = key !in collapsed.value
+    return CatalogDisclosure(title, expanded) {
+        collapsed.value = if (expanded) collapsed.value + key else collapsed.value - key
+    }
+}
+
 @Composable
 internal fun CatalogSection(
     title: Int,
@@ -103,14 +127,10 @@ internal fun CatalogSection(
     location: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val collapsed = LocalCollapsedSections.current
-    val key = title.toString() + "/" + location.orEmpty()
-    val expanded = key !in collapsed.value
+    val section = catalogDisclosure(title, location)
     RecordList(modifier) {
-        DisclosureHeading(stringResource(title), expanded) {
-            collapsed.value = if (expanded) collapsed.value + key else collapsed.value - key
-        }
-        if (expanded) content()
+        section.Heading()
+        if (section.expanded) content()
     }
 }
 
@@ -137,6 +157,7 @@ internal data class CatalogTap(
     val label: String,
     val onClick: () -> Unit,
     val modifier: Modifier = Modifier,
+    val supportingText: String? = null,
 )
 
 internal data class CatalogControls(
@@ -147,7 +168,7 @@ internal data class CatalogControls(
 )
 
 @Composable
-private fun CatalogTitle(
+internal fun CatalogTitle(
     item: LibraryTrackable,
     open: CatalogTap,
     menu: CatalogTap?,
@@ -178,7 +199,7 @@ private fun CatalogTitle(
     ) {
         RecordLabel(
             item.name,
-            item.shortComment?.takeIf { it.isNotBlank() } ?: item.kindLabel(),
+            open.supportingText ?: item.shortComment?.takeIf { it.isNotBlank() } ?: item.catalogSummary(),
             reading = RecordReading.ON_PARENT,
         )
     }

@@ -65,7 +65,13 @@ internal fun SequenceHistoryDetailSurface(
             val maxHeadingHeight = maxHeight / 3
             Column(Modifier.fillMaxSize()) {
                 // The keyboard return target must stay attached when the timeline scrolls off its first item.
-                Column(Modifier.heightIn(max = maxHeadingHeight).verticalScroll(rememberScrollState())) {
+                Column(
+                    Modifier
+                        .padding(
+                            bottom = MaterialTheme.spacing.medium,
+                        ).heightIn(max = maxHeadingHeight)
+                        .verticalScroll(rememberScrollState()),
+                ) {
                     ScreenHeading(
                         (load as? HistoryDetailLoad.Content)?.value?.root?.title
                             ?: stringResource(R.string.daily_completed),
@@ -89,6 +95,7 @@ internal fun SequenceHistoryDetailSurface(
                         issue = state.issue,
                         edit = state.timelineEdit,
                         projected = state.draftDetail,
+                        stepPreview = state.stepPreview,
                         conflict = state.conflict,
                         enabled = backEnabled && !state.isMutating,
                     )

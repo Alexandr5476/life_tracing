@@ -96,7 +96,7 @@
     <string name="statistics_previous">Previous</string><string name="statistics_next">Next</string><string name="statistics_loading">Loading statistics…</string><string name="statistics_failure">Statistics could not be loaded.</string><string name="statistics_retry">Retry</string><string name="statistics_empty">No executions in this period.</string>
     <string name="statistics_tracked_time">Tracked time: %1$s</string><string name="statistics_top_level_executions">Completed activities and sequences: %1$s</string><string name="statistics_active_days">Active days: %1$s</string><string name="statistics_average_per_active_day">Average tracked time per active day: %1$s</string><string name="statistics_sequence_pause_idle">Sequence pause and idle: %1$s</string><string name="statistics_series_title">Series</string><string name="statistics_executions">Executions: %1$s</string><string name="statistics_duration_total">Duration total: %1$s</string><string name="statistics_duration_average">Average duration: %1$s</string>
     <string name="statistics_unavailable">Unavailable</string><string name="statistics_no_duration_samples">No duration samples</string><string name="statistics_kind_activity">Activity</string><string name="statistics_kind_sequence">Sequence</string><string name="statistics_kind_one_off">One-off activities</string><string name="statistics_source_active">Current source</string><string name="statistics_source_archived">Archived source</string><string name="statistics_source_missing">No current source</string><string name="statistics_source_system">System one-off summary</string>
-    <string name="statistics_refresh">Refresh</string><string name="statistics_detail_title">Series details</string><string name="statistics_duration_median">Median duration: %1$s</string><string name="statistics_duration_minimum">Minimum duration: %1$s</string><string name="statistics_duration_maximum">Maximum duration: %1$s</string><string name="statistics_total_pause_idle">Total pause and idle duration: %1$s</string><string name="statistics_average_pause_idle">Average pause and idle duration: %1$s</string><string name="statistics_average_per_active_day_count">Average executions per active day: %1$s</string><string name="statistics_first_performed">First performed: %1$s</string><string name="statistics_last_performed">Last performed: %1$s</string><string name="statistics_field_title">Fields</string><string name="statistics_field_recorded">Recorded: %1$s</string><string name="statistics_field_missing">Missing: %1$s</string><string name="statistics_field_coverage">Coverage: %1$s</string><string name="statistics_number_total">Total: %1$s</string><string name="statistics_number_average">Average: %1$s</string><string name="statistics_number_median">Median: %1$s</string><string name="statistics_number_minimum">Minimum: %1$s</string><string name="statistics_number_maximum">Maximum: %1$s</string><string name="statistics_category_values">Values</string><string name="statistics_field_text">Text values are not aggregated.</string><string name="statistics_period_title">Period</string>
+    <string name="statistics_refresh">Refresh</string><string name="statistics_detail_title">Series details</string><string name="statistics_duration_median">Median duration: %1$s</string><string name="statistics_duration_minimum">Minimum duration: %1$s</string><string name="statistics_duration_maximum">Maximum duration: %1$s</string><string name="statistics_total_pause_idle">Total pause and idle duration: %1$s</string><string name="statistics_average_pause_idle">Average pause and idle duration: %1$s</string><string name="statistics_average_per_active_day_count">Average executions per active day: %1$s</string><string name="statistics_first_performed">First performed: %1$s</string><string name="statistics_last_performed">Last performed: %1$s</string><string name="statistics_field_title">Fields</string><string name="statistics_field_missing">Missing: %1$s</string><string name="statistics_field_coverage">Coverage: %1$s</string><string name="statistics_number_total">Total: %1$s</string><string name="statistics_number_average">Average: %1$s</string><string name="statistics_number_median">Median: %1$s</string><string name="statistics_number_minimum">Minimum: %1$s</string><string name="statistics_number_maximum">Maximum: %1$s</string><string name="statistics_category_values">Values</string><string name="statistics_field_text">Text values are not aggregated.</string><string name="statistics_period_title">Period</string>
     <string name="history_title">History</string>
     <string name="history_back">Back</string>
     <string name="history_older">Older</string>
@@ -396,7 +396,6 @@
     <string name="expanded_sequence_confirm">Confirm</string>
     <string name="expanded_sequence_cancel">Cancel</string>
     <string name="expanded_sequence_reusable_activity">Reusable activities</string>
-    <string name="expanded_sequence_catalog_failure">Could not load activities.</string>
     <string name="expanded_sequence_one_off">One-off activity</string>
     <string name="expanded_sequence_name">Name</string>
     <string name="expanded_sequence_timer_seconds">Timer seconds</string>
@@ -669,7 +668,6 @@
     <string name="expanded_sequence_actual_values">Recorded values</string>
     <string name="expanded_sequence_configured_values">Configured defaults</string>
     <string name="expanded_sequence_timer_target">Timer target %1$s</string>
-    <string name="expanded_sequence_catalog_loading">Loading activities…</string>
     <string name="expanded_sequence_timer_validation">Enter a positive whole number of seconds.</string>
     <string name="plan_execution_action">%1$s: %2$s</string>
     <string name="plan_execution_action_context">%1$s, %2$s, %3$s</string>
@@ -984,13 +982,12 @@
     <string name="statistics_detail_category_field">Category field</string>
     <string name="statistics_detail_text_field">Text field</string>
     <string name="statistics_detail_duplicate_name">%1$s · #%2$s</string>
-    <string name="statistics_detail_relevant">Relevant executions: %1$s</string>
     <string name="statistics_detail_precision">Decimal places for average and median: %1$s</string>
     <string name="statistics_detail_default_precision">Up to %1$s decimal places for average and median</string>
     <string name="statistics_detail_unit">Unit: %1$s</string>
     <string name="statistics_detail_number_unit">%1$s %2$s</string>
     <string name="statistics_detail_ratio">%1$s of %2$s (%3$s)</string>
-    <string name="statistics_category_recorded_share">%1$s. Count: %2$s. Share of recorded values: %3$s</string>
+    <string name="statistics_category_recorded_share">%1$s · share of recorded values %2$s</string>
     <string name="statistics_category_context">Field %1$s. %2$s</string>
     <string name="statistics_category_activity_source">Activity option</string>
     <string name="statistics_category_sequence_source">Sequence option</string>

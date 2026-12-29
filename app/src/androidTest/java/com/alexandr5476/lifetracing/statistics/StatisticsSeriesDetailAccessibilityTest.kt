@@ -439,7 +439,6 @@ class StatisticsSeriesDetailAccessibilityTest {
                 }
             val context = fieldContext(number, R.string.statistics_detail_number_field)
             assertMetric(R.string.statistics_number_total, "$total $unit").assertContext(context).assertMetricReflow()
-            assertMetric(R.string.statistics_field_recorded, "2").assertContext(context)
             assertMetric(R.string.statistics_field_missing, "2").assertContext(context)
             assertMetric(R.string.statistics_field_coverage, ratio(2, 4, 0.5)).assertContext(context)
             assertMetric(R.string.statistics_detail_precision, "2").assertContext(context)
@@ -498,7 +497,6 @@ class StatisticsSeriesDetailAccessibilityTest {
                             2
                         },
                     ),
-                    count.toString(),
                     ratio(count, 3, count / 3.0),
                 )
             node("statistics-category-${key.tag}-${item.optionTag}")

@@ -1283,11 +1283,11 @@ class HistoryScreenPresentationTest {
     }
 
     @Test
-    fun productionActivityOpensInEditorWithDeletionAndSaveAvailable() {
+    fun productionActivityOpensWithDeleteAndNoPendingChanges() {
         setMutationDetail(activityDetail())
         composeTestRule.onNodeWithTag("history-correct").assertDoesNotExist()
         composeTestRule.onNodeWithTag("history-correction-started").revealInViewport().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("history-correction-save").revealInViewport().assertIsEnabled()
+        composeTestRule.onNodeWithTag("history-correction-save").assertDoesNotExist()
         composeTestRule.onNodeWithTag("history-delete").revealInViewport().assertIsEnabled()
     }
 
@@ -1328,7 +1328,7 @@ class HistoryScreenPresentationTest {
         val detail = sequenceDetail(SequenceExecutionStatus.ENDED_EARLY, zone)
         composeTestRule.setContent { LifeTracingTheme { SequenceDetail(detail) } }
 
-        composeTestRule.onNodeWithText(text(R.string.timeline_root_details)).assertDoesNotExist()
+        composeTestRule.onNodeWithTag("timeline-root-comment").assertDoesNotExist()
         composeTestRule.onNodeWithText(text(R.string.history_ended_early)).assertExists()
         composeTestRule
             .onNodeWithText(
@@ -1367,7 +1367,7 @@ class HistoryScreenPresentationTest {
                 emptyList(),
             )
         setSequenceMutationDetail(base.copy(fields = listOf(field)))
-        composeTestRule.onNodeWithText(text(R.string.timeline_root_details)).performClick()
+        composeTestRule.onNodeWithTag("timeline-root-comment").assertExists()
         composeTestRule.onNodeWithTag("timeline-root-field-empty").assert(
             androidx.compose.ui.test.SemanticsMatcher.expectValue(
                 androidx.compose.ui.semantics.SemanticsProperties.StateDescription,

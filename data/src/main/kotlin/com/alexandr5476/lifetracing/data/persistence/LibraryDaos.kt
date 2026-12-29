@@ -2,6 +2,7 @@ package com.alexandr5476.lifetracing.data.persistence
 
 import androidx.room.ColumnInfo
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -23,18 +24,18 @@ internal data class LibraryTagLinkRow(
     @ColumnInfo(name = "tag_id") val tagId: String,
 )
 
-internal data class ReusableActivityCatalogRow(
-    val id: String,
-    val name: String,
-    @ColumnInfo(name = "time_tracking_mode") val timeTrackingMode: String,
-    @ColumnInfo(name = "timer_target_ms") val timerTargetMs: Long?,
+internal data class StepChoiceRow(
+    @Embedded val template: TemplateChoiceRow,
     @ColumnInfo(name = "main_value_name") val mainValueName: String?,
     @ColumnInfo(name = "main_value_unit") val mainValueUnit: String?,
     @ColumnInfo(name = "main_value_display_precision") val mainValueDisplayPrecision: Int?,
     @ColumnInfo(name = "main_value_default_number_scaled") val mainValueDefaultNumberScaled: Long?,
 )
 
-internal data class ReusablePlanCatalogRow(
+internal data class TemplateChoiceRow(
+    val slot: Long,
+    @ColumnInfo(name = "folder_id") val folderId: String?,
+    @ColumnInfo(name = "pinned_rank") val pinnedRank: Int?,
     val id: String,
     val name: String,
     @ColumnInfo(name = "short_comment") val shortComment: String?,
@@ -155,6 +156,34 @@ internal interface StatisticsSeriesDao {
     fun getAll(): List<StatisticsSeriesEntity>
 }
 
+// The keyset starts with all pins at the root. Folder and search results have one
+// alphabetic order, independent of pin status. A typed final key separates namesakes.
+internal const val UNPINNED_SLOT = 2147483648L
+private const val TEMPLATE_PAGE = """
+        WITH available AS (
+          SELECT t.id, t.name, t.short_comment, 'ACTIVITY' AS kind, t.time_tracking_mode,
+            t.timer_target_ms, t.folder_id, s.pinned_rank
+          FROM activity_templates t LEFT JOIN activity_template_user_state s ON s.activity_template_id = t.id
+          WHERE t.deleted_at_ms IS NULL
+          UNION ALL
+          SELECT t.id, t.name, t.short_comment, 'SEQUENCE', NULL, NULL, t.folder_id, s.pinned_rank
+          FROM sequence_templates t LEFT JOIN sequence_template_user_state s ON s.sequence_template_id = t.id
+          WHERE t.deleted_at_ms IS NULL
+        ), visible AS (
+          SELECT *, CASE WHEN :atRoot THEN coalesce(pinned_rank, $UNPINNED_SLOT) ELSE 0 END AS slot
+          FROM available
+          WHERE (:kind IS NULL OR kind = :kind)
+            AND ((:pattern IS NOT NULL AND name LIKE :pattern ESCAPE '\')
+              OR (:pattern IS NULL AND (folder_id IS :folder OR (:atRoot AND pinned_rank IS NOT NULL))))
+        )
+        SELECT id, name, short_comment, kind, time_tracking_mode, timer_target_ms, folder_id, pinned_rank, slot
+        FROM visible WHERE :afterName IS NULL OR slot > :afterSlot OR
+          (slot = :afterSlot AND (name COLLATE NOCASE > :afterName COLLATE NOCASE OR
+            (name COLLATE NOCASE = :afterName COLLATE NOCASE AND (kind > :afterKind OR
+              (kind = :afterKind AND id > :afterId)))))
+        ORDER BY slot, name COLLATE NOCASE, kind, id LIMIT :limit
+        """
+
 @Dao
 @Suppress("TooManyFunctions") // One bounded DAO owns lightweight catalog SQL and metadata-only writes.
 internal interface LibraryDao {
@@ -165,44 +194,42 @@ internal interface LibraryDao {
     )
     fun hasBrowseableContents(): Boolean
 
-    @Query(
-        "SELECT * FROM (" +
-            "SELECT id, name, short_comment, 'ACTIVITY' AS kind, time_tracking_mode, timer_target_ms " +
-            "FROM activity_templates WHERE deleted_at_ms IS NULL UNION ALL " +
-            "SELECT id, name, short_comment, 'SEQUENCE' AS kind, NULL AS time_tracking_mode, NULL AS timer_target_ms " +
-            "FROM sequence_templates WHERE deleted_at_ms IS NULL" +
-            ") WHERE (:query = '' OR name LIKE :query ESCAPE '\\') AND " +
-            "(:afterName IS NULL OR name COLLATE NOCASE > :afterName COLLATE NOCASE OR " +
-            "(name COLLATE NOCASE = :afterName COLLATE NOCASE AND (kind > :afterKind OR " +
-            "(kind = :afterKind AND id > :afterId)))) " +
-            "ORDER BY name COLLATE NOCASE, kind, id LIMIT :limit",
-    )
-    fun getReusablePlanCatalog(
-        query: String,
+    // Room binds each component of the typed keyset independently, without serializing names or IDs.
+    @Suppress("LongParameterList")
+    @Query(TEMPLATE_PAGE)
+    fun templateChoices(
+        pattern: String?,
+        kind: String?,
+        folder: String?,
+        atRoot: Boolean,
         limit: Int,
-        afterName: String? = null,
-        afterKind: String? = null,
-        afterId: String? = null,
-    ): List<ReusablePlanCatalogRow>
+        afterSlot: Long,
+        afterName: String?,
+        afterKind: String?,
+        afterId: String?,
+    ): List<TemplateChoiceRow>
 
+    @Suppress("LongParameterList")
     @Query(
-        "SELECT templates.id, templates.name, templates.time_tracking_mode, templates.timer_target_ms, " +
-            "fields.name AS main_value_name, fields.unit AS main_value_unit, " +
+        "SELECT page.*, fields.name AS main_value_name, fields.unit AS main_value_unit, " +
             "fields.display_precision AS main_value_display_precision, " +
             "fields.default_number_scaled AS main_value_default_number_scaled " +
-            "FROM activity_templates AS templates LEFT JOIN activity_template_fields AS fields " +
-            "ON fields.activity_template_id = templates.id AND fields.deleted_at_ms IS NULL " +
+            "FROM (" + TEMPLATE_PAGE + ") AS page LEFT JOIN activity_template_fields AS fields " +
+            "ON fields.activity_template_id = page.id AND fields.deleted_at_ms IS NULL " +
             "AND fields.is_main_value = 1 AND fields.field_type = 'NUMBER' " +
-            "WHERE templates.deleted_at_ms IS NULL AND (:afterName IS NULL OR " +
-            "templates.name COLLATE NOCASE > :afterName COLLATE NOCASE OR " +
-            "(templates.name COLLATE NOCASE = :afterName COLLATE NOCASE AND templates.id > :afterId)) " +
-            "ORDER BY templates.name COLLATE NOCASE, templates.id LIMIT :limit",
+            "ORDER BY page.slot, page.name COLLATE NOCASE, page.kind, page.id",
     )
-    fun getReusableActivityCatalog(
+    fun stepChoices(
+        pattern: String?,
+        kind: String?,
+        folder: String?,
+        atRoot: Boolean,
         limit: Int,
-        afterName: String? = null,
-        afterId: String? = null,
-    ): List<ReusableActivityCatalogRow>
+        afterSlot: Long,
+        afterName: String?,
+        afterKind: String?,
+        afterId: String?,
+    ): List<StepChoiceRow>
 
     @Query(
         "SELECT templates.id, templates.name, templates.short_comment, templates.folder_id, " +

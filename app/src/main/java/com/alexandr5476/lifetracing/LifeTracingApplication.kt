@@ -33,11 +33,11 @@ import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.WallMonotonicAnchor
 import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorController
 import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorTarget
-import com.alexandr5476.lifetracing.editor.SequenceEditorActivityChoice
 import com.alexandr5476.lifetracing.editor.SequenceTemplateEditorController
 import com.alexandr5476.lifetracing.editor.SequenceTemplateEditorTarget
 import com.alexandr5476.lifetracing.history.ActivityHistoryMutationController
 import com.alexandr5476.lifetracing.history.HistoryController
+import com.alexandr5476.lifetracing.history.HistoryReplacementSource
 import com.alexandr5476.lifetracing.history.ManualActivityEntryController
 import com.alexandr5476.lifetracing.history.SequenceHistoryMutationController
 import com.alexandr5476.lifetracing.launcher.AuthoredLaunch
@@ -308,12 +308,24 @@ class LifeTracingRuntimeGraph internal constructor(
             val repository = repositories.live
             observeRuntimeRepository(repository)
             val libraryRepository = repositories.library
+            val readCatalog: com.alexandr5476.lifetracing.domain.ReadCatalog = { request ->
+                withContext(kotlinx.coroutines.Dispatchers.IO) { libraryRepository.choices(request) }
+            }
+            val readStepCatalog: com.alexandr5476.lifetracing.domain.ReadCatalog = { request ->
+                withContext(kotlinx.coroutines.Dispatchers.IO) { libraryRepository.stepChoices(request) }
+            }
             val templateAuthoringRepository = repositories.authoring
             val activityCommandRepository = repositories.activityCommands
             val planReadRepository = repositories.planReads
             val planRepository = repositories.plans
             val historyReadRepository = repositories.history
             val sequenceHistoryCommandRepository = repositories.sequenceHistoryCommands
+            val replacements =
+                HistoryReplacementSource(readCatalog) { id ->
+                    withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        sequenceHistoryCommandRepository.prepareReplacement(id, java.time.Instant.now())
+                    }
+                }
             val statisticsRepository = repositories.statistics
             val coordinator = runtimeCoordinator(context, repositories, scope, wallClock, notificationCue)
             val liveSwitchPreviews = repositories.liveSwitchPreviews(coordinator, wallClock)
@@ -465,24 +477,7 @@ class LifeTracingRuntimeGraph internal constructor(
                                 templateAuthoringRepository.getSequenceTemplateAuthoringState(id)
                             }
                         },
-                        {
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                libraryRepository
-                                    .getReusableActivityCatalog(ACTIVITY_PICKER_PAGE_SIZE)
-                                    .map { activity ->
-                                        SequenceEditorActivityChoice(
-                                            activity.id,
-                                            activity.name,
-                                            activity.timeTrackingMode,
-                                            activity.timerTarget,
-                                            activity.mainValueName,
-                                            activity.mainValueUnit,
-                                            activity.mainValueDisplayPrecision,
-                                            activity.mainValueDefaultNumberScaled,
-                                        )
-                                    }
-                            }
-                        },
+                        readStepCatalog,
                         { draft, placement, at ->
                             withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 templateAuthoringRepository.createSequenceTemplate(draft, placement, at)
@@ -533,24 +528,6 @@ class LifeTracingRuntimeGraph internal constructor(
                                 )
                             }
                         },
-                        loadMoreActivities = { after ->
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                libraryRepository
-                                    .getReusableActivityCatalog(ACTIVITY_PICKER_PAGE_SIZE, after.toCatalogItem())
-                                    .map { activity ->
-                                        SequenceEditorActivityChoice(
-                                            activity.id,
-                                            activity.name,
-                                            activity.timeTrackingMode,
-                                            activity.timerTarget,
-                                            activity.mainValueName,
-                                            activity.mainValueUnit,
-                                            activity.mainValueDisplayPrecision,
-                                            activity.mainValueDefaultNumberScaled,
-                                        )
-                                    }
-                            }
-                        },
                     )
                 },
                 { executionId ->
@@ -574,11 +551,7 @@ class LifeTracingRuntimeGraph internal constructor(
                         },
                         coordinator.semanticGeneration,
                         { coordinator.displayBaseline },
-                        { after ->
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                libraryRepository.getReusableActivityCatalog(ACTIVITY_PICKER_PAGE_SIZE, after)
-                            }
-                        },
+                        readStepCatalog,
                         wallClock,
                         mutationGate = coordinator.mutationGate,
                     )
@@ -626,15 +599,7 @@ class LifeTracingRuntimeGraph internal constructor(
                         { query ->
                             withContext(kotlinx.coroutines.Dispatchers.IO) { planReadRepository.getWeek(query) }
                         },
-                        {
-                            query,
-                            limit,
-                            after,
-                            ->
-                            withContext(
-                                kotlinx.coroutines.Dispatchers.IO,
-                            ) { libraryRepository.getReusablePlanCatalog(query, limit, after) }
-                        },
+                        readCatalog,
                         { query ->
                             withContext(
                                 kotlinx.coroutines.Dispatchers.IO,
@@ -675,14 +640,7 @@ class LifeTracingRuntimeGraph internal constructor(
                 { entryDate ->
                     ManualActivityEntryController(
                         uiScope,
-                        { after ->
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                libraryRepository.getReusableActivityCatalog(
-                                    com.alexandr5476.lifetracing.history.MANUAL_ACTIVITY_CATALOG_PAGE_SIZE,
-                                    after,
-                                )
-                            }
-                        },
+                        readCatalog,
                         { id ->
                             withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 templateAuthoringRepository.getActivityTemplate(id)
@@ -753,6 +711,7 @@ class LifeTracingRuntimeGraph internal constructor(
                                 )
                             }
                         },
+                        replacements = replacements,
                         correctPlanDetails = { id, correction, at ->
                             withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 activityCommandRepository.updateCompletedPlanDetails(id, correction, at)
@@ -790,16 +749,7 @@ class LifeTracingRuntimeGraph internal constructor(
                                 kotlinx.coroutines.Dispatchers.IO,
                             ) { historyReadRepository.readDraft(id, expected, edit) }
                         },
-                        choices = { query, offset ->
-                            withContext(
-                                kotlinx.coroutines.Dispatchers.IO,
-                            ) { sequenceHistoryCommandRepository.replacementChoices(query, offset) }
-                        },
-                        prepare = { id ->
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                sequenceHistoryCommandRepository.prepareReplacement(id, java.time.Instant.now())
-                            }
-                        },
+                        replacements = replacements,
                         deleteRoot = { id, expected, at ->
                             withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 sequenceHistoryCommandRepository.deleteSequence(id, expected, at)
@@ -882,20 +832,6 @@ private fun LiveSessionRepository.inspectCurrentTimer(expectedSequence: Sequence
         Log.w("LifeTracingRuntime", "Could not inspect the foreground Timer", failure)
         false
     }
-
-private fun SequenceEditorActivityChoice.toCatalogItem() =
-    com.alexandr5476.lifetracing.domain.ReusableActivityCatalogItem(
-        id,
-        name,
-        timeTrackingMode,
-        timerTarget,
-        mainValueName,
-        mainValueUnit,
-        mainValueDisplayPrecision,
-        mainValueDefaultNumberScaled,
-    )
-
-private const val ACTIVITY_PICKER_PAGE_SIZE = 50
 
 internal fun executePlanMutation(
     command: PlanMutation,

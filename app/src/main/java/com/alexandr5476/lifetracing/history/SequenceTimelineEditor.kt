@@ -2,6 +2,7 @@
 
 package com.alexandr5476.lifetracing.history
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -38,7 +39,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityExecutionFieldValue
@@ -72,12 +72,12 @@ import com.alexandr5476.lifetracing.domain.TimelineSpan
 import com.alexandr5476.lifetracing.domain.isStepClassification
 import com.alexandr5476.lifetracing.domain.previewStepTime
 import com.alexandr5476.lifetracing.domain.previewTimeline
+import com.alexandr5476.lifetracing.domain.sequenceCommentValue
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
 import com.alexandr5476.lifetracing.launcher.parseLauncherNumber
 import com.alexandr5476.lifetracing.ui.HistoricalRange
 import com.alexandr5476.lifetracing.ui.components.CompletedContent
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
-import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.OffsetChoices
 import com.alexandr5476.lifetracing.ui.components.OffsetTarget
@@ -86,7 +86,6 @@ import com.alexandr5476.lifetracing.ui.components.RecordList
 import com.alexandr5476.lifetracing.ui.components.RecordedResult
 import com.alexandr5476.lifetracing.ui.components.ScreenHeading
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
-import com.alexandr5476.lifetracing.ui.components.TextActionStyle
 import com.alexandr5476.lifetracing.ui.stepIndicators
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.Instant
@@ -100,11 +99,8 @@ internal data class TimelineActions(
     val save: (SequenceHistoryDetail) -> Unit,
     val deleteRoot: ((SequenceHistoryDetail) -> Unit)? = null,
     val stage: ((SequenceHistoryDetail, SequenceTimelineEdit) -> Unit)? = null,
-    val choices: suspend (
-        String,
-        Int,
-    ) -> List<com.alexandr5476.lifetracing.domain.HistoryLibraryChoice> = { _, _ -> emptyList() },
-    val prepare: (suspend (String) -> com.alexandr5476.lifetracing.domain.HistoryReplacementActivity)? = null,
+    val replacements: HistoryReplacementSource? = null,
+    val prepareStepChange: ((SequenceHistoryDetail) -> Unit)? = null,
 )
 
 internal val LocalTimelineActions = staticCompositionLocalOf<TimelineActions?> { null }
@@ -154,6 +150,7 @@ internal fun SequenceDetail(
     showTitle: Boolean = true,
     edit: SequenceTimelineEdit = SequenceTimelineEdit(),
     projected: SequenceHistoryDetail? = null,
+    stepPreview: SequenceHistoryDetail? = null,
     conflict: TimelineConflict? = null,
     enabled: Boolean = true,
 ) {
@@ -166,6 +163,13 @@ internal fun SequenceDetail(
     }
     var discardGeneration by key(inputScope) { rememberSaveable { mutableIntStateOf(0) } }
     var selected by key(inputScope) { rememberSaveable { mutableStateOf<String?>(null) } }
+    val dirty = changed || invalidRootFields.isNotEmpty()
+    val discard: () -> Unit = {
+        discardGeneration++
+        invalidRootFields = arrayListOf()
+        actions?.change?.invoke(canonical, SequenceTimelineEdit())
+    }
+    BackHandler(enabled && actions != null && dirty && selected == null, discard)
     val rows = remember(detail, edit.stepTimes, edit.intervalTimes, edit.addedPauses) { rows(detail, edit) }
     val times = remember(detail, edit.stepTimes, edit.intervalTimes, edit.addedPauses) { detail.previewTimeline(edit) }
     val displayedSpan = times.span
@@ -177,30 +181,34 @@ internal fun SequenceDetail(
             verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
         ) {
             item("sequence:root") {
-                if (showTitle) ScreenHeading(detail.root.title)
-                RecordTiming(
-                    HistoricalRange(
-                        displayedSpan.start,
-                        displayedSpan.end,
-                        detail.originalZoneId,
-                        detail.root.endZoneId,
-                    ),
-                    times.durations?.let { recordMetrics(it.active, it.pause, it.wall) }.orEmpty(),
-                    Modifier.testTag("sequence-history-root"),
-                )
-                key(inputScope, discardGeneration) {
-                    TimelineRootFields(
-                        detail,
-                        edit,
-                        times.durations,
-                        enabled && actions != null,
-                        invalidRootFields
-                            .isEmpty(),
-                        { id, valid ->
-                            invalidRootFields =
-                                ArrayList(if (valid) invalidRootFields - id else (invalidRootFields + id).distinct())
-                        },
-                    ) { actions?.change?.invoke(canonical, it) }
+                Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium)) {
+                    if (showTitle) ScreenHeading(detail.root.title)
+                    RecordTiming(
+                        HistoricalRange(
+                            displayedSpan.start,
+                            displayedSpan.end,
+                            detail.originalZoneId,
+                            detail.root.endZoneId,
+                        ),
+                        times.durations?.let { recordMetrics(it.active, it.pause, it.wall) }.orEmpty(),
+                        Modifier.testTag("sequence-history-root"),
+                    )
+                    key(inputScope, discardGeneration) {
+                        TimelineRootFields(
+                            detail,
+                            edit,
+                            times.durations,
+                            enabled && actions != null,
+                            { id, valid ->
+                                invalidRootFields =
+                                    if (valid) {
+                                        ArrayList(invalidRootFields - id)
+                                    } else {
+                                        ArrayList((invalidRootFields + id).distinct())
+                                    }
+                            },
+                        ) { actions?.change?.invoke(canonical, it) }
+                    }
                 }
             }
             items(rows, key = { it.key }) { row ->
@@ -252,13 +260,6 @@ internal fun SequenceDetail(
                 }
             }
         }
-        if (actions?.deleteRoot != null && !changed) {
-            LifeTracingTextButton(onClick = {
-                selected = "delete-sequence"
-            }, enabled = enabled, modifier = Modifier.testTag("history-delete-sequence")) {
-                Text(stringResource(R.string.history_delete))
-            }
-        }
         if (issue == SequenceHistoryMutationIssue.TIMELINE_OVERLAP && conflict != null) {
             Text(
                 stringResource(
@@ -273,25 +274,30 @@ internal fun SequenceDetail(
         } else {
             issue?.let { SequenceMutationIssue(it) }
         }
-        if ((changed || invalidRootFields.isNotEmpty()) && actions != null) {
-            LifeTracingPrimaryButton(
-                onClick = {
-                    actions.save(canonical)
-                },
-                enabled = enabled && invalidRootFields.isEmpty(),
-                modifier =
-                    Modifier.fillMaxWidth().testTag(
-                        "timeline-save",
-                    ),
+        if (actions != null) {
+            HistoryEditActions(
+                dirty,
+                EditAction(
+                    discard,
+                    Modifier.testTag("timeline-discard"),
+                    enabled,
+                ),
+                EditAction(
+                    { if (invalidRootFields.isEmpty()) actions.save(canonical) },
+                    Modifier.testTag("timeline-save"),
+                    enabled && invalidRootFields.isEmpty(),
+                ),
+                stringResource(R.string.history_action_save),
             ) {
-                Text(stringResource(R.string.timeline_save))
-            }
-            LifeTracingTextButton(onClick = {
-                discardGeneration++
-                invalidRootFields = arrayListOf()
-                actions.change(canonical, SequenceTimelineEdit())
-            }, enabled = enabled) {
-                Text(stringResource(R.string.timeline_discard))
+                if (actions.deleteRoot != null) {
+                    HistoryDeleteAction(
+                        canonical.root,
+                        EditAction(
+                            { if (invalidRootFields.isEmpty()) selected = "delete-sequence" },
+                            enabled = enabled,
+                        ),
+                    )
+                }
             }
         }
     }
@@ -308,14 +314,21 @@ internal fun SequenceDetail(
         when {
             selected?.startsWith("delete-step:") == true -> {
                 val id = SequenceOccurrenceId(requireNotNull(selected).removePrefix("delete-step:"))
-                val target = detail.occurrences.singleOrNull { it.occurrenceId == id }
-                // A structural choice must use the validated projection, never the pre-edit intervals.
-                if (edit.pendingChanges() != null) {
+                // The preview belongs only to this dialog. Cancelling must restore the same editable baseline.
+                val source = if (edit.pendingChanges() == null) detail else stepPreview
+                val target = source?.occurrences?.singleOrNull { it.occurrenceId == id }
+                if (source == null) {
                     LaunchedEffect(enabled, issue) {
                         if (enabled && issue != null) close()
                     }
                 } else if (target != null && actions != null) {
-                    HistoryStepDeleteDialog(detail, target, actions, enabled, close) { operation ->
+                    val dismiss = {
+                        decide {
+                            if (stepPreview != null) actions.change(canonical, edit)
+                            selected = null
+                        }
+                    }
+                    HistoryStepDeleteDialog(source, target, actions, enabled, dismiss) { operation ->
                         decide {
                             actions.stage?.invoke(canonical, edit.staged(operation))
                             selected = null
@@ -323,41 +336,17 @@ internal fun SequenceDetail(
                     }
                 }
             }
-            selected == "delete-sequence" -> {
-                RecordDialog(
-                    onDismissRequest = close,
-                    title = stringResource(R.string.history_delete_title),
-                    content = {
-                        HistoryDeletionReview(
-                            canonical.root,
-                            canonical.occurrences.count { it.child != null && !it.isDeletedFromHistory },
-                        )
-                    },
-                    confirmButton = {
-                        LifeTracingTextButton(
-                            style = TextActionStyle.DESTRUCTIVE,
-                            modifier =
-                                Modifier.testTag(
-                                    "history-delete-sequence-confirm",
-                                ),
-                            onClick = {
-                                decide {
-                                    selected = null
-                                    actions?.deleteRoot?.invoke(canonical)
-                                }
-                            },
-                        ) {
-                            Text(stringResource(R.string.history_delete))
+            selected == "delete-sequence" && !dirty && enabled -> {
+                HistoryDeletionDialog(
+                    canonical.root,
+                    onCancel = close,
+                    onDelete = {
+                        decide {
+                            selected = null
+                            actions?.deleteRoot?.invoke(canonical)
                         }
                     },
-                    dismissButton = {
-                        LifeTracingTextButton(
-                            modifier = Modifier.testTag("history-delete-sequence-cancel"),
-                            onClick = close,
-                        ) {
-                            Text(stringResource(R.string.launcher_cancel))
-                        }
-                    },
+                    completedSteps = canonical.occurrences.count { it.child != null && !it.isDeletedFromHistory },
                 )
             }
             selected == "new-pause" || row?.interval != null -> {
@@ -424,11 +413,13 @@ internal fun SequenceDetail(
                     enabled && actions != null,
                     close,
                     commit,
-                    if (actions?.stage != null) {
+                    if (actions?.stage != null &&
+                        (edit.pendingChanges() == null || actions.prepareStepChange != null)
+                    ) {
                         {
                             decide {
                                 if (edit.pendingChanges() != null) {
-                                    actions.stage.invoke(canonical, edit.staged(null))
+                                    actions.prepareStepChange?.invoke(canonical)
                                 }
                                 selected = "delete-step:${row.step.occurrenceId.value}"
                             }
@@ -551,31 +542,31 @@ private fun TimelineRootFields(
     edit: SequenceTimelineEdit,
     durations: SequenceTimelineDurations?,
     editable: Boolean,
-    canCollapse: Boolean,
     validate: (String, Boolean) -> Unit,
     change: (SequenceTimelineEdit) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         TimelineSummary(detail, durations)
-        var expanded by rememberSaveable(detail.root.executionId.value) { mutableStateOf(false) }
-        val toggle = stringResource(if (expanded) R.string.library_expanded else R.string.library_collapsed)
-        if (!expanded) {
-            (edit.rootComment ?: detail.root.shortComment)?.takeIf(String::isNotBlank)?.let { Text(it) }
+        if (!editable && LocalTimelineActions.current == null) {
+            detail.root.shortComment
+                ?.takeIf(String::isNotBlank)
+                ?.let { Text(it) }
+            if (detail.fields.isEmpty()) return@Column
+        } else {
+            val original = detail.root.shortComment.orEmpty()
+            var raw by rememberSaveable(edit.operations.size) { mutableStateOf(edit.rootComment ?: original) }
+            LifeTracingOutlinedTextField(
+                raw,
+                { next ->
+                    raw = next
+                    val value = next.sequenceCommentValue().takeUnless { it == original.sequenceCommentValue() }
+                    change(edit.copy(rootComment = value))
+                },
+                enabled = editable,
+                label = { Text(stringResource(R.string.history_short_comment)) },
+                modifier = Modifier.fillMaxWidth().testTag("timeline-root-comment"),
+            )
         }
-        if (!editable && detail.fields.isEmpty()) return@Column
-        LifeTracingTextButton(
-            enabled = canCollapse || !expanded,
-            onClick = { expanded = !expanded },
-            modifier = Modifier.semantics { stateDescription = toggle },
-        ) { Text(stringResource(R.string.timeline_root_details)) }
-        if (!expanded) return@Column
-        LifeTracingOutlinedTextField(
-            edit.rootComment ?: detail.root.shortComment.orEmpty(),
-            { next -> change(edit.copy(rootComment = next.takeIf { it != detail.root.shortComment.orEmpty() })) },
-            enabled = editable,
-            label = { Text(stringResource(R.string.history_short_comment)) },
-            modifier = Modifier.fillMaxWidth(),
-        )
         val originals = remember(detail) { detail.fields.mapNotNull { it.recordedValue() } }
         val values = edit.rootValues ?: originals
         detail.fields.forEach { field ->
@@ -613,6 +604,15 @@ private fun SequenceHistoryField.parse(text: String): SequenceExecutionFieldValu
         CustomFieldType.TEXT -> TextSequenceExecutionValue(id, text)
     }
 
+private fun SequenceHistoryField.parsedInput(text: String?): SequenceExecutionFieldValue? {
+    val actual = actualValue as? SequenceHistoryActualValue.Number
+    return if (actual != null && text == formatLauncherNumber(actual.scaledValue, displayPrecision)) {
+        recordedValue()
+    } else {
+        text?.let(::parse)
+    }
+}
+
 @Composable
 private fun RootFieldInput(
     field: SequenceHistoryField,
@@ -634,7 +634,7 @@ private fun RootFieldInput(
 
     fun update(text: String?) {
         raw = text
-        val parsed = text?.let(field::parse)
+        val parsed = field.parsedInput(text)
         val valid = text == null || parsed != null
         validate(field.id.value, valid)
         if (valid) change(parsed)
@@ -747,6 +747,7 @@ private fun TimelineTiming(
     zone: ZoneId,
     endZone: ZoneId,
     editable: Boolean,
+    recorded: TimelineSpan = span,
     measurements: @Composable (HistoricalRange, TimelineSpan) -> List<RecordMetric> = { _, _ -> emptyList() },
 ) {
     val first = start.value.resolve(zone)
@@ -761,8 +762,22 @@ private fun TimelineTiming(
     if (editable) {
         RecordTiming(range, metrics) { point, label ->
             when (point) {
-                RecordBoundary.STARTED -> TimelineMomentInput(label, start, zone, RecordBoundary.STARTED)
-                RecordBoundary.COMPLETED -> TimelineMomentInput(label, end, endZone, RecordBoundary.COMPLETED)
+                RecordBoundary.STARTED ->
+                    TimelineMomentInput(
+                        label,
+                        start,
+                        zone,
+                        RecordBoundary.STARTED,
+                        recorded.start,
+                    )
+                RecordBoundary.COMPLETED ->
+                    TimelineMomentInput(
+                        label,
+                        end,
+                        endZone,
+                        RecordBoundary.COMPLETED,
+                        recorded.end,
+                    )
             }
         }
     } else {
@@ -776,11 +791,15 @@ private fun TimelineMomentInput(
     moment: MutableState<TimelineMoment>,
     zone: ZoneId,
     boundary: RecordBoundary,
+    recorded: Instant,
 ) {
     val tag = if (boundary == RecordBoundary.STARTED) "timeline-start" else "timeline-end"
     val current = moment.value
     TemporalInput(value = current.text, onValueChange = { next ->
-        if (next != current.text) moment.value = TimelineMoment(next, null)
+        if (next != current.text) {
+            val restored = recorded.restoredSecond(next, zone)
+            moment.value = TimelineMoment(restored?.text ?: next, restored?.selectedOffset)
+        }
     }, zone = zone, label = { Text(labelText) }, modifier = Modifier.testTag(tag))
     val resolution = resolveHistoricalLocalDateTime(current.text, zone, null, allowClockPrecision = true)
     when (resolution) {
@@ -831,7 +850,8 @@ private fun TimelineIntervalDialog(
             }
         },
     ) {
-        TimelineTiming(start, end, initial, zone, zone, editable)
+        val recorded = interval?.let { TimelineSpan(it.startedAt, requireNotNull(it.endedAt)) } ?: initial
+        TimelineTiming(start, end, initial, zone, zone, editable, recorded)
         if (interval == null) {
             LifeTracingOutlinedTextField(
                 comment,
@@ -892,6 +912,7 @@ private fun TimelineStepDialog(
     }
     var issue by rememberSaveable { mutableIntStateOf(0) }
     val canTime = editable && step.status == RuntimeOccurrenceStatus.COMPLETED && span != null
+    val recorded = if (canTime) TimelineSpan(requireNotNull(step.enteredAt), requireNotNull(step.completedAt)) else span
     TimelineDialog(
         step.activity.title,
         close,
@@ -900,7 +921,9 @@ private fun TimelineStepDialog(
                 close()
                 return@done
             }
-            var next = edit.copy(stepComments = edit.stepComments.changed(id, comment, originalComment))
+            val comments =
+                edit.stepComments.changed(id, comment.sequenceCommentValue(), originalComment.sequenceCommentValue())
+            var next = edit.copy(stepComments = comments)
             if (canTime && (start.value.changed(span.start, zone) || end.value.changed(span.end, endZone))) {
                 val first = start.value.resolve(zone)
                 val last = end.value.resolve(endZone)
@@ -912,14 +935,18 @@ private fun TimelineStepDialog(
                     issue = R.string.manual_history_reversed_interval
                     return@done
                 }
-                val original = TimelineSpan(requireNotNull(step.enteredAt), requireNotNull(step.completedAt))
-                next = next.copy(stepTimes = next.stepTimes.changed(id, TimelineSpan(first, last), original))
+                next =
+                    next.copy(
+                        stepTimes = next.stepTimes.changed(id, TimelineSpan(first, last), requireNotNull(recorded)),
+                    )
             }
             if (step.child != null) {
                 val values =
                     fields.mapNotNull { field ->
                         val text = inputs[field.id.value] ?: return@mapNotNull null
                         if (text == field.input(initialValues[field.id])) return@mapNotNull initialValues[field.id]
+                        val original = field.recordedValue()
+                        if (text == field.input(original)) return@mapNotNull original
                         when (field.type) {
                             CustomFieldType.NUMBER -> {
                                 val number = parseLauncherNumber(text, field.displayPrecision)
@@ -948,7 +975,7 @@ private fun TimelineStepDialog(
     ) {
         StepContext(step, detail.occurrences.size)
         if (span != null) {
-            TimelineTiming(start, end, span, zone, endZone, canTime) { range, input ->
+            TimelineTiming(start, end, span, zone, endZone, canTime, requireNotNull(recorded)) { range, input ->
                 remember(detail, step, edit, input) {
                     val time = detail.previewStepTime(step, edit, input)
                     range.activityMetrics(time?.duration, step.childMutationFacts?.pauses.orEmpty())

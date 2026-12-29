@@ -231,7 +231,7 @@ class MainActivityStatisticsJourneyTest {
                 val share = label(R.string.statistics_detail_ratio, "1", "2", percent(0.5))
                 reveal(DETAIL, matcher)
                     .assert(SemanticsMatcher.expectValue(DetailFieldIdentity, categoryId))
-                    .assertTextContains(label(R.string.statistics_category_recorded_share, title, "1", share))
+                    .assertTextContains(label(R.string.statistics_category_recorded_share, title, share))
             }
         }
 

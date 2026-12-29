@@ -19,6 +19,8 @@ import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateRevisionPolicy
 import com.alexandr5476.lifetracing.domain.ActivityTemplateUserState
+import com.alexandr5476.lifetracing.domain.CatalogPage
+import com.alexandr5476.lifetracing.domain.CatalogRequest
 import com.alexandr5476.lifetracing.domain.CategoryOption
 import com.alexandr5476.lifetracing.domain.CategoryOptionId
 import com.alexandr5476.lifetracing.domain.CustomFieldType
@@ -33,9 +35,6 @@ import com.alexandr5476.lifetracing.domain.LibraryRoot
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
 import com.alexandr5476.lifetracing.domain.LibraryTrackableKind
-import com.alexandr5476.lifetracing.domain.PlanActivityRowMetadata
-import com.alexandr5476.lifetracing.domain.ReusableActivityCatalogItem
-import com.alexandr5476.lifetracing.domain.ReusablePlanCatalogItem
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceCardinalityPolicy
 import com.alexandr5476.lifetracing.domain.SequenceNode
 import com.alexandr5476.lifetracing.domain.SequenceNodeId
@@ -66,7 +65,6 @@ import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.catalogActions
 import com.alexandr5476.lifetracing.domain.firstEffectiveStep
 import com.alexandr5476.lifetracing.domain.toOneOffDraft
-import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
@@ -125,63 +123,12 @@ class LibraryRepository internal constructor(
             )
         }
 
-    /** One bounded query for the next reusable-Activity picker page. */
-    fun getReusableActivityCatalog(
-        limit: Int,
-        after: ReusableActivityCatalogItem? = null,
-    ): List<ReusableActivityCatalogItem> =
-        transaction {
-            require(limit > 0) { "Catalog page limit must be positive" }
-            database.libraryDao().getReusableActivityCatalog(limit, after?.name, after?.id?.value).map { row ->
-                ReusableActivityCatalogItem(
-                    ActivityTemplateId(row.id),
-                    row.name,
-                    TimeTrackingMode.valueOf(row.timeTrackingMode),
-                    row.timerTargetMs?.let(Duration::ofMillis),
-                    row.mainValueName,
-                    row.mainValueUnit,
-                    row.mainValueDisplayPrecision,
-                    row.mainValueDefaultNumberScaled,
-                )
-            }
-        }
+    fun stepChoices(request: CatalogRequest): CatalogPage {
+        require(request.filter == LibraryKindFilter.ACTIVITIES)
+        return database.templateCatalog(request, stepMetadata = true)
+    }
 
-    /** One bounded Activity/Sequence page; rows never hydrate Template graphs. */
-    fun getReusablePlanCatalog(
-        query: String,
-        limit: Int,
-        after: ReusablePlanCatalogItem? = null,
-    ): List<ReusablePlanCatalogItem> =
-        transaction {
-            require(limit in 1..PLAN_CATALOG_MAX_PAGE_SIZE) { "Plan catalog page limit is out of range" }
-            database
-                .libraryDao()
-                .getReusablePlanCatalog(
-                    query.toLikePattern(),
-                    limit,
-                    after?.name,
-                    after?.id?.let { if (it is LibraryTemplateId.Activity) "ACTIVITY" else "SEQUENCE" },
-                    after?.id?.value,
-                ).map { row ->
-                    val id =
-                        if (row.kind == "ACTIVITY") {
-                            LibraryTemplateId.Activity(ActivityTemplateId(row.id))
-                        } else {
-                            LibraryTemplateId.Sequence(SequenceTemplateId(row.id))
-                        }
-                    ReusablePlanCatalogItem(
-                        id,
-                        row.name,
-                        row.shortComment,
-                        row.timeTrackingMode?.let {
-                            PlanActivityRowMetadata(
-                                TimeTrackingMode.valueOf(it),
-                                row.timerTargetMs?.let(Duration::ofMillis),
-                            )
-                        },
-                    )
-                }
-        }
+    fun choices(request: CatalogRequest): CatalogPage = database.templateCatalog(request)
 
     fun search(
         query: String,
@@ -942,7 +889,7 @@ class LibraryRepository internal constructor(
     private fun <T> transaction(block: () -> T): T = database.runInTransaction(Callable(block))
 
     companion object {
-        const val PLAN_CATALOG_MAX_PAGE_SIZE = 100
+        const val CATALOG_MAX_PAGE_SIZE = 100
 
         fun create(
             context: Context,
@@ -1024,7 +971,7 @@ private fun SequenceNode.activitySnapshotIds(): List<ActivitySnapshotId> =
         is SequenceRepeatBlock -> children.map(ActivityStep::activitySnapshotId)
     }
 
-private fun String.toLikePattern(): String = "%" + replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+internal fun String.toLikePattern(): String = "%" + replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 private fun deletionOrder(folders: List<FolderEntity>): List<String> {
     val rows = folders.associateBy(FolderEntity::id)

@@ -34,7 +34,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -47,12 +47,17 @@ import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldDraft
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateSettings
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DraftIdentity
+import com.alexandr5476.lifetracing.domain.Folder
+import com.alexandr5476.lifetracing.domain.FolderId
+import com.alexandr5476.lifetracing.domain.ReadCatalog
 import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
 import com.alexandr5476.lifetracing.domain.SequenceRepeatBlockDraft
 import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.TimerZeroBehavior
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
@@ -141,11 +146,61 @@ class SequenceStepAccessibilityTest {
         activate(compose.onNode(hasContentDescription(description)))
         val current = controller.state.value.readyDraft()!!
         val child = (current.nodes.first() as SequenceNodeDraft.Repeat).value.children.single()
-        assertEquals(StepActivityDraft.FromTemplate(choices[1].id), child.activity)
+        assertEquals(StepActivityDraft.FromTemplate(choices[1].activityId), child.activity)
         assertTrue(child.identity is DraftIdentity.New)
         assertTrue(child.identity != added.identity)
         assertEquals(0, child.position)
         assertEquals(1, added.position)
+    }
+
+    @Test
+    fun pickerKeepsTheFolderAndIgnoresALateSearchBeforeKeyboardInsertion() {
+        val shelf = Folder(FolderId("shelf"), "Books", null, Instant.EPOCH, Instant.EPOCH)
+        val local = choice("local").copy(name = "Reading", folderId = shelf.id, pinnedRank = 0)
+        val remote = choice("remote").copy(name = "Walking")
+        val slow = CompletableDeferred<CatalogPage>()
+        val controller =
+            createEditor { request ->
+                when {
+                    request.location.query == "w" -> slow.await()
+                    request.location.searching -> CatalogPage(listOf(remote))
+                    request.location.folderId == shelf.id -> CatalogPage(listOf(local), folder = shelf)
+                    else -> CatalogPage(listOf(local), listOf(shelf))
+                }
+            }
+        showEditor(controller, SequenceTemplateDraft("Morning", null))
+        activate(native(R.string.sequence_editor_add_step))
+        chooseExisting()
+        val list = compose.onNode(hasScrollToIndexAction() and hasAnyAncestor(isDialog()))
+        list.performScrollToNode(hasText(shelf.name))
+        activate(compose.onNodeWithTag("catalog-folder-shelf"))
+        val search = compose.onNodeWithTag("step-catalog-search")
+        search.performTextReplacement("w")
+        // The state-based text field publishes each edit through snapshotFlow.
+        compose.waitUntil(5000) { controller.state.value.stepCatalog.location.query == "w" }
+        assertTrue(controller.state.value.stepCatalog.loading)
+        search.performTextReplacement("wa")
+        compose.waitUntil(5000) {
+            controller.state.value.stepCatalog.page
+                ?.items == listOf(remote)
+        }
+        compose.runOnIdle { assertTrue(slow.complete(CatalogPage(listOf(local)))) }
+        list.performScrollToNode(hasText(remote.name))
+        compose.onNodeWithText(remote.name).assertExists()
+        search.performTextReplacement("")
+        compose.waitUntil(5000) {
+            controller.state.value.stepCatalog.page
+                ?.folder == shelf
+        }
+        compose.runOnIdle { assertEquals(shelf.id, controller.state.value.stepCatalog.location.folderId) }
+        list.performScrollToNode(hasText(local.name))
+        activate(compose.onNode(hasText(local.name) and hasAnyAncestor(isDialog())))
+        val step =
+            controller.state.value
+                .readyDraft()!!
+                .nodes
+                .single() as SequenceNodeDraft.Step
+        assertEquals(StepActivityDraft.FromTemplate(local.activityId), step.value.activity)
     }
 
     @Test
@@ -173,10 +228,9 @@ class SequenceStepAccessibilityTest {
         chooseExisting()
         assertEquals(1, reads)
         val list = compose.onNode(hasScrollToIndexAction() and hasAnyAncestor(isDialog()))
-        list.performScrollToIndex(50)
+        list.performScrollToNode(hasText(text(R.string.sequence_editor_load_more)))
         activate(dialog(R.string.sequence_editor_load_more))
         assertEquals(1, continuations)
-        list.performScrollToIndex(99)
         val destination = text(R.string.sequence_step_top_destination)
         val last =
             text(
@@ -186,6 +240,7 @@ class SequenceStepAccessibilityTest {
                 text(R.string.activity_editor_stopwatch),
                 destination,
             )
+        list.performScrollToNode(hasContentDescription(last))
         val old =
             compose
                 .onNode(
@@ -208,7 +263,10 @@ class SequenceStepAccessibilityTest {
         chooseExisting()
         compose.runOnIdle { old() }
         compose.onNode(isDialog()).assertExists()
-        compose.onNode(hasScrollToIndexAction() and hasAnyAncestor(isDialog())).performScrollToIndex(99)
+        compose
+            .onNode(
+                hasScrollToIndexAction() and hasAnyAncestor(isDialog()),
+            ).performScrollToNode(hasContentDescription(last))
         activate(compose.onNode(hasContentDescription(last)))
         val selected =
             (
@@ -217,7 +275,7 @@ class SequenceStepAccessibilityTest {
                     .nodes
                     .last() as SequenceNodeDraft.Step
             ).value
-        assertEquals(StepActivityDraft.FromTemplate(later.last().id), selected.activity)
+        assertEquals(StepActivityDraft.FromTemplate(later.last().activityId), selected.activity)
         val repeatContext = text(R.string.sequence_manipulation_repeat, 2, 1)
         activate(
             compose.onLazyNode(hasContentDescription(text(R.string.sequence_editor_add_step_to_repeat, repeatContext))),
@@ -263,7 +321,7 @@ class SequenceStepAccessibilityTest {
 
     @Test
     fun nativePickerReportsLoadingFailureEmptyAndCancellationWithoutWrites() {
-        val pending = CompletableDeferred<List<SequenceEditorActivityChoice>>()
+        val pending = CompletableDeferred<List<TemplateChoice>>()
         var reads = 0
         val controller =
             present(SequenceTemplateDraft("Sequence", null), {
@@ -435,7 +493,7 @@ class SequenceStepAccessibilityTest {
 
     @Test
     fun linkedTimerSupportsExplicitAndInheritedOverrides() {
-        val source = choice("timed").copy(timeTrackingMode = TimeTrackingMode.TIMER)
+        val source = TemplateChoice(ActivityTemplateId("timed"), "Same", TimeTrackingMode.TIMER)
         val controller = present(SequenceTemplateDraft("Sequence", null), { listOf(source) })
         activate(native(R.string.sequence_editor_add_step))
         chooseExisting()
@@ -717,7 +775,7 @@ class SequenceStepAccessibilityTest {
         compose.onNodeWithTag("step-editor-done").assertExists()
         assertEquals(baseline, controller.state.value)
         assertEquals(
-            StepActivityDraft.FromTemplate(source.id),
+            StepActivityDraft.FromTemplate(source.activityId),
             controller.state.value
                 .readyDraft()!!
                 .findStep(pending.identity)!!
@@ -820,36 +878,46 @@ class SequenceStepAccessibilityTest {
     }
 
     private fun create(
-        catalog: suspend () -> List<SequenceEditorActivityChoice>,
-        more: suspend (SequenceEditorActivityChoice) -> List<SequenceEditorActivityChoice> = {
+        catalog: suspend () -> List<TemplateChoice>,
+        more: suspend (TemplateChoice) -> List<TemplateChoice> = {
             emptyList()
         },
-    ) = SequenceTemplateEditorController(
-        scope,
-        SequenceTemplateEditorTarget.New,
-        { null },
-        catalog,
-        { _, _, _ ->
-            error("No write")
-        },
-        { _, _, _, _ -> error("No write") },
-        { Instant.EPOCH },
-        loadMoreActivities = more,
-    ).also {
-        editor =
-            it
-    }
+    ) = createEditor { request -> CatalogPage(request.after?.let { more(it) } ?: catalog()) }
+
+    private fun createEditor(read: ReadCatalog) =
+        SequenceTemplateEditorController(
+            scope,
+            SequenceTemplateEditorTarget.New,
+            { null },
+            read,
+            { _, _, _ ->
+                error("No write")
+            },
+            { _, _, _, _ -> error("No write") },
+            { Instant.EPOCH },
+        ).also {
+            editor =
+                it
+        }
 
     private fun present(
         draft: SequenceTemplateDraft,
-        catalog: suspend () -> List<SequenceEditorActivityChoice> = {
+        catalog: suspend () -> List<TemplateChoice> = {
             emptyList()
         },
-        more: suspend (SequenceEditorActivityChoice) -> List<SequenceEditorActivityChoice> = {
+        more: suspend (TemplateChoice) -> List<TemplateChoice> = {
             emptyList()
         },
     ): SequenceTemplateEditorController {
         val controller = create(catalog, more)
+        showEditor(controller, draft)
+        return controller
+    }
+
+    private fun showEditor(
+        controller: SequenceTemplateEditorController,
+        draft: SequenceTemplateDraft,
+    ) {
         compose.setContent {
             LifeTracingTheme {
                 key(attachment.value) { SequenceTemplateEditorRoute(controller, isRouteVisible = visible.value) {} }
@@ -858,7 +926,6 @@ class SequenceStepAccessibilityTest {
         ready(controller)
         compose.runOnIdle { controller.updateDraft { draft } }
         compose.enterSequenceForm(keyboard)
-        return controller
     }
 
     private fun ready(controller: SequenceTemplateEditorController) =
@@ -918,7 +985,7 @@ class SequenceStepAccessibilityTest {
                 ?.let { pending ->
                     editor!!
                         .state.value.availableActivities
-                        .firstOrNull { it.id == pending.templateId }
+                        .firstOrNull { it.activityId == pending.templateId }
                         ?.name
                 }.orEmpty()
         val parent =
@@ -967,7 +1034,7 @@ class SequenceStepAccessibilityTest {
         )
     }
 
-    private fun choice(id: String) = SequenceEditorActivityChoice(ActivityTemplateId(id), "Same")
+    private fun choice(id: String) = TemplateChoice(ActivityTemplateId(id), "Same")
 
     private fun field(
         id: String,

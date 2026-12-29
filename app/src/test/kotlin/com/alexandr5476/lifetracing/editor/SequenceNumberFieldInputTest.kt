@@ -6,6 +6,7 @@ import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldDraft
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.SequenceFieldDraft
@@ -425,7 +426,7 @@ class SequenceNumberFieldInputTest {
                 scope,
                 SequenceTemplateEditorTarget.New,
                 { null },
-                { emptyList() },
+                { CatalogPage() },
                 { _, _, _ ->
                     writes++
                     error("Unexpected write")

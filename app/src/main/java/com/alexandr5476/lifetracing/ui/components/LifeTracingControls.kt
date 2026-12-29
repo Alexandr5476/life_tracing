@@ -1,9 +1,12 @@
 package com.alexandr5476.lifetracing.ui.components
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
@@ -15,9 +18,12 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -158,6 +164,29 @@ internal fun LifeTracingTextButton(
             ),
         content = content,
     )
+}
+
+/** Same outline and content insets as the action, with no click, focus or disabled semantics. */
+@Composable
+@Suppress("FunctionNaming")
+internal fun LifeTracingReadOnlyOutline(
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Surface(
+        modifier = modifier.minimumInteractiveComponentSize(),
+        color = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = actionShape,
+        border = ButtonDefaults.outlinedButtonBorder(enabled = true),
+    ) {
+        Row(
+            Modifier
+                .defaultMinSize(ButtonDefaults.MinWidth, ButtonDefaults.MinHeight)
+                .padding(ButtonDefaults.ContentPadding),
+            content = content,
+        )
+    }
 }
 
 @Composable

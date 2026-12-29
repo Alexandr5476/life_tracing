@@ -44,11 +44,14 @@ import com.alexandr5476.lifetracing.domain.ActivityTemplate
 import com.alexandr5476.lifetracing.domain.ActivityTemplateField
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.CategoryOption
 import com.alexandr5476.lifetracing.domain.CategoryOptionId
 import com.alexandr5476.lifetracing.domain.CustomFieldType
-import com.alexandr5476.lifetracing.domain.ReusableActivityCatalogItem
+import com.alexandr5476.lifetracing.domain.LibraryTemplateId
+import com.alexandr5476.lifetracing.domain.PlanActivityRowMetadata
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.PrimaryWorkflowAppearance
@@ -489,15 +492,19 @@ class ManualActivityEntryScreenTest {
         val source = template(TimeTrackingMode.STOPWATCH)
         val page =
             List(50) { index ->
-                ReusableActivityCatalogItem(
-                    if (index == 49) source.id else ActivityTemplateId("item-$index"),
+                TemplateChoice(
+                    LibraryTemplateId.Activity(
+                        if (index ==
+                            49
+                        ) {
+                            source.id
+                        } else {
+                            ActivityTemplateId("item-$index")
+                        },
+                    ),
                     source.name,
-                    source.timeTrackingMode,
                     null,
-                    null,
-                    null,
-                    null,
-                    null,
+                    PlanActivityRowMetadata(source.timeTrackingMode, null),
                 )
             }
         var state by androidx.compose.runtime.mutableStateOf(
@@ -540,15 +547,11 @@ class ManualActivityEntryScreenTest {
         val source = template(TimeTrackingMode.NO_LIVE_TRACKING)
 
         fun row(id: String) =
-            ReusableActivityCatalogItem(
-                ActivityTemplateId(id),
+            TemplateChoice(
+                LibraryTemplateId.Activity(ActivityTemplateId(id)),
                 "Duplicate",
-                TimeTrackingMode.NO_LIVE_TRACKING,
                 null,
-                null,
-                null,
-                null,
-                null,
+                PlanActivityRowMetadata(TimeTrackingMode.NO_LIVE_TRACKING, null),
             )
         val first = row(source.id.value)
         val second = row("second")
@@ -590,7 +593,7 @@ class ManualActivityEntryScreenTest {
         val current = compose.onNodeWithTag("manual-history-activity-${second.id.value}")
         val outgoing = current.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         current.revealInViewport().performClick()
-        compose.runOnIdle { assertEquals(listOf(ManualActivityEntryAction.Select(second.id)), actions) }
+        compose.runOnIdle { assertEquals(listOf(ManualActivityEntryAction.Select(second.activityId)), actions) }
         compose.runOnIdle { visible = false }
         compose.runOnIdle {
             outgoing()
@@ -623,15 +626,11 @@ class ManualActivityEntryScreenTest {
         compose.onNodeWithTag("manual-history-catalog-retry").revealInViewport().performClick()
         compose.runOnIdle { assertEquals(listOf(ManualActivityEntryAction.RetryCatalog), actions) }
         val item =
-            ReusableActivityCatalogItem(
-                ActivityTemplateId("source"),
+            TemplateChoice(
+                LibraryTemplateId.Activity(ActivityTemplateId("source")),
                 "Source",
-                TimeTrackingMode.NO_LIVE_TRACKING,
                 null,
-                null,
-                null,
-                null,
-                null,
+                PlanActivityRowMetadata(TimeTrackingMode.NO_LIVE_TRACKING, null),
             )
         compose.runOnIdle { state = state.copy(catalog = ManualEntryLoad.Content(listOf(item))) }
         compose.onNodeWithText(context.getString(R.string.manual_history_catalog_end)).assertDoesNotExist()
@@ -669,15 +668,11 @@ class ManualActivityEntryScreenTest {
         val source = template(TimeTrackingMode.NO_LIVE_TRACKING)
         val rows =
             (0 until 100).map { index ->
-                ReusableActivityCatalogItem(
-                    ActivityTemplateId("page-$index"),
+                TemplateChoice(
+                    LibraryTemplateId.Activity(ActivityTemplateId("page-$index")),
                     "Duplicate",
-                    TimeTrackingMode.NO_LIVE_TRACKING,
                     null,
-                    null,
-                    null,
-                    null,
-                    null,
+                    PlanActivityRowMetadata(TimeTrackingMode.NO_LIVE_TRACKING, null),
                 )
             }
         val cursors = mutableListOf<ActivityTemplateId?>()
@@ -685,11 +680,12 @@ class ManualActivityEntryScreenTest {
         val controller =
             ManualActivityEntryController(
                 scope,
-                { cursor ->
-                    cursors += cursor?.id
+                { request ->
+                    val cursor = request.after
+                    cursors += cursor?.activityId
                     if (cursors.size == 3) error("One-time continuation failure")
                     val start = cursor?.let { rows.indexOf(it) + 1 } ?: 0
-                    rows.drop(start).take(MANUAL_ACTIVITY_CATALOG_PAGE_SIZE)
+                    CatalogPage(rows.drop(start).take(MANUAL_ACTIVITY_CATALOG_PAGE_SIZE))
                 },
                 { id ->
                     templateReads += id
@@ -717,9 +713,9 @@ class ManualActivityEntryScreenTest {
                 assertEquals(2, state.catalogPageNumber)
                 assertFalse(state.canLoadMore)
                 assertTrue(selected === state.selected)
-                assertEquals(listOf(rows[0].id), templateReads)
+                assertEquals(listOf(rows[0].activityId), templateReads)
                 oldRetry()
-                assertEquals(listOf(null, rows[49].id, rows[99].id, rows[99].id), cursors)
+                assertEquals(listOf(null, rows[49].activityId, rows[99].activityId, rows[99].activityId), cursors)
             }
             val target = compose.onNodeWithTag("manual-history-activity-page-73")
             target.revealInViewport().assertIsEnabled()
@@ -731,8 +727,8 @@ class ManualActivityEntryScreenTest {
             target.assertIsSelected()
             compose.runOnIdle {
                 oldRetry()
-                assertEquals(rows[73].id, controller.state.value.selectedTemplateId)
-                assertEquals(listOf(rows[0].id, rows[73].id), templateReads)
+                assertEquals(rows[73].activityId, controller.state.value.selectedTemplateId)
+                assertEquals(listOf(rows[0].activityId, rows[73].activityId), templateReads)
                 assertEquals(4, cursors.size)
             }
         } finally {
@@ -826,7 +822,12 @@ class ManualActivityEntryScreenTest {
     fun hiddenRouteExposesDisabledNativeTargetsForEditingAndOverlapCommands() {
         val source = template(TimeTrackingMode.STOPWATCH)
         val row =
-            ReusableActivityCatalogItem(source.id, source.name, source.timeTrackingMode, null, null, null, null, null)
+            TemplateChoice(
+                LibraryTemplateId.Activity(source.id),
+                source.name,
+                null,
+                PlanActivityRowMetadata(source.timeTrackingMode, null),
+            )
         val start = Instant.parse("2026-09-16T09:00:00Z")
         val end = start.plusSeconds(60)
         var state by androidx.compose.runtime.mutableStateOf(

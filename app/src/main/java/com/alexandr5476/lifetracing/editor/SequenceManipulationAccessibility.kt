@@ -51,6 +51,7 @@ import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
 import com.alexandr5476.lifetracing.domain.SequenceNodeId
 import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.ui.components.DisclosureIndicator
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
@@ -62,7 +63,7 @@ import com.alexandr5476.lifetracing.ui.describedByParent
 @Composable
 internal fun sequenceManipulationContexts(
     draft: SequenceTemplateDraft,
-    choices: Map<ActivityTemplateId, SequenceEditorActivityChoice>,
+    choices: Map<ActivityTemplateId, TemplateChoice>,
     sources: Map<ActivityTemplateId, ActivityTemplateSourceStatus>,
 ): Map<DraftIdentity<SequenceNodeId>, String> {
     val resources = LocalResources.current
@@ -332,7 +333,7 @@ private fun SequenceDestinationDialog(
     LifeTracingAlertDialog(
         onDismissRequest = { lease.invoke(dismiss) },
         title = {
-            SectionHeading(
+            Text(
                 stringResource(R.string.sequence_manipulation_destinations_heading),
                 Modifier.semantics { contentDescription = sourceContext },
             )

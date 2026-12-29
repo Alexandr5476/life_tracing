@@ -22,7 +22,6 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -37,7 +36,6 @@ import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.OffsetChoices
 import com.alexandr5476.lifetracing.ui.components.OffsetTarget
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
-import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.Duration
 import java.time.ZoneOffset
@@ -46,19 +44,19 @@ import java.time.ZoneOffset
 internal fun ActivityCorrectionEditor(
     detail: ActivityHistoryDetail,
     state: ActivityHistoryMutationState,
+    recovery: FocusRequester,
 ) {
     val draft = requireNotNull(state.draft)
-    val enabled = !state.isMutating && LocalActivityCorrectionAdmission.current.canFocus()
+    val enabled = !state.isMutating && !state.deleteConfirmation && LocalActivityCorrectionAdmission.current.canFocus()
     val initial = remember { FocusRequester() }
-    val recovery = remember { FocusRequester() }
-    CorrectionRecoveryTarget(initial)
+    if (!state.directEditor) CorrectionRecoveryTarget(initial)
     CorrectionEditorFocus(state, initial, recovery)
     val preview =
         remember(detail, draft.startedText, draft.completedText, draft.startedOffset, draft.completedOffset) {
             draft.timePreview(detail)
         }
     val metrics = preview.range.activityMetrics(preview.duration, detail.pauses)
-    if (detail.root.planEntryId == null) {
+    if (detail.canEditTime) {
         RecordTiming(preview.range, metrics) { point, label ->
             val start = point == RecordBoundary.STARTED
             CorrectionTimeInput(
@@ -88,40 +86,56 @@ internal fun ActivityCorrectionEditor(
         stringResource(R.string.history_short_comment),
         "history-correction-comment",
         enabled,
-        requester = initial.takeIf { detail.root.planEntryId != null },
+        requester = initial.takeUnless { detail.canEditTime },
     )
-    detail.fields.forEach { field ->
+    draft.fields(detail).forEach { field ->
         key(field.id) {
             CorrectionField(field, draft.values.getValue(field.id), state, enabled)
         }
     }
-    state.issue?.let { MutationIssue(it) }
-    if (state.isMutating) CorrectionStatus(R.string.history_saving)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-        CorrectionButton(
-            ActivityHistoryMutationAction.Cancel,
-            stringResource(R.string.timeline_discard),
-            "history-correction-cancel",
-            enabled,
-        )
-        CorrectionButton(
-            ActivityHistoryMutationAction.Save,
-            stringResource(
-                if (state.isMutating) {
-                    R.string.history_saving
-                } else if (state.issue ==
-                    ActivityHistoryMutationIssue.SAVE_FAILURE
-                ) {
-                    R.string.history_correction_retry_save
-                } else {
-                    R.string.history_action_save
-                },
-            ),
-            "history-correction-save",
-            enabled,
-            requester = recovery,
-        )
+    if (!state.deleteConfirmation) {
+        state.issue?.let { MutationIssue(it) }
+        if (state.isMutating) CorrectionStatus(R.string.history_saving)
     }
+}
+
+@Composable
+internal fun ActivityEditActions(
+    detail: ActivityHistoryDetail,
+    state: ActivityHistoryMutationState,
+    deleteFocus: FocusRequester,
+    recovery: FocusRequester,
+) {
+    val owner = LocalActivityCorrectionAdmission.current
+    val enabled = !state.isMutating && owner.canFocus()
+    val saveLabel =
+        stringResource(
+            when {
+                state.isMutating -> R.string.history_saving
+                state.issue == ActivityHistoryMutationIssue.SAVE_FAILURE -> R.string.history_correction_retry_save
+                else -> R.string.history_action_save
+            },
+        )
+    val discard = owner.action(ActivityHistoryMutationAction.Cancel)
+    val save = owner.action(ActivityHistoryMutationAction.Save)
+    HistoryEditActions(
+        state.unsavedChanges,
+        EditAction(
+            discard,
+            historyFocusTarget(enabled = enabled)
+                .testTag("history-correction-cancel")
+                .historyActionSemantics(discard, stringResource(R.string.timeline_discard)),
+            enabled,
+        ),
+        EditAction(
+            save,
+            historyFocusTarget(recovery, enabled)
+                .testTag("history-correction-save")
+                .historyActionSemantics(save, saveLabel),
+            enabled,
+        ),
+        saveLabel,
+    ) { ActivityDeletionButton(detail, state, deleteFocus) }
 }
 
 @Composable
@@ -140,7 +154,7 @@ private fun CorrectionEditorFocus(
         }
     }
     LaunchedEffect(state.issue) {
-        if (state.issue != null) {
+        if (state.issue != null && state.unsavedChanges) {
             withFrameNanos { }
             if (admission.canFocus() && window.isWindowFocused) recovery.requestFocus()
         }
@@ -354,7 +368,6 @@ internal fun CorrectionButton(
     label: String,
     tag: String,
     enabled: Boolean = true,
-    description: String? = null,
     requester: FocusRequester? = null,
 ) {
     val owner = LocalActivityCorrectionAdmission.current
@@ -363,15 +376,9 @@ internal fun CorrectionButton(
     val modifier =
         historyFocusTarget(requester, actionable)
             .testTag(tag)
-            .historyActionSemantics(
-                click,
-                description ?: label,
-            ).semantics {
-                if (description != null) contentDescription = description
-            }
+            .historyActionSemantics(click, label)
     val role =
         when (action) {
-            ActivityHistoryMutationAction.ConfirmDelete -> HistoryActionRole.DELETE
             ActivityHistoryMutationAction.Save,
             ActivityHistoryMutationAction.ProceedOverlap,
             -> HistoryActionRole.CONFIRM
@@ -382,7 +389,7 @@ internal fun CorrectionButton(
         click,
         modifier,
         actionable,
-    ) { Text(label, Modifier.describedByParent(description != null)) }
+    ) { Text(label) }
 }
 
 @Composable

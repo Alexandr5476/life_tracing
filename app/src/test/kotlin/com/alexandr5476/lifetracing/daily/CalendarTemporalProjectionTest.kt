@@ -5,6 +5,7 @@ package com.alexandr5476.lifetracing.daily
 import com.alexandr5476.lifetracing.domain.ActivityExecutionPauseId
 import com.alexandr5476.lifetracing.domain.CalendarTemporalContext
 import com.alexandr5476.lifetracing.domain.CancelledPlanPage
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.DailyQuery
 import com.alexandr5476.lifetracing.domain.DailyRead
 import com.alexandr5476.lifetracing.domain.WallClock
@@ -274,7 +275,7 @@ class CalendarTemporalProjectionTest {
                     PlanController(
                         scope,
                         ::week,
-                        { _, _, _ -> emptyList() },
+                        { CatalogPage() },
                         { CancelledPlanPage(emptyList(), false) },
                         {},
                         { now },

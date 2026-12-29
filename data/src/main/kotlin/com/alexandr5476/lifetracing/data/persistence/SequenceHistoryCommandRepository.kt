@@ -1,10 +1,6 @@
 package com.alexandr5476.lifetracing.data.persistence
 
 import android.content.Context
-import com.alexandr5476.lifetracing.domain.ActivitySnapshotCategoryOptionId
-import com.alexandr5476.lifetracing.domain.ActivitySnapshotFactory
-import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldId
-import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
 import com.alexandr5476.lifetracing.domain.HistoryReplacementActivity
 import com.alexandr5476.lifetracing.domain.PlanEntry
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
@@ -21,7 +17,7 @@ import com.alexandr5476.lifetracing.domain.SequenceHistoryTimingCorrection
 import com.alexandr5476.lifetracing.domain.SequenceHistoryTimingCorrectionPolicy
 import com.alexandr5476.lifetracing.domain.SequenceHistoryTimingCorrectionResult
 import com.alexandr5476.lifetracing.domain.SequenceTimelineEdit
-import com.alexandr5476.lifetracing.domain.materializedDefaults
+import com.alexandr5476.lifetracing.domain.sequenceCommentValue
 import java.time.Instant
 import java.util.ConcurrentModificationException
 import java.util.concurrent.Callable
@@ -55,7 +51,7 @@ class SequenceHistoryCommandRepository internal constructor(
                 )
                 stepCommentKey(occurrence.value)
             }
-        dao.setHistoryComment(SequenceHistoryComment(id.value, key, comment.trim()))
+        dao.setHistoryComment(SequenceHistoryComment(id.value, key, comment.sequenceCommentValue()))
     }
 
     fun deleteSequence(
@@ -124,36 +120,10 @@ class SequenceHistoryCommandRepository internal constructor(
             result
         }
 
-    fun replacementChoices(
-        query: String,
-        offset: Int,
-    ) = database.activityTemplateDao().historyReplacementChoices(query, HISTORY_LIBRARY_PAGE_SIZE, offset)
-
     fun prepareReplacement(
         id: String,
         at: Instant,
-    ): HistoryReplacementActivity =
-        transaction {
-            val template = requireNotNull(database.activityTemplateDao().getAggregate(id)).toDomain()
-            require(template.deletedAt == null)
-
-            fun uuid() =
-                java.util.UUID
-                    .randomUUID()
-                    .toString()
-            val snapshot =
-                ActivitySnapshotFactory(
-                    { ActivitySnapshotId(uuid()) },
-                    { ActivitySnapshotFieldId(uuid()) },
-                    { ActivitySnapshotCategoryOptionId(uuid()) },
-                ).fromTemplate(template, at)
-            HistoryReplacementActivity(
-                snapshot,
-                with(HistoryReadRepository(database)) {
-                    snapshot.toHistoryFields(snapshot.materializedDefaults())
-                },
-            )
-        }
+    ): HistoryReplacementActivity = transaction { database.historyCandidate(id, at) }
 
     private fun saveDraft(
         id: SequenceExecutionId,
@@ -180,22 +150,9 @@ class SequenceHistoryCommandRepository internal constructor(
             .map { it.snapshot }
             .distinctBy { it.id }
             .filter { it.id !in oldSnapshots }) {
-            val template =
-                requireNotNull(
-                    database.activityTemplateDao().getAggregate(requireNotNull(activity.sourceTemplateId).value),
-                ).toDomain()
-            if (template.revision != activity.sourceRevision || template.deletedAt != null) {
-                throw ConcurrentModificationException("Selected Activity changed")
-            }
-            val fields = activity.fields.iterator()
-            val options = activity.fields.flatMap { it.categoryOptions }.iterator()
-            val verified =
-                ActivitySnapshotFactory({
-                    activity.id
-                }, { fields.next().id }, { options.next().id }).fromTemplate(template, activity.createdAt)
-            require(activity == verified)
+            val verified = database.verifiedHistoryCandidate(activity)
             database.activitySnapshotDao().insertAggregate(verified.toEntityAggregate())
-            database.planEntryDao().touchActivitySource(template.id.value, at.toEpochMilli())
+            database.recordReplacementUse(verified, at)
         }
         dao.persistEditorDraft(before, normalized.toEntityAggregate())
         val children =
@@ -210,7 +167,7 @@ class SequenceHistoryCommandRepository internal constructor(
                         if (previous.snapshotId != it.snapshotId) {
                             database.historyFieldDao().detach(it.id.value)
                         }
-                        database.activityExecutionDao().replaceLiveActivity(it.toEntityAggregate())
+                        database.activityExecutionDao().replaceActivityAggregate(it.toEntityAggregate())
                     }
             }
         result.comments.filter { (key, text) -> graph.comments[key] != text }.forEach { (key, text) ->
@@ -302,12 +259,12 @@ class SequenceHistoryCommandRepository internal constructor(
     ) {
         edit.rootComment?.let { comment ->
             database.sequenceExecutionDao().setHistoryComment(
-                SequenceHistoryComment(id.value, ROOT_COMMENT, comment.trim()),
+                SequenceHistoryComment(id.value, ROOT_COMMENT, comment.sequenceCommentValue()),
             )
         }
         edit.stepComments.forEach { (step, comment) ->
             database.sequenceExecutionDao().setHistoryComment(
-                SequenceHistoryComment(id.value, stepCommentKey(step.value), comment.trim()),
+                SequenceHistoryComment(id.value, stepCommentKey(step.value), comment.sequenceCommentValue()),
             )
         }
     }
@@ -444,7 +401,6 @@ class SequenceHistoryCommandRepository internal constructor(
                 LifeTracingDatabase.builder(context.applicationContext, DATABASE_NAME).build(),
             )
 
-        private const val HISTORY_LIBRARY_PAGE_SIZE = 40
         private const val DATABASE_NAME = "lifetracing.db"
         private const val SQLITE_SAFE_BIND_COUNT = 900
     }

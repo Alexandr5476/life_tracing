@@ -69,6 +69,8 @@ import com.alexandr5476.lifetracing.domain.ActivityStep
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateSourceStatus
+import com.alexandr5476.lifetracing.domain.CatalogMainNumber
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.SequenceCategoryOptionDraft
@@ -84,6 +86,7 @@ import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
 import com.alexandr5476.lifetracing.domain.SequenceTemplateId
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.TimerZeroBehavior
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
@@ -164,7 +167,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
                 SequenceTemplateEditorTarget.Existing(canonical.sequence.id),
                 { canonical },
-                { emptyList() },
+                { CatalogPage() },
                 { _, _, _ -> error("Create is not used") },
                 { _, _, _, _ -> error("Save is not used") },
                 Instant::now,
@@ -270,7 +273,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
                 SequenceTemplateEditorTarget.Existing(authoring.sequence.id),
                 { authoring },
-                { emptyList() },
+                { CatalogPage() },
                 { _, _, _ -> error("Create is not used") },
                 { _, _, _, _ -> error("Save is not used") },
                 Instant::now,
@@ -563,7 +566,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                                         ActivityStepDraft(
                                             DraftIdentity.New("step-$index"),
                                             index,
-                                            StepActivityDraft.FromTemplate(choice.id),
+                                            StepActivityDraft.FromTemplate(choice.activityId),
                                         )
                                     },
                                 ),
@@ -612,7 +615,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                     .nodes
                     .single() as SequenceNodeDraft.Repeat
             assertEquals(
-                StepActivityDraft.FromTemplate(choice.id),
+                StepActivityDraft.FromTemplate(choice.activityId),
                 repeat.value.children
                     .single()
                     .activity,
@@ -814,7 +817,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
                 SequenceTemplateEditorTarget.Existing(authoring.sequence.id),
                 { authoring },
-                { emptyList() },
+                { CatalogPage() },
                 { _, _, _ -> error("Create is not used") },
                 { _, _, _, _ -> error("Save is not used") },
                 Instant::now,
@@ -920,7 +923,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                     if (loads == 2) error("temporary reload failure")
                     authoring
                 },
-                { emptyList() },
+                { CatalogPage() },
                 { _, _, _ -> error("Create is not used") },
                 { _, _, _, _ ->
                     writes++
@@ -1003,7 +1006,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                     if (loads == 2) error("temporary reload failure")
                     canonical
                 },
-                { emptyList() },
+                { CatalogPage() },
                 { _, _, _ -> error("Create is not used") },
                 { _, revision, draft, _ ->
                     writes++
@@ -1491,7 +1494,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                     }
                     canonical
                 },
-                { emptyList() },
+                { CatalogPage() },
                 { _, _, _ -> error("No write") },
                 { _, _, _, _ -> error("No write") },
                 Instant::now,
@@ -2140,7 +2143,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                     if (++reads == 2) error("reload failure")
                     canonical
                 },
-                { emptyList() },
+                { CatalogPage() },
                 { _, _, _ -> error("No create") },
                 { _, _, draft, _ ->
                     writes++
@@ -2226,7 +2229,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                     reads++
                     canonical
                 },
-                { emptyList() },
+                { CatalogPage() },
                 { _, _, _ -> error("No create") },
                 { _, _, draft, _ ->
                     if (++writes == 1) error("disk full")
@@ -2374,7 +2377,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
                 SequenceTemplateEditorTarget.Existing(canonical.sequence.id),
                 { canonical },
-                { emptyList() },
+                { CatalogPage() },
                 { _, _, _ -> error("No create") },
                 { _, _, draft, _ ->
                     writes++
@@ -3238,13 +3241,13 @@ class SequenceTemplateEditorScreenPresentationTest {
         ).revealInViewport()
 
     private fun controller(
-        choices: List<SequenceEditorActivityChoice>,
+        choices: List<TemplateChoice>,
         onWrite: () -> Unit = {},
     ) = SequenceTemplateEditorController(
         CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
         SequenceTemplateEditorTarget.New,
         { null },
-        { choices },
+        { CatalogPage(choices) },
         { draft, _, at ->
             onWrite()
             template(draft, at)
@@ -3261,7 +3264,7 @@ class SequenceTemplateEditorScreenPresentationTest {
             CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
             SequenceTemplateEditorTarget.Existing(authoring.sequence.id),
             { authoring },
-            { emptyList() },
+            { CatalogPage() },
             { _, _, _ -> error("Create is not used") },
             { _, _, _, _ -> error("Save is not used") },
             Instant::now,
@@ -3403,7 +3406,13 @@ class SequenceTemplateEditorScreenPresentationTest {
         mainValue: String? = null,
         unit: String? = null,
         value: Long? = null,
-    ) = SequenceEditorActivityChoice(ActivityTemplateId(id), name, mode, timer, mainValue, unit, 0, value)
+    ) = TemplateChoice(
+        ActivityTemplateId(id),
+        name,
+        mode,
+        timer,
+        mainValue?.let { CatalogMainNumber(it, unit, 0, value) },
+    )
 
     private fun showPending(
         controller: SequenceTemplateEditorController,

@@ -3,8 +3,8 @@ package com.alexandr5476.lifetracing.plan
 import com.alexandr5476.lifetracing.domain.LocalDateTimeResolution
 import com.alexandr5476.lifetracing.domain.PlanActionIdentity
 import com.alexandr5476.lifetracing.domain.PlanSchedule
-import com.alexandr5476.lifetracing.domain.ReusablePlanCatalogItem
 import com.alexandr5476.lifetracing.domain.StrictLocalDateTimeResolver
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -15,7 +15,7 @@ import java.util.UUID
 
 /** The identity owns the persisted target; display text only becomes input after an actual edit. */
 data class PlanScheduleForm(
-    val source: ReusablePlanCatalogItem?,
+    val source: TemplateChoice?,
     val identity: PlanActionIdentity?,
     val kind: PlanScheduleKind,
     val date: String,

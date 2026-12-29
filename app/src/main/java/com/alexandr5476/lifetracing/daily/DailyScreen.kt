@@ -54,6 +54,7 @@ import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
 import com.alexandr5476.lifetracing.domain.ActiveSessionState
 import com.alexandr5476.lifetracing.domain.ActivityExecutionFieldValue
+import com.alexandr5476.lifetracing.domain.ActivityExecutionId
 import com.alexandr5476.lifetracing.domain.CategorySequenceExecutionValue
 import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.CompletedHistoryRoot
@@ -128,14 +129,16 @@ private fun LiveEditorIfOpen(
 internal typealias SaveLiveDetails =
     suspend (ActiveActivityRuntime, String?, List<ActivityExecutionFieldValue>, String?) -> Unit
 
-private val LocalOpenCompleted = staticCompositionLocalOf<(CompletedHistoryRoot) -> Unit> { {} }
+internal val LocalOpenCompletedActivity = staticCompositionLocalOf<(ActivityExecutionId) -> Unit> { {} }
+private val LocalOpenCompletedSequence = staticCompositionLocalOf<(SequenceExecutionId) -> Unit> { {} }
 private val LocalEditActive = staticCompositionLocalOf<(ActiveActivityRuntime) -> Unit> { {} }
 
 @Composable
 fun DailyRoute(
     controller: DailyController,
     onStartActivity: () -> Unit = {},
-    onOpenCompleted: (CompletedHistoryRoot) -> Unit = {},
+    onOpenCompletedActivity: (ActivityExecutionId) -> Unit = {},
+    onOpenCompletedSequence: (SequenceExecutionId) -> Unit = {},
     onSaveLive: SaveLiveDetails = { _, _, _, _ -> },
     onReplace: (ActiveActivityRuntime) -> Unit = {},
     onAddRecord: (LocalDate) -> Unit = {},
@@ -161,7 +164,8 @@ fun DailyRoute(
         state = state,
         onAction = { action -> admit { controller.dispatch(action) } },
         onStartActivity = { admit(onStartActivity) },
-        onOpenCompleted = { value -> admit { onOpenCompleted(value) } },
+        onOpenCompletedActivity = { id -> admit { onOpenCompletedActivity(id) } },
+        onOpenCompletedSequence = { id -> admit { onOpenCompletedSequence(id) } },
         onSaveLive = onSaveLive,
         onAddRecord = { value -> admit { onAddRecord(value) } },
         onSchedule = { value -> admit { onSchedule(value) } },
@@ -185,7 +189,8 @@ internal fun DailyScreen(
     onAction: (DailyAction) -> Unit,
     displayElapsedRealtimeMs: Long? = null,
     onStartActivity: () -> Unit = {},
-    onOpenCompleted: (CompletedHistoryRoot) -> Unit = {},
+    onOpenCompletedActivity: (ActivityExecutionId) -> Unit = {},
+    onOpenCompletedSequence: (SequenceExecutionId) -> Unit = {},
     onSaveLive: SaveLiveDetails = { _, _, _, _ -> },
     onReplace: (ActiveActivityRuntime) -> Unit = {},
     onAddRecord: (LocalDate) -> Unit = {},
@@ -214,7 +219,8 @@ internal fun DailyScreen(
     val focusRecovery = rememberDailyFocusRecovery(state.selectedDate, isRouteVisible, canonical)
     CompositionLocalProvider(
         LocalDayGroups provides groups,
-        LocalOpenCompleted provides onOpenCompleted,
+        LocalOpenCompletedActivity provides onOpenCompletedActivity,
+        LocalOpenCompletedSequence provides onOpenCompletedSequence,
         LocalEditActive provides { editing = it },
     ) {
         LifeTracingAccessibleTargets {
@@ -279,7 +285,6 @@ private fun DayMainAction(
     onAction: (DailyAction) -> Unit,
 ) {
     if (state.dateRelation == DailyDateRelation.FUTURE) return
-    GroupEditor(groups) { onAction(DailyAction.HistoryChanged) }
     if (groups.selecting) {
         DaySelectionBar(state.load, state.selectedDate) { onAction(DailyAction.HistoryChanged) }
     } else if (state.dateRelation == DailyDateRelation.TODAY) {
@@ -593,6 +598,7 @@ private fun SequenceReadout(
     val current = active.current
     if (current != null) {
         CurrentStep(
+            runtime,
             current.occurrence,
             current.activity,
             displayTime.forRuntime(runtime)?.mainClock(displayTime.now),
@@ -731,7 +737,8 @@ internal fun CompletedRow(
     hold: (() -> Unit)? = null,
     check: ToggleableState? = null,
 ) {
-    val open = LocalOpenCompleted.current
+    val openActivity = LocalOpenCompletedActivity.current
+    val openSequence = LocalOpenCompletedSequence.current
     val tag =
         when (root) {
             is CompletedActivityHistoryRoot -> "daily-history-activity-" + root.executionId.value
@@ -739,7 +746,13 @@ internal fun CompletedRow(
         }
     Row(
         modifier.fillMaxWidth().testTag(tag).contextKey(hold).combinedClickable(
-            onClick = select ?: { open(root) },
+            onClick =
+                select ?: {
+                    when (root) {
+                        is CompletedActivityHistoryRoot -> openActivity(root.executionId)
+                        is CompletedSequenceHistoryRoot -> openSequence(root.executionId)
+                    }
+                },
             onLongClickLabel = hold?.let { stringResource(R.string.record_group_select) },
             onLongClick = hold,
         ),

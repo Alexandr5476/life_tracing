@@ -156,6 +156,8 @@ class HistoryReadRepository internal constructor(
                 settings = snapshot.settings,
                 fields = snapshot.toHistoryFields(execution.values),
                 pauses = execution.pauses,
+                sourceTemplateId = snapshot.sourceTemplateId,
+                isGroup = database.previewDao().isGroup(id.value),
             )
         }
 

@@ -40,6 +40,7 @@ import com.alexandr5476.lifetracing.daily.LocalDateBoundaryScheduler
 import com.alexandr5476.lifetracing.data.persistence.PlanSchedulingStore
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.CurrentZoneIdProvider
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
@@ -47,10 +48,10 @@ import com.alexandr5476.lifetracing.domain.PlanEntry
 import com.alexandr5476.lifetracing.domain.PlanEntryId
 import com.alexandr5476.lifetracing.domain.PlanSchedule
 import com.alexandr5476.lifetracing.domain.PlanTarget
-import com.alexandr5476.lifetracing.domain.ReusablePlanCatalogItem
 import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
 import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.WeekPlanQuery
 import com.alexandr5476.lifetracing.domain.actionIdentity
@@ -558,7 +559,7 @@ class PlanScheduleAccessibilityTest {
 
     private fun open(
         f: Fixture,
-        source: ReusablePlanCatalogItem,
+        source: TemplateChoice,
     ) {
         compose.onNodeWithTag("plan-add").revealInViewport().performClick()
         compose.waitUntil(10_000) {
@@ -754,13 +755,13 @@ class PlanScheduleAccessibilityTest {
                 ),
                 createdAt = clock,
             )
-        val activitySource = ReusablePlanCatalogItem(LibraryTemplateId.Activity(activity.id), activity.name, null, null)
-        val sequenceSource = ReusablePlanCatalogItem(LibraryTemplateId.Sequence(sequence.id), sequence.name, null, null)
+        val activitySource = TemplateChoice(LibraryTemplateId.Activity(activity.id), activity.name, null, null)
+        val sequenceSource = TemplateChoice(LibraryTemplateId.Sequence(sequence.id), sequence.name, null, null)
         val controller =
             PlanController(
                 scope,
                 { store.reads.getWeek(it) },
-                { _, _, _ -> listOf(activitySource, sequenceSource) },
+                { CatalogPage(listOf(activitySource, sequenceSource)) },
                 { store.reads.getCancelledPage(it) },
                 {
                     commands += it

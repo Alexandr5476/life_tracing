@@ -48,6 +48,7 @@ import com.alexandr5476.lifetracing.domain.ActivityStepDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateSettings
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.CategoryExecutionValue
 import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.CompletedHistoryQuery
@@ -60,10 +61,10 @@ import com.alexandr5476.lifetracing.domain.FolderId
 import com.alexandr5476.lifetracing.domain.HistoryDateRange
 import com.alexandr5476.lifetracing.domain.LibraryKindFilter
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
+import com.alexandr5476.lifetracing.domain.PlanActivityRowMetadata
 import com.alexandr5476.lifetracing.domain.PlanEntryId
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanSchedule
-import com.alexandr5476.lifetracing.domain.ReusableActivityCatalogItem
 import com.alexandr5476.lifetracing.domain.SequenceExecutionId
 import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
 import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
@@ -71,6 +72,7 @@ import com.alexandr5476.lifetracing.domain.SequenceTemplateSettings
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
 import com.alexandr5476.lifetracing.domain.TagId
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.WallClock
@@ -717,7 +719,7 @@ class MainActivityRouteSessionTest {
         val controller =
             ManualActivityEntryController(
                 CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
-                { emptyList() },
+                { CatalogPage(emptyList()) },
                 { id -> withContext(Dispatchers.IO) { authoring.getActivityTemplate(id) } },
                 { from, to -> withContext(Dispatchers.IO) { repository.overlapsCompletedHistory(from, to) } },
                 { proposal ->
@@ -833,16 +835,14 @@ class MainActivityRouteSessionTest {
             ManualActivityEntryController(
                 CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
                 {
-                    listOf(
-                        ReusableActivityCatalogItem(
-                            template.id,
-                            template.name,
-                            template.timeTrackingMode,
-                            template.timerTarget,
-                            null,
-                            null,
-                            null,
-                            null,
+                    CatalogPage(
+                        listOf(
+                            TemplateChoice(
+                                LibraryTemplateId.Activity(template.id),
+                                template.name,
+                                null,
+                                PlanActivityRowMetadata(template.timeTrackingMode, template.timerTarget),
+                            ),
                         ),
                     )
                 },
@@ -1055,7 +1055,7 @@ class MainActivityRouteSessionTest {
             .onNodeWithTag(correctionTag, useUnmergedTree = true)
             .revealInViewport()
             .performClick()
-        composeTestRule.onNodeWithTag("history-correction-save").assertExists()
+        composeTestRule.onNodeWithTag("history-correction-save").assertDoesNotExist()
         composeTestRule.onNodeWithTag("history-correction-comment").performTextReplacement("after")
         val correctionSession =
             requireNotNull(composeTestRule.activity.activityHistoryMutationRouteSessions.activeSession)

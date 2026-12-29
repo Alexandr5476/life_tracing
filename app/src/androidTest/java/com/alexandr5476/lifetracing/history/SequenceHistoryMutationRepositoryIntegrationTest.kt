@@ -415,10 +415,9 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
                 context.getString(R.string.history_delete_sequence_count, 2),
             ).assertIsDisplayed()
         val confirm = composeTestRule.onNodeWithTag("history-delete-sequence-confirm")
-        val retired =
-            requireNotNull(
-                confirm.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action,
-            )
+        val decision = confirm.fetchSemanticsNode().config[SemanticsActions.OnClick]
+        assertTrue(decision.label.orEmpty().contains(original.root.title))
+        val retired = requireNotNull(decision.action)
         composeTestRule.onNodeWithTag("history-delete-sequence-cancel").performClick()
         composeTestRule.runOnIdle { retired() }
         assertEquals(original, history.getSequenceDetail(execution))
@@ -431,6 +430,38 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
                 null
         }
         assertNull(history.getSequenceDetail(execution))
+    }
+
+    @Test
+    fun cancelStepChangeAfterEditingRootDoesNotFreezeTheOriginalCommentOutOfReach() {
+        val context = composeTestRule.activity
+        clearActiveSession(context)
+        val suffix = System.nanoTime().toString()
+        val execution = completedSequence(context, suffix, Instant.now().minusSeconds(100), listOf(10))
+        val history = HistoryReadRepository.create(context)
+        val original = requireNotNull(history.getSequenceDetail(execution))
+        val target =
+            original.occurrences
+                .single()
+                .occurrenceId.value
+        openSequence(execution)
+        val root = composeTestRule.onNodeWithTag("timeline-root-comment")
+        root.revealInViewport().performTextReplacement("Uncommitted")
+        val before = activeController().state.value.timelineEdit
+        scrollToHistoryOccurrence(target)
+        composeTestRule.onNodeWithTag("sequence-history-delete-child-$target").revealInViewport().performClick()
+        composeTestRule.waitUntil(5_000) {
+            composeTestRule.onAllNodesWithTag("history-step-replace").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("history-step-replace").performClick()
+        composeTestRule.onNodeWithTag("sequence-history-overlap-cancel").performClick()
+        composeTestRule.onNodeWithTag("sequence-history-detail-list").performScrollToKey("sequence:root")
+        root.revealInViewport().performTextReplacement(original.root.shortComment.orEmpty())
+        assertEquals("Uncommitted", before.rootComment)
+        assertEquals(SequenceTimelineEdit(), activeController().state.value.timelineEdit)
+        composeTestRule.onNodeWithTag("timeline-save").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("history-delete-sequence").assertIsDisplayed()
+        assertEquals(original, history.getSequenceDetail(execution))
     }
 
     @Test

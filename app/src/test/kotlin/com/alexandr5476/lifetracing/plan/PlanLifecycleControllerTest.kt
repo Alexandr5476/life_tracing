@@ -3,6 +3,7 @@ package com.alexandr5476.lifetracing.plan
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
 import com.alexandr5476.lifetracing.domain.CancelledPlanPage
 import com.alexandr5476.lifetracing.domain.CancelledPlanPageQuery
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.PlanEntry
 import com.alexandr5476.lifetracing.domain.PlanEntryId
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
@@ -38,7 +39,7 @@ class PlanLifecycleControllerTest {
             PlanController(
                 scope,
                 { WeekPlanRead(it.weekStart, it.selectedDate, emptyList(), emptyList(), emptyList()) },
-                { _, _, _ -> emptyList() },
+                { CatalogPage() },
                 { CancelledPlanPage(listOf(row), false) },
                 { writes += it },
                 { Instant.parse("2026-09-15T10:00:00Z") },
@@ -406,7 +407,7 @@ class PlanLifecycleControllerTest {
                     if (failWeek) error("Week recovery failed")
                     WeekPlanRead(it.weekStart, it.selectedDate, emptyList(), emptyList(), emptyList())
                 },
-                { _, _, _ -> emptyList() },
+                { CatalogPage() },
                 {
                     cancelledReads++
                     if (cancelledReads == 3) gate.await()
@@ -471,7 +472,7 @@ class PlanLifecycleControllerTest {
                     if (failWeek) error("week failed")
                     WeekPlanRead(it.weekStart, it.selectedDate, active, emptyList(), emptyList())
                 },
-                { _, _, _ -> emptyList() },
+                { CatalogPage() },
                 {
                     queries += it
                     reader(it)

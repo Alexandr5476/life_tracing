@@ -509,9 +509,14 @@ class PlanRepository internal constructor(
                             execution.planEntryId == plan.id &&
                             (
                                 execution.snapshotId == snapshot.id ||
-                                    ActivityHistoricalSnapshotPolicy.isCommentOnlyReplacement(
+                                    ActivityHistoricalSnapshotPolicy.matchesFulfillment(
                                         snapshot,
                                         executionSnapshot,
+                                        database.activityExecutionDao().isPlanReplacement(
+                                            execution.id.value,
+                                            plan.id.value,
+                                            execution.snapshotId.value,
+                                        ),
                                     )
                             ) &&
                             execution.status == ActivityExecutionStatus.COMPLETED &&

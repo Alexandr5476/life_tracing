@@ -164,6 +164,7 @@ internal fun ActivityHistoryDetailRoute(
             ) {
                 ActivityHistoryMutationSurface(
                     state,
+                    controller.replacements,
                     onBack = {
                         if (ownsRoute() &&
                             lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
@@ -247,8 +248,10 @@ internal fun SequenceHistoryDetailRoute(
                             } else {
                                 null
                             },
-                        choices = controller.choices,
-                        prepare = controller.prepare,
+                        prepareStepChange = { detail ->
+                            if (admission.isShowing(detail)) controller.prepareStepChange(detail)
+                        },
+                        replacements = controller.replacements,
                         deleteRoot =
                             if (controller.supportsRootDeletion) {
                                 { detail -> if (admission.isShowing(detail)) controller.deleteSequence(detail) }
@@ -512,6 +515,7 @@ internal fun ActivityDetail(
 @Composable
 private fun ActivityHistoryMutationSurface(
     state: ActivityHistoryMutationState,
+    replacements: HistoryReplacementSource?,
     onBack: () -> Unit,
 ) {
     val deleteFocus =
@@ -521,69 +525,66 @@ private fun ActivityHistoryMutationSurface(
         }
     BackHandler(enabled = LocalActivityCorrectionAdmission.current.canFocus(), onBack = onBack)
     ActivityDeletionReturnFocus(state, deleteFocus)
-    val editorScroll = rememberScrollState()
-    val scroll = if (state.deleteConfirmation) rememberScrollState() else editorScroll
+    val scroll = rememberScrollState()
+    val saveFocus =
+        remember {
+            androidx.compose.ui.focus
+                .FocusRequester()
+        }
     Surface(color = MaterialTheme.colorScheme.background) {
-        Column(
-            Modifier.fillMaxSize().verticalScroll(scroll).padding(MaterialTheme.spacing.large),
-            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
-        ) {
-            ScreenHeading(
-                if (state.deleteConfirmation) {
-                    stringResource(R.string.history_delete_title)
-                } else {
-                    (state.load as? HistoryDetailLoad.Content)?.value?.root?.title
-                        ?: stringResource(R.string.daily_completed)
-                },
-                historyFocusTarget(
-                    LocalHistoryFocus.current.back,
-                    !state.isMutating,
-                ).testTag("history-heading").readingFocus(),
-            )
-            when (val load = state.load) {
-                HistoryDetailLoad.Loading, HistoryDetailLoad.Unavailable, is HistoryDetailLoad.Failure -> {
-                    if (load != HistoryDetailLoad.Loading) state.issue?.let { MutationIssue(it) }
-                    if (state.deleted) {
-                        RecordList { HistoryReadStatus(R.string.history_deleted_returning) }
-                    } else {
-                        HistoryReadFeedback(
-                            load,
-                            R.string.history_changes_saved.takeIf { state.correctionCommitted },
-                            LocalActivityCorrectionAdmission.current.action(ActivityHistoryMutationAction.Retry),
-                            LocalActivityCorrectionAdmission.current.canFocus(),
-                        )
-                    }
-                }
-                is HistoryDetailLoad.Content -> {
-                    when {
-                        state.overlapWarning ->
-                            CorrectionOverlapWarning(state)
-                        state.deleteConfirmation ->
-                            ActivityDeletionConfirmation(load.value, state)
-                        state.draft != null -> {
-                            ActivityCorrectionEditor(load.value, state)
-                            ActivityDeletionButton(load.value, state, deleteFocus)
+        Column(Modifier.fillMaxSize().padding(MaterialTheme.spacing.large)) {
+            Column(
+                Modifier.weight(1f).verticalScroll(scroll),
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
+            ) {
+                ActivityEditorHeading(state, replacements)
+                when (val load = state.load) {
+                    HistoryDetailLoad.Loading, HistoryDetailLoad.Unavailable, is HistoryDetailLoad.Failure -> {
+                        if (load != HistoryDetailLoad.Loading) state.issue?.let { MutationIssue(it) }
+                        if (state.deleted) {
+                            RecordList { HistoryReadStatus(R.string.history_deleted_returning) }
+                        } else {
+                            HistoryReadFeedback(
+                                load,
+                                R.string.history_changes_saved.takeIf { state.correctionCommitted },
+                                LocalActivityCorrectionAdmission.current.action(ActivityHistoryMutationAction.Retry),
+                                LocalActivityCorrectionAdmission.current.canFocus(),
+                            )
                         }
-                        else -> {
-                            state.issue?.let { MutationIssue(it) }
-                            ActivityDetail(load.value, showTitle = false)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-                                if (load.value.root.planEntryId == null || state.supportsPlanDetails) {
-                                    CorrectionButton(
-                                        ActivityHistoryMutationAction.BeginCorrection,
-                                        stringResource(R.string.history_correct),
-                                        "history-correct",
-                                        enabled = !state.isMutating,
-                                    )
-                                } else {
-                                    Text(stringResource(R.string.history_correction_plan_unavailable))
+                    }
+                    is HistoryDetailLoad.Content -> {
+                        when {
+                            state.overlapWarning ->
+                                CorrectionOverlapWarning(state)
+                            state.draft != null -> {
+                                ActivityCorrectionEditor(load.value, state, saveFocus)
+                            }
+                            else -> {
+                                if (!state.deleteConfirmation) state.issue?.let { MutationIssue(it) }
+                                ActivityDetail(load.value, showTitle = false)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
+                                    if (load.value.root.planEntryId == null || state.supportsPlanDetails) {
+                                        CorrectionButton(
+                                            ActivityHistoryMutationAction.BeginCorrection,
+                                            stringResource(R.string.history_correct),
+                                            "history-correct",
+                                            enabled = !state.isMutating && !state.deleteConfirmation,
+                                        )
+                                    } else {
+                                        Text(stringResource(R.string.history_correction_plan_unavailable))
+                                    }
+                                    ActivityDeletionButton(load.value, state, deleteFocus)
                                 }
-                                ActivityDeletionButton(load.value, state, deleteFocus)
                             }
                         }
                     }
                 }
             }
+            val detail = (state.load as? HistoryDetailLoad.Content)?.value
+            if (detail != null && state.draft != null && !state.overlapWarning) {
+                ActivityEditActions(detail, state, deleteFocus, saveFocus)
+            }
+            if (detail != null && state.deleteConfirmation) ActivityDeletionConfirmation(detail, state)
         }
     }
 }

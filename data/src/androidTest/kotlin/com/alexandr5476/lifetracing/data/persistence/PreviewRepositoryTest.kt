@@ -5,13 +5,16 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
 import com.alexandr5476.lifetracing.domain.ActivityEntrySource
+import com.alexandr5476.lifetracing.domain.ActivityExecutionFieldValue
 import com.alexandr5476.lifetracing.domain.ActivityExecutionPauseId
 import com.alexandr5476.lifetracing.domain.ActivityExecutionStatistics
 import com.alexandr5476.lifetracing.domain.ActivityFieldDraft
 import com.alexandr5476.lifetracing.domain.ActivityHistoryCorrection
+import com.alexandr5476.lifetracing.domain.ActivityHistoryItem
 import com.alexandr5476.lifetracing.domain.ActivityHistoryTimeCorrection
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
+import com.alexandr5476.lifetracing.domain.CatalogRequest
 import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.CurrentZoneIdProvider
 import com.alexandr5476.lifetracing.domain.CustomFieldType
@@ -71,6 +74,25 @@ class PreviewRepositoryTest {
                 zone
             },
         ).getDaily(DailyQuery(day, at(80000), limit, zone)).completedHistory
+
+    private fun correctGroup(
+        item: ActivityHistoryItem,
+        note: String,
+        values: List<ActivityExecutionFieldValue>,
+    ) {
+        val fact = item.execution
+        activities.correctHistory(
+            fact.id,
+            ActivityHistoryCorrection(
+                fact.updatedAt,
+                ActivityHistoryTimeCorrection.Timed(requireNotNull(fact.startedAt), requireNotNull(fact.completedAt)),
+                fact.originalZoneId,
+                values,
+                note,
+            ),
+            fact.updatedAt.plusMillis(1),
+        )
+    }
 
     @After fun close() = db.close()
 
@@ -153,7 +175,12 @@ class PreviewRepositoryTest {
         assertThrows(IllegalArgumentException::class.java) { repo.group("Fourth level", ids, day) }
         assertThrows(IllegalArgumentException::class.java) { repo.group("Duplicate", ids.subList(1, 3), day) }
         assertEquals(8, daily().size)
-        assertEquals(3, repo.groupActivities.choices("", 0).size)
+        assertEquals(
+            3,
+            repo.groupActivities
+                .choices(CatalogRequest())
+                .items.size,
+        )
     }
 
     @Test fun groupUsesTheActualLastEndpointZoneAndReturnsItsOwnCommentEvenOnPartialPages() {
@@ -175,7 +202,7 @@ class PreviewRepositoryTest {
             )
         val groupId = repo.group("Journey", listOf(last.id, first.id), day)
         val item = requireNotNull(repo.groupDetails(groupId))
-        repo.saveGroupDetails(item, "Take a break", emptyList())
+        correctGroup(item, "Take a break", emptyList())
         val header = requireNotNull((daily(1).single() as CompletedActivityHistoryRoot).group)
         assertEquals("Take a break", header.shortComment)
         assertEquals(first.originalZoneId, header.zoneId)
@@ -251,7 +278,12 @@ class PreviewRepositoryTest {
                         ),
                 ),
             )
-        assertTrue(repo.groupActivities.choices("", 0).isEmpty())
+        assertTrue(
+            repo.groupActivities
+                .choices(CatalogRequest())
+                .items
+                .isEmpty(),
+        )
         val value =
             com.alexandr5476.lifetracing.domain
                 .NumberExecutionValue(
@@ -278,7 +310,12 @@ class PreviewRepositoryTest {
         )
         assertEquals(null, db.activeSessionDao().get())
         assertThrows(IllegalArgumentException::class.java) { repo.group(submitted, ids, day) }
-        assertEquals(1, repo.groupActivities.choices("", 0).size)
+        assertEquals(
+            1,
+            repo.groupActivities
+                .choices(CatalogRequest())
+                .items.size,
+        )
         val original = repo.groupActivities.prepare(requireNotNull(saved.snapshot.sourceTemplateId))
         assertEquals("Default", original.comment)
         assertEquals(
@@ -287,6 +324,63 @@ class PreviewRepositoryTest {
                 .single()
                 .defaultNumberScaled,
         )
+    }
+
+    @Test fun reassignmentOfTheGroupItselfKeepsDerivedTimeEvenForAnUntimedTemplate() {
+        val ids = listOf(manual("Last", 30, 40), manual("First", 10, 20))
+        val group = repo.group("Journey", ids, day)
+        val before = requireNotNull(repo.groupDetails(group))
+        val members = ids.map(activities::getHistory)
+        val walk =
+            TemplateAuthoringRepository(db, TemplateAuthoringIds.random()).createActivityTemplate(
+                ActivityTemplateDraft("Walk", "Template", TimeTrackingMode.NO_LIVE_TRACKING, null),
+                createdAt = at(1),
+            )
+        val selected = repo.groupActivities.prepare(walk.id)
+        val command =
+            ActivityHistoryCorrection(
+                before.execution.updatedAt,
+                ActivityHistoryTimeCorrection.Timed(at(10), at(40)),
+                zone,
+                selected.values,
+                "Together",
+                replacement = selected.snapshot,
+            )
+        val now = before.execution.updatedAt.plusSeconds(1)
+        assertThrows(IllegalArgumentException::class.java) {
+            activities.correctHistory(
+                group,
+                command.copy(time = ActivityHistoryTimeCorrection.Timed(at(11), at(40))),
+                now,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            activities.softDeleteHistory(group, before.execution.updatedAt, now)
+        }
+        assertEquals(before, repo.groupDetails(group))
+        activities.correctHistory(group, command, now)
+        val result = requireNotNull(repo.groupDetails(group))
+        assertEquals(group, result.execution.id)
+        assertEquals(walk.id, result.snapshot.sourceTemplateId)
+        assertEquals(walk.statisticsSeriesId, result.execution.statisticsSeriesId)
+        assertEquals("Together", result.snapshot.shortComment)
+        assertEquals(TimeTrackingMode.STOPWATCH, result.snapshot.timeTrackingMode)
+        assertTrue(result.snapshot.locallyModified)
+        assertEquals(members, ids.map(activities::getHistory))
+        val roots = daily().filterIsInstance<CompletedActivityHistoryRoot>()
+        assertEquals(ids, roots.map { it.executionId })
+        val header = requireNotNull(roots.map { it.group }.distinct().single())
+        assertEquals(group.value, header.id)
+        assertEquals("Walk", header.name)
+        assertEquals(at(10), header.start)
+        assertEquals(at(40), header.end)
+        val stats = db.statisticsDao()
+        val single = stats.activitySeriesAggregates(walk.statisticsSeriesId.value, null, null).single()
+        assertEquals(30_000L, single.totalDurationMs)
+        val global = stats.global(null, null, ActivityExecutionStatistics.ONE_OFF_BUCKET_ID.value)
+        assertEquals(20_000L, global.totalTrackedMs)
+        assertEquals(3L, global.executionCount)
+        assertNull(live.getActiveRuntime())
     }
 
     @Test fun groupAndMemberShareSeriesWithEditableFrozenValuesAndSingleGlobalTime() {
@@ -319,7 +413,7 @@ class PreviewRepositoryTest {
         assertEquals(template.id, item.snapshot.sourceTemplateId)
         assertEquals("Inherited", item.snapshot.shortComment)
         assertEquals("First", (item.execution.values.single() as TextExecutionValue).value)
-        repo.saveGroupDetails(
+        correctGroup(
             item,
             "Together",
             listOf(

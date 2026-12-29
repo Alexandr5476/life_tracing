@@ -87,13 +87,7 @@ internal fun structuralFactFocus(
         if (jump != null && available && lease.isCurrent()) {
             withFrameNanos { }
             navigation.focus(jump, attached, window.isWindowFocused) {
-                navigation.requester.requestFocus().also { focused ->
-                    if (focused) {
-                        historyFocus.removed = null
-                        historyFocus.awaitingRead = false
-                        historyFocus.landingPending = false
-                    }
-                }
+                historyFocus.landOn(navigation.requester)
             }
         }
     }

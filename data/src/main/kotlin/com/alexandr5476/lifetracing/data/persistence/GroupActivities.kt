@@ -4,6 +4,8 @@ import com.alexandr5476.lifetracing.domain.ActivityConfigSnapshot
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFactory
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
+import com.alexandr5476.lifetracing.domain.CatalogPage
+import com.alexandr5476.lifetracing.domain.CatalogRequest
 import com.alexandr5476.lifetracing.domain.GroupActivityDraft
 import com.alexandr5476.lifetracing.domain.TemplateAuthoringDraftValidator
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
@@ -23,10 +25,7 @@ class GroupActivities internal constructor(
             ids.nextActivitySnapshotCategoryOptionId,
         )
 
-    fun choices(
-        query: String,
-        offset: Int,
-    ) = catalog.replacementChoices(query, offset)
+    fun choices(request: CatalogRequest): CatalogPage = db.templateCatalog(request)
 
     fun prepare(id: ActivityTemplateId): GroupActivityDraft =
         GroupActivityDraft(catalog.prepareReplacement(id.value, Instant.now()).snapshot)
@@ -53,12 +52,19 @@ class GroupActivities internal constructor(
                         "Group activity has changed"
                     }
                 }
-        val frozen = factory.fromTemplate(template, now).copy(shortComment = draft.comment?.trim()?.ifEmpty { null })
-        // A group's elapsed span exists even if its reusable Activity normally records instant completions.
-        return if (frozen.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) {
-            frozen.copy(timeTrackingMode = TimeTrackingMode.STOPWATCH, locallyModified = true)
-        } else {
-            frozen
-        }
+        return factory
+            .fromTemplate(
+                template,
+                now,
+            ).copy(shortComment = draft.comment?.trim()?.ifEmpty { null })
+            .forGroup()
     }
 }
+
+/** A group has its own measured span even when the source normally records instant completions. */
+internal fun ActivityConfigSnapshot.forGroup(): ActivityConfigSnapshot =
+    if (timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) {
+        copy(timeTrackingMode = TimeTrackingMode.STOPWATCH, locallyModified = true)
+    } else {
+        this
+    }

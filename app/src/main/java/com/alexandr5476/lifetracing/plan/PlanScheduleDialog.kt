@@ -36,7 +36,6 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
@@ -108,7 +107,6 @@ internal fun PlanScheduleDialog(
         title = {
             Text(
                 stringResource(if (form.identity == null) R.string.plan_schedule else R.string.plan_reschedule),
-                Modifier.semantics { heading() },
             )
         },
         text = {

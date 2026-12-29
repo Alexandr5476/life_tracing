@@ -17,11 +17,15 @@ import com.alexandr5476.lifetracing.domain.ActivityExecution
 import com.alexandr5476.lifetracing.domain.ActivityTemplate
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
+import com.alexandr5476.lifetracing.domain.CatalogLocation
+import com.alexandr5476.lifetracing.domain.CatalogRequest
 import com.alexandr5476.lifetracing.domain.CategoryOptionId
 import com.alexandr5476.lifetracing.domain.CustomFieldType
+import com.alexandr5476.lifetracing.domain.Folder
 import com.alexandr5476.lifetracing.domain.PlanHistoricalOverlapException
-import com.alexandr5476.lifetracing.domain.ReusableActivityCatalogItem
+import com.alexandr5476.lifetracing.domain.ReadCatalog
 import com.alexandr5476.lifetracing.domain.StaleLauncherTargetException
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -129,8 +133,11 @@ data class ManualEntryFieldDraft(
 )
 
 data class ManualActivityEntryState(
-    val catalog: ManualEntryLoad<List<ReusableActivityCatalogItem>> = ManualEntryLoad.Idle,
-    val nextCatalogCursor: ReusableActivityCatalogItem? = null,
+    val catalog: ManualEntryLoad<List<TemplateChoice>> = ManualEntryLoad.Idle,
+    val location: CatalogLocation = CatalogLocation(),
+    val folder: Folder? = null,
+    val folders: List<Folder> = emptyList(),
+    val nextCatalogCursor: TemplateChoice? = null,
     val catalogPageNumber: Int = 1,
     val catalogReplacing: Boolean = false,
     val selected: ManualEntryLoad<ActivityTemplate> = ManualEntryLoad.Idle,
@@ -146,6 +153,7 @@ data class ManualActivityEntryState(
     val command: ManualEntryCommand = ManualEntryCommand.Idle,
     internal val draftVersion: Long = 0,
     // Fast Loading -> identical Failure cycles must still publish fresh action ownership.
+    internal val timesInitialized: Boolean = false,
     internal val publicationVersion: Long = 0,
 ) {
     val canLoadMore: Boolean get() = nextCatalogCursor != null
@@ -153,6 +161,10 @@ data class ManualActivityEntryState(
 }
 
 sealed interface ManualActivityEntryAction {
+    data class Browse(
+        val location: CatalogLocation,
+    ) : ManualActivityEntryAction
+
     data object RetryCatalog : ManualActivityEntryAction
 
     data object LoadMore : ManualActivityEntryAction
@@ -212,7 +224,7 @@ sealed interface ManualActivityEntryAction {
 /** One retained, non-durable History entry flow. Durable writes remain in ActivityCommandRepository. */
 class ManualActivityEntryController internal constructor(
     private val scope: CoroutineScope,
-    private val readCatalog: suspend (ReusableActivityCatalogItem?) -> List<ReusableActivityCatalogItem>,
+    private val readCatalog: ReadCatalog,
     private val readTemplate: suspend (ActivityTemplateId) -> ActivityTemplate?,
     private val overlaps: suspend (Instant, Instant) -> Boolean,
     private val writeTimed: suspend (ManualEntryProposal) -> ActivityExecution,
@@ -226,10 +238,11 @@ class ManualActivityEntryController internal constructor(
     val state: StateFlow<ManualActivityEntryState> = mutableState
     private var mutation: Job? = null
     private var mutationInFlight = false
-    private var catalogRequestCursor: ReusableActivityCatalogItem? = null
+    private var catalogGeneration = 0L
+    private var catalogRequestCursor: TemplateChoice? = null
 
     // One bounded displayed page survives continuation Loading/Failure; successful pages replace it.
-    private var displayedCatalogPage: List<ReusableActivityCatalogItem>? = null
+    private var displayedCatalogPage: List<TemplateChoice>? = null
     private var staleTemplateId: ActivityTemplateId? = null
     private var closed = false
 
@@ -242,6 +255,7 @@ class ManualActivityEntryController internal constructor(
         if (mutableState.value.blocksExit) return
         mutableState.update { it.copy(publicationVersion = it.publicationVersion + 1) }
         when (action) {
+            is ManualActivityEntryAction.Browse -> loadCatalog(null, action.location)
             ManualActivityEntryAction.RetryCatalog -> loadCatalog(catalogRequestCursor)
             ManualActivityEntryAction.LoadMore -> mutableState.value.nextCatalogCursor?.let(::loadCatalog)
             is ManualActivityEntryAction.Select -> select(action.id)
@@ -291,22 +305,39 @@ class ManualActivityEntryController internal constructor(
         mutation?.cancel()
     }
 
-    private fun loadCatalog(cursor: ReusableActivityCatalogItem?) {
-        if (mutableState.value.catalog is ManualEntryLoad.Loading) return
-        val retainedPage = displayedCatalogPage
+    private fun loadCatalog(
+        cursor: TemplateChoice?,
+        location: CatalogLocation = mutableState.value.location,
+    ) {
+        if (mutableState.value.catalog is ManualEntryLoad.Loading && mutableState.value.location == location) return
+        val generation = ++catalogGeneration
+        val retainedPage = displayedCatalogPage.takeIf { location == mutableState.value.location }
         catalogRequestCursor = cursor
-        mutableState.update { it.copy(catalog = ManualEntryLoad.Loading, catalogReplacing = cursor != null) }
+        mutableState.update {
+            it.copy(
+                catalog = ManualEntryLoad.Loading,
+                location = location,
+                catalogReplacing =
+                    cursor != null,
+                folder = it.folder?.takeIf { folder -> folder.id == location.folderId },
+                folders = if (cursor == null) emptyList() else it.folders,
+                nextCatalogCursor = null,
+            )
+        }
         scope.launch {
             try {
-                val page = readCatalog(cursor)
+                val result = readCatalog(CatalogRequest(location, limit = pageSize, after = cursor))
+                val page = result.items
                 require(page.size <= pageSize) { "Catalog page exceeded its declared bound" }
-                if (!closed) {
+                if (!closed && catalogGeneration == generation) {
                     val shown = retainedPage.takeIf { cursor != null && page.isEmpty() && !it.isNullOrEmpty() } ?: page
                     val next = page.lastOrNull().takeIf { page.size == pageSize && it != cursor }
                     displayedCatalogPage = shown
                     mutableState.update {
                         it.copy(
                             catalog = ManualEntryLoad.Content(shown),
+                            folders = if (cursor == null) result.folders else it.folders,
+                            folder = result.folder,
                             nextCatalogCursor = next,
                             catalogPageNumber =
                                 if (cursor ==
@@ -323,7 +354,7 @@ class ManualActivityEntryController internal constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (!closed) {
+                if (!closed && catalogGeneration == generation) {
                     mutableState.update {
                         it.copy(
                             catalog = ManualEntryLoad.Failure(ManualEntryIssue.CATALOG_READ_FAILURE),
@@ -373,19 +404,21 @@ class ManualActivityEntryController internal constructor(
             DATE_TIME.format(
                 (entryDate ?: localNow.toLocalDate()).atTime(localNow.toLocalTime()).withSecond(0).withNano(0),
             )
-        return ManualActivityEntryState(
-            catalog = mutableState.value.catalog,
-            nextCatalogCursor = mutableState.value.nextCatalogCursor,
-            catalogPageNumber = mutableState.value.catalogPageNumber,
-            catalogReplacing = mutableState.value.catalogReplacing,
+        val draft = mutableState.value
+        val sameZone = draft.entryZoneId == zone
+        return draft.copy(
             selected = ManualEntryLoad.Content(this),
             selectedTemplateId = id,
             entryZoneId = zone,
-            startedText = timestamp,
-            completedText = timestamp,
+            startedText = if (draft.timesInitialized) draft.startedText else timestamp,
+            completedText = if (draft.timesInitialized) draft.completedText else timestamp,
+            startedAmbiguity = draft.startedAmbiguity.takeIf { sameZone },
+            completedAmbiguity = draft.completedAmbiguity.takeIf { sameZone },
+            startedIssue = null,
+            completedIssue = null,
+            timesInitialized = true,
             values = initialEntryValues(),
-            draftVersion = mutableState.value.draftVersion + 1,
-            publicationVersion = mutableState.value.publicationVersion,
+            draftVersion = draft.draftVersion + 1,
         )
     }
 

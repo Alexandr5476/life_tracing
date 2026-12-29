@@ -9,6 +9,7 @@ import com.alexandr5476.lifetracing.domain.ActivityStepDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateSourceStatus
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.SequenceCategoryOptionDraft
@@ -22,6 +23,7 @@ import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
 import com.alexandr5476.lifetracing.domain.SequenceTemplateId
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.toAuthoringDraft
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -50,7 +52,7 @@ class SequenceTemplateEditorControllerTest {
                     this,
                     SequenceTemplateEditorTarget.New,
                     { null },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ ->
                         writes++
                         error("Premature create")
@@ -175,7 +177,7 @@ class SequenceTemplateEditorControllerTest {
                     this,
                     SequenceTemplateEditorTarget.Existing(canonical.sequence.id),
                     { canonical },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("No write") },
                     { _, _, _, _ -> error("No write") },
                     { Instant.EPOCH },
@@ -322,7 +324,7 @@ class SequenceTemplateEditorControllerTest {
                         if (failRead) error("Explicit reload failed")
                         canonical
                     },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("No create") },
                     { _, _, _, _ ->
                         writes++
@@ -362,16 +364,21 @@ class SequenceTemplateEditorControllerTest {
             var firstPageReads = 0
             var nextPageReads = 0
             val firstPage =
-                (1..50).map { SequenceEditorActivityChoice(ActivityTemplateId("$it"), "Activity $it") }
-            val extra = SequenceEditorActivityChoice(ActivityTemplateId("51"), "Activity 51")
+                (1..50).map { TemplateChoice(ActivityTemplateId("$it"), "Activity $it") }
+            val extra = TemplateChoice(ActivityTemplateId("51"), "Activity 51")
             val controller =
                 SequenceTemplateEditorController(
                     this,
                     SequenceTemplateEditorTarget.New,
                     { null },
-                    {
-                        firstPageReads++
-                        firstPage
+                    { request ->
+                        if (request.after == null) {
+                            firstPageReads++
+                            CatalogPage(firstPage)
+                        } else {
+                            nextPageReads++
+                            CatalogPage(listOf(extra))
+                        }
                     },
                     { _, _, _ ->
                         error("New save is not used")
@@ -380,10 +387,6 @@ class SequenceTemplateEditorControllerTest {
                         error("Existing save is not used")
                     },
                     { Instant.EPOCH },
-                    loadMoreActivities = {
-                        nextPageReads++
-                        listOf(extra)
-                    },
                 )
             controller.awaitReady()
             assertEquals(0, firstPageReads)
@@ -413,7 +416,7 @@ class SequenceTemplateEditorControllerTest {
                     this,
                     SequenceTemplateEditorTarget.New,
                     { null },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ ->
                         writes++
                         error("Discard must not write")
@@ -446,7 +449,7 @@ class SequenceTemplateEditorControllerTest {
                         reads++
                         state
                     },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("New save is not used") },
                     { _, _, _, _ -> error("SequenceTemplate revision changed concurrently") },
                     { Instant.EPOCH.plusSeconds(1) },
@@ -493,7 +496,7 @@ class SequenceTemplateEditorControllerTest {
                         sequenceReads++
                         canonical
                     },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("New save is not used") },
                     { _, _, _, _ -> error("Normal save is not used") },
                     { Instant.EPOCH.plusSeconds(1) },
@@ -597,7 +600,7 @@ class SequenceTemplateEditorControllerTest {
                             if (loads == 2) error("temporary canonical reload failure")
                             canonical
                         },
-                        { emptyList() },
+                        { CatalogPage() },
                         { _, _, _ -> error("Create is not used") },
                         { _, _, _, _ -> error("Save is not used") },
                         { Instant.EPOCH.plusSeconds(1) },
@@ -665,7 +668,7 @@ class SequenceTemplateEditorControllerTest {
                     this,
                     SequenceTemplateEditorTarget.Existing(state.sequence.id),
                     { state },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("Create must not run") },
                     { _, _, _, _ -> error("Save must not run") },
                     { Instant.EPOCH },
@@ -689,7 +692,7 @@ class SequenceTemplateEditorControllerTest {
                     this,
                     SequenceTemplateEditorTarget.Existing(state.sequence.id),
                     { state },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("New save is not used") },
                     { _, _, _, _ ->
                         writes++
@@ -776,7 +779,7 @@ class SequenceTemplateEditorControllerTest {
                     this,
                     SequenceTemplateEditorTarget.Existing(state.sequence.id),
                     { state },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("Create must not run") },
                     { _, _, _, _ ->
                         writes++
@@ -821,7 +824,7 @@ class SequenceTemplateEditorControllerTest {
                     this,
                     SequenceTemplateEditorTarget.Existing(state.sequence.id),
                     { state },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("Create must not run") },
                     { _, _, _, _ -> state.sequence },
                     { Instant.EPOCH.plusSeconds(1) },
@@ -869,7 +872,7 @@ class SequenceTemplateEditorControllerTest {
                     this,
                     SequenceTemplateEditorTarget.Existing(state.sequence.id),
                     { state },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("Create must not run") },
                     { _, _, _, _ ->
                         writes++
@@ -916,7 +919,7 @@ class SequenceTemplateEditorControllerTest {
                     this,
                     SequenceTemplateEditorTarget.Existing(state.sequence.id),
                     { state },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("Create must not run") },
                     { _, _, _, _ ->
                         writes++
@@ -965,7 +968,7 @@ class SequenceTemplateEditorControllerTest {
                     this,
                     SequenceTemplateEditorTarget.Existing(canonical.sequence.id),
                     { canonical },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("Create must not run") },
                     { _, _, _, _ -> error("SequenceTemplate revision changed concurrently") },
                     { Instant.EPOCH.plusSeconds(1) },
@@ -1010,7 +1013,7 @@ class SequenceTemplateEditorControllerTest {
                     this,
                     SequenceTemplateEditorTarget.New,
                     { canonical },
-                    { emptyList() },
+                    { CatalogPage() },
                     { draft, _, _ ->
                         creates++
                         canonical = draft.toFakeAuthoring(SequenceTemplateId("created"), 1)
@@ -1070,7 +1073,7 @@ class SequenceTemplateEditorControllerTest {
                     this,
                     SequenceTemplateEditorTarget.Existing(canonical.sequence.id),
                     { canonical },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("Create is not used") },
                     { _, _, _, _ ->
                         writes++
@@ -1110,7 +1113,7 @@ class SequenceTemplateEditorControllerTest {
                         if (loads == 2) error("temporary reload failure")
                         canonical
                     },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("Create is not used") },
                     { id, revision, draft, _ ->
                         writes++
@@ -1178,7 +1181,7 @@ class SequenceTemplateEditorControllerTest {
                             }
                             canonical
                         },
-                        { emptyList() },
+                        { CatalogPage() },
                         { _, _, _ -> error("No write") },
                         { _, _, _, _ -> error("No write") },
                         { Instant.EPOCH },
@@ -1210,7 +1213,7 @@ class SequenceTemplateEditorControllerTest {
                         finished.complete(Unit)
                         canonical
                     },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("No write") },
                     { _, _, _, _ -> error("No write") },
                     { Instant.EPOCH },
@@ -1234,7 +1237,7 @@ class SequenceTemplateEditorControllerTest {
                     this,
                     SequenceTemplateEditorTarget.Existing(canonical.sequence.id),
                     { canonical },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("No create") },
                     { _, _, _, _ ->
                         writes++
@@ -1292,7 +1295,7 @@ class SequenceTemplateEditorControllerTest {
                     this,
                     SequenceTemplateEditorTarget.Existing(canonical.sequence.id),
                     { canonical },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("No create") },
                     { _, _, _, _ -> error("No save") },
                     { Instant.EPOCH },
@@ -1369,7 +1372,7 @@ class SequenceTemplateEditorControllerTest {
                     this,
                     SequenceTemplateEditorTarget.Existing(canonical.sequence.id),
                     { canonical },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("No create") },
                     { _, _, _, _ ->
                         writes++
@@ -1426,7 +1429,7 @@ class SequenceTemplateEditorControllerTest {
                     this,
                     SequenceTemplateEditorTarget.Existing(canonical.sequence.id),
                     { canonical },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("No create") },
                     { _, _, _, _ -> error("No save") },
                     { Instant.EPOCH },
@@ -1464,7 +1467,7 @@ class SequenceTemplateEditorControllerTest {
                     this,
                     SequenceTemplateEditorTarget.Existing(canonical.sequence.id),
                     { canonical },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("No create") },
                     { id, revision, draft, _ ->
                         if (++writes == 1) error("disk full")
@@ -1521,7 +1524,7 @@ class SequenceTemplateEditorControllerTest {
                     this,
                     SequenceTemplateEditorTarget.Existing(canonical.sequence.id),
                     { if (++reads == 2) error("reload unavailable") else canonical },
-                    { emptyList() },
+                    { CatalogPage() },
                     { _, _, _ -> error("No create") },
                     { id, revision, draft, _ ->
                         writes++
@@ -1568,22 +1571,24 @@ class SequenceTemplateEditorControllerTest {
                 val release = CompletableDeferred<Unit>()
                 val finished = CompletableDeferred<Unit>()
                 var reads = 0
-                val current = SequenceEditorActivityChoice(ActivityTemplateId("current"), "Current")
+                val current = TemplateChoice(ActivityTemplateId("current"), "Current")
                 val controller =
                     SequenceTemplateEditorController(
                         this,
                         SequenceTemplateEditorTarget.New,
                         { null },
                         {
-                            if (++reads == 1) {
-                                started.complete(Unit)
-                                release.await()
-                                finished.complete(Unit)
-                                if (fail) error("obsolete failure")
-                                listOf(SequenceEditorActivityChoice(ActivityTemplateId("old"), "Old"))
-                            } else {
-                                listOf(current)
-                            }
+                            CatalogPage(
+                                if (++reads == 1) {
+                                    started.complete(Unit)
+                                    release.await()
+                                    finished.complete(Unit)
+                                    if (fail) error("obsolete failure")
+                                    listOf(TemplateChoice(ActivityTemplateId("old"), "Old"))
+                                } else {
+                                    listOf(current)
+                                },
+                            )
                         },
                         { _, _, _ -> error("No create") },
                         { _, _, _, _ -> error("No save") },
@@ -1839,7 +1844,7 @@ class SequenceTemplateEditorControllerTest {
             scope,
             SequenceTemplateEditorTarget.Existing(read().sequence.id),
             { read() },
-            { emptyList() },
+            { CatalogPage() },
             { _, _, _ -> error("No write") },
             { _, _, _, _ -> error("No write") },
             { Instant.EPOCH },

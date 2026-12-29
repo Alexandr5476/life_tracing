@@ -100,7 +100,7 @@ After any successful historical correction of a fulfilled Plan-linked terminal `
 
 ## Standalone Activity historical mutation boundary
 
-Canonical standalone correction requires a completed nondeleted Activity. For fulfilled Plan-linked Activities only actual fields and the execution comment are editable. Never change the Plan, snapshot it owns or its fulfillment time.
+Canonical standalone correction requires a completed nondeleted Activity. For fulfilled Plan-linked Activities ordinary correction edits actual fields and the execution comment. Explicit reassignment under product §16.2 also permits a change of the performed Activity. Never change the Plan, snapshot it owns or its fulfillment time.
 
 A completed standalone Plan-linked Activity may still be soft-deleted. Deletion preserves its execution identity, snapshot, values, StatisticsSeries identity, `planEntryId`, and historical facts while setting only the Activity deletion metadata. The linked Plan remains the same `FULFILLED` value: `fulfilledAt`, fulfilled execution/snapshot linkage, source metadata, and Plan timestamps are not rewritten.
 
@@ -435,7 +435,7 @@ Daily is the history entry point. Past dates show completed records. Today place
 
 The running or paused standalone activity card opens a local editor for actual values and the short comment. A comment replacement preserves the frozen template and plan. Finishing a linked activity fulfills the original plan and keeps the actual execution values. Sequence history comments belong to a single execution or occurrence, including when one activity appears several times. Saving an empty comment explicitly clears the inherited text.
 
-After a planned Activity is completed, its history detail allows editing the actual field values and the execution comment. Its timestamps and the fulfilled Plan Entry retain their original values.
+After a planned Activity is completed, its history detail allows editing the actual field values and the execution comment or explicitly selecting the performed Activity. Its timestamps and the fulfilled Plan Entry retain their original values.
 
 ### Corrections during live tracking
 
@@ -498,3 +498,11 @@ Only a currently running timer can offer notification permission on that launch.
 For a backdated Sequence linked explicitly to a Plan, the logical end may predate the Plan itself.
 The v16 schema aligns with the existing Sequence fulfillment and correction rules above. Command
 time still governs update ordering. All Activity Plan chronology checks remain in effect.
+
+### Explicit standalone reassignment and historical forms
+
+Only explicit reassignment may replace the source, field schema and statistics series of a completed standalone execution. Check both the displayed execution version and selected template revision at commit. Reconstruct the reviewed immutable snapshot from the source, keep the execution comment even when empty, and detach its old supplemental field sets. All writes including the Recent use at command time are one transaction. An untimed fact cannot acquire a measured interval or lose the distinction between missing and zero duration. A group retains its derived span. An explicit change of the group’s own Activity uses the same choice and correction as an ordinary history item, with the derived timing rules of group creation. Never let the editor delete a group as an ordinary standalone fact or change its membership. Sequence step replacement continues to use its own occurrence and interval policy.
+
+A fulfilled Plan retains its frozen configuration and the same completed execution. The v17 replacement link records the explicit exception to snapshot equivalence. Live linkage, initial fulfillment, ordinary correction and all ownership checks remain strict. Keep that association when correcting the replacement comment. A different source name alone never establishes identity.
+
+Reading or browsing a catalog is side-effect-free. Choosing an Activity for a new Step uses the same catalog with bounded main-value metadata. A library choice inserts into the template draft or invokes the existing live insertion command for the selected position. Cancel returns to the calling form. A confirmed selection replaces only the appropriate draft, preserving dates, typed time and execution comments. Dirty state is based on current input compared to initial facts, including invalid edits. Restore the original values without leaving save/discard actions visible. A delete action must never discard a working draft.

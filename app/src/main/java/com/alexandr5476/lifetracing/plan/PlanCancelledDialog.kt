@@ -27,7 +27,6 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
@@ -74,7 +73,7 @@ internal fun PlanCancelledDialog(
     val focus = remember { CancelledFocus() }
     LifeTracingAlertDialog(
         onDismissRequest = { onAction(PlanAction.DismissCancelled(authority)) },
-        title = { Text(stringResource(R.string.plan_cancelled), Modifier.semantics { heading() }) },
+        title = { Text(stringResource(R.string.plan_cancelled)) },
         text = {
             com.alexandr5476.lifetracing.ui.components
                 .PendingScreenRead(state.cancelled == PlanLoad.Loading)

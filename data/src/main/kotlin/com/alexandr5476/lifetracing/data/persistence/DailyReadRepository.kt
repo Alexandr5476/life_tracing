@@ -234,9 +234,10 @@ class DailyReadRepository internal constructor(
                                 link.completedAtMs == plan.fulfilledAt?.toEpochMilli() &&
                                 (
                                     executionSnapshot.id == snapshot.id ||
-                                        ActivityHistoricalSnapshotPolicy.isCommentOnlyReplacement(
+                                        ActivityHistoricalSnapshotPolicy.matchesFulfillment(
                                             snapshot,
                                             executionSnapshot,
+                                            link.reassigned,
                                         )
                                 ),
                         ) { "Plan fulfillment Activity execution linkage is invalid" }

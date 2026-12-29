@@ -6,7 +6,10 @@ import com.alexandr5476.lifetracing.domain.ActivityEntrySource
 import com.alexandr5476.lifetracing.domain.ActivityHistoryCorrection
 import com.alexandr5476.lifetracing.domain.ActivityHistoryTimeCorrection
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
+import com.alexandr5476.lifetracing.domain.CatalogLocation
+import com.alexandr5476.lifetracing.domain.CatalogRequest
 import com.alexandr5476.lifetracing.domain.DailyQuery
+import com.alexandr5476.lifetracing.domain.LibraryKindFilter
 import com.alexandr5476.lifetracing.domain.PlanSourceState
 import com.alexandr5476.lifetracing.domain.PlanTarget
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
@@ -68,10 +71,21 @@ class ActivityIdentityTest {
                 query,
                 expected,
                 store.preview.groupActivities
-                    .choices(query, 0)
-                    .map { it.id },
+                    .choices(CatalogRequest(CatalogLocation(query)))
+                    .items
+                    .map { it.id.value },
             )
-            assertEquals(query, expected, store.library.getReusablePlanCatalog(query, 10).map { it.id.value })
+            assertEquals(
+                query,
+                expected,
+                store.library
+                    .choices(
+                        CatalogRequest(CatalogLocation(query), LibraryKindFilter.ALL, 10),
+                    ).items
+                    .map {
+                        it.id.value
+                    },
+            )
         }
         assertEquals(
             setOf(old.id.value, same.id.value),

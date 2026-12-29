@@ -29,6 +29,8 @@ import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateSettings
+import com.alexandr5476.lifetracing.domain.CatalogLocation
+import com.alexandr5476.lifetracing.domain.CatalogRequest
 import com.alexandr5476.lifetracing.domain.CategoryOptionId
 import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.CurrentZoneIdProvider
@@ -280,7 +282,10 @@ class LibraryRepositoryTest {
         )
         assertEquals(
             listOf("activity-folder", "activity-root"),
-            repository.getReusableActivityCatalog(50).map { it.id.value },
+            (
+                repository.stepChoices(CatalogRequest(CatalogLocation(folderId = FolderId("folder")))).items +
+                    repository.stepChoices(CatalogRequest()).items
+            ).map { it.id.value },
         )
         assertEquals(listOf("activity-folder"), repository.search("%").map { it.id.value })
         assertEquals(
@@ -307,14 +312,14 @@ class LibraryRepositoryTest {
         val repository = repository()
         queries.clear()
 
-        val catalog = repository.getReusableActivityCatalog(50)
+        val catalog = repository.stepChoices(CatalogRequest(CatalogLocation("o"), limit = 50)).items
 
         assertEquals(listOf("foldered", "root"), catalog.map { it.id.value })
-        assertEquals(Duration.ofMinutes(1), catalog.first().timerTarget)
+        assertEquals(Duration.ofMinutes(1), catalog.first().activityMetadata?.timerTarget)
         assertEquals(
             1,
             queries.count {
-                "FROM activity_templates AS templates LEFT JOIN activity_template_fields" in
+                "LEFT JOIN activity_template_fields" in
                     it.first
             },
         )
@@ -325,8 +330,8 @@ class LibraryRepositoryTest {
         (1..51).forEach { index -> activity("page-$index", "Page %03d".format(index)) }
         val repository = repository()
 
-        val first = repository.getReusableActivityCatalog(50)
-        val second = repository.getReusableActivityCatalog(50, first.last())
+        val first = repository.stepChoices(CatalogRequest(limit = 50)).items
+        val second = repository.stepChoices(CatalogRequest(limit = 50, after = first.last())).items
 
         assertEquals(50, first.size)
         assertEquals(listOf("page-51"), second.map { it.id.value })
@@ -346,10 +351,14 @@ class LibraryRepositoryTest {
         val repository = repository()
         queries.clear()
 
-        val pages = mutableListOf<List<com.alexandr5476.lifetracing.domain.ReusablePlanCatalogItem>>()
-        var after: com.alexandr5476.lifetracing.domain.ReusablePlanCatalogItem? = null
+        val pages = mutableListOf<List<com.alexandr5476.lifetracing.domain.TemplateChoice>>()
+        var after: com.alexandr5476.lifetracing.domain.TemplateChoice? = null
         do {
-            val page = repository.getReusablePlanCatalog("", 2, after)
+            val page =
+                repository
+                    .choices(
+                        CatalogRequest(filter = LibraryKindFilter.ALL, limit = 2, after = after),
+                    ).items
             pages += page
             after = page.lastOrNull()
         } while (page.size == 2)
@@ -367,9 +376,16 @@ class LibraryRepositoryTest {
         assertEquals(expected, items.map { it.id })
         assertTrue(expected.all { expectedId -> items.count { it.id == expectedId } == 1 })
         assertTrue(items.none { it.id.value == "archived" })
-        assertEquals(expected.take(3), repository.getReusablePlanCatalog("alp", 10).map { it.id })
+        assertEquals(
+            expected.take(
+                3,
+            ),
+            repository.choices(CatalogRequest(CatalogLocation("alp"), LibraryKindFilter.ALL, 10)).items.map {
+                it.id
+            },
+        )
         assertThrows(IllegalArgumentException::class.java) {
-            repository.getReusablePlanCatalog("", LibraryRepository.PLAN_CATALOG_MAX_PAGE_SIZE + 1)
+            repository.choices(CatalogRequest(limit = LibraryRepository.CATALOG_MAX_PAGE_SIZE + 1))
         }
         val catalogQueries = queries.filter { "UNION ALL" in it.first }
         assertEquals(pages.size + 1, catalogQueries.size)
@@ -450,6 +466,46 @@ class LibraryRepositoryTest {
                 .name,
         )
         assertEquals("Edited sequence", authoring.getSequenceTemplate(sequence.id)?.name)
+    }
+
+    @Test
+    fun selectionPagesKeepPinnedOrderFolderMembershipAndGlobalSearchAcrossTypedCursors() {
+        val repo = repository()
+        val first = FolderId("first")
+        val leaf = FolderId("leaf")
+        repo.createFolder(first, "First", null, instant(1))
+        repo.createFolder(leaf, "Leaf", first, instant(2))
+        activity("free", "Book")
+        activity("pinned", "Book", pinned = 20)
+        activity("inside", "Book", folder = "leaf")
+        activity("both", "Book", folder = "leaf", pinned = 10)
+        sequence("both", "Book", folder = "leaf", pinned = 15)
+        activity("old", "Book", deleted = 1)
+        val root = CatalogRequest(filter = LibraryKindFilter.ALL, limit = 2)
+        val top = repo.choices(root)
+        assertEquals(listOf(first), top.folders.map { it.id })
+        assertEquals(
+            listOf(
+                LibraryTemplateId.Activity(ActivityTemplateId("both")),
+                LibraryTemplateId.Sequence(SequenceTemplateId("both")),
+            ),
+            top.items.map { it.id },
+        )
+        val next = repo.choices(root.copy(after = top.items.last()))
+        assertEquals(listOf("pinned", "free"), next.items.map { it.id.value })
+        assertTrue(repo.choices(root.copy(after = next.items.last())).items.isEmpty())
+        assertEquals(listOf("both", "pinned", "free"), repo.choices(CatalogRequest()).items.map { it.id.value })
+        val parent = repo.choices(CatalogRequest(CatalogLocation(folderId = first)))
+        assertEquals(listOf(leaf), parent.folders.map { it.id })
+        val child = repo.choices(CatalogRequest(CatalogLocation(folderId = leaf)))
+        assertEquals(first, child.folder?.parentFolderId)
+        assertEquals(listOf("both", "inside"), child.items.map { it.id.value })
+        assertEquals(
+            listOf("both", "free", "inside", "pinned"),
+            repo.choices(CatalogRequest(CatalogLocation("book", leaf))).items.map { it.id.value },
+        )
+        repo.unpin(LibraryTemplateId.Activity(ActivityTemplateId("both")))
+        assertEquals(listOf("pinned", "free"), repo.choices(CatalogRequest()).items.map { it.id.value })
     }
 
     @Test

@@ -2,13 +2,14 @@ package com.alexandr5476.lifetracing.plan
 
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.CancelledPlanPage
+import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.PlanActionIdentity
 import com.alexandr5476.lifetracing.domain.PlanEntryId
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanReadRow
 import com.alexandr5476.lifetracing.domain.PlanSchedule
-import com.alexandr5476.lifetracing.domain.ReusablePlanCatalogItem
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.WeekPlanRead
 import com.alexandr5476.lifetracing.domain.actionIdentity
 import kotlinx.coroutines.CoroutineScope
@@ -199,7 +200,7 @@ class PlanCalendarOwnershipTest {
         private val tasks = ArrayDeque<Runnable>()
         private val scope = CoroutineScope(SupervisorJob() + Executor { tasks.addLast(it) }.asCoroutineDispatcher())
         val source =
-            ReusablePlanCatalogItem(LibraryTemplateId.Activity(ActivityTemplateId("source")), "Same name", null, null)
+            TemplateChoice(LibraryTemplateId.Activity(ActivityTemplateId("source")), "Same name", null, null)
         var rows = emptyList<PlanReadRow>()
         var weekReads = 0
         var catalogReads = 0
@@ -221,9 +222,9 @@ class PlanCalendarOwnershipTest {
                         emptyList(),
                     )
                 },
-                { _, _, _ ->
+                {
                     catalogReads++
-                    listOf(source)
+                    CatalogPage(listOf(source))
                 },
                 { CancelledPlanPage(emptyList(), false) },
                 { writes += it },

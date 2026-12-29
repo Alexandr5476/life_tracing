@@ -12,7 +12,6 @@ package com.alexandr5476.lifetracing.history
 
 import androidx.lifecycle.ViewModel
 import com.alexandr5476.lifetracing.domain.ActivityExecutionId
-import com.alexandr5476.lifetracing.domain.ActivityHistoryActualValue
 import com.alexandr5476.lifetracing.domain.ActivityHistoryCorrection
 import com.alexandr5476.lifetracing.domain.ActivityHistoryDetail
 import com.alexandr5476.lifetracing.domain.ActivityHistoryTimeCorrection
@@ -20,11 +19,10 @@ import com.alexandr5476.lifetracing.domain.ActivitySnapshotCategoryOptionId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldId
 import com.alexandr5476.lifetracing.domain.CategoryExecutionValue
 import com.alexandr5476.lifetracing.domain.CustomFieldType
+import com.alexandr5476.lifetracing.domain.HistoryReplacementActivity
 import com.alexandr5476.lifetracing.domain.NumberExecutionValue
 import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
-import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
-import com.alexandr5476.lifetracing.launcher.parseLauncherNumber
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -56,6 +54,7 @@ data class ActivityHistoryFieldDraft(
     val text: String = "",
     val missing: Boolean = false,
     val numberWasEdited: Boolean = false,
+    val originalNumberText: String = numberText,
 )
 
 data class ActivityHistoryCorrectionDraft(
@@ -73,6 +72,8 @@ data class ActivityHistoryCorrectionDraft(
     val originalShortComment: String?,
     val shortCommentWasEdited: Boolean = false,
     val endZoneId: ZoneId = eventZoneId,
+    val replacement: HistoryReplacementActivity? = null,
+    val priorValues: Map<ActivitySnapshotFieldId, ActivityHistoryFieldDraft>? = null,
 )
 
 enum class RecordBoundary { STARTED, COMPLETED }
@@ -99,6 +100,10 @@ sealed interface ActivityHistoryMutationAction {
     data object Retry : ActivityHistoryMutationAction
 
     data object BeginCorrection : ActivityHistoryMutationAction
+
+    data class ChooseActivity(
+        val candidate: HistoryReplacementActivity,
+    ) : ActivityHistoryMutationAction
 
     data object Cancel : ActivityHistoryMutationAction
 
@@ -161,6 +166,7 @@ class ActivityHistoryMutationController internal constructor(
     private val softDelete: suspend (ActivityExecutionId, Instant, Instant) -> Unit,
     private val now: () -> Instant = Instant::now,
     private val overlaps: suspend (Instant, Instant, ActivityExecutionId) -> Boolean = { _, _, _ -> false },
+    internal val replacements: HistoryReplacementSource? = null,
     private val correctPlanDetails: (suspend (ActivityExecutionId, ActivityHistoryCorrection, Instant) -> Unit)? = null,
 ) {
     private val mutableState =
@@ -183,13 +189,17 @@ class ActivityHistoryMutationController internal constructor(
     fun dispatch(action: ActivityHistoryMutationAction) {
         if (closed || mutableState.value.deleted) return
         val detail = (mutableState.value.load as? HistoryDetailLoad.Content)?.value
-        if (detail?.root?.planEntryId != null && action.editsTime()) return
+        if (detail?.canEditTime == false && action.editsTime()) return
         // A non-durable publication prevents an immediate retry/failure from retaining old actions.
         mutableState.update { it.copy(publication = it.publication + 1) }
         when (action) {
             ActivityHistoryMutationAction.Retry -> reload()
             ActivityHistoryMutationAction.BeginCorrection -> beginCorrection()
             ActivityHistoryMutationAction.Cancel -> cancelTransient()
+            is ActivityHistoryMutationAction.ChooseActivity ->
+                if (detail != null) {
+                    editDraft { withActivity(detail, action.candidate) }
+                }
             is ActivityHistoryMutationAction.EditStarted ->
                 editDraft {
                     if (startedText ==
@@ -197,7 +207,7 @@ class ActivityHistoryMutationController internal constructor(
                     ) {
                         this
                     } else {
-                        copy(startedText = action.text, startedOffset = null, startedOffsets = emptyList())
+                        withEditedTime(action.text, detail?.root?.startedAt, start = true)
                     }
                 }
             is ActivityHistoryMutationAction.EditCompleted ->
@@ -207,7 +217,7 @@ class ActivityHistoryMutationController internal constructor(
                     ) {
                         this
                     } else {
-                        copy(completedText = action.text, completedOffset = null, completedOffsets = emptyList())
+                        withEditedTime(action.text, detail?.root?.completedAt, start = false)
                     }
                 }
             is ActivityHistoryMutationAction.EditComment ->
@@ -226,7 +236,12 @@ class ActivityHistoryMutationController internal constructor(
                     copy(
                         numberText = action.text,
                         missing = false,
-                        numberWasEdited = numberWasEdited || missing || numberText != action.text,
+                        numberWasEdited =
+                            when {
+                                missing -> true
+                                numberText == action.text -> numberWasEdited
+                                else -> originalNumberText != action.text
+                            },
                     )
                 }
             is ActivityHistoryMutationAction.EditText ->
@@ -254,7 +269,11 @@ class ActivityHistoryMutationController internal constructor(
     fun handleBack(): Boolean {
         val state = mutableState.value
         if (state.isMutating) return true
-        if ((!state.directEditor && state.draft != null) || state.deleteConfirmation || state.overlapWarning) {
+        if (state.draft != null &&
+            (!state.directEditor || state.unsavedChanges) ||
+            state.deleteConfirmation ||
+            state.overlapWarning
+        ) {
             cancelTransient()
             return true
         }
@@ -408,7 +427,12 @@ class ActivityHistoryMutationController internal constructor(
     ) = editDraft { copy(values = values[id]?.let { values + (id to it.transform()) } ?: values) }
 
     private fun save() {
-        if (mutableState.value.isMutating || mutableState.value.overlapWarning) return
+        if (mutableState.value.isMutating ||
+            mutableState.value.overlapWarning ||
+            mutableState.value.deleteConfirmation
+        ) {
+            return
+        }
         val detail = (mutableState.value.load as? HistoryDetailLoad.Content)?.value ?: return
         val draft = mutableState.value.draft ?: return
         if (detail.root.executionId != executionId ||
@@ -424,7 +448,7 @@ class ActivityHistoryMutationController internal constructor(
             scope.launch {
                 try {
                     val timed = correction.time as? ActivityHistoryTimeCorrection.Timed
-                    if (detail.root.planEntryId == null &&
+                    if (detail.canEditTime &&
                         timed != null &&
                         overlaps(timed.startedAt, timed.completedAt, executionId)
                     ) {
@@ -594,19 +618,12 @@ class ActivityHistoryMutationController internal constructor(
             )
         }
         val values =
-            detail.fields.mapNotNull { field ->
+            draft.fields(detail).mapNotNull { field ->
                 val value = draft.values[field.id] ?: return invalid(ActivityHistoryMutationIssue.SAVE_FAILURE)
                 if (value.missing) return@mapNotNull null
                 when (field.type) {
                     CustomFieldType.NUMBER -> {
-                        // Display precision is separate from storage precision. Only an explicit edit reparses it.
-                        val original = field.actualValue as? ActivityHistoryActualValue.Number
-                        val number =
-                            if (!value.numberWasEdited && original != null) {
-                                original.scaledValue
-                            } else {
-                                parseLauncherNumber(value.numberText, field.displayPrecision)
-                            }
+                        val number = value.scaledNumber(field)
                         NumberExecutionValue(
                             field.id,
                             number ?: return invalid(ActivityHistoryMutationIssue.INVALID_NUMBER, fieldId = field.id),
@@ -630,11 +647,8 @@ class ActivityHistoryMutationController internal constructor(
             },
             draft.eventZoneId,
             values,
-            if (!draft.shortCommentWasEdited || draft.shortComment == draft.originalShortComment.orEmpty()) {
-                draft.originalShortComment
-            } else {
-                draft.shortComment.ifBlank { null }
-            },
+            draft.resolvedComment(),
+            draft.replacement?.snapshot,
         )
     }
 
@@ -692,16 +706,6 @@ class ActivityHistoryMutationController internal constructor(
         val correction: ActivityHistoryCorrection,
         val commandAt: Instant,
     )
-
-    private fun com.alexandr5476.lifetracing.domain.ActivityHistoryField.actualDraft(): ActivityHistoryFieldDraft =
-        when (val actual = actualValue) {
-            ActivityHistoryActualValue.Missing -> ActivityHistoryFieldDraft(type, missing = true)
-            is ActivityHistoryActualValue.Number ->
-                ActivityHistoryFieldDraft(type, numberText = formatLauncherNumber(actual.scaledValue, displayPrecision))
-            is ActivityHistoryActualValue.Category ->
-                ActivityHistoryFieldDraft(type, selectedOptionId = actual.optionId)
-            is ActivityHistoryActualValue.Text -> ActivityHistoryFieldDraft(type, text = actual.value)
-        }
 }
 
 internal class ActivityHistoryMutationRouteSessionOwner : ViewModel() {

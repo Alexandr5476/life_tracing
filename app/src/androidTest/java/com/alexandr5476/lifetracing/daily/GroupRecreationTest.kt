@@ -112,30 +112,89 @@ class GroupRecreationTest {
                     assertNotNull(before)
                     ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                         showDay()
-                        compose.onNodeWithText("Transfer").revealInViewport().performClick()
-                        compose
-                            .onNodeWithText(
-                                app.getString(R.string.group_edit_activity),
-                            ).revealInViewport()
-                            .performClick()
-                        compose.waitUntil(
-                            5_000,
-                        ) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
-                        comment.performTextReplacement("Not yet saved")
+                        openGroup()
+                        val note = compose.onNodeWithTag("history-correction-comment")
+                        note.revealInViewport().performTextReplacement("Not yet saved")
                         scenario.recreate()
-                        comment.assertTextContains("Not yet saved")
-                        compose.onNodeWithText(app.getString(R.string.manual_history_cancel)).performClick()
-                        compose
-                            .onNodeWithText(
-                                app.getString(R.string.group_edit_activity),
-                            ).revealInViewport()
-                            .assertIsDisplayed()
+                        note.assertTextContains("Not yet saved")
+                        compose.onNodeWithTag("history-correction-cancel").assertIsEnabled().performClick()
+                        compose.onNodeWithTag("history-correction-save").assertDoesNotExist()
+                        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                        awaitExpandedGroup()
                         assertEquals(before, store.preview.groupDetails(id))
                         assertEquals(3L to 0L, store.executionCounts())
                     }
                 }
             }
         }
+
+    @Test
+    fun replacingTheGroupActivityKeepsTheSameExpandedMembersAndReadOnlyInterval() =
+        runBlocking {
+            app.withDisposableRuntime { runtime ->
+                RuntimeRecoveryStore(app, runtime.name).use { store ->
+                    val members = seed(store)
+                    val id = store.preview.group("Transfer", members, query.selectedDate)
+                    val original = requireNotNull(store.preview.groupDetails(id))
+                    val walk = requireNotNull(store.activityCommands.getHistory(members.first())).snapshot
+                    val target = requireNotNull(walk.sourceTemplateId)
+                    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                        showDay()
+                        openGroup()
+                        compose.onNodeWithTag("history-correction-started").assertDoesNotExist()
+                        compose.onNodeWithTag("history-correction-completed").assertDoesNotExist()
+                        compose.onNodeWithTag("history-delete").assertDoesNotExist()
+                        compose.onNodeWithTag("history-correction-save").assertDoesNotExist()
+                        compose.onNodeWithTag("history-replace").performClick()
+                        val tag = "history-replacement-choice-" + target.value
+                        compose.waitUntil(5_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+                        compose.onNodeWithTag(tag).revealInViewport().performClick()
+                        compose.waitUntil(5_000) {
+                            compose.onAllNodesWithTag("history-correction-save").fetchSemanticsNodes().isNotEmpty()
+                        }
+                        val note = compose.onNodeWithTag("history-correction-comment")
+                        note.revealInViewport().performTextReplacement("Same route")
+                        scenario.recreate()
+                        note.assertTextContains("Same route")
+                        assertEquals(original, store.preview.groupDetails(id))
+                        compose.onNodeWithTag("history-correction-save").assertIsEnabled().performClick()
+                        compose.waitUntil(5_000) {
+                            compose.onAllNodesWithTag("history-replace").fetchSemanticsNodes().isNotEmpty() &&
+                                compose.onAllNodesWithTag("history-correction-save").fetchSemanticsNodes().isEmpty()
+                        }
+                        compose.onNodeWithTag("history-heading").assertTextContains("Walk")
+                        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                        awaitExpandedGroup()
+                        members.forEach {
+                            compose
+                                .onNodeWithTag(
+                                    "daily-history-activity-" + it.value,
+                                ).revealInViewport()
+                                .assertIsDisplayed()
+                        }
+                    }
+                    val saved = requireNotNull(store.preview.groupDetails(id))
+                    assertEquals(original.execution.startedAt, saved.execution.startedAt)
+                    assertEquals(original.execution.completedAt, saved.execution.completedAt)
+                    assertEquals("Same route", saved.snapshot.shortComment)
+                    assertEquals(target, saved.snapshot.sourceTemplateId)
+                    assertEquals(3L to 0L, store.executionCounts())
+                    assertNull(store.live.getActiveSession())
+                }
+            }
+        }
+
+    private fun openGroup() {
+        compose.onNodeWithText("Transfer").revealInViewport().performClick()
+        compose.onNodeWithText(app.getString(R.string.group_edit_activity)).revealInViewport().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("history-replace").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun awaitExpandedGroup() {
+        val edit = app.getString(R.string.group_edit_activity)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(edit).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(edit).revealInViewport().assertIsDisplayed()
+    }
 
     private fun showDay() {
         compose.showHistoryDate(LifeTracingRuntimeGraph.from(app).dailyController, query.selectedDate)

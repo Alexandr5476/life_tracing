@@ -35,22 +35,7 @@ class ActivityCorrectionAdmissionTest : ActivityHistoryMutationTestFixture() {
                 Triple(Long.MAX_VALUE, 0, null),
                 Triple(Long.MIN_VALUE, 0, null),
             )) {
-                val initial =
-                    detail().let { detail ->
-                        detail.copy(
-                            fields =
-                                detail.fields.map { field ->
-                                    if (field.id == numberId) {
-                                        field.copy(
-                                            displayPrecision = precision,
-                                            actualValue = ActivityHistoryActualValue.Number(scaled),
-                                        )
-                                    } else {
-                                        field
-                                    }
-                                },
-                        )
-                    }
+                val initial = withActualNumber(scaled, precision)
                 val fixture = fixture(initial)
                 try {
                     fixture.awaitLoaded()
@@ -64,6 +49,12 @@ class ActivityCorrectionAdmissionTest : ActivityHistoryMutationTestFixture() {
                     assertTrue(
                         fixture.admission().input { ActivityHistoryMutationAction.EditNumber(numberId, it) }(text),
                     )
+                    if (expected == scaled) {
+                        assertFalse(fixture.controller.state.value.unsavedChanges)
+                        fixture.admission().action(ActivityHistoryMutationAction.Save)()
+                        assertEquals(0, fixture.correctAttempts)
+                        fixture.admission().input { ActivityHistoryMutationAction.EditText(textId, it) }("Keep zero")
+                    }
                     fixture.admission().action(ActivityHistoryMutationAction.Save)()
                     if (expected == null) {
                         assertEquals(ActivityHistoryMutationIssue.INVALID_NUMBER, fixture.controller.state.value.issue)
@@ -187,6 +178,7 @@ class ActivityCorrectionAdmissionTest : ActivityHistoryMutationTestFixture() {
             val fixture = fixture(detail(), overlaps = { _, _, _ -> true })
             fixture.awaitLoaded()
             fixture.controller.dispatch(ActivityHistoryMutationAction.BeginCorrection)
+            fixture.controller.dispatch(ActivityHistoryMutationAction.EditCompleted("2026-01-15 11:30"))
             fixture.admission().action(ActivityHistoryMutationAction.Save)()
             withTimeout(2_000) { fixture.controller.state.first { it.overlapWarning } }
             val oldProceed = fixture.admission().action(ActivityHistoryMutationAction.ProceedOverlap)
@@ -213,6 +205,7 @@ class ActivityCorrectionAdmissionTest : ActivityHistoryMutationTestFixture() {
             val fixture = fixture(detail(), correct = { _, _, _ -> if (fail) error("ordinary failure") })
             fixture.awaitLoaded()
             fixture.controller.dispatch(ActivityHistoryMutationAction.BeginCorrection)
+            fixture.controller.dispatch(ActivityHistoryMutationAction.EditComment("Pending"))
             val save = fixture.admission().action(ActivityHistoryMutationAction.Save)
             save()
             withTimeout(
@@ -257,6 +250,7 @@ class ActivityCorrectionAdmissionTest : ActivityHistoryMutationTestFixture() {
             val fixture = fixture(detail(), read = { if (++reads == 2) error("canonical read failed") else detail() })
             fixture.awaitLoaded()
             fixture.controller.dispatch(ActivityHistoryMutationAction.BeginCorrection)
+            fixture.controller.dispatch(ActivityHistoryMutationAction.EditComment("Committed"))
             val save = fixture.admission().action(ActivityHistoryMutationAction.Save)
             save()
             withTimeout(2_000) { fixture.controller.state.first { it.load is HistoryDetailLoad.Failure } }
@@ -297,6 +291,10 @@ class ActivityCorrectionAdmissionTest : ActivityHistoryMutationTestFixture() {
             fixture.awaitLoaded()
             fixture.controller.dispatch(ActivityHistoryMutationAction.BeginCorrection)
             fixture.admission().input { ActivityHistoryMutationAction.EditComment(it) }("  ")
+            assertFalse(fixture.controller.state.value.unsavedChanges)
+            fixture.admission().action(ActivityHistoryMutationAction.Save)()
+            assertEquals(0, fixture.correctAttempts)
+            fixture.admission().input { ActivityHistoryMutationAction.EditNumber(numberId, it) }("0")
             fixture.admission().action(ActivityHistoryMutationAction.Save)()
             fixture.awaitRefresh()
             assertEquals("  ", fixture.corrections.single().shortComment)
@@ -396,22 +394,7 @@ class ActivityCorrectionAdmissionTest : ActivityHistoryMutationTestFixture() {
     @Test
     fun untouchedHistoricalNumberKeepsStoredPrecisionAcrossMissingRestoreAndCommentCorrection() =
         runBlocking {
-            val initial =
-                detail().let { detail ->
-                    detail.copy(
-                        fields =
-                            detail.fields.map { field ->
-                                if (field.id == numberId) {
-                                    field.copy(
-                                        displayPrecision = 1,
-                                        actualValue = ActivityHistoryActualValue.Number(12555),
-                                    )
-                                } else {
-                                    field
-                                }
-                            },
-                    )
-                }
+            val initial = withActualNumber(12555, 1)
             val fixture = fixture(initial)
             fixture.awaitLoaded()
             fixture.controller.dispatch(ActivityHistoryMutationAction.BeginCorrection)
@@ -441,24 +424,7 @@ class ActivityCorrectionAdmissionTest : ActivityHistoryMutationTestFixture() {
     @Test
     fun editedHistoricalNumberStillUsesCanonicalFrozenPrecisionValidation() =
         runBlocking {
-            val initial =
-                detail().let { detail ->
-                    detail.copy(
-                        fields =
-                            detail.fields.map { field ->
-                                if (field.id ==
-                                    numberId
-                                ) {
-                                    field.copy(
-                                        displayPrecision = 1,
-                                        actualValue = ActivityHistoryActualValue.Number(12555),
-                                    )
-                                } else {
-                                    field
-                                }
-                            },
-                    )
-                }
+            val initial = withActualNumber(12555, 1)
             val fixture = fixture(initial)
             fixture.awaitLoaded()
             fixture.controller.dispatch(ActivityHistoryMutationAction.BeginCorrection)
@@ -467,12 +433,16 @@ class ActivityCorrectionAdmissionTest : ActivityHistoryMutationTestFixture() {
             assertEquals(ActivityHistoryMutationIssue.INVALID_NUMBER, fixture.controller.state.value.issue)
             assertEquals(0, fixture.correctAttempts)
             fixture.admission().input { ActivityHistoryMutationAction.EditNumber(numberId, it) }("12.6")
+            assertFalse(fixture.controller.state.value.unsavedChanges)
+            fixture.admission().action(ActivityHistoryMutationAction.Save)()
+            assertEquals(0, fixture.correctAttempts)
+            fixture.admission().input { ActivityHistoryMutationAction.EditNumber(numberId, it) }("12.7")
             fixture.admission().action(ActivityHistoryMutationAction.SetMissing(numberId, true))()
             fixture.admission().action(ActivityHistoryMutationAction.SetMissing(numberId, false))()
             fixture.admission().action(ActivityHistoryMutationAction.Save)()
             fixture.awaitRefresh()
             assertEquals(
-                12600L,
+                12700L,
                 fixture.corrections
                     .single()
                     .values
@@ -482,6 +452,26 @@ class ActivityCorrectionAdmissionTest : ActivityHistoryMutationTestFixture() {
             )
             fixture.close()
         }
+
+    private fun withActualNumber(
+        scaled: Long,
+        precision: Int,
+    ): ActivityHistoryDetail {
+        val original = detail()
+        return original.copy(
+            fields =
+                original.fields.map { field ->
+                    if (field.id == numberId) {
+                        field.copy(
+                            displayPrecision = precision,
+                            actualValue = ActivityHistoryActualValue.Number(scaled),
+                        )
+                    } else {
+                        field
+                    }
+                },
+        )
+    }
 
     private fun Fixture.admission(ownsRoute: () -> Boolean = { true }) =
         ActivityCorrectionAdmission(

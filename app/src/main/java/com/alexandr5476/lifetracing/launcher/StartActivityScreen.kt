@@ -70,13 +70,13 @@ import com.alexandr5476.lifetracing.history.EntryFieldActions
 import com.alexandr5476.lifetracing.history.TemplateEntryField
 import com.alexandr5476.lifetracing.history.proposedNumber
 import com.alexandr5476.lifetracing.ui.components.CatalogControls
+import com.alexandr5476.lifetracing.ui.components.CatalogFolders
 import com.alexandr5476.lifetracing.ui.components.CatalogItemsSection
 import com.alexandr5476.lifetracing.ui.components.CatalogKindSelector
 import com.alexandr5476.lifetracing.ui.components.CatalogOrderActions
 import com.alexandr5476.lifetracing.ui.components.CatalogOrganizationDialog
 import com.alexandr5476.lifetracing.ui.components.CatalogRow
 import com.alexandr5476.lifetracing.ui.components.CatalogSearchField
-import com.alexandr5476.lifetracing.ui.components.CatalogSection
 import com.alexandr5476.lifetracing.ui.components.CatalogSections
 import com.alexandr5476.lifetracing.ui.components.CatalogTap
 import com.alexandr5476.lifetracing.ui.components.ItemHeading
@@ -759,18 +759,7 @@ private fun BrowseSection(
                 if (folder != null && contents.folders.isEmpty() && items.isEmpty()) {
                     LauncherStatus(stringResource(R.string.launcher_browse_empty))
                 }
-                if (contents.folders.isNotEmpty()) {
-                    CatalogSection(R.string.library_folders, location = folder?.value) {
-                        contents.folders.forEach { child ->
-                            key(child.id) {
-                                LifeTracingTextButton(
-                                    onClick = { onFolder(child) },
-                                    enabled = enabled,
-                                ) { Text(child.name) }
-                            }
-                        }
-                    }
-                }
+                CatalogFolders(contents.folders, folder, enabled, onFolder)
                 if (items.isNotEmpty()) {
                     TrackableSection(
                         if (folder == null) R.string.library_all else R.string.catalog_contents,

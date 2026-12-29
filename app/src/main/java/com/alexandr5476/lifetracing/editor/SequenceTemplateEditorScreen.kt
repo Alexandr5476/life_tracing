@@ -81,6 +81,7 @@ import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
 import com.alexandr5476.lifetracing.domain.SequenceRepeatBlockDraft
 import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.TimerZeroBehavior
 import com.alexandr5476.lifetracing.domain.firstEffectiveStep
@@ -295,7 +296,7 @@ private fun SequenceEditorForm(
             pickerRecovery = false
         }
     }
-    val choices = remember(state.availableActivities) { state.availableActivities.associateBy { it.id } }
+    val choices = state.stepSources
     val rows = remember(draft.nodes) { draft.sequenceEditorRows() }
     val nodeContexts = sequenceManipulationContexts(draft, choices, state.sourceStatuses)
     val currentNodeContexts = rememberUpdatedState(nodeContexts)
@@ -899,7 +900,7 @@ private fun StepCard(
     controller: SequenceTemplateEditorController,
     repeat: DraftIdentity<com.alexandr5476.lifetracing.domain.SequenceNodeId>?,
     repeatCount: Int?,
-    choice: SequenceEditorActivityChoice?,
+    choice: TemplateChoice?,
     editable: Boolean,
     draft: SequenceTemplateDraft,
     dropState: SequenceEditorDropState,
@@ -950,7 +951,7 @@ private fun StepCard(
                 is StepActivityDraft.Duplicate -> activity.configuration
                 else -> null
             }
-        val stepMode = local?.timeTrackingMode ?: choice?.timeTrackingMode
+        val stepMode = local?.timeTrackingMode ?: choice?.activityMetadata?.timeTrackingMode
         if (!editorOnly) {
             val configurationState =
                 stringResource(
@@ -1826,14 +1827,14 @@ private fun ActivitySnapshotDraft.compactFact(): DisplayValue {
 }
 
 @Composable
-internal fun SequenceEditorActivityChoice.compactFact(): DisplayValue =
+internal fun TemplateChoice.compactFact(): DisplayValue =
     compactActivityFact(
-        timeTrackingMode,
-        timerTarget,
-        mainValueName,
-        mainValueUnit,
-        mainValueDisplayPrecision,
-        mainValueDefaultNumberScaled,
+        requireNotNull(activityMetadata).timeTrackingMode,
+        activityMetadata?.timerTarget,
+        mainValue?.name,
+        mainValue?.unit,
+        mainValue?.displayPrecision,
+        mainValue?.defaultScaled,
     )
 
 @Composable

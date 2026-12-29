@@ -9,5 +9,6 @@
     <string name="day_upcoming_step">Предстоящий шаг: %1$s</string>
     <string name="previous_calendar_month">Предыдущий месяц</string>
     <string name="next_calendar_month">Следующий месяц</string>
-    <string name="day_step_started_at">Шаг с %1$s</string>
+    <string name="day_step_started_at">Начало шага в %1$s</string>
+    <string name="day_step_since">с %1$s</string>
 </resources>
