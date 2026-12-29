@@ -158,6 +158,7 @@ internal data class CatalogTap(
     val onClick: () -> Unit,
     val modifier: Modifier = Modifier,
     val supportingText: String? = null,
+    val actionLabel: String = label,
 )
 
 internal data class CatalogControls(
@@ -189,7 +190,7 @@ internal fun CatalogTitle(
             .combinedClickable(
                 role = Role.Button,
                 enabled = enabled,
-                onClickLabel = open.label,
+                onClickLabel = open.actionLabel,
                 onClick = open.onClick,
                 onLongClickLabel = menu?.label,
                 onLongClick = menu?.onClick,

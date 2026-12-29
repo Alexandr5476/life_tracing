@@ -4,6 +4,7 @@ package com.alexandr5476.lifetracing.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -14,11 +15,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.CatalogLocation
 import com.alexandr5476.lifetracing.domain.CatalogPage
@@ -34,6 +38,13 @@ internal fun StepCatalogPicker(
     enabled: Boolean = true,
     select: @Composable (TemplateChoice, Int) -> CatalogTap,
 ) {
+    // The live editor also has a scrollable form below the choices. Bound the lazy viewport, not its rows.
+    val windowHeight =
+        with(LocalDensity.current) {
+            LocalWindowInfo.current.containerSize.height
+                .toDp()
+        }
+    val catalogHeight = (windowHeight / 2).coerceIn(192.dp, 400.dp)
     val browse = actions.browse
     val page = catalog.page ?: CatalogPage()
     val location = catalog.location
@@ -53,7 +64,7 @@ internal fun StepCatalogPicker(
         val groups = sections.map { it to catalogDisclosure(it.title, it.location) }
         RecordList {
             LazyColumn(
-                modifier.fillMaxWidth(),
+                modifier.fillMaxWidth().heightIn(max = catalogHeight),
                 state = scroll,
                 verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
             ) {

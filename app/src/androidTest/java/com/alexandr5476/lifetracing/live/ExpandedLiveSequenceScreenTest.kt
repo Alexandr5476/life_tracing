@@ -252,7 +252,8 @@ class ExpandedLiveSequenceScreenTest {
 
         composeRule.onNodeWithTag("expanded-sequence-global-actions").performClick()
         composeRule.onNodeWithText(string(R.string.expanded_sequence_runtime_add)).performClick()
-        composeRule.onNodeWithText(string(R.string.expanded_sequence_reusable_activity)).assertIsDisplayed()
+        composeRule.onNodeWithTag("step-catalog-search").assertIsDisplayed()
+        composeRule.onNodeWithTag("expanded-sequence-add-catalog").assertIsDisplayed()
         composeRule.onNodeWithText(string(R.string.library_new_activity)).revealInViewport().assertIsDisplayed()
         assertTrue(commands.isEmpty())
     }

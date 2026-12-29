@@ -1664,8 +1664,16 @@ class DailyScreenPresentationTest {
         val next = original.engine.reconcile(original.state, original.snapshot, original.activities, instant(420))
         val title = original.snapshot.copy(name = "Утренняя зарядка")
         val sequence = original.copy(state = next, snapshot = title).active()
-        val state =
-            daily(sequence, baseline(sequence.runtime, 420)).copy(selectedDate = LocalDate.parse("2026-09-15"))
+        val paused =
+            original
+                .copy(
+                    state = original.engine.pause(next, instant(420), original.snapshot, original.activities),
+                    snapshot = title,
+                ).active()
+        val showPause = mutableStateOf(false)
+        val date = LocalDate.parse("2026-09-15")
+        val runningState = daily(sequence, baseline(sequence.runtime, 420)).copy(selectedDate = date)
+        val pausedState = daily(paused, baseline(paused.runtime, 494)).copy(selectedDate = date)
         val actions = mutableListOf<DailyAction>()
         composeTestRule.setContent {
             CompositionLocalProvider(
@@ -1675,7 +1683,13 @@ class DailyScreenPresentationTest {
             ) {
                 LifeTracingTheme {
                     // 320 × 568 dp minus status, system navigation and the primary tabs.
-                    Box(Modifier.width(320.dp).height(448.dp)) { DailyScreen(state, actions::add, 420_000) }
+                    Box(Modifier.width(320.dp).height(448.dp)) {
+                        DailyScreen(
+                            if (showPause.value) pausedState else runningState,
+                            actions::add,
+                            if (showPause.value) 494_000 else 420_000,
+                        )
+                    }
                 }
             }
         }
@@ -1692,9 +1706,10 @@ class DailyScreenPresentationTest {
             .assertIsDisplayed()
 
         fun action(id: Int) = composeTestRule.onNode(hasText(context.getString(id)) and hasClickAction())
-        val start = action(R.string.daily_start_activity).fetchSemanticsNode().touchBoundsInRoot
         val minimum = with(composeTestRule.density) { 48.dp.toPx() }
-        for (id in listOf(R.string.daily_pause, R.string.daily_complete_step)) {
+
+        fun clickVisible(id: Int) {
+            val start = action(R.string.daily_start_activity).fetchSemanticsNode().touchBoundsInRoot
             val target = action(id)
             val bounds = target.fetchSemanticsNode().touchBoundsInRoot
             assertTrue(
@@ -1704,10 +1719,21 @@ class DailyScreenPresentationTest {
             assertTrue(bounds.width >= minimum && bounds.height >= minimum)
             target.assertIsDisplayed().performClick()
         }
+        clickVisible(R.string.daily_pause)
+        clickVisible(R.string.daily_complete_step)
+        composeTestRule.runOnIdle { showPause.value = true }
+        composeTestRule.onNodeWithText(steps[1].name, useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule
+            .onNodeWithContentDescription(
+                context.getString(R.string.live_pause_clock, context.resources.spokenDuration(Duration.ofSeconds(74))),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+        clickVisible(R.string.daily_resume)
         assertEquals(
             listOf(
                 DailyAction.PauseSequence,
                 DailyAction.CompleteCurrentSequenceStep(requireNotNull(sequence.current).occurrence.id),
+                DailyAction.ResumeSequence,
             ),
             actions,
         )

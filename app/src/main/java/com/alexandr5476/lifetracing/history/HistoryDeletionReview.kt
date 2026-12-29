@@ -13,6 +13,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -27,6 +28,7 @@ import com.alexandr5476.lifetracing.ui.components.ConfirmationReview
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.RecordDialog
 import com.alexandr5476.lifetracing.ui.components.TextActionStyle
+import com.alexandr5476.lifetracing.ui.describedByParent
 
 private val CompletedHistoryRoot.deleteTag: String
     get() = if (this is CompletedActivityHistoryRoot) "history-delete" else "history-delete-sequence"
@@ -43,7 +45,7 @@ internal fun HistoryDeleteAction(
             .historyActionSemantics({ if (action.enabled) action.click() }, label)
             .semantics { contentDescription = label }
     HistoryActionButton(HistoryActionRole.DELETE, action.click, modifier, action.enabled) {
-        Text(stringResource(R.string.history_delete))
+        Text(stringResource(R.string.history_delete), Modifier.describedByParent())
     }
 }
 
@@ -99,7 +101,12 @@ internal fun HistoryDeletionDialog(
                         .testTag(root.deleteTag + "-confirm")
                         .historyActionSemantics({ if (enabled) onDelete() }, description)
                         .semantics { contentDescription = description },
-            ) { Text(stringResource(if (retry) R.string.history_delete_retry else R.string.history_delete)) }
+            ) {
+                Text(
+                    stringResource(if (retry) R.string.history_delete_retry else R.string.history_delete),
+                    Modifier.describedByParent(),
+                )
+            }
         },
         dismissButton = {
             // This dialog has its own window. Enter must not confirm the initial review by default.
@@ -134,12 +141,14 @@ private fun HistoryDeletionReview(
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         detail = deletionTime(root),
     ) {
-        Text(stringResource(R.string.history_delete_message))
-        if (completedSteps > 0) Text(stringResource(R.string.history_delete_sequence_count, completedSteps))
+        if (completedSteps > 0) {
+            Text(pluralStringResource(R.plurals.history_delete_sequence_count, completedSteps, completedSteps))
+        }
         if (root is CompletedActivityHistoryRoot && root.groupPath.isNotEmpty()) {
             Text(stringResource(R.string.history_delete_group_effect))
         }
-        Text(stringResource(R.string.history_delete_template_preserved))
         if (plan != null) Text(stringResource(R.string.history_delete_plan_preserved))
+        Text(stringResource(R.string.history_delete_message))
+        Text(stringResource(R.string.history_delete_template_preserved))
     }
 }

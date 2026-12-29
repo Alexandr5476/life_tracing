@@ -53,7 +53,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.LifeTracingRuntimeGraph
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActiveSequenceState
@@ -1111,7 +1110,7 @@ private fun RuntimeAddDialog(
         onDismissRequest = dismiss,
         text = {
             Column(
-                modifier = Modifier.heightIn(max = 420.dp).verticalScroll(draft.scroll),
+                modifier = Modifier.verticalScroll(draft.scroll),
                 verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
             ) {
                 RecordDialogHeading(title)
@@ -1260,7 +1259,6 @@ private fun RuntimeAddCatalog(
     callbacks: ComposedActions,
     onDismiss: () -> Unit,
 ) {
-    Text(stringResource(R.string.expanded_sequence_reusable_activity))
     val catalog = state.stepCatalog
     StepCatalogPicker(
         catalog,
@@ -1277,7 +1275,7 @@ private fun RuntimeAddCatalog(
                     }
                 },
         ),
-        modifier = Modifier.heightIn(max = 240.dp).testTag("expanded-sequence-add-catalog"),
+        modifier = Modifier.testTag("expanded-sequence-add-catalog"),
         enabled = canAdd,
     ) { item, ordinal ->
         val mode = modeLabel(requireNotNull(item.activityMetadata).timeTrackingMode)

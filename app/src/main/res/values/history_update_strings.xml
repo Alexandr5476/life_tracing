@@ -1,5 +1,8 @@
 <resources>
-    <string name="history_delete_sequence_count">Completed steps will also be removed (%1$d).</string>
+    <plurals name="history_delete_sequence_count">
+        <item quantity="one">%1$d completed step will also be deleted.</item>
+        <item quantity="other">%1$d completed steps will also be deleted.</item>
+    </plurals>
     <string name="history_step_replace">Replace with another activity</string>
     <string name="history_step_pause">Turn into a pause</string>
     <string name="history_step_close">Delete and shift later steps</string>

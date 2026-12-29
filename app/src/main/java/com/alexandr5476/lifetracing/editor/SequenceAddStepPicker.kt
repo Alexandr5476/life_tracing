@@ -4,7 +4,6 @@ package com.alexandr5476.lifetracing.editor
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -15,14 +14,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.ui.components.CatalogTap
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
@@ -58,7 +55,9 @@ internal fun SequenceAddStepPicker(
         }
     }
     DisposableEffect(offer) { onDispose { controller.dismissStepInsertion(offer) } }
-    val destination = parentContext ?: stringResource(R.string.sequence_step_top_destination)
+    val destination =
+        parentContext?.let { stringResource(R.string.sequence_editor_add_step_to_repeat, it) }
+            ?: stringResource(R.string.sequence_step_top_destination)
     LifeTracingAlertDialog(
         onDismissRequest = dismiss,
         title = {
@@ -94,7 +93,6 @@ internal fun SequenceAddStepPicker(
                             destination = parentContext,
                             retryTarget = { editorFocusTarget() },
                         ),
-                        modifier = Modifier.heightIn(max = 400.dp),
                     ) { choice, ordinal ->
                         val fact = choice.compactFact()
                         val description =
@@ -114,8 +112,9 @@ internal fun SequenceAddStepPicker(
                                     closed()
                                 }
                             },
-                            editorFocusTarget(description).fillMaxWidth(),
+                            editorFocusTarget().fillMaxWidth(),
                             supportingText = fact.visible,
+                            actionLabel = destination,
                         )
                     }
                 }

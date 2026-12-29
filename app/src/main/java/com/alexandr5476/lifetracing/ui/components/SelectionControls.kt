@@ -28,11 +28,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.ui.DisplayValue
-import com.alexandr5476.lifetracing.ui.ValueText
+import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.theme.spacing
+
+/** Keep the name on the selectable row even when scrolling hides its child Text. */
+private fun Modifier.controlName(label: String): Modifier = semantics { contentDescription = label }
 
 @Composable
 internal fun LabeledSwitch(
@@ -46,11 +51,12 @@ internal fun LabeledSwitch(
         modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
+            .controlName(label)
             .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = change),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
     ) {
-        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Text(label, Modifier.weight(1f).describedByParent(), style = MaterialTheme.typography.bodyLarge)
         Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
@@ -96,12 +102,13 @@ internal fun LabeledRadioButton(
         modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
+            .controlName(label.spoken)
             .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = select),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
     ) {
         RadioButton(selected, onClick = null, enabled = enabled)
-        ValueText(label)
+        Text(label.visible, Modifier.describedByParent())
     }
 }
 

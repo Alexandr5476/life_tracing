@@ -293,8 +293,8 @@ internal fun SequenceDetail(
                     HistoryDeleteAction(
                         canonical.root,
                         EditAction(
-                            { if (invalidRootFields.isEmpty()) selected = "delete-sequence" },
-                            enabled = enabled,
+                            { if (!dirty && selected == null) selected = "delete-sequence" },
+                            enabled = enabled && selected == null,
                         ),
                     )
                 }

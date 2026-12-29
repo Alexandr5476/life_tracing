@@ -1,5 +1,10 @@
 <resources>
-    <string name="history_delete_sequence_count">Выполненные шаги тоже будут удалены (%1$d).</string>
+    <plurals name="history_delete_sequence_count">
+        <item quantity="one">Также удалится %1$d выполненный шаг.</item>
+        <item quantity="few">Также удалятся %1$d выполненных шага.</item>
+        <item quantity="many">Также удалятся %1$d выполненных шагов.</item>
+        <item quantity="other">Также удалятся %1$d выполненного шага.</item>
+    </plurals>
     <string name="history_step_replace">Заменить другим делом</string>
     <string name="history_step_pause">Превратить в паузу</string>
     <string name="history_step_close">Удалить и сдвинуть следующие шаги</string>

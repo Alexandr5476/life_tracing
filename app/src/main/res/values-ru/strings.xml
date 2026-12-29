@@ -395,7 +395,6 @@
     <string name="expanded_sequence_confirm_detail">Записанные результаты сохранятся. Оставшиеся шаги не будут выполнены.</string>
     <string name="expanded_sequence_confirm">Подтвердить</string>
     <string name="expanded_sequence_cancel">Отмена</string>
-    <string name="expanded_sequence_reusable_activity">Дела из библиотеки</string>
     <string name="expanded_sequence_one_off">Новое дело</string>
     <string name="expanded_sequence_name">Название</string>
     <string name="expanded_sequence_timer_seconds">Секунды таймера</string>
@@ -457,7 +456,7 @@
     <string name="history_save_correction">Сохранить исправление</string>
     <string name="history_saving">Сохранение…</string>
     <string name="history_delete_title">Удалить из истории?</string>
-    <string name="history_delete_message">Запись исчезнет с экрана «День», из истории и статистики.</string>
+    <string name="history_delete_message">Запись исчезнет из «Дня», истории и статистики.</string>
     <string name="history_deleting">Удаление…</string>
     <string name="history_changed_review">История изменилась; проверьте текущие значения перед повторным сохранением.</string>
     <string name="history_correction_failure">Не удалось сохранить исправление истории.</string>
@@ -786,7 +785,7 @@
     <string name="sequence_manipulation_selection_unavailable">Выбранный элемент недоступен. Выберите существующий элемент.</string>
     <string name="sequence_manipulation_destinations_heading">Места назначения</string>
     <string name="sequence_step_top_destination">Добавить в конец основного списка шагов</string>
-    <string name="sequence_step_picker_choice">Дело %1$d, %2$s. %3$s. Добавить в %4$s</string>
+    <string name="sequence_step_picker_choice">Дело %1$d, %2$s. %3$s. %4$s</string>
     <string name="sequence_step_picker_loading">Загрузка дел…</string>
     <string name="sequence_step_picker_empty">В библиотеке нет дел. Создайте шаг.</string>
     <string name="sequence_step_picker_failure">Не удалось загрузить дела. Повторите попытку.</string>
@@ -875,7 +874,7 @@
     <string name="history_delete_confirm_action">Подтвердить удаление: %1$s</string>
     <string name="history_delete_retry">Повторить удаление</string>
     <string name="history_delete_template_preserved">Библиотека не изменится.</string>
-    <string name="history_delete_plan_preserved">Связанный план останется выполненным в прежнее время.</string>
+    <string name="history_delete_plan_preserved">План останется выполненным.</string>
     <string name="history_deleted_returning">Выполнение удалено. Возвращаемся в обновлённую историю…</string>
     <string name="sequence_history_execution_id">ID выполнения последовательности: %1$s</string>
     <string name="sequence_history_snapshot_id">ID неизменяемого снимка последовательности: %1$s</string>
@@ -1015,7 +1014,7 @@
     <string name="live_accent_cornflower">Василёк</string>
     <string name="live_replace">Сменить дело</string>
     <string name="live_pause_comment">Комментарий к паузе</string>
-    <string name="live_pause_clock">Текущая пауза · %1$s</string>
+    <string name="live_pause_clock">Пауза · %1$s</string>
     <string name="live_pause_detail">Пауза %1$s · %2$s</string>
     <string name="continuous_loss">Потеря времени</string>
     <string name="measurement_enabled">Непрерывное измерение</string>

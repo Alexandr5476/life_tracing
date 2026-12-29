@@ -395,7 +395,6 @@
     <string name="expanded_sequence_confirm_detail">The sequence will end now. Recorded results will be kept. Remaining steps will stay unfinished.</string>
     <string name="expanded_sequence_confirm">Confirm</string>
     <string name="expanded_sequence_cancel">Cancel</string>
-    <string name="expanded_sequence_reusable_activity">Reusable activities</string>
     <string name="expanded_sequence_one_off">One-off activity</string>
     <string name="expanded_sequence_name">Name</string>
     <string name="expanded_sequence_timer_seconds">Timer seconds</string>
@@ -784,7 +783,7 @@
     <string name="sequence_manipulation_selection_unavailable">Selection unavailable. Select a current item.</string>
     <string name="sequence_manipulation_destinations_heading">Destinations</string>
     <string name="sequence_step_top_destination">Append to the top-level Step list</string>
-    <string name="sequence_step_picker_choice">Activity %1$d, %2$s. %3$s. Add to %4$s</string>
+    <string name="sequence_step_picker_choice">Activity %1$d, %2$s. %3$s. %4$s</string>
     <string name="sequence_step_picker_loading">Loading Activities…</string>
     <string name="sequence_step_picker_empty">No activities in the library. Create a step.</string>
     <string name="sequence_step_picker_failure">Activities could not be loaded. Try again.</string>
@@ -873,7 +872,7 @@
     <string name="history_delete_confirm_action">Confirm deletion: %1$s</string>
     <string name="history_delete_retry">Retry deletion</string>
     <string name="history_delete_template_preserved">The library will stay unchanged.</string>
-    <string name="history_delete_plan_preserved">The linked plan will stay fulfilled at the recorded time.</string>
+    <string name="history_delete_plan_preserved">The plan will stay fulfilled.</string>
     <string name="history_deleted_returning">Execution deleted. Returning to refreshed History…</string>
     <string name="sequence_history_execution_id">Sequence execution ID: %1$s</string>
     <string name="sequence_history_snapshot_id">Frozen Sequence snapshot ID: %1$s</string>
@@ -1013,7 +1012,7 @@
     <string name="live_accent_cornflower">Cornflower</string>
     <string name="live_replace">Change activity</string>
     <string name="live_pause_comment">Pause comment</string>
-    <string name="live_pause_clock">Current pause · %1$s</string>
+    <string name="live_pause_clock">Paused · %1$s</string>
     <string name="live_pause_detail">Pause %1$s · %2$s</string>
     <string name="continuous_loss">Lost time</string>
     <string name="measurement_enabled">Continuous measurement</string>

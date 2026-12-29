@@ -141,9 +141,14 @@ class SequenceStepAccessibilityTest {
                 2,
                 choices[1].name,
                 text(R.string.activity_editor_stopwatch),
-                destination,
+                text(R.string.sequence_editor_add_step_to_repeat, destination),
             )
-        activate(compose.onNode(hasContentDescription(description)))
+        val row = compose.onNode(hasContentDescription(description))
+        assertEquals(
+            text(R.string.sequence_editor_add_step_to_repeat, destination),
+            row.fetchSemanticsNode().config[SemanticsActions.OnClick].label,
+        )
+        activate(row)
         val current = controller.state.value.readyDraft()!!
         val child = (current.nodes.first() as SequenceNodeDraft.Repeat).value.children.single()
         assertEquals(StepActivityDraft.FromTemplate(choices[1].activityId), child.activity)
@@ -241,13 +246,9 @@ class SequenceStepAccessibilityTest {
                 destination,
             )
         list.performScrollToNode(hasContentDescription(last))
-        val old =
-            compose
-                .onNode(
-                    hasContentDescription(last),
-                ).fetchSemanticsNode()
-                .config[SemanticsActions.OnClick]
-                .action!!
+        val action = compose.onNode(hasContentDescription(last)).fetchSemanticsNode().config[SemanticsActions.OnClick]
+        assertEquals(destination, action.label)
+        val old = requireNotNull(action.action)
         compose.runOnIdle { visible.value = false }
         compose.waitForIdle()
         compose.runOnIdle { old() }

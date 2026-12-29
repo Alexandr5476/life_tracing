@@ -144,6 +144,11 @@ class HistoricalFieldChoiceTest {
     private fun chooseZero() {
         val fill = compose.activity.getString(R.string.history_field_fill, "0 m")
         choice("Distance", fill).performScrollTo().performClick().assertIsSelected()
+        compose
+            .onNodeWithContentDescription(
+                compose.activity.getString(R.string.history_field_choice, "Distance", fill),
+                useUnmergedTree = true,
+            ).assertIsSelected()
     }
 
     private fun choice(

@@ -3,6 +3,7 @@ package com.alexandr5476.lifetracing.history
 import android.content.Context
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
@@ -412,9 +413,10 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
             ).assertIsDisplayed()
         composeTestRule
             .onNodeWithText(
-                context.getString(R.string.history_delete_sequence_count, 2),
+                context.resources.getQuantityString(R.plurals.history_delete_sequence_count, 2, 2),
             ).assertIsDisplayed()
         val confirm = composeTestRule.onNodeWithTag("history-delete-sequence-confirm")
+        composeTestRule.onNodeWithTag("history-delete-sequence").assertIsNotEnabled()
         val decision = confirm.fetchSemanticsNode().config[SemanticsActions.OnClick]
         assertTrue(decision.label.orEmpty().contains(original.root.title))
         val retired = requireNotNull(decision.action)

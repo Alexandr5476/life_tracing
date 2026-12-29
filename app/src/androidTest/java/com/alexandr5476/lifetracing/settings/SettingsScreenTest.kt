@@ -392,6 +392,10 @@ class SettingsScreenTest {
             compose.waitUntil(5_000) {
                 compose.onAllNodes(hasText(measurement) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             }
+            // A partly scrolled control must have a name even if its child Text leaves the viewport.
+            compose
+                .onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch), useUnmergedTree = true)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf(measurement)))
         }
         keyboard.enter()
         val archive = compose.onNodeWithTag(SETTINGS_ARCHIVE)
