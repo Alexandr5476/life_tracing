@@ -41,6 +41,7 @@ internal fun RecordDialogHeading(
         Modifier.readingFocus().semantics {
             if (titleDescription != null) contentDescription = titleDescription
         },
+        title = title,
     ) { Text(title, color = MaterialTheme.colorScheme.onSurface) }
 }
 

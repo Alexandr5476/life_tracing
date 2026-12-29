@@ -99,16 +99,16 @@ internal fun RecordLabel(
     reading: RecordReading = RecordReading.FULL,
 ) {
     val identity = Modifier.describedByParent(reading != RecordReading.FULL)
-    Text(title, identity.then(titleModifier), style = MaterialTheme.typography.titleSmall.readableWords())
+    Text(title, identity.then(titleModifier), style = MaterialTheme.typography.titleSmall.readableWords(title))
     comment?.takeIf(String::isNotBlank)?.let {
         Text(
             it,
             Modifier.describedByParent(reading == RecordReading.ON_PARENT),
-            style = MaterialTheme.typography.bodySmall.readableWords(),
+            style = MaterialTheme.typography.bodySmall.readableWords(it),
         )
     }
     supporting?.takeIf(String::isNotBlank)?.let {
-        Text(it, identity, style = MaterialTheme.typography.labelMedium.readableWords())
+        Text(it, identity, style = MaterialTheme.typography.labelMedium.readableWords(it))
     }
 }
 

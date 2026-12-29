@@ -27,14 +27,15 @@ import com.alexandr5476.lifetracing.ui.theme.spacing
 
 /** The app language can differ from Android's default. Keep the original string for speech and search. */
 @Composable
-internal fun TextStyle.readableWords(): TextStyle {
+internal fun TextStyle.readableWords(text: String? = null): TextStyle {
     val language = LocalConfiguration.current.locales[0].toLanguageTag()
-    return remember(this, language) {
+    // Balance even without a dictionary. Prefer spaces to inserting hyphens into short phrases.
+    val isolatedWord = text != null && text.none(Char::isWhitespace)
+    return remember(this, language, isolatedWord) {
         copy(
             localeList = LocaleList(Locale(language)),
-            // A dictionary may be absent. Balance short labels even then to avoid a lone final letter.
             lineBreak = LineBreak.Heading,
-            hyphens = Hyphens.Auto,
+            hyphens = if (isolatedWord) Hyphens.Auto else Hyphens.None,
         )
     }
 }
@@ -43,10 +44,11 @@ internal fun TextStyle.readableWords(): TextStyle {
 @Composable
 internal fun DialogHeading(
     modifier: Modifier = Modifier,
+    title: String? = null,
     content: @Composable () -> Unit,
 ) {
     Box(modifier.semantics(mergeDescendants = true) { heading() }) {
-        ProvideTextStyle(MaterialTheme.typography.headlineSmall.readableWords(), content)
+        ProvideTextStyle(MaterialTheme.typography.headlineSmall.readableWords(title), content)
     }
 }
 
@@ -77,7 +79,7 @@ private fun Heading(
     modifier: Modifier = Modifier,
     color: Color = Color.Unspecified,
 ) {
-    Text(title, modifier.semantics { heading() }, style = style.readableWords(), color = color)
+    Text(title, modifier.semantics { heading() }, style = style.readableWords(title), color = color)
 }
 
 /**

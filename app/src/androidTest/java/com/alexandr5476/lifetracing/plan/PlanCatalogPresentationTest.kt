@@ -93,6 +93,8 @@ class PlanCatalogPresentationTest {
         val ru = localized("ru")
         val width = mutableStateOf(208.dp)
         val kind = ru.getString(R.string.library_sequence)
+        val title = "Утренняя прогулка по городу"
+        val item = sequence.copy(name = title).asTrackable()
         compose.setContent {
             CompositionLocalProvider(
                 LocalContext provides ru,
@@ -101,7 +103,7 @@ class PlanCatalogPresentationTest {
             ) {
                 LifeTracingTheme {
                     Column(Modifier.width(width.value)) {
-                        CatalogTitle(sequence.asTrackable(), CatalogTap(kind, {}), menu = null, enabled = true)
+                        CatalogTitle(item, CatalogTap(kind, {}), menu = null, enabled = true)
                     }
                 }
             }
@@ -113,6 +115,17 @@ class PlanCatalogPresentationTest {
             for (line in 0 until layout.lineCount) {
                 val visible = kind.substring(layout.getLineStart(line), layout.getLineEnd(line, visibleEnd = true))
                 assertTrue("Detached letter in $kind at $space dp: $visible", visible.count(Char::isLetter) > 1)
+            }
+            val heading = compose.onNodeWithText(title, useUnmergedTree = true).renderedTextLayout()
+            heading.assertTextFitsLayout()
+            for (line in 1 until heading.lineCount) {
+                val split = heading.getLineStart(line)
+                assertTrue(
+                    "The words of $title fit individually at $space dp but the line starts at ${title.substring(
+                        split,
+                    )}",
+                    title[split - 1].isWhitespace() || title[split].isWhitespace(),
+                )
             }
         }
     }
