@@ -49,7 +49,7 @@ internal fun DisclosureHeading(
             },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.readableWords(title))
         DisclosureIndicator(expanded)
     }
 }

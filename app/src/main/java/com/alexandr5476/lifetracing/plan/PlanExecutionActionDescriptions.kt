@@ -44,14 +44,13 @@ internal fun PlanReadRow.actionTarget() =
     )
 
 @Composable
-internal fun PlanExecutionActionTarget.kindDescription(): String =
+internal fun PlanTrackableKind.kindDescription(mode: TimeTrackingMode? = null): String =
     stringResource(
-        if (kind ==
-            PlanTrackableKind.ACTIVITY
-        ) {
-            R.string.plan_execution_activity_kind
-        } else {
-            R.string.plan_execution_sequence
+        when {
+            this == PlanTrackableKind.SEQUENCE -> R.string.plan_execution_sequence
+            mode == null -> R.string.plan_execution_activity_kind
+            mode == TimeTrackingMode.NO_LIVE_TRACKING -> R.string.plan_execution_no_live
+            else -> R.string.plan_execution_timed
         },
     )
 
@@ -79,7 +78,7 @@ internal fun disambiguatePlanDescriptions(descriptions: List<String>): List<Stri
 @Composable
 private fun executionDescription(target: PlanExecutionActionTarget): String {
     val operation = stringResource(if (target.noLive) R.string.plan_complete_action else R.string.plan_start_action)
-    val kind = target.kindDescription()
+    val kind = target.kind.kindDescription()
     return stringResource(
         R.string.plan_execution_action_context,
         stringResource(R.string.plan_execution_action, target.title, operation),

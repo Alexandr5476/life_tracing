@@ -518,7 +518,6 @@
     <string name="launcher_one_off_invalid_timer">Введите целое число минут больше нуля.</string>
     <string name="launcher_one_off_start">Начать</string>
     <string name="plan_time_entry_action">Указать время</string>
-    <string name="plan_time_entry_title">Время выполнения плана</string>
     <string name="plan_time_entry_zone">Часовой пояс: %1$s</string>
     <string name="plan_time_entry_save">Сохранить</string>
     <string name="plan_time_entry_back">Назад к выполнению плана</string>

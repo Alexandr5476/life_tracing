@@ -962,35 +962,27 @@ private fun SequenceStartForm(
         { onAction(StartActivityAction.EditElapsed(it)) },
         { onAction(StartActivityAction.ChooseOptionStartOffset(it)) },
     )
-    OptionsActions(command, stale, R.string.launcher_one_off_start, onAction)
+    OptionsActions(command, stale, draft.launchTimes(), onAction)
 }
 
 @Composable
 private fun OptionsActions(
     command: LauncherCommandState,
     stale: Boolean,
-    confirmLabel: Int,
+    times: LaunchTimes,
     onAction: (StartActivityAction) -> Unit,
 ) {
     val enabled = command == LauncherCommandState.Idle
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-        LifeTracingSecondaryButton(
-            onClick = { onAction(StartActivityAction.CloseOptions) },
-            enabled = enabled,
-        ) { Text(stringResource(R.string.launcher_cancel)) }
-        if (stale) {
-            LifeTracingSecondaryButton(
-                onClick = { onAction(StartActivityAction.ReviewOptionsTemplate) },
-                enabled = enabled,
-            ) { Text(stringResource(R.string.manual_history_review_current)) }
-        } else {
-            LifeTracingPrimaryButton(
-                onClick = { onAction(StartActivityAction.SaveOptions) },
-                enabled = enabled,
-                modifier = Modifier.testTag("launcher-options-save"),
-            ) { Text(stringResource(confirmLabel)) }
-        }
-    }
+    LaunchTimeActions(
+        times,
+        cancel = TimeAction(enabled) { onAction(StartActivityAction.CloseOptions) },
+        submit =
+            TimeAction(
+                enabled,
+                Modifier.testTag("launcher-options-save"),
+            ) { onAction(StartActivityAction.SaveOptions) },
+        reviewStale = if (stale) ({ onAction(StartActivityAction.ReviewOptionsTemplate) }) else null,
+    )
 }
 
 @Composable
@@ -1023,8 +1015,9 @@ private fun StartOptionsForm(
 ) {
     val enabled = command == LauncherCommandState.Idle
     ItemHeading(draft.template.name)
+    val times = draft.launchTimes()
     LaunchTimeInputs(
-        draft.launchTimes(),
+        times,
         enabled,
         start =
             MomentActions(
@@ -1067,10 +1060,7 @@ private fun StartOptionsForm(
             }
         }
     } else {
-        val start =
-            draft.completedText.isBlank() && draft.template.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING
-        val label = if (start) R.string.launcher_one_off_start else R.string.activity_editor_done
-        OptionsActions(command, draft.stale, label, onAction)
+        OptionsActions(command, draft.stale, times, onAction)
     }
 }
 

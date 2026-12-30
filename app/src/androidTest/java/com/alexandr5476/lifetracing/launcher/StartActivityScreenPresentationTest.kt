@@ -733,7 +733,10 @@ class StartActivityScreenPresentationTest {
         composeTestRule.onNodeWithText(message, useUnmergedTree = true).assertIsDisplayed()
         state = state.copy(options = LauncherLoad.Content(draft.copy(issue = StartOptionsIssue.EXPIRED_FINISH)))
         composeTestRule.onNodeWithText(message).assertDoesNotExist()
-        composeTestRule.onNodeWithTag("launcher-options-save").assertIsDisplayed().assertIsEnabled()
+        val submit = composeTestRule.onNodeWithTag("launcher-options-save")
+        submit.assertIsDisplayed().assertIsEnabled().assert(hasText(text(R.string.launcher_one_off_start)))
+        state = state.copy(options = LauncherLoad.Content(draft.copy(completedText = "2026-08-20T10:00")))
+        submit.assert(hasText(text(R.string.plan_time_entry_save)))
         state =
             state.copy(
                 options = LauncherLoad.Content(draft.copy(issue = StartOptionsIssue.STALE_TEMPLATE, stale = true)),

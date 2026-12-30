@@ -141,7 +141,8 @@ class PlanExecutionScreenTest {
     fun focusedHeadingAndFrozenSourceContextAreDiscoverable() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         try {
-            val action = focusedActivity(activity())
+            val timer = activity().copy(timeTrackingMode = TimeTrackingMode.TIMER, timerTarget = Duration.ofMinutes(5))
+            val action = focusedActivity(timer)
             val controller = controller(scope, action)
             val session = PlanExecutionRouteSession(action.identity, PlanExecutionOrigin.DAILY, controller)
             compose.setContent {
@@ -160,6 +161,32 @@ class PlanExecutionScreenTest {
             compose.onNodeWithText("Activity").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
             compose.onNodeWithText("Source unavailable").assertExists()
             compose.onNodeWithText(expectedDateLabel(R.string.plan_execution_day, "2026-09-15")).assertExists()
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val goal = context.getString(R.string.plan_timer_target, context.getString(R.string.record_minutes, 5))
+            compose.onNodeWithText(goal).assertIsDisplayed()
+            val status = context.getString(R.string.plan_execution_status, context.getString(R.string.plan_planned))
+            val heading = compose.onNode(hasText("Activity") and hasClickAction())
+            compose.onNodeWithText(status).assertDoesNotExist()
+            heading.assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.StateDescription,
+                    context.getString(R.string.library_collapsed),
+                ),
+            )
+            keyboard.enter()
+            heading.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            heading.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
+            compose.onNodeWithText(status).assertIsDisplayed()
+            compose.onNodeWithText(goal).assertIsDisplayed()
+            heading.assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.StateDescription,
+                    context.getString(R.string.library_expanded),
+                ),
+            )
+            heading.performClick()
+            compose.onNodeWithText(status).assertDoesNotExist()
+            compose.onNodeWithText("Source unavailable").assertIsDisplayed()
             controller.close()
         } finally {
             scope.cancel()
@@ -261,6 +288,7 @@ class PlanExecutionScreenTest {
             val completion = compose.onNodeWithTag("plan-time-end").assertExists()
             val save = compose.onNodeWithTag("plan-time-save").assertExists()
             val context = InstrumentationRegistry.getInstrumentation().targetContext
+            save.assert(hasText(context.getString(R.string.launcher_one_off_start)))
             val futureStart = context.getString(R.string.launcher_options_future_start)
             val futureEnd = context.getString(R.string.manual_history_future_completion)
             val clear = SemanticsMatcher.keyNotDefined(SemanticsProperties.Error)
@@ -278,10 +306,21 @@ class PlanExecutionScreenTest {
             completion.performSemanticsAction(SemanticsActions.SetText) {
                 assertTrue(it(AnnotatedString("2026-09-15 10:01")))
             }
-            save.revealInViewport().performClick()
+            save.assert(hasText(context.getString(R.string.plan_time_entry_save))).revealInViewport().performClick()
             completion.assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, futureEnd))
             startInput.assert(clear)
             compose.onNodeWithText(futureEnd, useUnmergedTree = true).assertIsDisplayed()
+            compose
+                .onNode(
+                    hasClickAction() and hasText(context.getString(R.string.launcher_cancel)),
+                ).revealInViewport()
+                .performClick()
+            startInput.assertDoesNotExist()
+            compose.onNodeWithTag("plan-execution-submit").revealInViewport().assertIsEnabled()
+            compose.runOnIdle {
+                assertNull(session.timeDraft)
+                assertEquals(PlanExecutionCommandState.Idle, controller.state.value.command)
+            }
             controller.close()
         } finally {
             scope.cancel()

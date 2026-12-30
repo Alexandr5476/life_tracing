@@ -19,6 +19,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,12 +31,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityConfigSnapshot
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotField
 import com.alexandr5476.lifetracing.domain.FocusedPlanAction
+import com.alexandr5476.lifetracing.domain.PlanActivityRowMetadata
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanTarget
+import com.alexandr5476.lifetracing.launcher.LaunchTimeActions
 import com.alexandr5476.lifetracing.launcher.LaunchTimeInputs
 import com.alexandr5476.lifetracing.launcher.LauncherCommit
 import com.alexandr5476.lifetracing.launcher.MomentActions
@@ -43,21 +47,22 @@ import com.alexandr5476.lifetracing.launcher.OptionInput
 import com.alexandr5476.lifetracing.launcher.PreflightCard
 import com.alexandr5476.lifetracing.launcher.SequenceStartInputs
 import com.alexandr5476.lifetracing.launcher.StartOptionsIssue
+import com.alexandr5476.lifetracing.launcher.TimeAction
 import com.alexandr5476.lifetracing.launcher.messageAt
 import com.alexandr5476.lifetracing.ui.HistoricalRange
 import com.alexandr5476.lifetracing.ui.components.CatalogTap
+import com.alexandr5476.lifetracing.ui.components.DisclosureHeading
 import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.FieldEdits
-import com.alexandr5476.lifetracing.ui.components.ItemHeading
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
 import com.alexandr5476.lifetracing.ui.components.ScreenHeading
-import com.alexandr5476.lifetracing.ui.components.SectionHeading
 import com.alexandr5476.lifetracing.ui.components.SnapshotInput
 import com.alexandr5476.lifetracing.ui.components.SnapshotValueEditor
 import com.alexandr5476.lifetracing.ui.components.StartOptionsButton
+import com.alexandr5476.lifetracing.ui.components.readableWords
 import com.alexandr5476.lifetracing.ui.components.readingFocus
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
@@ -168,9 +173,6 @@ private fun PreparedContent(
     FrozenPlanContext(prepared.action)
     when (val snapshot = prepared.action.snapshot) {
         is FocusedPlanAction.Snapshot.Activity -> {
-            snapshot.value.shortComment
-                ?.takeIf(String::isNotBlank)
-                ?.let { Text(it) }
             if (session.timeDraft != null) {
                 TimeEntryEditor(snapshot.value, session, command)
             } else {
@@ -193,9 +195,6 @@ private fun PreparedContent(
             }
         }
         is FocusedPlanAction.Snapshot.Sequence -> {
-            snapshot.value.shortComment
-                ?.takeIf(String::isNotBlank)
-                ?.let { Text(it) }
             SequencePlanStart(snapshot.value.name, command, session)
         }
     }
@@ -239,18 +238,11 @@ private fun SequencePlanStart(
     if (command == PlanExecutionCommandState.ZoneChanged) {
         FeedbackLabel(stringResource(R.string.launcher_options_zone_changed), error = true)
     }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-        LifeTracingPrimaryButton(
-            enabled = editable,
-            onClick = { session.submitSequence(draft) },
-            modifier = Modifier.testTag("launcher-options-save"),
-        ) { Text(stringResource(R.string.plan_start_action)) }
-        LifeTracingSecondaryButton(
-            onClick = session::closeTimeEntry,
-            enabled = editable,
-            modifier = Modifier.testTag("plan-sequence-cancel"),
-        ) { Text(stringResource(R.string.launcher_cancel)) }
-    }
+    LaunchTimeActions(
+        draft.launchTimes(),
+        cancel = TimeAction(editable, Modifier.testTag("plan-sequence-cancel"), session::closeTimeEntry),
+        submit = TimeAction(editable, Modifier.testTag("launcher-options-save")) { session.submitSequence(draft) },
+    )
 }
 
 private val FocusedPlanAction.Snapshot.title: String
@@ -262,19 +254,33 @@ private val FocusedPlanAction.Snapshot.title: String
 
 @Composable
 private fun FrozenPlanContext(action: FocusedPlanAction) {
-    val title = action.snapshot.title
-    ItemHeading(title)
-    FrozenPlanStatus(action.identity.status)
-    Text(
-        stringResource(
-            when (val snapshot = action.snapshot) {
-                is FocusedPlanAction.Snapshot.Sequence -> R.string.plan_execution_sequence
-                is FocusedPlanAction.Snapshot.Activity -> snapshot.value.timeTrackingMode.planModeLabel()
-            },
-        ),
-    )
-    FrozenTargetContext(action.identity.target)
-    Text(action.sourceState.sourceLabel())
+    var expanded by rememberSaveable(action.identity) { mutableStateOf(false) }
+    val snapshot = action.snapshot
+    val activity = (snapshot as? FocusedPlanAction.Snapshot.Activity)?.value
+    val comment =
+        when (snapshot) {
+            is FocusedPlanAction.Snapshot.Activity -> snapshot.value.shortComment
+            is FocusedPlanAction.Snapshot.Sequence -> snapshot.value.shortComment
+        }
+    Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
+        DisclosureHeading(snapshot.title, expanded) { expanded = !expanded }
+        FrozenTargetContext(action.identity.target)
+        if (expanded || action.identity.status != PlanEntryStatus.PLANNED) FrozenPlanStatus(action.identity.status)
+        PlanRecordDetails(
+            action.identity.kind,
+            activity?.let { PlanActivityRowMetadata(it.timeTrackingMode, it.timerTarget) },
+            action.sourceState,
+            expanded,
+        )
+        if (!comment.isNullOrBlank()) {
+            Text(
+                comment,
+                style = MaterialTheme.typography.bodyMedium.readableWords(comment),
+                maxLines = if (expanded) Int.MAX_VALUE else 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }
 
 @Composable
@@ -292,7 +298,10 @@ private fun FrozenPlanStatus(status: PlanEntryStatus) {
 
 @Composable
 private fun FrozenTargetContext(target: PlanTarget) {
-    if (target !is PlanTarget.Month) Text(target.scheduleLabel())
+    if (target !is PlanTarget.Month) {
+        val schedule = target.scheduleLabel()
+        Text(schedule, style = MaterialTheme.typography.bodyMedium.readableWords(schedule))
+    }
 }
 
 @Composable
@@ -361,9 +370,9 @@ private fun TimeEntryEditor(
             command is PlanExecutionCommandState.Conflict ||
             command == PlanExecutionCommandState.ExpiredFinish ||
             command == PlanExecutionCommandState.ZoneChanged
-    SectionHeading(stringResource(R.string.plan_time_entry_title))
+    val times = draft.launchTimes(snapshot.timeTrackingMode)
     LaunchTimeInputs(
-        draft.launchTimes(snapshot.timeTrackingMode),
+        times,
         editable,
         start = MomentActions(session::editStarted, session::selectStartedOffset),
         end = MomentActions(session::editCompleted, session::selectCompletedOffset),
@@ -391,11 +400,15 @@ private fun TimeEntryEditor(
             Text(stringResource(R.string.plan_execution_cancel_overlap))
         }
     } else {
-        LifeTracingPrimaryButton(
-            enabled = editable && session.quickDraft?.invalid?.isEmpty() == true,
-            onClick = { session.submitTimeEntry(snapshot) },
-            modifier = Modifier.testTag("plan-time-save"),
-        ) { Text(stringResource(R.string.plan_time_entry_save)) }
+        LaunchTimeActions(
+            times,
+            cancel = TimeAction(editable, onClick = session::closeTimeEntry),
+            submit =
+                TimeAction(
+                    editable && session.quickDraft?.invalid?.isEmpty() == true,
+                    Modifier.testTag("plan-time-save"),
+                ) { session.submitTimeEntry(snapshot) },
+        )
     }
 }
 

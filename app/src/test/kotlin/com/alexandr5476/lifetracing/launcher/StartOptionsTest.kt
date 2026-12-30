@@ -23,6 +23,28 @@ class StartOptionsTest {
     private val berlin = ZoneId.of("Europe/Berlin")
 
     @Test
+    fun launchActionMatchesTheResolvedCommandForEachKindOfTimeEntry() {
+        val clock = now.minusSeconds(60)
+        val measured = template().initialStartOptions(clock, berlin)
+        val mark =
+            template()
+                .copy(
+                    timeTrackingMode = TimeTrackingMode.NO_LIVE_TRACKING,
+                ).initialStartOptions(clock, berlin)
+        val completed = measured.copy(completedText = now.optionTime(berlin).text)
+        for (draft in listOf(measured, measured.copy(completedText = " "), completed, mark)) {
+            val command = draft.validate(now, berlin) as StartOptionsValidation.Valid
+            assertEquals(command.proposal.isLive, draft.launchTimes().startsSession)
+        }
+        val sequence = measured.launchTimes().copy(end = null)
+        assertTrue(sequence.startsSession)
+        assertTrue(sequence.resolve(now) is LaunchTimeResult.Valid)
+        val emptyMark = mark.copy(completedText = "").launchTimes()
+        assertEquals(false, emptyMark.startsSession)
+        assertEquals(LaunchTimeResult.Invalid(StartOptionsIssue.INVALID_END), emptyMark.resolve(now))
+    }
+
+    @Test
     fun openingActivityOptionsRetainsTheCapturedMillisecondInstantWithoutAnEdit() {
         val captured = Instant.parse("2026-11-30T10:14:36.560Z")
         val generated = template().initialStartOptions(captured, ZoneOffset.UTC)

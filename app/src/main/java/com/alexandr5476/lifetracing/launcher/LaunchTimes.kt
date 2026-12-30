@@ -19,6 +19,8 @@ internal data class LaunchTimes(
         require(start != null || end != null)
     }
 
+    val startsSession: Boolean get() = start != null && end?.text.isNullOrBlank()
+
     /** Validate the wall clock again. Offsets offered by the UI never authorize a write. */
     fun resolve(
         commandAt: Instant,
@@ -29,7 +31,7 @@ internal data class LaunchTimes(
             resolveHistoricalLocalDateTime(text, zone, selectedOffset, allowClockPrecision)
 
         val first = start?.resolveInput()
-        val last = end?.takeIf { start == null || it.text.isNotBlank() }?.resolveInput()
+        val last = end?.takeUnless { startsSession }?.resolveInput()
         return first?.problem(start = true)
             ?: last?.problem(start = false)
             ?: validateOrder(

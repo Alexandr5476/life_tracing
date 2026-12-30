@@ -1,7 +1,10 @@
 package com.alexandr5476.lifetracing.launcher
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -13,10 +16,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.history.HistoricalLocalDateTime
+import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
+import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.OffsetChoices
 import com.alexandr5476.lifetracing.ui.components.OffsetTarget
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
 import com.alexandr5476.lifetracing.ui.components.TimeEntryZone
+import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.ZoneOffset
 
 internal class MomentActions(
@@ -74,6 +80,41 @@ internal fun LaunchTimeInputs(
     }
     times.start?.let { Moment(it, OptionInput.START, requireNotNull(start)) }
     times.end?.let { Moment(it, OptionInput.END, requireNotNull(end)) }
+}
+
+internal class TimeAction(
+    val enabled: Boolean,
+    val modifier: Modifier = Modifier,
+    val onClick: () -> Unit,
+)
+
+@Composable
+@Suppress("FunctionNaming")
+internal fun LaunchTimeActions(
+    times: LaunchTimes,
+    cancel: TimeAction,
+    submit: TimeAction,
+    reviewStale: (() -> Unit)? = null,
+) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
+        LifeTracingSecondaryButton(
+            onClick = cancel.onClick,
+            enabled = cancel.enabled,
+            modifier = cancel.modifier,
+        ) { Text(stringResource(R.string.launcher_cancel)) }
+        if (reviewStale != null) {
+            LifeTracingSecondaryButton(onClick = reviewStale, enabled = submit.enabled) {
+                Text(stringResource(R.string.manual_history_review_current))
+            }
+        } else {
+            val label = if (times.startsSession) R.string.launcher_one_off_start else R.string.plan_time_entry_save
+            LifeTracingPrimaryButton(
+                onClick = submit.onClick,
+                enabled = submit.enabled,
+                modifier = submit.modifier,
+            ) { Text(stringResource(label)) }
+        }
+    }
 }
 
 internal enum class OptionInput { START, END, ELAPSED, FORM }

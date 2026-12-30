@@ -49,7 +49,7 @@ import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanReadRow
 import com.alexandr5476.lifetracing.domain.PlanSourceState
 import com.alexandr5476.lifetracing.domain.PlanTarget
-import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.domain.PlanTrackableKind
 import com.alexandr5476.lifetracing.ui.DurationMetric
 import com.alexandr5476.lifetracing.ui.components.AddIconButton
 import com.alexandr5476.lifetracing.ui.components.CalendarDay
@@ -347,7 +347,7 @@ internal fun PlanRows(
                 stringResource(
                     R.string.plan_management_context,
                     it.title,
-                    it.actionTarget().kindDescription(),
+                    it.plan.kind.kindDescription(),
                     it.actionTarget().scheduleDescription(),
                 )
             },
@@ -524,15 +524,20 @@ internal fun PlanRecordLabel(
 }
 
 @Composable
-internal fun PlanRecordDetails(row: PlanReadRow) {
-    val mode = row.activityMetadata?.timeTrackingMode
-    Text(mode?.let { stringResource(it.planModeLabel()) } ?: row.actionTarget().kindDescription())
-    Text(row.sourceState.sourceLabel())
-    row.activityMetadata?.timerTarget?.let { DurationMetric(R.string.plan_timer_target, it) }
-}
+internal fun PlanRecordDetails(row: PlanReadRow) =
+    PlanRecordDetails(row.plan.kind, row.activityMetadata, row.sourceState, expanded = true)
 
-internal fun TimeTrackingMode.planModeLabel(): Int =
-    if (this == TimeTrackingMode.NO_LIVE_TRACKING) R.string.plan_execution_no_live else R.string.plan_execution_timed
+@Composable
+internal fun PlanRecordDetails(
+    kind: PlanTrackableKind,
+    activity: PlanActivityRowMetadata?,
+    source: PlanSourceState,
+    expanded: Boolean,
+) {
+    if (expanded) Text(kind.kindDescription(activity?.timeTrackingMode))
+    if (expanded || source != PlanSourceState.CURRENT) Text(source.sourceLabel())
+    activity?.timerTarget?.let { DurationMetric(R.string.plan_timer_target, it) }
+}
 
 private fun PlanReadRow.hasLifecycleLabel() = engaged || overdue || plan.status != PlanEntryStatus.PLANNED
 

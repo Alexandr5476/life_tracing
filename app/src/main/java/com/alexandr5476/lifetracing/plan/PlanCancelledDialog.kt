@@ -189,7 +189,7 @@ private fun cancelledDescriptions(rows: List<PlanReadRow>): List<String> =
                 R.string.plan_cancelled_action,
                 stringResource(R.string.plan_restore),
                 row.title,
-                row.actionTarget().kindDescription(),
+                row.plan.kind.kindDescription(),
                 row.actionTarget().scheduleDescription(),
                 stringResource(R.string.daily_plan_cancelled),
                 row.sourceState.sourceLabel(),

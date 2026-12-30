@@ -518,7 +518,6 @@
     <string name="launcher_one_off_invalid_timer">Enter a whole number of minutes greater than zero.</string>
     <string name="launcher_one_off_start">Start</string>
     <string name="plan_time_entry_action">Enter time</string>
-    <string name="plan_time_entry_title">Plan time entry</string>
     <string name="plan_time_entry_zone">Time zone: %1$s</string>
     <string name="plan_time_entry_save">Save time entry</string>
     <string name="plan_time_entry_back">Back to Plan action</string>
