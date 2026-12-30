@@ -1504,22 +1504,14 @@ internal fun ChoiceButton(
         editorInputFocusTarget(stepControlDescription(label, context)).fillMaxWidth(),
         label = stringResource(label),
         enabled = enabled,
-        isError = invalid,
-        supportingText =
+        errorMessage =
             if (invalid) {
-                (
-                    {
-                        Text(
-                            stringResource(
-                                when {
-                                    label == R.string.activity_editor_timer_seconds ->
-                                        R.string.activity_editor_timer_guidance
-                                    !labelIsSeconds -> R.string.sequence_step_repeat_guidance
-                                    else -> R.string.sequence_editor_invalid_number
-                                },
-                            ),
-                        )
-                    }
+                stringResource(
+                    when {
+                        label == R.string.activity_editor_timer_seconds -> R.string.activity_editor_timer_guidance
+                        !labelIsSeconds -> R.string.sequence_step_repeat_guidance
+                        else -> R.string.sequence_editor_invalid_number
+                    },
                 )
             } else {
                 null

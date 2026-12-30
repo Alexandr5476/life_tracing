@@ -45,6 +45,7 @@ import com.alexandr5476.lifetracing.domain.WallClock
 import com.alexandr5476.lifetracing.domain.actionIdentity
 import com.alexandr5476.lifetracing.launcher.PreflightHandle
 import com.alexandr5476.lifetracing.launcher.PreflightScheduler
+import com.alexandr5476.lifetracing.launcher.StartOptionsIssue
 import com.alexandr5476.lifetracing.plan.PlanExecutionCommandState
 import com.alexandr5476.lifetracing.plan.PlanExecutionController
 import com.alexandr5476.lifetracing.plan.PlanExecutionDurableCommand
@@ -52,7 +53,6 @@ import com.alexandr5476.lifetracing.plan.PlanExecutionLoad
 import com.alexandr5476.lifetracing.plan.PlanExecutionOrigin
 import com.alexandr5476.lifetracing.plan.PlanExecutionRoute
 import com.alexandr5476.lifetracing.plan.PlanExecutionRouteSession
-import com.alexandr5476.lifetracing.plan.PlanTimeEntryIssue
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.theme.LifeTracingTheme
@@ -283,10 +283,10 @@ class PlanExecutionAccessibilityPersistenceTest {
             val plan = f.store.plans.createActivityPlanFromTemplate(source.id, f.schedule(), f.now.minusSeconds(86_400))
             f.start(plan, PlanExecutionOrigin.DAILY)
             invoke(R.string.plan_time_entry_action)
-            set(R.string.plan_time_entry_start, "2026-11-01T01:10:00.321")
-            set(R.string.plan_time_entry_optional_end, "2026-11-01T01:50:00.321")
+            set(R.string.manual_history_started, "2026-11-01T01:10:00.321")
+            set(R.string.launcher_optional_end, "2026-11-01T01:50:00.321")
             invoke(R.string.plan_time_entry_save)
-            assertEquals(PlanTimeEntryIssue.AMBIGUOUS_START, f.session.timeDraft?.issue)
+            assertEquals(StartOptionsIssue.AMBIGUOUS_START, f.session.timeDraft?.issue)
             val first = offsetLabel(true, false, "-04:00")
             val second = offsetLabel(false, true, "-05:00")
             compose
@@ -320,7 +320,7 @@ class PlanExecutionAccessibilityPersistenceTest {
             assertTrue(f.writes.isEmpty())
             invoke(R.string.plan_time_entry_save)
             compose.waitUntil(10_000) { f.controller.state.value.command is PlanExecutionCommandState.Overlap }
-            set(R.string.plan_time_entry_optional_end, "2026-11-01T01:40:00.321")
+            set(R.string.launcher_optional_end, "2026-11-01T01:40:00.321")
             compose.runOnIdle { f.controller.launchTimeEntry(old, confirmOverlap = true) }
             assertTrue(f.writes.isEmpty())
             assertNull(f.session.timeDraft?.completedOffset)
@@ -417,8 +417,8 @@ class PlanExecutionAccessibilityPersistenceTest {
             f.gate = CompletableDeferred()
             f.start(plan, PlanExecutionOrigin.PLAN)
             invoke(R.string.plan_time_entry_action)
-            set(R.string.plan_time_entry_start, "2026-11-01T09:00")
-            set(R.string.plan_time_entry_optional_end, "2026-11-01T10:00")
+            set(R.string.manual_history_started, "2026-11-01T09:00")
+            set(R.string.launcher_optional_end, "2026-11-01T10:00")
             invoke(R.string.plan_time_entry_save)
             compose.waitUntil(10_000) { f.entered.isCompleted }
             f.store.activityCommands.addManualTimed(
@@ -478,7 +478,7 @@ class PlanExecutionAccessibilityPersistenceTest {
         compose.activity.getString(
             R.string.offset_choice,
             compose.activity.getString(
-                if (start) R.string.plan_time_entry_start else R.string.plan_time_entry_completion,
+                if (start) R.string.manual_history_started else R.string.manual_history_completed,
             ),
             compose.activity.getString(
                 if (second) R.string.manual_history_second_occurrence else R.string.manual_history_first_occurrence,

@@ -34,10 +34,8 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -53,6 +51,7 @@ import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
 import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.ui.components.DisclosureIndicator
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.SectionHeading
@@ -238,12 +237,12 @@ internal fun SequenceManipulationControls(
     }
     Column {
         SectionHeading(stringResource(R.string.sequence_manipulation_mode))
-        Text(
+        FeedbackLabel(
             stringResource(
                 R.string.sequence_manipulation_selected,
                 contexts[selected] ?: stringResource(R.string.sequence_manipulation_selection_unavailable),
             ),
-            Modifier.semantics { if (visible) liveRegion = LiveRegionMode.Polite },
+            announce = { visible },
         )
         Text(
             stringResource(

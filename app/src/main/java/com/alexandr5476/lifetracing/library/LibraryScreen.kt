@@ -39,10 +39,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -79,6 +77,7 @@ import com.alexandr5476.lifetracing.ui.components.RecordList
 import com.alexandr5476.lifetracing.ui.components.RecordStyle
 import com.alexandr5476.lifetracing.ui.components.StatusArea
 import com.alexandr5476.lifetracing.ui.components.StatusLayout
+import com.alexandr5476.lifetracing.ui.components.announceStatus
 import com.alexandr5476.lifetracing.ui.components.catalogItems
 import com.alexandr5476.lifetracing.ui.components.catalogPagePadding
 import com.alexandr5476.lifetracing.ui.components.contextKey
@@ -501,7 +500,7 @@ private fun FailureCard(
     Text(
         stringResource(message),
         color = MaterialTheme.colorScheme.onErrorContainer,
-        modifier = Modifier.semantics { if (visible) liveRegion = LiveRegionMode.Polite },
+        modifier = Modifier.semantics { announceStatus(visible) },
     )
     val retryLabel = stringResource(R.string.library_retry_for, stringResource(message))
     LifeTracingPrimaryButton(

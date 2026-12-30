@@ -3,7 +3,6 @@
 package com.alexandr5476.lifetracing.editor
 
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.alexandr5476.lifetracing.R
@@ -34,8 +33,7 @@ internal fun EditorInput(
     modifier = editorInputFocusTarget(editorDescription(label, context)).fillMaxWidth(),
     label = stringResource(label),
     enabled = editable,
-    isError = error != null,
-    supportingText = error?.let { { Text(stringResource(it)) } },
+    errorMessage = error?.let { stringResource(it) },
 )
 
 internal data class NumberEditorValues(

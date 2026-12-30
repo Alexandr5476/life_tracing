@@ -11,18 +11,50 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 private const val STATUS_HEIGHT_DIVISOR = 4
+
+/** Titles, reviews and controls keep their own semantics while using the same announcement policy. */
+internal fun SemanticsPropertyReceiver.announceStatus(visible: Boolean = true) {
+    if (visible) liveRegion = LiveRegionMode.Polite
+}
+
+@Composable
+internal fun feedbackColor(
+    error: Boolean,
+    normal: Color = Color.Unspecified,
+): Color = if (error) MaterialTheme.colorScheme.error else normal
+
+/** Shared feedback text. Hidden destinations must not announce changes in the background. */
+@Composable
+internal fun FeedbackLabel(
+    text: String,
+    modifier: Modifier = Modifier,
+    error: Boolean = false,
+    style: TextStyle = LocalTextStyle.current,
+    announce: () -> Boolean = { true },
+) {
+    Text(
+        text,
+        modifier.semantics { announceStatus(announce()) },
+        style = style,
+        color = feedbackColor(error),
+    )
+}
 
 /** The list keeps its scroll position. Neither a long list nor a long error can bury the recovery action. */
 @Composable
@@ -59,11 +91,13 @@ internal class StatusArea(
                 .padding(horizontal = MaterialTheme.spacing.xLarge, vertical = MaterialTheme.spacing.medium),
         ) {
             Box(scrollModifier.heightIn(max = maxHeight).verticalScroll(key(message) { rememberScrollState() })) {
-                Text(
+                FeedbackLabel(
                     message,
-                    modifier = modifier.semantics { if (visible) liveRegion = LiveRegionMode.Polite },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier,
+                    error,
+                    style =
+                        MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
+                    announce = { visible },
                 )
             }
             actions()

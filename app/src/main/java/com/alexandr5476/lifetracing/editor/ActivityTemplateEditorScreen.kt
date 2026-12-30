@@ -311,13 +311,8 @@ private fun ActivityEditorFields(
                 modifier = editorInputFocusTarget().then(inputFocus("timer")).fillMaxWidth(),
                 label = stringResource(R.string.activity_editor_timer_seconds),
                 enabled = editable,
-                isError = state.timerTargetError,
-                supportingText =
-                    if (state.timerTargetError) {
-                        { Text(stringResource(R.string.activity_editor_timer_guidance)) }
-                    } else {
-                        null
-                    },
+                errorMessage =
+                    stringResource(R.string.activity_editor_timer_guidance).takeIf { state.timerTargetError },
             )
         }
         TimerAlertOptions(

@@ -19,10 +19,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setText
 import androidx.compose.ui.semantics.stateDescription
@@ -33,9 +31,11 @@ import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
 import com.alexandr5476.lifetracing.launcher.inputPrecision
 import com.alexandr5476.lifetracing.ui.components.CategoryCheckbox
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
+import com.alexandr5476.lifetracing.ui.components.ValidationMessage
 import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
 import com.alexandr5476.lifetracing.ui.components.clearValueIcon
 import com.alexandr5476.lifetracing.ui.components.fieldKeyboard
@@ -136,7 +136,7 @@ internal fun FactValueField(
     ) {
         if (field.type == CustomFieldType.CATEGORY) {
             FieldCategories(field, targets, enabled, actions.choose) { focus(false) }
-            if (warning != null) Text(warning, color = MaterialTheme.colorScheme.error)
+            ValidationMessage(warning)
         } else {
             LifeTracingOutlinedTextField(
                 field.value.orEmpty(),
@@ -149,19 +149,14 @@ internal fun FactValueField(
                         clearedEmptyText = field.value == ""
                         actions.toggleMissing()
                     },
-                isError = warning != null,
+                errorMessage = warning,
                 modifier =
                     focus(true).fillMaxWidth().testTag(targets.input).semantics {
                         stateDescription = presence
-                        warning?.let { this.error(it) }
                         setText { enabled && actions.input(it.text) }
                     },
                 label = field.name,
                 spokenLabel = field.context,
-                supportingText =
-                    warning?.let {
-                        { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-                    },
             )
         }
         FieldAvailability(field, actions, toggle, canRestore)
@@ -185,9 +180,8 @@ private fun FieldAvailability(
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         if (showPresence) {
-            Text(
+            FeedbackLabel(
                 presence,
-                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodySmall,
             )
         }

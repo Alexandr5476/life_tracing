@@ -176,13 +176,7 @@ internal fun SnapshotValueEditor(
         modifier = modifier.fillMaxWidth(),
         label = name,
         spokenLabel = labelDescription ?: name,
-        isError = input.invalid,
-        supportingText =
-            if (input.invalid) {
-                { Text(stringResource(R.string.launcher_invalid_number)) }
-            } else {
-                null
-            },
+        errorMessage = stringResource(R.string.field_invalid_number).takeIf { input.invalid },
         enabled = edits.enabled,
         singleLine = input.number,
         keyboardOptions = fieldKeyboard(input.number),

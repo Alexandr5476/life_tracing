@@ -51,7 +51,6 @@ internal fun TemporalInput(
     zone: ZoneId = ZoneId.systemDefault(),
     validation: String? = null,
     yearRange: IntRange? = null,
-    supportingText: (@Composable () -> Unit)? = null,
     acceptText: (String) -> Boolean = { text ->
         onValueChange(text)
         true
@@ -69,7 +68,7 @@ internal fun TemporalInput(
     ) {
         TemporalContent(parsed, part, minutePrecision, label)
     }
-    supportingText?.invoke()
+    ValidationMessage(validation)
     val chosen = selection ?: return
     if (enabled) {
         LifeTracingAlertDialog(

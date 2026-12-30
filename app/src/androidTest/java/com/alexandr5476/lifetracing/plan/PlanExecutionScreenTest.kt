@@ -236,7 +236,14 @@ class PlanExecutionScreenTest {
             val activity = activity()
             val action = focusedActivity(activity)
             val controller = controller(scope, action)
-            val session = PlanExecutionRouteSession(action.identity, PlanExecutionOrigin.DAILY, controller)
+            val session =
+                PlanExecutionRouteSession(
+                    action.identity,
+                    PlanExecutionOrigin.DAILY,
+                    controller,
+                    now = { now },
+                    deviceZone = { ZoneOffset.UTC },
+                )
             compose.setContent {
                 LifeTracingTheme {
                     PlanExecutionScreen(
@@ -250,9 +257,31 @@ class PlanExecutionScreenTest {
                 }
             }
             compose.onNodeWithTag("plan-execution-time-entry").assertExists().performClick()
-            compose.onNodeWithTag("plan-time-start").assertExists()
-            compose.onNodeWithTag("plan-time-end").assertExists()
-            compose.onNodeWithTag("plan-time-save").assertExists()
+            val startInput = compose.onNodeWithTag("plan-time-start").assertExists()
+            val completion = compose.onNodeWithTag("plan-time-end").assertExists()
+            val save = compose.onNodeWithTag("plan-time-save").assertExists()
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val futureStart = context.getString(R.string.launcher_options_future_start)
+            val futureEnd = context.getString(R.string.manual_history_future_completion)
+            val clear = SemanticsMatcher.keyNotDefined(SemanticsProperties.Error)
+            startInput.performSemanticsAction(SemanticsActions.SetText) {
+                assertTrue(it(AnnotatedString("2026-09-15 10:01")))
+            }
+            save.revealInViewport().performClick()
+            startInput.assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, futureStart))
+            completion.assert(clear)
+            compose.onNodeWithText(futureStart, useUnmergedTree = true).assertIsDisplayed()
+            startInput.performSemanticsAction(SemanticsActions.SetText) {
+                assertTrue(it(AnnotatedString("2026-09-15 09:59")))
+            }
+            compose.onNodeWithText(futureStart, useUnmergedTree = true).assertDoesNotExist()
+            completion.performSemanticsAction(SemanticsActions.SetText) {
+                assertTrue(it(AnnotatedString("2026-09-15 10:01")))
+            }
+            save.revealInViewport().performClick()
+            completion.assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, futureEnd))
+            startInput.assert(clear)
+            compose.onNodeWithText(futureEnd, useUnmergedTree = true).assertIsDisplayed()
             controller.close()
         } finally {
             scope.cancel()
@@ -493,7 +522,7 @@ class PlanExecutionScreenTest {
                     PlanExecutionCommandState.Stale to R.string.plan_execution_stale,
                     PlanExecutionCommandState.Conflict("conflict") to R.string.launcher_switch_ended,
                     PlanExecutionCommandState.Rejected("rejected") to R.string.plan_execution_rejected,
-                    PlanExecutionCommandState.ExpiredFinish to R.string.plan_time_entry_expired_finish,
+                    PlanExecutionCommandState.ExpiredFinish to R.string.launcher_options_expired_finish,
                     PlanExecutionCommandState.Committed(commit) to R.string.plan_execution_committed,
                     PlanExecutionCommandState.CommittedCoordinationFailure(commit, "coordination") to
                         R.string.plan_execution_committed_coordination,
@@ -732,7 +761,7 @@ class PlanExecutionScreenTest {
                 timeEntry.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
                 timeEntry.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
                 compose
-                    .onNode(hasText(context.getString(R.string.plan_time_entry_completion)) and hasSetTextAction())
+                    .onNode(hasText(context.getString(R.string.manual_history_completed)) and hasSetTextAction())
                     .revealInViewport()
                     .performSemanticsAction(SemanticsActions.RequestFocus)
                 assertTrue(session.quickDraft!!.changed.isEmpty())
@@ -868,7 +897,7 @@ class PlanExecutionScreenTest {
                     context.getString(
                         R.string.offset_choice,
                         context.getString(
-                            if (start) R.string.plan_time_entry_start else R.string.plan_time_entry_completion,
+                            if (start) R.string.manual_history_started else R.string.manual_history_completed,
                         ),
                         context.getString(
                             if (second) {
@@ -914,7 +943,7 @@ class PlanExecutionScreenTest {
                 }
                 compose
                     .onNode(
-                        hasText(context.getString(R.string.plan_time_entry_zone_changed)),
+                        hasText(context.getString(R.string.launcher_options_zone_changed)),
                     ).revealInViewport()
                     .assertIsDisplayed()
                 invoke(context.getString(R.string.plan_time_entry_review_zone))

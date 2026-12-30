@@ -33,8 +33,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import com.alexandr5476.lifetracing.R
@@ -46,6 +44,7 @@ import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.PickerControls
 import com.alexandr5476.lifetracing.ui.components.TemplatePicker
+import com.alexandr5476.lifetracing.ui.components.announceStatus
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.util.concurrent.atomic.AtomicLong
@@ -197,7 +196,7 @@ private fun CatalogStatus(catalog: PlanCatalogState) {
     Text(
         stringResource(message, catalog.items.size + catalog.folders.size),
         Modifier.semantics {
-            liveRegion = LiveRegionMode.Polite
+            announceStatus()
             testTag = "plan-catalog-status"
         },
     )

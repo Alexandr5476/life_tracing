@@ -15,14 +15,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.hideFromAccessibility
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LifeTracingLinearProgressIndicator
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.RecordList
@@ -59,9 +58,8 @@ internal fun PreflightCard(
             targetName?.let {
                 Text(it, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            Text(
+            FeedbackLabel(
                 stringResource(R.string.launcher_preflight),
-                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
             PreflightClock(preflight)
             LifeTracingSecondaryButton(onClick = {

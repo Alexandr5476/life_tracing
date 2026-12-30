@@ -19,9 +19,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.CatalogLocation
@@ -110,7 +107,7 @@ private fun PageActions(
             catalog.location.atRoot -> R.string.sequence_step_picker_empty
             else -> R.string.history_step_no_results
         }
-    message?.let { Text(stringResource(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    message?.let { FeedbackLabel(stringResource(it)) }
     if (catalog.failed || catalog.canLoadMore) {
         LifeTracingTextButton(
             onClick = nextPage,

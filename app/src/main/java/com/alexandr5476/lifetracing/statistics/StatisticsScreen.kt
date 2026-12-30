@@ -33,9 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -55,6 +53,8 @@ import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
 import com.alexandr5476.lifetracing.ui.components.RecordList
 import com.alexandr5476.lifetracing.ui.components.SectionHeading
+import com.alexandr5476.lifetracing.ui.components.announceStatus
+import com.alexandr5476.lifetracing.ui.components.feedbackColor
 import com.alexandr5476.lifetracing.ui.components.readingFocus
 import com.alexandr5476.lifetracing.ui.durationValue
 import com.alexandr5476.lifetracing.ui.spokenText
@@ -223,10 +223,10 @@ internal fun StatisticsResultStatus(
             SectionHeading(
                 stringResource(message),
                 modifier.semantics {
-                    liveRegion = LiveRegionMode.Polite
+                    announceStatus()
                     stateDescription = periodDescription
                 },
-                color = if (failure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onBackground,
+                color = feedbackColor(failure, MaterialTheme.colorScheme.onBackground),
             )
         },
         actions = action,

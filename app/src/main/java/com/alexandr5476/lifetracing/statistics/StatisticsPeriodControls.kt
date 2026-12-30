@@ -28,14 +28,12 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.dateRangeOrNull
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.FilterOption
 import com.alexandr5476.lifetracing.ui.components.PeriodButton
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
@@ -360,11 +358,7 @@ private fun PeriodDraftControls(
             )
         }
         if (error != null) {
-            Text(
-                error,
-                Modifier.semantics { if (editor.attempted) liveRegion = LiveRegionMode.Polite },
-                color = MaterialTheme.colorScheme.error,
-            )
+            FeedbackLabel(error, error = true, announce = { editor.attempted })
         } else if (!editor.matchesApplied()) {
             Text(stringResource(R.string.statistics_period_unapplied), Modifier.testTag("$tag-period-draft"))
         }

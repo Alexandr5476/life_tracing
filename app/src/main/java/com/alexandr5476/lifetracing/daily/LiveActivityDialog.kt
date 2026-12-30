@@ -12,11 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
 import com.alexandr5476.lifetracing.domain.CategoryExecutionValue
@@ -25,6 +21,7 @@ import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
 import com.alexandr5476.lifetracing.live.ActivityClock
 import com.alexandr5476.lifetracing.live.DisplayTime
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.RecordDialog
 
@@ -46,11 +43,7 @@ private fun LiveDraft.Content(
     displayTime: DisplayTime,
 ) {
     if (stale) {
-        Text(
-            stringResource(R.string.live_draft_stale),
-            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            color = MaterialTheme.colorScheme.error,
-        )
+        FeedbackLabel(stringResource(R.string.live_draft_stale), error = true)
     } else {
         displayTime.forRuntime(original)?.let { clock -> ActivityClock(original, clock, displayTime.now) }
     }
@@ -98,7 +91,7 @@ internal fun LiveActivityDialog(
             if (command.failed &&
                 !stale
             ) {
-                Text(stringResource(command.failureText), color = MaterialTheme.colorScheme.error)
+                FeedbackLabel(stringResource(command.failureText), error = true)
             }
         },
         confirmButton = {

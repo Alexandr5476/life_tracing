@@ -42,9 +42,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityExecutionId
@@ -58,6 +56,7 @@ import com.alexandr5476.lifetracing.domain.SequenceTimelineCalculator
 import com.alexandr5476.lifetracing.ui.DisplayValue
 import com.alexandr5476.lifetracing.ui.HistoricalRange
 import com.alexandr5476.lifetracing.ui.ValueText
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LabeledRadioButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingDropdownMenu
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
@@ -273,24 +272,17 @@ internal fun ColumnScope.SequenceStructuralSurface(
                             val remaining =
                                 (proposal?.ownerlessPlacements as? SequenceHistoryPlacementMap)?.unresolvedCount
                                     ?: proposal?.ownerlessPlacements?.values?.count { it == null } ?: 0
-                            Text(
+                            FeedbackLabel(
                                 stringResource(R.string.sequence_structural_incomplete, remaining),
-                                Modifier.semantics {
-                                    liveRegion =
-                                        LiveRegionMode.Polite
-                                },
                             )
                         }
                         else -> {
                             StructuralResult(detail, requireNotNull(proposal))
                             if (state.overlapWarning) {
-                                Text(
+                                FeedbackLabel(
                                     stringResource(R.string.sequence_history_overlap_warning),
-                                    Modifier
-                                        .semantics {
-                                            liveRegion = LiveRegionMode.Polite
-                                        }.testTag("sequence-structural-overlap-warning"),
-                                    color = MaterialTheme.colorScheme.error,
+                                    Modifier.testTag("sequence-structural-overlap-warning"),
+                                    error = true,
                                 )
                             }
                         }
@@ -384,12 +376,8 @@ internal fun ColumnScope.SequenceStructuralSurface(
         }
         state.issue?.let { SequenceMutationIssue(it) }
         if (state.isMutating) {
-            Text(
+            FeedbackLabel(
                 stringResource(R.string.history_saving),
-                Modifier.semantics {
-                    liveRegion =
-                        LiveRegionMode.Polite
-                },
             )
         }
         // Separate native nodes retire held presses at every destructive stage transition.

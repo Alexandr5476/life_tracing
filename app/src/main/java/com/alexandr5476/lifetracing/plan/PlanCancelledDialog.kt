@@ -25,17 +25,17 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanReadRow
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.RecordList
+import com.alexandr5476.lifetracing.ui.components.announceStatus
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
 import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.theme.spacing
@@ -101,12 +101,12 @@ internal fun PlanCancelledDialog(
                 Text(
                     cancelledStatus(state),
                     Modifier.semantics {
-                        liveRegion = LiveRegionMode.Polite
+                        announceStatus()
                         testTag = "plan-cancelled-status"
                     },
                 )
-                state.mutationFailure?.let { Text(it.label(), Modifier.planFeedback()) }
-                state.recoveryFailure?.let { Text(it.label(), Modifier.planFeedback()) }
+                state.mutationFailure?.let { FeedbackLabel(it.label(), error = true) }
+                state.recoveryFailure?.let { FeedbackLabel(it.label(), error = true) }
                 val descriptions = cancelledDescriptions(state.cancelledItems)
                 state.cancelledItems.forEachIndexed { index, row ->
                     key(row.plan.id) {

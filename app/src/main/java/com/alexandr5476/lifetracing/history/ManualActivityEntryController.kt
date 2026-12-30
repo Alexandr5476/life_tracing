@@ -293,6 +293,8 @@ class ManualActivityEntryController internal constructor(
                     entryZoneId = zone,
                     startedAmbiguity = null,
                     completedAmbiguity = null,
+                    startedIssue = null,
+                    completedIssue = null,
                     command = it.command.dropOverlap(),
                     draftVersion = it.draftVersion + 1,
                 )
@@ -422,6 +424,10 @@ class ManualActivityEntryController internal constructor(
         )
     }
 
+    // Ordering depends on both instants. A gap or unchosen offset belongs to a single clock.
+    private fun ManualEntryIssue?.afterTimeEdit(editedHere: Boolean): ManualEntryIssue? =
+        this?.takeUnless { editedHere || it == ManualEntryIssue.REVERSED_INTERVAL }
+
     private fun editTime(
         started: String? = null,
         completed: String? = null,
@@ -431,8 +437,8 @@ class ManualActivityEntryController internal constructor(
             completedText = completed ?: it.completedText,
             startedAmbiguity = if (started != null) null else it.startedAmbiguity,
             completedAmbiguity = if (completed != null) null else it.completedAmbiguity,
-            startedIssue = if (started != null) null else it.startedIssue,
-            completedIssue = if (completed != null) null else it.completedIssue,
+            startedIssue = it.startedIssue.afterTimeEdit(started != null),
+            completedIssue = it.completedIssue.afterTimeEdit(completed != null),
             command = it.command.dropOverlap(),
             draftVersion = it.draftVersion + 1,
         )
@@ -447,8 +453,8 @@ class ManualActivityEntryController internal constructor(
         state.copy(
             startedAmbiguity = startChoice,
             completedAmbiguity = completionChoice,
-            startedIssue = if (started != null) null else state.startedIssue,
-            completedIssue = if (completed != null) null else state.completedIssue,
+            startedIssue = state.startedIssue.afterTimeEdit(started != null),
+            completedIssue = state.completedIssue.afterTimeEdit(completed != null),
             command = state.command.dropOverlap(),
             draftVersion = state.draftVersion + 1,
         )

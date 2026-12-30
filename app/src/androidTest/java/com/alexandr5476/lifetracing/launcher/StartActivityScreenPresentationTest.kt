@@ -206,12 +206,23 @@ class StartActivityScreenPresentationTest {
         var state by mutableStateOf(homeState(recent = listOf(trackable("Sequence", sequence = true))))
         composeTestRule.setContent { LifeTracingTheme { StartActivityScreen(state, actions::add, interaction) } }
 
+        fun fieldError(tag: String): String {
+            val input = composeTestRule.onLazyNode(hasTestTag(tag)).assertIsDisplayed()
+            val message = input.fetchSemanticsNode().config[SemanticsProperties.Error]
+            composeTestRule.onNodeWithText(message, useUnmergedTree = true).assertIsDisplayed()
+            return message
+        }
+
         state = state.copy(oneOff = OneOffDraft())
+        val nameError = fieldError("launcher-one-off-name")
         composeTestRule.onLazyNode(hasTestTag("launcher-one-off-execute")).assertIsNotEnabled()
         state = state.copy(oneOff = OneOffDraft(name = "Run", mode = TimeTrackingMode.TIMER))
-        composeTestRule.onLazyNode(hasTestTag("launcher-one-off-timer")).assertIsDisplayed()
+        val timerError = fieldError("launcher-one-off-timer")
+        assertTrue(nameError != timerError)
+        composeTestRule.onNodeWithText(nameError).assertDoesNotExist()
         composeTestRule.onLazyNode(hasTestTag("launcher-one-off-execute")).assertIsNotEnabled()
         state = state.copy(oneOff = OneOffDraft(name = "Run", mode = TimeTrackingMode.TIMER, timerMinutes = "5"))
+        composeTestRule.onNodeWithText(timerError).assertDoesNotExist()
         composeTestRule.onLazyNode(hasTestTag("launcher-one-off-execute")).assertIsEnabled()
         composeTestRule.onLazyNode(hasTestTag("launcher-one-off-execute")).performClick()
         assertEquals(StartActivityAction.ExecuteOneOff, actions.last())
@@ -639,7 +650,8 @@ class StartActivityScreenPresentationTest {
     fun russianElapsedLabelClearsTheStartPickerOnANarrowPhone() {
         val now = Instant.parse("2026-09-15T09:07:00Z")
         val target = sequenceTarget(LibraryTemplateId.Sequence(SequenceTemplateId("Утренняя зарядка")))
-        val draft = SequenceStartDraft.initial(target, now, ZoneId.of("Europe/Moscow")).withElapsed("7", now)
+        val initial = SequenceStartDraft.initial(target, now, ZoneId.of("Europe/Moscow"))
+        var draft by mutableStateOf(initial.withElapsed("7", now))
         val config =
             Configuration(composeTestRule.activity.resources.configuration).apply {
                 setLocale(Locale.forLanguageTag("ru"))
@@ -670,8 +682,15 @@ class StartActivityScreenPresentationTest {
         val pickerBottom = picker.getUnclippedBoundsInRoot().bottom
         val labelTop = elapsed.getUnclippedBoundsInRoot().top
         assertTrue("Elapsed label $labelTop overlaps start picker ending at $pickerBottom", labelTop >= pickerBottom)
-        composeTestRule.onNodeWithTag("launcher-elapsed").assertTextContains("7")
+        val elapsedInput = composeTestRule.onNodeWithTag("launcher-elapsed").assertTextContains("7")
         composeTestRule.onNodeWithTag("launcher-options-save").assertIsDisplayed()
+        val invalid = initial.withElapsed("-", now)
+        draft = invalid.reviewIssue(invalid.resolve(now, initial.zone), initial.zone)
+        val message = context.getString(R.string.sequence_elapsed_invalid)
+        elapsedInput.assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, message))
+        composeTestRule.onNodeWithText(message, useUnmergedTree = true).revealInViewport().assertIsDisplayed()
+        draft = initial.withElapsed("7", now)
+        composeTestRule.onNodeWithText(message).assertDoesNotExist()
     }
 
     @Test
@@ -703,7 +722,17 @@ class StartActivityScreenPresentationTest {
                 Instant.parse("2026-08-20T10:00:00Z"),
             )
         val draft = template.initialStartOptions(Instant.parse("2026-08-20T10:00:00Z"), ZoneOffset.UTC)
+        val future = draft.copy(startedText = "2026-08-20T10:01")
+        val invalid = future.validate(Instant.parse("2026-08-20T10:00:00Z"), ZoneOffset.UTC)
+        val reviewed = future.reviewIssue(invalid as StartOptionsValidation.Invalid) { ZoneOffset.UTC }
+        state = state.copy(options = LauncherLoad.Content(reviewed))
+        val message = text(R.string.launcher_options_future_start)
+        composeTestRule.onNodeWithTag("launcher-options-start").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.Error, message),
+        )
+        composeTestRule.onNodeWithText(message, useUnmergedTree = true).assertIsDisplayed()
         state = state.copy(options = LauncherLoad.Content(draft.copy(issue = StartOptionsIssue.EXPIRED_FINISH)))
+        composeTestRule.onNodeWithText(message).assertDoesNotExist()
         composeTestRule.onNodeWithTag("launcher-options-save").assertIsDisplayed().assertIsEnabled()
         state =
             state.copy(
@@ -1091,6 +1120,15 @@ class StartActivityScreenPresentationTest {
                         ),
                     ),
             )
+        val typed = (state.options as LauncherLoad.Content).value
+        val invalid = typed.validate(now.plusSeconds(1), ZoneOffset.UTC) as StartOptionsValidation.Invalid
+        assertEquals(StartOptionsIssue.INVALID_NUMBER, invalid.issue)
+        state = state.copy(options = LauncherLoad.Content(typed.reviewIssue(invalid) { ZoneOffset.UTC }))
+        composeTestRule
+            .onNodeWithText(
+                text(R.string.field_invalid_number),
+                useUnmergedTree = true,
+            ).assertExists()
         val numberLabel = fields[0].name
         composeTestRule
             .onLazyNode(hasText(numberLabel) and hasSetTextAction())

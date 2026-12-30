@@ -613,9 +613,13 @@ class ExpandedLiveSequenceScreenTest {
             expanded.occurrences[1]
                 .activity.fields
                 .single()
-        composeRule
-            .onLazyNode(hasTestTag("expanded-sequence-current-value-${field.id.value}"))
-            .performTextReplacement("invalid")
+        val number = composeRule.onLazyNode(hasTestTag("expanded-sequence-current-value-${field.id.value}"))
+        number.performTextReplacement("invalid")
+        val error = string(R.string.field_invalid_number)
+        number.assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, error))
+        val description = number.fetchSemanticsNode().config[SemanticsProperties.ContentDescription]
+        assertTrue(description.none { it.contains(string(R.string.field_missing)) })
+        composeRule.onNodeWithText(error, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onLazyNode(hasText(string(R.string.daily_complete_step))).assertIsNotEnabled()
         composeRule
             .onLazyNode(hasText(string(R.string.expanded_sequence_save_values)))

@@ -27,6 +27,7 @@ import com.alexandr5476.lifetracing.domain.WallClock
 import com.alexandr5476.lifetracing.launcher.LauncherCommit
 import com.alexandr5476.lifetracing.launcher.PreflightHandle
 import com.alexandr5476.lifetracing.launcher.PreflightScheduler
+import com.alexandr5476.lifetracing.launcher.StartOptionsIssue
 import com.alexandr5476.lifetracing.matches
 import com.alexandr5476.lifetracing.routeIdentity
 import kotlinx.coroutines.CompletableDeferred
@@ -87,7 +88,7 @@ class PlanExecutionRouteSessionTest {
             changing.editCompleted("2026-09-14T10:00")
             zone = ZoneOffset.ofHours(2)
             changing.submitTimeEntry(frozen)
-            assertEquals(PlanTimeEntryIssue.ZONE_CHANGED, changing.timeDraft?.issue)
+            assertEquals(StartOptionsIssue.ZONE_CHANGED, changing.timeDraft?.issue)
             changing.reviewDeviceZone()
             assertEquals(zone, changing.timeDraft?.zoneId)
             assertEquals("2026-09-14T10:00", changing.timeDraft?.completedText)
@@ -136,7 +137,7 @@ class PlanExecutionRouteSessionTest {
             session.reviewDeviceZone()
             assertEquals(ZoneId.of("Europe/Berlin"), session.timeDraft?.zoneId)
             session.submitTimeEntry(frozen)
-            assertEquals(PlanTimeEntryIssue.AMBIGUOUS_END, session.timeDraft?.issue)
+            assertEquals(StartOptionsIssue.AMBIGUOUS_END, session.timeDraft?.issue)
             assertTrue(commands.isEmpty())
             session.selectCompletedOffset(ZoneOffset.ofHours(2))
             session.submitTimeEntry(frozen)
@@ -164,10 +165,10 @@ class PlanExecutionRouteSessionTest {
             session.openTimeEntry(frozen)
             session.editCompleted("2026-03-29T02:30")
             session.submitTimeEntry(frozen)
-            assertEquals(PlanTimeEntryIssue.NONEXISTENT_TIME, session.timeDraft?.issue)
+            assertEquals(StartOptionsIssue.NONEXISTENT_END, session.timeDraft?.issue)
             session.editCompleted("2026-10-25T02:30")
             session.submitTimeEntry(frozen)
-            assertEquals(PlanTimeEntryIssue.AMBIGUOUS_END, session.timeDraft?.issue)
+            assertEquals(StartOptionsIssue.AMBIGUOUS_END, session.timeDraft?.issue)
             assertEquals(PlanExecutionCommandState.Idle, controller.state.value.command)
             controller.close()
         }
@@ -433,11 +434,13 @@ class PlanExecutionRouteSessionTest {
             session.editNumber(frozen.fields.single { it.isMainValue }, "-1.25")
             val values = session.quickDraft
             for ((start, end, issue) in listOf(
-                Triple("invalid", "", PlanTimeEntryIssue.INVALID_TIME),
-                Triple("2026-09-15T10:01", "", PlanTimeEntryIssue.FUTURE),
-                Triple("2026-09-15T09:55", "2026-09-15T09:50", PlanTimeEntryIssue.REVERSED),
-                Triple("2026-09-15T09:50", "", PlanTimeEntryIssue.EXPIRED_FINISH),
-                Triple("2026-09-15T09:49", "", PlanTimeEntryIssue.EXPIRED_FINISH),
+                Triple("invalid", "", StartOptionsIssue.INVALID_START),
+                Triple("2026-09-15T10:01", "", StartOptionsIssue.FUTURE_START),
+                Triple("2026-09-15T09:55", "invalid", StartOptionsIssue.INVALID_END),
+                Triple("2026-09-15T09:55", "2026-09-15T10:01", StartOptionsIssue.FUTURE_END),
+                Triple("2026-09-15T09:55", "2026-09-15T09:50", StartOptionsIssue.REVERSED_INTERVAL),
+                Triple("2026-09-15T09:50", "", StartOptionsIssue.EXPIRED_FINISH),
+                Triple("2026-09-15T09:49", "", StartOptionsIssue.EXPIRED_FINISH),
             )) {
                 session.editStarted(start)
                 session.editCompleted(end)
@@ -447,6 +450,44 @@ class PlanExecutionRouteSessionTest {
                 assertEquals(PlanExecutionCommandState.Idle, controller.state.value.command)
             }
             controller.close()
+        }
+
+    @Test
+    fun uneditedPlanLocalTimeKeepsTheCapturedSideOfAFoldAndHiddenMilliseconds() =
+        runBlocking {
+            val zone = ZoneId.of("Europe/Berlin")
+            val captured = Instant.parse("2025-10-26T01:30:27.345Z")
+            for (mode in listOf(TimeTrackingMode.STOPWATCH, TimeTrackingMode.NO_LIVE_TRACKING)) {
+                val frozen = snapshot(emptyList()).copy(timeTrackingMode = mode)
+                val action = focused(frozen)
+                val commands = mutableListOf<PlanExecutionDurableCommand>()
+                val timed = mode != TimeTrackingMode.NO_LIVE_TRACKING
+                val controller =
+                    controller(this, action, { zone }) {
+                        commands += it
+                        LauncherCommit.Activity(ActivityExecutionId("saved"), timed)
+                    }
+                try {
+                    withTimeout(2_000) { controller.state.first { it.prepared is PlanExecutionLoad.Content } }
+                    val session =
+                        PlanExecutionRouteSession(
+                            action.identity,
+                            PlanExecutionOrigin.PLAN,
+                            controller,
+                            now = { captured },
+                            deviceZone = { zone },
+                        )
+                    session.openTimeEntry(frozen)
+                    session.submitTimeEntry(frozen)
+                    assertNull(session.timeDraft?.issue)
+                    withTimeout(2_000) { controller.state.first { it.command is PlanExecutionCommandState.Committed } }
+                    val request = requireNotNull(commands.single().timeEntry)
+                    assertEquals(captured.takeIf { timed }, request.startedAt)
+                    assertEquals(captured.takeUnless { timed }, request.completedAt)
+                } finally {
+                    controller.close()
+                }
+            }
         }
 
     @Test

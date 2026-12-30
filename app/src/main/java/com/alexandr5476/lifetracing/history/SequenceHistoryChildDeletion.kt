@@ -22,14 +22,13 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.SequenceChildHistoryDeletionCommand
 import com.alexandr5476.lifetracing.domain.SequenceHistoryDetail
 import com.alexandr5476.lifetracing.domain.SequenceHistoryOccurrence
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.ScreenHeading
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
 import com.alexandr5476.lifetracing.ui.components.readingFocus
@@ -108,7 +107,7 @@ internal fun SequenceChildDeletionConfirmation(
         }
         state.issue?.let { SequenceMutationIssue(it) }
         if (state.isMutating) {
-            Text(stringResource(R.string.history_deleting), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            FeedbackLabel(stringResource(R.string.history_deleting))
         }
         // Separate native nodes from the entry action and from every other review stage.
         FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {

@@ -69,12 +69,39 @@ class StartOptionsTest {
     }
 
     @Test
-    fun openingDuringRepeatedHourStillRequiresExplicitOffsetChoice() {
-        val firstOccurrence = Instant.parse("2026-10-25T00:30:00Z")
-        val draft = template().initialStartOptions(firstOccurrence, berlin)
-        assertEquals(null, draft.startedOffset)
-        val unresolved = draft.validate(firstOccurrence.plusSeconds(60), berlin) as StartOptionsValidation.Invalid
-        assertEquals(StartOptionsIssue.AMBIGUOUS_START, unresolved.issue)
+    fun openingDuringRepeatedHourKeepsBothKnownInstantsButAnEditedClockRequiresAnExplicitOffset() {
+        val occurrences = listOf("00:30", "01:30").map { Instant.parse("2026-10-25T$it:00.327Z") }
+        for (instant in occurrences) {
+            val draft = template().initialStartOptions(instant, berlin)
+            val offset = berlin.rules.getOffset(instant)
+            assertEquals(offset, draft.startedOffset)
+            assertEquals(2, draft.startedOffsets.size)
+            val unchanged = draft.validate(now, berlin) as StartOptionsValidation.Valid
+            assertEquals(instant, unchanged.proposal.startedAt)
+            assertEquals(draft, draft.withStart(draft.startedText))
+            val edited = draft.withStart("2026-10-25T02:31")
+            assertEquals(null, edited.startedOffset)
+            assertEquals(draft.startedOffsets, edited.startedOffsets)
+            val unresolved = edited.validate(now, berlin) as StartOptionsValidation.Invalid
+            assertEquals(StartOptionsIssue.AMBIGUOUS_START, unresolved.issue)
+            assertEquals(draft.startedOffsets, unresolved.offsets)
+
+            val mark =
+                template()
+                    .copy(timeTrackingMode = TimeTrackingMode.NO_LIVE_TRACKING)
+                    .initialStartOptions(instant, berlin)
+            assertEquals(offset, mark.completedOffset)
+            assertEquals(draft.startedOffsets, mark.completedOffsets)
+            val proposal = (mark.validate(now, berlin) as StartOptionsValidation.Valid).proposal
+            assertEquals(instant, proposal.completedAt)
+            assertEquals(null, proposal.startedAt)
+            assertEquals(mark, mark.withEnd(mark.completedText))
+            val changed = mark.withEnd("2026-10-25T02:31")
+            assertEquals(null, changed.completedOffset)
+            val invalid = changed.validate(now, berlin) as StartOptionsValidation.Invalid
+            assertEquals(StartOptionsIssue.AMBIGUOUS_END, invalid.issue)
+            assertEquals(mark.completedOffsets, changed.completedOffsets)
+        }
     }
 
     @Test

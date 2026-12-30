@@ -7,10 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -30,10 +27,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.isTraversalGroup
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import com.alexandr5476.lifetracing.R
@@ -42,32 +36,30 @@ import com.alexandr5476.lifetracing.domain.ActivitySnapshotField
 import com.alexandr5476.lifetracing.domain.FocusedPlanAction
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanTarget
-import com.alexandr5476.lifetracing.domain.TimeTrackingMode
-import com.alexandr5476.lifetracing.history.HistoricalLocalDateTimeResolution
-import com.alexandr5476.lifetracing.history.resolveHistoricalLocalDateTime
+import com.alexandr5476.lifetracing.launcher.LaunchTimeInputs
 import com.alexandr5476.lifetracing.launcher.LauncherCommit
+import com.alexandr5476.lifetracing.launcher.MomentActions
+import com.alexandr5476.lifetracing.launcher.OptionInput
 import com.alexandr5476.lifetracing.launcher.PreflightCard
 import com.alexandr5476.lifetracing.launcher.SequenceStartInputs
+import com.alexandr5476.lifetracing.launcher.StartOptionsIssue
+import com.alexandr5476.lifetracing.launcher.messageAt
 import com.alexandr5476.lifetracing.ui.HistoricalRange
 import com.alexandr5476.lifetracing.ui.components.CatalogTap
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.FieldEdits
 import com.alexandr5476.lifetracing.ui.components.ItemHeading
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
-import com.alexandr5476.lifetracing.ui.components.OffsetChoices
-import com.alexandr5476.lifetracing.ui.components.OffsetTarget
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
 import com.alexandr5476.lifetracing.ui.components.ScreenHeading
 import com.alexandr5476.lifetracing.ui.components.SectionHeading
 import com.alexandr5476.lifetracing.ui.components.SnapshotInput
 import com.alexandr5476.lifetracing.ui.components.SnapshotValueEditor
 import com.alexandr5476.lifetracing.ui.components.StartOptionsButton
-import com.alexandr5476.lifetracing.ui.components.TemporalInput
-import com.alexandr5476.lifetracing.ui.components.TimeEntryZone
 import com.alexandr5476.lifetracing.ui.components.readingFocus
 import com.alexandr5476.lifetracing.ui.theme.spacing
-import java.time.ZoneOffset
 
 @Composable
 internal fun PlanExecutionRoute(
@@ -141,7 +133,7 @@ internal fun PlanExecutionScreen(
                         if (state.command !=
                             PlanExecutionCommandState.Stale
                         ) {
-                            StatusText(stringResource(R.string.plan_execution_loading))
+                            FeedbackLabel(stringResource(R.string.plan_execution_loading))
                         }
                     is PlanExecutionLoad.Failure ->
                         FailureCard(R.string.plan_execution_load_failed) {
@@ -245,7 +237,7 @@ private fun SequencePlanStart(
         session::chooseSequenceOffset,
     )
     if (command == PlanExecutionCommandState.ZoneChanged) {
-        StatusText(stringResource(R.string.plan_time_entry_zone_changed))
+        FeedbackLabel(stringResource(R.string.launcher_options_zone_changed), error = true)
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
         LifeTracingPrimaryButton(
@@ -332,7 +324,6 @@ private fun PlanValuesEditor(
             val valueState =
                 stringResource(
                     when {
-                        field.id in draft.invalid -> R.string.plan_time_entry_invalid_number
                         value == null -> R.string.field_missing
                         field.id !in draft.changed -> R.string.launcher_value_default
                         else -> R.string.launcher_value_edited
@@ -347,7 +338,10 @@ private fun PlanValuesEditor(
                     choose = { session.editCategory(field, it) },
                     clear = { session.markMissing(field) },
                 ),
-                modifier = Modifier.testTag("plan-value-${field.id.value}").semantics { stateDescription = valueState },
+                modifier =
+                    Modifier.testTag("plan-value-${field.id.value}").semantics {
+                        if (!input.invalid) stateDescription = valueState
+                    },
                 clearModifier = Modifier.testTag("plan-missing-${field.id.value}"),
             )
         }
@@ -367,66 +361,18 @@ private fun TimeEntryEditor(
             command is PlanExecutionCommandState.Conflict ||
             command == PlanExecutionCommandState.ExpiredFinish ||
             command == PlanExecutionCommandState.ZoneChanged
-    val firstFocus = remember(session) { FocusRequester() }
-    val firstInView = remember(session) { BringIntoViewRequester() }
-    LaunchedEffect(Unit) {
-        firstInView.bringIntoView()
-        firstFocus.requestFocus()
-    }
     SectionHeading(stringResource(R.string.plan_time_entry_title))
-    TimeEntryZone(draft.zoneId)
-    if (snapshot.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING) {
-        TemporalInput(
-            value = draft.startedText,
-            onValueChange = session::editStarted,
-            enabled = editable,
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .focusRequester(
-                        firstFocus,
-                    ).bringIntoViewRequester(firstInView)
-                    .testTag("plan-time-start"),
-            label = { Text(stringResource(R.string.plan_time_entry_start)) },
-            zone = draft.zoneId,
-        )
-        TimeOffsetChoices(draft.startedText, draft.zoneId, draft.startedOffset, editable, true, session)
-    }
-    TemporalInput(
-        value = draft.completedText,
-        onValueChange = session::editCompleted,
-        enabled = editable,
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .then(
-                    if (snapshot.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) {
-                        Modifier.focusRequester(firstFocus).bringIntoViewRequester(firstInView)
-                    } else {
-                        Modifier
-                    },
-                ).testTag("plan-time-end"),
-        label = {
-            Text(
-                stringResource(
-                    if (snapshot.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) {
-                        R.string.plan_time_entry_completion
-                    } else {
-                        R.string.plan_time_entry_optional_end
-                    },
-                ),
-            )
-        },
-        zone = draft.zoneId,
-        optional = snapshot.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING,
+    LaunchTimeInputs(
+        draft.launchTimes(snapshot.timeTrackingMode),
+        editable,
+        start = MomentActions(session::editStarted, session::selectStartedOffset),
+        end = MomentActions(session::editCompleted, session::selectCompletedOffset),
+        tagPrefix = "plan-time",
     )
-    if (draft.completedText.isNotBlank()) {
-        TimeOffsetChoices(draft.completedText, draft.zoneId, draft.completedOffset, editable, false, session)
-    }
     TimeEntryIssueMessage(draft, command, session, editable)
     session.quickDraft?.let { PlanValuesEditor(snapshot, it, session, editable) }
     if (command is PlanExecutionCommandState.Overlap) {
-        StatusText(
+        FeedbackLabel(
             stringResource(
                 R.string.plan_execution_overlap_interval,
                 HistoricalRange(
@@ -454,26 +400,6 @@ private fun TimeEntryEditor(
 }
 
 @Composable
-private fun TimeOffsetChoices(
-    text: String,
-    zone: java.time.ZoneId,
-    selected: ZoneOffset?,
-    enabled: Boolean,
-    started: Boolean,
-    session: PlanExecutionRouteSession,
-) {
-    val resolution = resolveHistoricalLocalDateTime(text, zone, null)
-    val offsets = (resolution as? HistoricalLocalDateTimeResolution.Ambiguous)?.offsets ?: return
-    val context = stringResource(if (started) R.string.plan_time_entry_start else R.string.plan_time_entry_completion)
-    Text(stringResource(R.string.plan_execution_offset_prompt, context))
-    OffsetChoices(context, offsets, selected, enabled) { index, offset, _ ->
-        OffsetTarget(Modifier.testTag("plan-time-${if (started) "start" else "end"}-offset-$index")) {
-            if (started) session.selectStartedOffset(offset) else session.selectCompletedOffset(offset)
-        }
-    }
-}
-
-@Composable
 private fun TimeEntryIssueMessage(
     draft: PlanTimeEntryDraft,
     command: PlanExecutionCommandState,
@@ -481,30 +407,15 @@ private fun TimeEntryIssueMessage(
     editable: Boolean,
 ) {
     val issue =
-        draft.issue ?: if (command == PlanExecutionCommandState.ZoneChanged) PlanTimeEntryIssue.ZONE_CHANGED else null
-    issue?.let {
-        StatusText(stringResource(it.label()))
-        if (it == PlanTimeEntryIssue.ZONE_CHANGED) {
-            LifeTracingSecondaryButton(
-                onClick = session::reviewDeviceZone,
-                enabled = editable,
-            ) { Text(stringResource(R.string.plan_time_entry_review_zone)) }
-        }
+        draft.issue ?: if (command == PlanExecutionCommandState.ZoneChanged) StartOptionsIssue.ZONE_CHANGED else null
+    issue.messageAt(OptionInput.FORM)?.let { FeedbackLabel(it, error = true) }
+    if (issue == StartOptionsIssue.ZONE_CHANGED) {
+        LifeTracingSecondaryButton(
+            onClick = session::reviewDeviceZone,
+            enabled = editable,
+        ) { Text(stringResource(R.string.plan_time_entry_review_zone)) }
     }
 }
-
-private fun PlanTimeEntryIssue.label(): Int =
-    when (this) {
-        PlanTimeEntryIssue.INVALID_TIME -> R.string.plan_time_entry_invalid
-        PlanTimeEntryIssue.NONEXISTENT_TIME -> R.string.plan_time_entry_nonexistent
-        PlanTimeEntryIssue.AMBIGUOUS_START -> R.string.plan_execution_ambiguous_start
-        PlanTimeEntryIssue.AMBIGUOUS_END -> R.string.plan_execution_ambiguous_end
-        PlanTimeEntryIssue.FUTURE -> R.string.plan_time_entry_future
-        PlanTimeEntryIssue.REVERSED -> R.string.plan_time_entry_reversed
-        PlanTimeEntryIssue.EXPIRED_FINISH -> R.string.plan_time_entry_expired_finish
-        PlanTimeEntryIssue.ZONE_CHANGED -> R.string.plan_time_entry_zone_changed
-        PlanTimeEntryIssue.INVALID_NUMBER -> R.string.plan_time_entry_invalid_number
-    }
 
 @Composable
 private fun CommandContent(
@@ -533,17 +444,12 @@ private fun CommandContent(
                 R.string.plan_execution_rejected,
                 action = controller::retryPreparation,
             )
-        PlanExecutionCommandState.ExpiredFinish -> MessageCard(R.string.plan_time_entry_expired_finish)
+        PlanExecutionCommandState.ExpiredFinish -> MessageCard(R.string.launcher_options_expired_finish)
         PlanExecutionCommandState.ZoneChanged -> Unit
         is PlanExecutionCommandState.Committed -> MessageCard(R.string.plan_execution_committed)
         is PlanExecutionCommandState.CommittedCoordinationFailure ->
             MessageCard(R.string.plan_execution_committed_coordination)
     }
-}
-
-@Composable
-private fun StatusText(message: String) {
-    Text(message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
 @Composable
@@ -566,7 +472,7 @@ private fun MessageCard(
             Modifier.padding(MaterialTheme.spacing.medium),
             verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
         ) {
-            StatusText(stringResource(message, *formatArgs))
+            FeedbackLabel(stringResource(message, *formatArgs))
             content()
         }
     }

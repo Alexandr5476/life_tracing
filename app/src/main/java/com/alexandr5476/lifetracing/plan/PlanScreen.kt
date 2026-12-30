@@ -55,6 +55,7 @@ import com.alexandr5476.lifetracing.ui.components.AddIconButton
 import com.alexandr5476.lifetracing.ui.components.CalendarDay
 import com.alexandr5476.lifetracing.ui.components.CalendarText
 import com.alexandr5476.lifetracing.ui.components.CalendarWeek
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
@@ -131,20 +132,12 @@ fun PlanScreen(
                         }
                         is PlanLoad.Content -> WeekContent(load.value, state.isMutating, onAction, onExecute)
                     }
-                    if (state.isMutating) Text(stringResource(R.string.plan_lifecycle_pending), Modifier.planFeedback())
+                    if (state.isMutating) FeedbackLabel(stringResource(R.string.plan_lifecycle_pending))
                     state.mutationFailure?.let {
-                        Text(
-                            it.label(),
-                            Modifier.planFeedback(),
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                        FeedbackLabel(it.label(), error = true)
                     }
                     if (state.recoveryFailure != null && state.week !is PlanLoad.Failure && !state.cancelledOpen) {
-                        Text(
-                            state.recoveryFailure.label(),
-                            Modifier.planFeedback(),
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                        FeedbackLabel(state.recoveryFailure.label(), error = true)
                         LifeTracingTextButton(onClick = {
                             onAction(PlanAction.Refresh)
                         }, modifier = planCalendarFocusTarget()) { Text(stringResource(R.string.plan_retry)) }

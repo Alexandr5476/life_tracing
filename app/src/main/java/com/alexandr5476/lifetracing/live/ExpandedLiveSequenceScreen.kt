@@ -45,11 +45,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -82,6 +80,7 @@ import com.alexandr5476.lifetracing.ui.DurationMetric
 import com.alexandr5476.lifetracing.ui.components.CatalogTap
 import com.alexandr5476.lifetracing.ui.components.CompletedContent
 import com.alexandr5476.lifetracing.ui.components.ConfirmationReview
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.FieldEdits
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
@@ -318,7 +317,7 @@ private fun SequenceRecoveryContent(
             .padding(MaterialTheme.spacing.xLarge),
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
     ) {
-        FeedbackText(
+        FeedbackLabel(
             if (state.stale) {
                 stringResource(R.string.expanded_sequence_stale)
             } else if (state.readFailure != null) {
@@ -884,7 +883,8 @@ private fun CurrentValueEditor(
             ),
             modifier = target,
             clearModifier = Modifier.testTag("expanded-sequence-current-missing-${field.id.value}"),
-            labelDescription = field.valueDescription(label, field.valueText(input.value)),
+            labelDescription =
+                field.valueDescription(label, if (input.invalid) input.text else field.valueText(input.value)),
         )
     }
     if (row.activity.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING && row.activity.fields.isNotEmpty()) {
@@ -1190,7 +1190,7 @@ private fun modeLabel(mode: TimeTrackingMode): String =
 
 @Composable
 internal fun CommandFailure(failure: ExpandedSequenceFailure) {
-    Text(
+    FeedbackLabel(
         text =
             stringResource(
                 when (failure) {
@@ -1199,21 +1199,9 @@ internal fun CommandFailure(failure: ExpandedSequenceFailure) {
                     is ExpandedSequenceFailure.Coordination -> R.string.expanded_sequence_coordination_failed
                 },
             ),
-        color = MaterialTheme.colorScheme.error,
-        modifier =
-            Modifier
-                .padding(
-                    horizontal = MaterialTheme.spacing.xLarge,
-                ).semantics { liveRegion = LiveRegionMode.Polite },
+        error = true,
+        modifier = Modifier.padding(horizontal = MaterialTheme.spacing.xLarge),
     )
-}
-
-@Composable
-private fun FeedbackText(
-    text: String,
-    modifier: Modifier = Modifier,
-) {
-    Text(text, modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
 @Composable
@@ -1241,7 +1229,7 @@ private fun RouteFeedback(
     val callbacks = rememberComposedActions()
     val message = state.feedbackMessage ?: return
     Column(Modifier.padding(horizontal = MaterialTheme.spacing.xLarge)) {
-        FeedbackText(stringResource(message))
+        FeedbackLabel(stringResource(message))
         if (state.readFailure != null) {
             LifeTracingTextButton(onClick = callbacks.wrap(controller::refresh), enabled = !state.loading) {
                 Text(stringResource(R.string.expanded_sequence_retry))

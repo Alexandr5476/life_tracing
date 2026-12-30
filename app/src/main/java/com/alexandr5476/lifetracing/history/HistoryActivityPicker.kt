@@ -4,8 +4,6 @@ package com.alexandr5476.lifetracing.history
 
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,9 +18,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.CatalogLocation
 import com.alexandr5476.lifetracing.domain.CatalogPage
@@ -30,6 +25,7 @@ import com.alexandr5476.lifetracing.domain.FolderId
 import com.alexandr5476.lifetracing.domain.ReadCatalog
 import com.alexandr5476.lifetracing.ui.components.ActivityCatalog
 import com.alexandr5476.lifetracing.ui.components.CatalogTap
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
 import com.alexandr5476.lifetracing.ui.components.PickerBackHandler
@@ -166,11 +162,7 @@ private fun HistoryPickerStatus(
     LaunchedEffect(issue) {
         if (issue != null) target.bringIntoView()
     }
-    Text(
-        stringResource(message),
-        Modifier.bringIntoViewRequester(target).semantics { liveRegion = LiveRegionMode.Polite },
-        color = if (issue == null) LocalContentColor.current else MaterialTheme.colorScheme.error,
-    )
+    FeedbackLabel(stringResource(message), Modifier.bringIntoViewRequester(target), error = issue != null)
     if (catalog.failed) {
         LifeTracingTextButton(onClick = retry) { Text(stringResource(R.string.history_retry)) }
     }

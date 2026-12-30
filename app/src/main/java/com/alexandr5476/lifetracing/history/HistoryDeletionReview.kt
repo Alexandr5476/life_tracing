@@ -15,9 +15,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
@@ -25,9 +23,11 @@ import com.alexandr5476.lifetracing.domain.CompletedHistoryRoot
 import com.alexandr5476.lifetracing.domain.CompletedSequenceHistoryRoot
 import com.alexandr5476.lifetracing.ui.HistoricalRange
 import com.alexandr5476.lifetracing.ui.components.ConfirmationReview
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.RecordDialog
 import com.alexandr5476.lifetracing.ui.components.TextActionStyle
+import com.alexandr5476.lifetracing.ui.components.announceStatus
 import com.alexandr5476.lifetracing.ui.describedByParent
 
 private val CompletedHistoryRoot.deleteTag: String
@@ -78,12 +78,8 @@ internal fun HistoryDeletionDialog(
         content = {
             when (progress) {
                 DeleteProgress.SAVING ->
-                    Text(
+                    FeedbackLabel(
                         stringResource(R.string.history_deleting),
-                        Modifier.semantics {
-                            liveRegion =
-                                LiveRegionMode.Polite
-                        },
                     )
                 DeleteProgress.RETRY -> MutationIssue(ActivityHistoryMutationIssue.DELETE_FAILURE)
                 DeleteProgress.READY -> Unit
@@ -138,7 +134,7 @@ private fun HistoryDeletionReview(
         }
     ConfirmationReview(
         subject = root.title,
-        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        modifier = Modifier.semantics { announceStatus() },
         detail = deletionTime(root),
     ) {
         if (completedSteps > 0) {

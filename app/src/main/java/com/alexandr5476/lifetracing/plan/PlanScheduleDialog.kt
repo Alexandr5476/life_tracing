@@ -35,14 +35,13 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.PlanTarget
 import com.alexandr5476.lifetracing.domain.PlanTrackableKind
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
@@ -89,8 +88,6 @@ private fun Modifier.scheduleTabTraversal(): Modifier {
         }
     }
 }
-
-internal fun Modifier.planFeedback(): Modifier = semantics { liveRegion = LiveRegionMode.Polite }
 
 /** The supplied form is a presentation of controller authority, including callback ownership. */
 @Composable
@@ -166,15 +163,15 @@ internal fun PlanScheduleDialog(
                     zone = form.schedulingZoneId,
                     label = { Text(stringResource(R.string.plan_date)) },
                 )
+                val timeError =
+                    form.error
+                        ?.takeIf {
+                            form.kind == PlanScheduleKind.EXACT_DAY &&
+                                dateError == null &&
+                                it != PlanMessage.ZONE_CHANGED
+                        }?.label()
                 if (form.kind == PlanScheduleKind.EXACT_DAY) {
                     TimeEntryZone(form.schedulingZoneId)
-                    val timeError =
-                        form.error
-                            .takeIf {
-                                it != PlanMessage.INVALID_DATE &&
-                                    it != PlanMessage.INVALID_SCHEDULE &&
-                                    it != PlanMessage.ZONE_CHANGED
-                            }?.label()
                     TemporalInput(
                         form.time,
                         { onAction(PlanAction.ChangeScheduleTime(it, form.formId)) },
@@ -203,14 +200,10 @@ internal fun PlanScheduleDialog(
                         ) { Text(stringResource(R.string.plan_review_current_zone)) }
                     }
                 }
-                form.error?.let {
-                    Text(
-                        it.label(),
-                        Modifier.planFeedback().semantics { testTag = "plan-schedule-error" },
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                form.error?.takeIf { dateError == null && timeError == null }?.let {
+                    FeedbackLabel(it.label(), Modifier.semantics { testTag = "plan-schedule-error" }, error = true)
                 }
-                if (isMutating) Text(stringResource(R.string.plan_execution_committing), Modifier.planFeedback())
+                if (isMutating) FeedbackLabel(stringResource(R.string.plan_execution_committing))
             }
         },
         confirmButton = {

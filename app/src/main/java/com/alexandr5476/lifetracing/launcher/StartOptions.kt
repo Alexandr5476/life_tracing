@@ -7,13 +7,12 @@ import com.alexandr5476.lifetracing.domain.ActivityEntryValueOverride
 import com.alexandr5476.lifetracing.domain.ActivityTemplate
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
-import com.alexandr5476.lifetracing.history.HistoricalLocalDateTimeResolution
+import com.alexandr5476.lifetracing.history.HistoricalLocalDateTime
 import com.alexandr5476.lifetracing.history.ManualEntryFieldDraft
 import com.alexandr5476.lifetracing.history.TemplateEntryValueIssue
 import com.alexandr5476.lifetracing.history.TemplateEntryValues
 import com.alexandr5476.lifetracing.history.initialEntryValues
 import com.alexandr5476.lifetracing.history.proposeEntryValues
-import com.alexandr5476.lifetracing.history.resolveHistoricalLocalDateTime
 import com.alexandr5476.lifetracing.history.toHistoricalLocalDateTime
 import java.time.Instant
 import java.time.ZoneId
@@ -54,6 +53,7 @@ data class StartOptionsDraft(
     val draftVersion: Long = 0,
     val stale: Boolean = false,
     val comment: String = template.shortComment.orEmpty(),
+    val issueFieldId: ActivityTemplateFieldId? = null,
 )
 
 data class StartOptionsProposal(
@@ -87,6 +87,7 @@ internal sealed interface StartOptionsValidation {
     data class Invalid(
         val issue: StartOptionsIssue,
         val offsets: List<ZoneOffset> = emptyList(),
+        val fieldId: ActivityTemplateFieldId? = null,
     ) : StartOptionsValidation
 }
 
@@ -97,23 +98,49 @@ internal fun ActivityTemplate.initialStartOptions(
     now: Instant,
     zone: ZoneId,
 ): StartOptionsDraft {
-    val local = now.optionTime(zone)
+    val times = timeTrackingMode.initialLaunchTimes(now, zone)
+    val completion = requireNotNull(times.end)
     return StartOptionsDraft(
         template = this,
         zoneId = zone,
-        startedText = local.text,
-        completedText = if (timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) local.text else "",
-        startedOffset = local.selectedOffset.takeIf { local.validOffsets.isEmpty() },
-        completedOffset = local.selectedOffset.takeIf { local.validOffsets.isEmpty() },
+        startedText = times.start?.text.orEmpty(),
+        completedText = completion.text,
+        startedOffset = times.start?.selectedOffset,
+        completedOffset = completion.selectedOffset,
+        startedOffsets = times.start?.validOffsets.orEmpty(),
+        completedOffsets = completion.validOffsets,
         values = initialEntryValues(),
     )
 }
+
+internal fun StartOptionsDraft.launchTimes() =
+    LaunchTimes(
+        zoneId,
+        HistoricalLocalDateTime(startedText, startedOffset, startedOffsets)
+            .takeUnless { template.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING },
+        HistoricalLocalDateTime(completedText, completedOffset, completedOffsets),
+        issue,
+    )
+
+internal fun StartOptionsDraft.withStart(text: String): StartOptionsDraft =
+    if (text == startedText) {
+        this
+    } else {
+        copy(startedText = text, startedOffset = null, startedOffsets = candidateOffsets(text, zoneId))
+    }
+
+internal fun StartOptionsDraft.withEnd(text: String): StartOptionsDraft =
+    if (text == completedText) {
+        this
+    } else {
+        copy(completedText = text, completedOffset = null, completedOffsets = candidateOffsets(text, zoneId))
+    }
 
 internal fun StartOptionsDraft.reviewIssue(
     invalid: StartOptionsValidation.Invalid,
     currentZone: () -> ZoneId,
 ): StartOptionsDraft {
-    val marked = copy(issue = invalid.issue)
+    val marked = copy(issue = invalid.issue, issueFieldId = invalid.fieldId)
     return when (invalid.issue) {
         StartOptionsIssue.ZONE_CHANGED ->
             marked.copy(
@@ -138,48 +165,11 @@ internal fun StartOptionsDraft.validate(
 ): StartOptionsValidation {
     if (zoneId != zone) return StartOptionsValidation.Invalid(StartOptionsIssue.ZONE_CHANGED)
 
-    fun resolve(
-        text: String,
-        offset: ZoneOffset?,
-        start: Boolean,
-    ): Pair<Instant?, StartOptionsValidation.Invalid?> =
-        when (val result = resolveHistoricalLocalDateTime(text, zone, offset, allowClockPrecision = true)) {
-            is HistoricalLocalDateTimeResolution.Resolved -> result.instant to null
-            HistoricalLocalDateTimeResolution.Invalid ->
-                null to
-                    StartOptionsValidation.Invalid(
-                        if (start) StartOptionsIssue.INVALID_START else StartOptionsIssue.INVALID_END,
-                    )
-            HistoricalLocalDateTimeResolution.Nonexistent ->
-                null to
-                    StartOptionsValidation.Invalid(
-                        if (start) StartOptionsIssue.NONEXISTENT_START else StartOptionsIssue.NONEXISTENT_END,
-                    )
-            is HistoricalLocalDateTimeResolution.Ambiguous ->
-                null to
-                    StartOptionsValidation.Invalid(
-                        if (start) StartOptionsIssue.AMBIGUOUS_START else StartOptionsIssue.AMBIGUOUS_END,
-                        result.offsets,
-                    )
+    val (startedAt, completedAt) =
+        when (val times = launchTimes().resolve(commandAt, allowImmediateStart = false)) {
+            is LaunchTimeResult.Valid -> times
+            is LaunchTimeResult.Invalid -> return StartOptionsValidation.Invalid(times.issue, times.offsets)
         }
-    val noLive = template.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING
-    val start = if (noLive) null else resolve(startedText, startedOffset, true)
-    start?.second?.let { return it }
-    val completed = if (noLive || completedText.isNotBlank()) resolve(completedText, completedOffset, false) else null
-    completed?.second?.let { return it }
-    val startedAt = start?.first
-    val completedAt = completed?.first
-    if (startedAt != null && (startedAt > commandAt || (completedAt == null && startedAt == commandAt))) {
-        return StartOptionsValidation.Invalid(StartOptionsIssue.FUTURE_START)
-    }
-    if (completedAt != null &&
-        completedAt > commandAt
-    ) {
-        return StartOptionsValidation.Invalid(StartOptionsIssue.FUTURE_END)
-    }
-    if (startedAt != null && completedAt != null && completedAt < startedAt) {
-        return StartOptionsValidation.Invalid(StartOptionsIssue.REVERSED_INTERVAL)
-    }
     val overrides =
         when (val proposed = template.proposeEntryValues(values)) {
             is TemplateEntryValues.Valid -> proposed.values
@@ -189,6 +179,7 @@ internal fun StartOptionsDraft.validate(
                     TemplateEntryValueIssue.INVALID_NUMBER -> StartOptionsIssue.INVALID_NUMBER
                     TemplateEntryValueIssue.INVALID_CATEGORY -> StartOptionsIssue.INVALID_CATEGORY
                 },
+                fieldId = proposed.fieldId.takeUnless { proposed.issue == TemplateEntryValueIssue.MISSING_DRAFT },
             )
         }
     return StartOptionsValidation.Valid(

@@ -21,8 +21,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setText
@@ -32,10 +30,12 @@ import com.alexandr5476.lifetracing.domain.ActivityHistoryDetail
 import com.alexandr5476.lifetracing.domain.ActivityHistoryField
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.ui.HistoricalRange
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.OffsetChoices
 import com.alexandr5476.lifetracing.ui.components.OffsetTarget
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
+import com.alexandr5476.lifetracing.ui.components.ValidationMessage
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.Duration
 import java.time.ZoneOffset
@@ -94,7 +94,9 @@ internal fun ActivityCorrectionEditor(
         }
     }
     if (!state.deleteConfirmation) {
-        state.issue?.let { MutationIssue(it) }
+        val timeError = detail.canEditTime && state.issueEndpoint != null
+        val formError = state.issue?.takeIf { !timeError && state.issueFieldId == null }
+        ValidationMessage(formError?.let { stringResource(it.correctionMessage()) })
         if (state.isMutating) CorrectionStatus(R.string.history_saving)
     }
 }
@@ -211,7 +213,6 @@ private fun CorrectionTimeInput(
         { Text(label) },
         enabled,
         validation = message,
-        supportingText = issue?.let { { MutationIssue(it) } },
         acceptText = input,
         zone = zone,
     )
@@ -224,7 +225,6 @@ private fun CorrectionInput(
     label: String,
     tag: String,
     enabled: Boolean,
-    issue: ActivityHistoryMutationIssue? = null,
     requester: FocusRequester? = null,
 ) {
     val input = LocalActivityCorrectionAdmission.current.input(action)
@@ -238,8 +238,6 @@ private fun CorrectionInput(
             },
         label = label,
         enabled = enabled,
-        isError = issue != null,
-        supportingText = issue?.let { { MutationIssue(it) } },
     )
 }
 
@@ -394,7 +392,7 @@ internal fun CorrectionButton(
 
 @Composable
 private fun CorrectionStatus(resource: Int) {
-    Text(stringResource(resource), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    FeedbackLabel(stringResource(resource))
 }
 
 @Composable

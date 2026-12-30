@@ -24,7 +24,6 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
@@ -147,6 +146,12 @@ class ActivityHistoryCorrectionAccessibilityTest {
         save.assertDoesNotExist()
         discard.assertDoesNotExist()
         input("history-correction-field-number", "invalid")
+        click("history-correction-save")
+        val message = compose.activity.getString(R.string.field_invalid_number)
+        compose.onNodeWithText(message, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("history-correction-field-number").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.Error, message),
+        )
         discard.assertIsEnabled()
         click("history-correction-cancel")
         save.assertDoesNotExist()
@@ -478,7 +483,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
             compose.onNodeWithTag("history-correction-started").revealInViewport().assert(
                 SemanticsMatcher.expectValue(SemanticsProperties.Error, gap),
             )
-            compose.onAllNodesWithText(gap)[0].assertTextFullyVisible()
+            compose.onNodeWithText(gap, useUnmergedTree = true).assertTextFullyVisible()
             compose.onNodeWithTag("history-correction-completed-offset-1").revealInViewport().assertIsSelected()
             compose.onNodeWithTag("history-correction-save").revealInViewport().assertIsEnabled()
             compose.onNodeWithTag("history-correction-cancel").revealInViewport().assertIsEnabled()
@@ -804,6 +809,8 @@ class ActivityHistoryCorrectionAccessibilityTest {
         click("history-correction-save")
         assertEquals(ActivityHistoryMutationIssue.INVALID_CATEGORY, controller.state.value.issue)
         assertEquals(ActivitySnapshotFieldId("category"), controller.state.value.issueFieldId)
+        val message = compose.activity.getString(R.string.manual_history_invalid_category)
+        compose.onNodeWithText(message, useUnmergedTree = true).assertIsDisplayed()
         compose
             .onNodeWithTag(
                 "history-correction-field-category-group",

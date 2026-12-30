@@ -526,14 +526,7 @@ class StartActivityController internal constructor(
             StartActivityAction.CloseOptions -> closeOptions()
             is StartActivityAction.EditOptionComment -> editOptions { it.copy(comment = action.value) }
             is StartActivityAction.EditOptionStart -> editStart(action.text)
-            is StartActivityAction.EditOptionEnd ->
-                editOptions {
-                    if (action.text == it.completedText) {
-                        it
-                    } else {
-                        it.copy(completedText = action.text, completedOffset = null, completedOffsets = emptyList())
-                    }
-                }
+            is StartActivityAction.EditOptionEnd -> editOptions { it.withEnd(action.text) }
             is StartActivityAction.ChooseOptionStartOffset -> chooseStartOffset(action.offset)
             is StartActivityAction.ChooseOptionEndOffset -> editOptions { it.copy(completedOffset = action.offset) }
             is StartActivityAction.EditOptionNumber ->
@@ -979,6 +972,7 @@ class StartActivityController internal constructor(
                         LauncherLoad.Content(
                             transform(draft).copy(
                                 issue = null,
+                                issueFieldId = null,
                                 overlap = null,
                                 draftVersion = draft.draftVersion + 1,
                             ),
@@ -1017,15 +1011,7 @@ class StartActivityController internal constructor(
         if (mutableState.value.sequenceOptions != null) {
             editSequenceOptions { it.withLocal(text) }
         } else {
-            editOptions {
-                if (text ==
-                    it.startedText
-                ) {
-                    it
-                } else {
-                    it.copy(startedText = text, startedOffset = null, startedOffsets = emptyList())
-                }
-            }
+            editOptions { it.withStart(text) }
         }
     }
 

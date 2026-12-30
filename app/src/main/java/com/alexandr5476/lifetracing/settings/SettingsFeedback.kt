@@ -2,18 +2,18 @@
 
 package com.alexandr5476.lifetracing.settings
 
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 
 @Composable
 internal fun SettingsFeedback(
@@ -102,10 +102,11 @@ private fun SettingsStatus(
     tag: String,
     failed: Boolean,
 ) {
-    Text(
+    FeedbackLabel(
         text,
-        modifier = Modifier.testTag(tag).semantics { liveRegion = LiveRegionMode.Polite },
-        color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onBackground,
+        Modifier.testTag(tag),
+        error = failed,
+        style = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onBackground),
     )
 }
 

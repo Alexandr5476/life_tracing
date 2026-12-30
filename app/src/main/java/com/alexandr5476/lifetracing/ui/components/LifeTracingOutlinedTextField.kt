@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.HorizontalAlignmentLine
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.constrainHeight
 import com.alexandr5476.lifetracing.ui.describedByParent
 
@@ -28,28 +30,21 @@ fun LifeTracingOutlinedTextField(
     spokenLabel: String? = label,
     readOnly: Boolean = false,
     enabled: Boolean = true,
-    isError: Boolean = false,
+    errorMessage: String? = null,
     supportingText: @Composable (() -> Unit)? = null,
     singleLine: Boolean = false,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     trailingIcon: @Composable (() -> Unit)? = null,
 ) {
-    val field = remember { BringIntoViewRequester() }
-    val invalid = isError && supportingText != null && enabled && !readOnly
-    val previous = remember { mutableStateOf(invalid) }
-    // Only a newly shown error should move the viewport. Re-entering a lazy list must not pull it back.
-    LaunchedEffect(invalid) {
-        val reveal = invalid && !previous.value
-        previous.value = invalid
-        if (reveal) field.bringIntoView()
-    }
+    val invalid = errorMessage != null
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         modifier =
             (if (label == null) modifier else modifier.reserveLabelSpace())
                 .controlName(spokenLabel)
-                .bringIntoViewRequester(field),
+                .then(if (errorMessage == null) Modifier else Modifier.semantics { this.error(errorMessage) })
+                .revealNewError(invalid && enabled && !readOnly),
         label =
             label?.let {
                 { Text(it, Modifier.publishLabelTop().describedByParent(!spokenLabel.isNullOrBlank())) }
@@ -57,12 +52,33 @@ fun LifeTracingOutlinedTextField(
         keyboardOptions = keyboardOptions,
         readOnly = readOnly,
         enabled = enabled,
-        isError = isError,
+        isError = invalid,
         singleLine = singleLine,
-        supportingText = supportingText,
+        supportingText = errorMessage?.let { { FeedbackLabel(it, error = true) } } ?: supportingText,
         trailingIcon = trailingIcon,
         shape = MaterialTheme.shapes.small,
     )
+}
+
+/** Put a validation error next to its input. Keep this call in the composition while the input is valid. */
+@Composable
+@Suppress("FunctionNaming")
+internal fun ValidationMessage(message: String?) {
+    val target = Modifier.revealNewError(message != null)
+    if (message != null) FeedbackLabel(message, target, error = true)
+}
+
+@Composable
+private fun Modifier.revealNewError(invalid: Boolean): Modifier {
+    val field = remember { BringIntoViewRequester() }
+    val previous = remember { mutableStateOf(invalid) }
+    // Only a newly shown error should move the viewport. Re-entering a lazy list must not pull it back.
+    LaunchedEffect(invalid) {
+        val reveal = invalid && !previous.value
+        previous.value = invalid
+        if (reveal) field.bringIntoView()
+    }
+    return bringIntoViewRequester(field)
 }
 
 // Material's floating label may wrap above its reserved one-line inset. Propagate its actual top

@@ -10,10 +10,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import com.alexandr5476.lifetracing.R
@@ -21,6 +18,7 @@ import com.alexandr5476.lifetracing.domain.ActivityTemplateSourceStatus
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.SequenceNodeId
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 
 @Composable
@@ -67,14 +65,14 @@ internal fun StepSourceActions(
         if (!state.sourceActionsAllowed()) Text(stringResource(sourceActionDisabledReason(state)))
         state.sourceAttempt?.takeIf { it.stepId == stepId }?.let { attempt ->
             val feedback = sourceFeedback(state.save)
-            Text(
+            FeedbackLabel(
                 stringResource(
                     R.string.sequence_source_context,
                     stringResource(sourceOperationLabel(attempt.operation)),
                     context,
                     stringResource(feedback),
                 ),
-                Modifier.semantics { if (visible) liveRegion = LiveRegionMode.Polite },
+                announce = { visible },
             )
         }
         // Preserve the established unavailable-source surface: only Save as New is offered.

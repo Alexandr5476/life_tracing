@@ -363,7 +363,7 @@ class ManualActivityEntryScreenTest {
                 R.string.manual_history_ambiguous_time,
                 R.string.manual_history_future_completion,
                 R.string.manual_history_reversed_interval,
-                R.string.manual_history_invalid_number,
+                R.string.field_invalid_number,
                 R.string.manual_history_invalid_category,
                 R.string.manual_history_template_unavailable,
                 R.string.manual_history_template_stale,

@@ -233,7 +233,15 @@ class SequenceHistoryPresentationTest {
         assertTrue(earlier.fetchSemanticsNode().positionInRoot.y < later.fetchSemanticsNode().positionInRoot.y)
         earlier.performClick()
         compose.onNodeWithTag("timeline-comment").performTextReplacement("First only")
-        compose.onNodeWithTag("timeline-field-frozen-child-field").revealInViewport().performTextReplacement("12")
+        val number = compose.onNodeWithTag("timeline-field-frozen-child-field")
+        val message = compose.activity.getString(R.string.field_invalid_number)
+        number.revealInViewport().performTextReplacement("-")
+        compose.onNodeWithTag("timeline-apply").performClick()
+        number.assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, message))
+        compose.onNodeWithText(message, useUnmergedTree = true).assertIsDisplayed()
+        compose.runOnIdle { assertEquals(SequenceTimelineEdit(), draft.value) }
+        number.revealInViewport().performTextReplacement("12")
+        compose.onNodeWithText(message, useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("timeline-apply").performClick()
         later.performClick()
         compose.onNodeWithTag("timeline-comment").assert(hasText("Frozen child"))
@@ -350,23 +358,32 @@ class SequenceHistoryPresentationTest {
             }
         }
 
-        fun applyStart(instant: Instant) {
+        fun changeStart(instant: Instant) {
             val text =
                 instant
                     .toHistoricalLocalDateTime(
                         requireNotNull(step.child).originalZoneId,
                     ).text
                     .substringBefore('.')
-            compose.onNodeWithTag("history-occurrence-o0").revealInViewport().performClick()
             compose.onNodeWithTag("timeline-start").performSemanticsAction(SemanticsActions.SetText) {
                 assertTrue(it(AnnotatedString(text)))
             }
-            compose.onNodeWithTag("timeline-apply").performClick()
         }
-        applyStart(start.plusSeconds(10))
+        val stepRow = compose.onNodeWithTag("history-occurrence-o0")
+        stepRow.revealInViewport().performClick()
+        changeStart(end.plusSeconds(1))
+        compose.onNodeWithTag("timeline-apply").performClick()
+        val reversed = compose.activity.getString(R.string.manual_history_reversed_interval)
+        compose.onNodeWithText(reversed).revealInViewport().assertIsDisplayed()
+        compose.runOnIdle { assertEquals(SequenceTimelineEdit(), draft.value) }
+        changeStart(start.plusSeconds(10))
+        compose.onNodeWithText(reversed).assertDoesNotExist()
+        compose.onNodeWithTag("timeline-apply").performClick()
         compose.onNodeWithTag("timeline-save").assertIsEnabled()
         compose.onNodeWithTag("history-delete-sequence").assertDoesNotExist()
-        applyStart(start)
+        stepRow.revealInViewport().performClick()
+        changeStart(start)
+        compose.onNodeWithTag("timeline-apply").performClick()
         compose.runOnIdle {
             assertEquals(SequenceTimelineEdit(), draft.value)
             assertEquals(0, writes)
@@ -857,8 +874,23 @@ class SequenceHistoryPresentationTest {
                 )
             }
         }
-        choose("timeline-start", "2026-10-25T04:00")
         choose("timeline-end", "2026-10-25T04:05")
+        choose("timeline-start", "2026-03-29T02:15")
+        compose.onNodeWithTag("timeline-apply").performClick()
+        val gap = compose.activity.getString(R.string.manual_history_nonexistent_time)
+        compose.onNodeWithText(gap, useUnmergedTree = true).revealInViewport().assertIsDisplayed()
+        compose
+            .onNodeWithText(
+                compose.activity.getString(R.string.manual_history_invalid_datetime),
+            ).assertDoesNotExist()
+        compose.onNodeWithTag("timeline-start").assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, gap))
+        choose("timeline-start", "2026-10-25T04:05")
+        compose.onNodeWithTag("timeline-apply").performClick()
+        val reversed = compose.activity.getString(R.string.timeline_invalid_pause)
+        compose.onNodeWithText(reversed).revealInViewport().assertIsDisplayed()
+        compose.runOnIdle { assertEquals(SequenceTimelineEdit(), draft.value) }
+        choose("timeline-start", "2026-10-25T04:00")
+        compose.onNodeWithText(reversed).assertDoesNotExist()
         compose.onNodeWithTag("timeline-apply").performClick()
         val pause = compose.runOnIdle { draft.value.addedPauses.single() }
         assertEquals(Instant.parse("2026-10-25T03:00:00Z"), pause.startedAt)

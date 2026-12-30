@@ -16,8 +16,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.runtime.RuntimeAuthorization
@@ -28,7 +26,9 @@ import com.alexandr5476.lifetracing.runtime.RuntimeCapabilityFacts
 import com.alexandr5476.lifetracing.runtime.RuntimeCapabilityPublication
 import com.alexandr5476.lifetracing.runtime.RuntimeNotificationCapability
 import com.alexandr5476.lifetracing.runtime.RuntimeNotificationChannelAvailability
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.SectionHeading
+import com.alexandr5476.lifetracing.ui.components.announceStatus
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 internal enum class CapabilitySection(
@@ -138,16 +138,17 @@ private fun CapabilityFacts(
             CapabilitySection.EXACT_ALARMS -> listOf(facts.capabilities.exactAlarmAuthorization.exactAlarmStatus())
         }
     Column(
-        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        modifier = Modifier.semantics { announceStatus() },
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
     ) {
         statuses.forEach { Text(stringResource(it), style = MaterialTheme.typography.bodyMedium) }
         val failure = publication.failedAction?.takeIf(section::owns)
         if (failure != null) {
-            Text(
+            FeedbackLabel(
                 stringResource(failure.failureLabel()),
-                color = MaterialTheme.colorScheme.error,
+                error = true,
                 style = MaterialTheme.typography.bodyMedium,
+                announce = { false },
             )
         }
     }

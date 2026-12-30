@@ -20,12 +20,15 @@ import com.alexandr5476.lifetracing.domain.PlanActionIdentity
 import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.TimerZeroBehavior
-import com.alexandr5476.lifetracing.history.HistoricalLocalDateTimeResolution
-import com.alexandr5476.lifetracing.history.resolveHistoricalLocalDateTime
+import com.alexandr5476.lifetracing.history.HistoricalLocalDateTime
+import com.alexandr5476.lifetracing.launcher.LaunchTimeResult
+import com.alexandr5476.lifetracing.launcher.LaunchTimes
 import com.alexandr5476.lifetracing.launcher.LauncherCommit
 import com.alexandr5476.lifetracing.launcher.SequenceStartDraft
+import com.alexandr5476.lifetracing.launcher.StartOptionsIssue
+import com.alexandr5476.lifetracing.launcher.candidateOffsets
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
-import com.alexandr5476.lifetracing.launcher.optionTime
+import com.alexandr5476.lifetracing.launcher.initialLaunchTimes
 import com.alexandr5476.lifetracing.launcher.parseLauncherNumber
 import java.time.Instant
 import java.time.ZoneId
@@ -183,13 +186,16 @@ internal class PlanExecutionRouteSession(
         prepareQuickDraft(snapshot)
         if (timeDraft?.snapshotId == snapshot.id) return
         val zone = deviceZone()
-        val localNow = now().optionTime(zone).text
+        val times = snapshot.timeTrackingMode.initialLaunchTimes(now(), zone)
+        val completion = requireNotNull(times.end)
         timeDraft =
             PlanTimeEntryDraft(
                 snapshot.id,
                 zone,
-                if (snapshot.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) "" else localNow,
-                if (snapshot.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) localNow else "",
+                times.start?.text.orEmpty(),
+                completion.text,
+                times.start?.selectedOffset,
+                completion.selectedOffset,
             )
     }
 
@@ -200,12 +206,16 @@ internal class PlanExecutionRouteSession(
     }
 
     fun editStarted(text: String) {
-        timeDraft = requireNotNull(timeDraft).copy(startedText = text, startedOffset = null, issue = null)
+        val current = requireNotNull(timeDraft)
+        if (current.startedText == text) return
+        timeDraft = current.copy(startedText = text, startedOffset = null, issue = null)
         controller.resetTimeEntryIssue()
     }
 
     fun editCompleted(text: String) {
-        timeDraft = requireNotNull(timeDraft).copy(completedText = text, completedOffset = null, issue = null)
+        val current = requireNotNull(timeDraft)
+        if (current.completedText == text) return
+        timeDraft = current.copy(completedText = text, completedOffset = null, issue = null)
         controller.resetTimeEntryIssue()
     }
 
@@ -236,44 +246,28 @@ internal class PlanExecutionRouteSession(
     ) {
         val draft = timeDraft ?: return
         val values = quickDraft ?: return
-        if (values.invalid.isNotEmpty()) {
-            timeDraft = draft.copy(issue = PlanTimeEntryIssue.INVALID_NUMBER)
-            return
-        }
+        if (values.invalid.isNotEmpty()) return
         if (deviceZone() != draft.zoneId) {
-            timeDraft = draft.copy(issue = PlanTimeEntryIssue.ZONE_CHANGED)
+            timeDraft = draft.copy(issue = StartOptionsIssue.ZONE_CHANGED)
             return
         }
-        val started =
-            if (snapshot.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) {
-                null
-            } else {
-                resolveTime(draft.startedText, draft.zoneId, draft.startedOffset, true) ?: return
-            }
-        val completed =
-            if (draft.completedText.isBlank() &&
-                snapshot.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING
-            ) {
-                null
-            } else {
-                resolveTime(draft.completedText, draft.zoneId, draft.completedOffset, false) ?: return
-            }
         val commandAt = now()
-        if (started != null && started > commandAt || completed != null && completed > commandAt) {
-            timeDraft = draft.copy(issue = PlanTimeEntryIssue.FUTURE)
-            return
-        }
-        if (started != null && completed != null && started > completed) {
-            timeDraft = draft.copy(issue = PlanTimeEntryIssue.REVERSED)
-            return
-        }
+        val input = draft.launchTimes(snapshot.timeTrackingMode)
+        val (started, completed) =
+            when (val times = input.resolve(commandAt, allowClockPrecision = false)) {
+                is LaunchTimeResult.Valid -> times
+                is LaunchTimeResult.Invalid -> {
+                    timeDraft = draft.copy(issue = times.issue)
+                    return
+                }
+            }
         if (started != null &&
             completed == null &&
             snapshot.timeTrackingMode == TimeTrackingMode.TIMER &&
             snapshot.settings.timerZeroBehavior == TimerZeroBehavior.FINISH &&
             started.plus(requireNotNull(snapshot.timerTarget)) <= commandAt
         ) {
-            timeDraft = draft.copy(issue = PlanTimeEntryIssue.EXPIRED_FINISH)
+            timeDraft = draft.copy(issue = StartOptionsIssue.EXPIRED_FINISH)
             return
         }
         timeDraft = draft.copy(issue = null)
@@ -281,34 +275,6 @@ internal class PlanExecutionRouteSession(
             PlanTimeEntryRequest(started, completed, draft.zoneId, values.overrides(snapshot.fields)),
             confirmOverlap,
         )
-    }
-
-    private fun resolveTime(
-        text: String,
-        zone: ZoneId,
-        offset: ZoneOffset?,
-        started: Boolean,
-    ): Instant? =
-        when (val result = resolveHistoricalLocalDateTime(text, zone, offset)) {
-            is HistoricalLocalDateTimeResolution.Resolved -> result.instant
-            HistoricalLocalDateTimeResolution.Invalid -> {
-                setTimeIssue(PlanTimeEntryIssue.INVALID_TIME)
-                null
-            }
-            HistoricalLocalDateTimeResolution.Nonexistent -> {
-                setTimeIssue(PlanTimeEntryIssue.NONEXISTENT_TIME)
-                null
-            }
-            is HistoricalLocalDateTimeResolution.Ambiguous -> {
-                setTimeIssue(
-                    if (started) PlanTimeEntryIssue.AMBIGUOUS_START else PlanTimeEntryIssue.AMBIGUOUS_END,
-                )
-                null
-            }
-        }
-
-    private fun setTimeIssue(issue: PlanTimeEntryIssue) {
-        timeDraft = requireNotNull(timeDraft).copy(issue = issue)
     }
 
     var quickDraft by mutableStateOf<PlanQuickCompletionDraft?>(null)
@@ -365,18 +331,6 @@ internal class PlanExecutionRouteSession(
     }
 }
 
-internal enum class PlanTimeEntryIssue {
-    INVALID_TIME,
-    NONEXISTENT_TIME,
-    AMBIGUOUS_START,
-    AMBIGUOUS_END,
-    FUTURE,
-    REVERSED,
-    EXPIRED_FINISH,
-    ZONE_CHANGED,
-    INVALID_NUMBER,
-}
-
 internal data class PlanTimeEntryDraft(
     val snapshotId: ActivitySnapshotId,
     val zoneId: ZoneId,
@@ -384,8 +338,22 @@ internal data class PlanTimeEntryDraft(
     val completedText: String,
     val startedOffset: ZoneOffset? = null,
     val completedOffset: ZoneOffset? = null,
-    val issue: PlanTimeEntryIssue? = null,
-)
+    val issue: StartOptionsIssue? = null,
+) {
+    fun launchTimes(mode: TimeTrackingMode): LaunchTimes {
+        fun boundary(
+            text: String,
+            offset: ZoneOffset?,
+        ) = HistoricalLocalDateTime(text, offset, candidateOffsets(text, zoneId))
+
+        return LaunchTimes(
+            zoneId,
+            if (mode == TimeTrackingMode.NO_LIVE_TRACKING) null else boundary(startedText, startedOffset),
+            boundary(completedText, completedOffset),
+            issue,
+        )
+    }
+}
 
 internal data class PlanQuickCompletionDraft(
     val snapshotId: ActivitySnapshotId,

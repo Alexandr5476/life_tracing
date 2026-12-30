@@ -1,6 +1,7 @@
 package com.alexandr5476.lifetracing.launcher
 
 import com.alexandr5476.lifetracing.domain.LibraryLaunchTarget
+import com.alexandr5476.lifetracing.history.HistoricalLocalDateTime
 import com.alexandr5476.lifetracing.history.HistoricalLocalDateTimeResolution
 import com.alexandr5476.lifetracing.history.resolveHistoricalLocalDateTime
 import com.alexandr5476.lifetracing.history.toHistoricalLocalDateTime
@@ -31,7 +32,13 @@ data class SequenceStartDraft<T>(
         if (text == startedText) {
             copy(elapsed = null, issue = null)
         } else {
-            copy(startedText = text, startedOffset = null, elapsed = null, offsets = emptyList(), issue = null)
+            copy(
+                startedText = text,
+                startedOffset = null,
+                elapsed = null,
+                offsets = candidateOffsets(text, zone),
+                issue = null,
+            )
         }
 
     internal fun withElapsed(
@@ -44,7 +51,7 @@ data class SequenceStartDraft<T>(
             startedText = local?.text.orEmpty(),
             startedOffset = local?.selectedOffset,
             elapsed = text,
-            offsets = emptyList(),
+            offsets = local?.validOffsets.orEmpty(),
             issue = null,
         )
     }
@@ -74,6 +81,9 @@ data class SequenceStartDraft<T>(
         )
     }
 
+    internal fun launchTimes() =
+        LaunchTimes(zone, HistoricalLocalDateTime(startedText, startedOffset, offsets), null, issue)
+
     internal fun resolve(
         now: Instant,
         currentZone: ZoneId,
@@ -85,23 +95,9 @@ data class SequenceStartDraft<T>(
                 else -> null
             }
         if (issue != null) return SequenceStartResolution(issue = issue)
-        return when (val result = resolveHistoricalLocalDateTime(startedText, zone, startedOffset, true)) {
-            HistoricalLocalDateTimeResolution.Invalid ->
-                SequenceStartResolution(
-                    issue = StartOptionsIssue.INVALID_START,
-                )
-            HistoricalLocalDateTimeResolution.Nonexistent ->
-                SequenceStartResolution(
-                    issue = StartOptionsIssue.NONEXISTENT_START,
-                )
-            is HistoricalLocalDateTimeResolution.Ambiguous ->
-                SequenceStartResolution(issue = StartOptionsIssue.AMBIGUOUS_START, offsets = result.offsets)
-            is HistoricalLocalDateTimeResolution.Resolved ->
-                if (result.instant > now) {
-                    SequenceStartResolution(issue = StartOptionsIssue.FUTURE_START)
-                } else {
-                    SequenceStartResolution(result.instant)
-                }
+        return when (val result = launchTimes().resolve(now)) {
+            is LaunchTimeResult.Invalid -> SequenceStartResolution(issue = result.issue, offsets = result.offsets)
+            is LaunchTimeResult.Valid -> SequenceStartResolution(result.startedAt)
         }
     }
 

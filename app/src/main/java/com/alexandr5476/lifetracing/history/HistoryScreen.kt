@@ -38,9 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -62,6 +60,7 @@ import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
 import com.alexandr5476.lifetracing.ui.DurationMetric
 import com.alexandr5476.lifetracing.ui.HistoricalRange
 import com.alexandr5476.lifetracing.ui.components.CompletedContent
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
@@ -72,6 +71,7 @@ import com.alexandr5476.lifetracing.ui.components.RecordReading
 import com.alexandr5476.lifetracing.ui.components.RecordStyle
 import com.alexandr5476.lifetracing.ui.components.ScreenHeading
 import com.alexandr5476.lifetracing.ui.components.SectionHeading
+import com.alexandr5476.lifetracing.ui.components.announceStatus
 import com.alexandr5476.lifetracing.ui.components.periodHeading
 import com.alexandr5476.lifetracing.ui.components.readingFocus
 import com.alexandr5476.lifetracing.ui.describedByParent
@@ -396,9 +396,8 @@ private fun HistoryScreenContent(
                 is HistoryRootsLoad.Content ->
                     {
                         state.discoveryFailure?.let { FailureCard(onRetry = retry, enabled = enabled) }
-                        Text(
+                        FeedbackLabel(
                             stringResource(R.string.history_results, load.roots.size),
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                         // Canonical page order already groups dates newest first. No UI sorting or history reads.
                         load.roots.groupBy(CompletedHistoryRoot::primaryLocalDate).forEach { (date, roots) ->
@@ -632,13 +631,7 @@ internal fun SequenceMutationIssue(issue: SequenceHistoryMutationIssue) {
             SequenceHistoryMutationIssue.CHILD_DELETION_FAILURE -> R.string.sequence_history_child_deletion_failure
             SequenceHistoryMutationIssue.STRUCTURAL_FAILURE -> R.string.sequence_history_structural_failure
         }
-    Text(
-        stringResource(resource),
-        Modifier.semantics {
-            liveRegion = LiveRegionMode.Polite
-        },
-        color = MaterialTheme.colorScheme.error,
-    )
+    FeedbackLabel(stringResource(resource), error = true)
 }
 
 internal fun ActivityHistoryMutationIssue.correctionMessage(): Int =
@@ -648,7 +641,7 @@ internal fun ActivityHistoryMutationIssue.correctionMessage(): Int =
         ActivityHistoryMutationIssue.AMBIGUOUS_LOCAL_TIME -> R.string.manual_history_ambiguous_time
         ActivityHistoryMutationIssue.FUTURE_COMPLETION -> R.string.manual_history_future_completion
         ActivityHistoryMutationIssue.REVERSED_INTERVAL -> R.string.manual_history_reversed_interval
-        ActivityHistoryMutationIssue.INVALID_NUMBER -> R.string.manual_history_invalid_number
+        ActivityHistoryMutationIssue.INVALID_NUMBER -> R.string.field_invalid_number
         ActivityHistoryMutationIssue.INVALID_CATEGORY -> R.string.manual_history_invalid_category
         ActivityHistoryMutationIssue.STALE -> R.string.history_changed_review
         ActivityHistoryMutationIssue.SAVE_FAILURE -> R.string.history_correction_failure
@@ -657,13 +650,7 @@ internal fun ActivityHistoryMutationIssue.correctionMessage(): Int =
 
 @Composable
 internal fun MutationIssue(issue: ActivityHistoryMutationIssue) {
-    Text(
-        stringResource(issue.correctionMessage()),
-        Modifier.semantics {
-            liveRegion = LiveRegionMode.Polite
-        },
-        color = MaterialTheme.colorScheme.error,
-    )
+    FeedbackLabel(stringResource(issue.correctionMessage()), error = true)
 }
 
 @Composable
@@ -768,7 +755,7 @@ internal fun HistoryReadStatus(
 
 @Composable
 private fun HistoryReadStatus(message: String) {
-    Text(message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    FeedbackLabel(message)
 }
 
 @Composable
@@ -780,7 +767,7 @@ internal fun FailureCard(
     RecordList(style = RecordStyle.ERROR) {
         Text(
             message,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            modifier = Modifier.semantics { announceStatus() },
             color = MaterialTheme.colorScheme.onErrorContainer,
         )
         LifeTracingPrimaryButton(

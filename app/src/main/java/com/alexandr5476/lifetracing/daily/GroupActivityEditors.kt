@@ -21,8 +21,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -38,6 +36,7 @@ import com.alexandr5476.lifetracing.editor.EmbeddedActivityEditor
 import com.alexandr5476.lifetracing.history.HistoryActivityPicker
 import com.alexandr5476.lifetracing.ui.components.CompletedContent
 import com.alexandr5476.lifetracing.ui.components.DisclosureIndicator
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.RecordDialog
@@ -61,9 +60,8 @@ internal fun GroupSelection(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (!pending && proposal.members.isNotEmpty()) {
-            Text(
+            FeedbackLabel(
                 stringResource(R.string.group_count, proposal.members.size),
-                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.titleSmall,
             )
         }
@@ -93,11 +91,8 @@ internal fun GroupRestriction.messageId(): Int =
 
 @Composable
 private fun GroupWarning(label: Int) {
-    Text(
+    FeedbackLabel(
         stringResource(label),
-        Modifier.semantics {
-            liveRegion = LiveRegionMode.Polite
-        },
         style = MaterialTheme.typography.bodySmall,
     )
 }
@@ -240,11 +235,7 @@ private fun RecordSubmission.GroupDialog(
     ) {
         content()
         if (failed) {
-            Text(
-                stringResource(failureText),
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                color = MaterialTheme.colorScheme.error,
-            )
+            FeedbackLabel(stringResource(failureText), error = true)
         }
     }
 }

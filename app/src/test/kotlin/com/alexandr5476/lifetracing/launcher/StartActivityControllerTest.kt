@@ -1162,6 +1162,12 @@ class StartActivityControllerTest {
                                 (it.options as? LauncherLoad.Content)?.value?.issue == StartOptionsIssue.INVALID_NUMBER
                             }
                         }
+
+                        fun options() = (controller.state.value.options as LauncherLoad.Content).value
+                        assertEquals(fieldId, options().issueFieldId)
+                        controller.dispatch(StartActivityAction.EditOptionNumber(fieldId, "0"))
+                        assertNull(options().issue)
+                        assertNull(options().issueFieldId)
                         assertTrue(harness.commands.isEmpty())
                         continue
                     }

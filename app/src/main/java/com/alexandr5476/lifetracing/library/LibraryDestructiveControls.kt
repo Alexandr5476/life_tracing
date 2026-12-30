@@ -22,15 +22,14 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.Folder
 import com.alexandr5476.lifetracing.domain.FolderId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
 import com.alexandr5476.lifetracing.ui.components.ConfirmationReview
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.RecordDialog
 import com.alexandr5476.lifetracing.ui.components.RecordDialogHeading
@@ -473,11 +472,7 @@ private fun LifecycleDialog(
             ConfirmationReview(subject) {
                 Text(message)
                 failure?.let {
-                    Text(
-                        it,
-                        modifier = Modifier.semantics { if (scope.visible()) liveRegion = LiveRegionMode.Polite },
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                    FeedbackLabel(it, error = true, announce = { scope.visible() })
                 }
                 body()
             }

@@ -31,9 +31,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.Lifecycle
@@ -50,6 +48,7 @@ import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.ui.DurationMetric
 import com.alexandr5476.lifetracing.ui.components.CatalogTap
 import com.alexandr5476.lifetracing.ui.components.DisclosureHeading
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
@@ -459,7 +458,6 @@ private fun TimeInput(
         validation = message,
         acceptText = input,
         label = { Text(stringResource(label)) },
-        supportingText = issue?.let { { IssueText(it) } },
     )
 }
 
@@ -611,7 +609,7 @@ private fun EntryButton(
 
 @Composable
 private fun Status(resource: Int) {
-    Text(stringResource(resource), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    FeedbackLabel(stringResource(resource))
 }
 
 private fun ManualEntryIssue.manualMessage(): Int =
@@ -621,7 +619,7 @@ private fun ManualEntryIssue.manualMessage(): Int =
         ManualEntryIssue.AMBIGUOUS_LOCAL_TIME -> R.string.manual_history_ambiguous_time
         ManualEntryIssue.FUTURE_COMPLETION -> R.string.manual_history_future_completion
         ManualEntryIssue.REVERSED_INTERVAL -> R.string.manual_history_reversed_interval
-        ManualEntryIssue.INVALID_NUMBER -> R.string.manual_history_invalid_number
+        ManualEntryIssue.INVALID_NUMBER -> R.string.field_invalid_number
         ManualEntryIssue.INVALID_CATEGORY -> R.string.manual_history_invalid_category
         ManualEntryIssue.TEMPLATE_UNAVAILABLE -> R.string.manual_history_template_unavailable
         ManualEntryIssue.TEMPLATE_STALE -> R.string.manual_history_template_stale
@@ -632,11 +630,5 @@ private fun ManualEntryIssue.manualMessage(): Int =
 
 @Composable
 private fun IssueText(issue: ManualEntryIssue) {
-    Text(
-        stringResource(issue.manualMessage()),
-        Modifier.semantics {
-            liveRegion = LiveRegionMode.Polite
-        },
-        color = MaterialTheme.colorScheme.error,
-    )
+    FeedbackLabel(stringResource(issue.manualMessage()), error = true)
 }

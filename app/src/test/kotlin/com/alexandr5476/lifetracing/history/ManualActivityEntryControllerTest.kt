@@ -388,6 +388,11 @@ class ManualActivityEntryControllerTest {
             )
             assertEquals(ManualEntryIssue.NONEXISTENT_LOCAL_TIME, fixture.controller.state.value.startedIssue)
             assertNull(fixture.controller.state.value.completedIssue)
+            fixture.controller.dispatch(ManualActivityEntryAction.EditCompleted("2026-03-29 03:40"))
+            assertEquals(ManualEntryIssue.NONEXISTENT_LOCAL_TIME, fixture.controller.state.value.startedIssue)
+            fixture.zone = ZoneOffset.UTC
+            fixture.controller.refreshZoneContext()
+            assertNull(fixture.controller.state.value.startedIssue)
             assertEquals(0, fixture.overlapChecks)
             assertTrue(fixture.timed.isEmpty())
             fixture.close()
@@ -495,6 +500,18 @@ class ManualActivityEntryControllerTest {
             )
 
             fixture.controller.dispatch(ManualActivityEntryAction.SelectStartedOffset(ZoneOffset.ofHours(2)))
+            fixture.controller.dispatch(ManualActivityEntryAction.SelectCompletedOffset(ZoneOffset.ofHours(2)))
+            fixture.controller.dispatch(ManualActivityEntryAction.Save)
+            assertEquals(ManualEntryIssue.REVERSED_INTERVAL, invalidIssue(fixture))
+            fixture.controller.dispatch(ManualActivityEntryAction.SelectCompletedOffset(ZoneOffset.ofHours(1)))
+            assertNull(fixture.controller.state.value.startedIssue)
+            assertEquals(
+                ZoneOffset.ofHours(2),
+                fixture.controller.state.value.startedAmbiguity
+                    ?.selectedOffset,
+            )
+            assertTrue(fixture.timed.isEmpty())
+
             fixture.controller.dispatch(ManualActivityEntryAction.EditStarted("2026-10-25 02:40"))
             assertNull(fixture.controller.state.value.startedAmbiguity)
             assertEquals(
@@ -835,6 +852,9 @@ class ManualActivityEntryControllerTest {
             fixture.editTimes("2026-12-01 11:00", "2026-12-01 10:00")
             fixture.controller.dispatch(ManualActivityEntryAction.Save)
             assertEquals(ManualEntryIssue.REVERSED_INTERVAL, fixture.controller.state.value.startedIssue)
+            fixture.controller.dispatch(ManualActivityEntryAction.EditCompleted("2026-12-01 11:00"))
+            assertNull(fixture.controller.state.value.startedIssue)
+            assertNull(fixture.controller.state.value.completedIssue)
             assertTrue(fixture.timed.isEmpty())
             fixture.close()
         }

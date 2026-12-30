@@ -42,9 +42,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.isTraversalGroup
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.traversalIndex
@@ -99,6 +97,7 @@ import com.alexandr5476.lifetracing.ui.components.PeriodTitleButton
 import com.alexandr5476.lifetracing.ui.components.RecordList
 import com.alexandr5476.lifetracing.ui.components.RecordStyle
 import com.alexandr5476.lifetracing.ui.components.SectionHeading
+import com.alexandr5476.lifetracing.ui.components.announceStatus
 import com.alexandr5476.lifetracing.ui.components.calendarDateLabel
 import com.alexandr5476.lifetracing.ui.components.contextKey
 import com.alexandr5476.lifetracing.ui.components.periodHeading
@@ -411,7 +410,7 @@ private fun FailureContent(onAction: (DailyAction) -> Unit) {
     RecordList(style = RecordStyle.ERROR) {
         Text(
             stringResource(R.string.daily_read_failure),
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            modifier = Modifier.semantics { announceStatus() },
             color = MaterialTheme.colorScheme.onErrorContainer,
             style = MaterialTheme.typography.titleMedium,
         )
@@ -437,7 +436,7 @@ private fun CommandFailure(failure: DailyCommandFailure?) {
     RecordList(style = RecordStyle.NOTICE) {
         Text(
             message,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            modifier = Modifier.semantics { announceStatus() },
             color = MaterialTheme.colorScheme.onTertiaryContainer,
             style = MaterialTheme.typography.bodyMedium,
         )

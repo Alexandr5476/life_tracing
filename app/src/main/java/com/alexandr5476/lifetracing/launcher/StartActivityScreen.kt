@@ -41,10 +41,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -79,6 +77,7 @@ import com.alexandr5476.lifetracing.ui.components.CatalogRow
 import com.alexandr5476.lifetracing.ui.components.CatalogSearchField
 import com.alexandr5476.lifetracing.ui.components.CatalogSections
 import com.alexandr5476.lifetracing.ui.components.CatalogTap
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.ItemHeading
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
@@ -86,15 +85,11 @@ import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
-import com.alexandr5476.lifetracing.ui.components.OffsetChoices
-import com.alexandr5476.lifetracing.ui.components.OffsetTarget
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
 import com.alexandr5476.lifetracing.ui.components.PinnedOrder
 import com.alexandr5476.lifetracing.ui.components.RecordList
 import com.alexandr5476.lifetracing.ui.components.RecordStyle
 import com.alexandr5476.lifetracing.ui.components.SectionHeading
-import com.alexandr5476.lifetracing.ui.components.TemporalInput
-import com.alexandr5476.lifetracing.ui.components.TimeEntryZone
 import com.alexandr5476.lifetracing.ui.components.catalogItems
 import com.alexandr5476.lifetracing.ui.components.catalogMatches
 import com.alexandr5476.lifetracing.ui.components.catalogNeedsKeyboardSpace
@@ -528,7 +523,7 @@ private fun OneOffPanel(
             modifier = Modifier.fillMaxWidth().focusRequester(initialFocus).testTag("launcher-one-off-name"),
             enabled = enabled,
             label = stringResource(R.string.launcher_one_off_name),
-            isError = draft.name.isBlank(),
+            errorMessage = stringResource(R.string.launcher_one_off_missing_name).takeIf { draft.name.isBlank() },
         )
         LifeTracingOutlinedTextField(
             value = draft.shortComment,
@@ -557,10 +552,14 @@ private fun OneOffPanel(
                 modifier = Modifier.fillMaxWidth().testTag("launcher-one-off-timer"),
                 enabled = enabled,
                 label = stringResource(R.string.launcher_one_off_timer_minutes),
-                isError = !valid && draft.name.isNotBlank(),
+                errorMessage =
+                    if (!valid && draft.name.isNotBlank()) {
+                        stringResource(R.string.launcher_one_off_invalid_timer)
+                    } else {
+                        null
+                    },
             )
         }
-        if (!valid) LauncherStatus(stringResource(R.string.launcher_one_off_invalid))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
             LifeTracingSecondaryButton(
                 onClick = { onAction(StartActivityAction.CloseOneOff) },
@@ -595,7 +594,7 @@ private fun OneOffPanel(
 
 @Composable
 internal fun LauncherStatus(message: String) {
-    Text(message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    FeedbackLabel(message)
 }
 
 @Composable
@@ -872,7 +871,7 @@ private fun QuickMainValueCard(
                 when {
                     !editor.changed -> R.string.launcher_value_default
                     editor.text.isBlank() -> R.string.launcher_value_missing
-                    !valid -> R.string.launcher_invalid_number
+                    !valid -> R.string.field_invalid_number
                     else -> R.string.launcher_value_edited
                 },
             )
@@ -881,12 +880,11 @@ private fun QuickMainValueCard(
             onValueChange = onValueChange,
             modifier =
                 Modifier.widthIn(max = 360.dp).focusRequester(initialFocus).semantics {
-                    stateDescription =
-                        valueState
+                    if (valid) stateDescription = valueState
                 },
             label = mainValue.label(),
             enabled = enabled,
-            isError = !valid,
+            errorMessage = valueState.takeUnless { valid },
             supportingText = { Text(valueState) },
             singleLine = true,
             keyboardOptions = fieldKeyboard(true),
@@ -1003,28 +1001,18 @@ internal fun SequenceStartInputs(
     onElapsed: (String) -> Unit,
     onOffset: (java.time.ZoneOffset) -> Unit,
 ) {
-    TimeEntryZone(draft.zone)
-    val initialFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { initialFocus.requestFocus() }
-    TemporalInput(
-        value = draft.startedText,
-        onValueChange = onStart,
-        modifier = Modifier.focusRequester(initialFocus).testTag("launcher-options-start"),
-        enabled = enabled,
-        zone = draft.zone,
-        label = { Text(stringResource(R.string.manual_history_started)) },
-    )
-    StartOptionsOffsets(R.string.manual_history_started, draft.offsets, draft.startedOffset, enabled, onOffset)
+    LaunchTimeInputs(draft.launchTimes(), enabled, start = MomentActions(onStart, onOffset))
     LifeTracingOutlinedTextField(
         value = draft.elapsed.orEmpty(),
         onValueChange = onElapsed,
         enabled = enabled,
         label = stringResource(R.string.sequence_elapsed),
+        errorMessage = draft.issue.messageAt(OptionInput.ELAPSED),
         supportingText = { Text(stringResource(R.string.sequence_elapsed_format)) },
         modifier = Modifier.fillMaxWidth().testTag("launcher-elapsed"),
         singleLine = true,
     )
-    draft.issue?.let { LauncherStatus(stringResource(it.resource())) }
+    draft.issue.messageAt(OptionInput.FORM)?.let { FeedbackLabel(it, error = true) }
 }
 
 @Composable
@@ -1035,57 +1023,20 @@ private fun StartOptionsForm(
 ) {
     val enabled = command == LauncherCommandState.Idle
     ItemHeading(draft.template.name)
-    TimeEntryZone(draft.zoneId)
-    val initialFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { initialFocus.requestFocus() }
-    if (draft.template.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING) {
-        TemporalInput(
-            value = draft.startedText,
-            zone = draft.zoneId,
-            onValueChange = { onAction(StartActivityAction.EditOptionStart(it)) },
-            modifier = Modifier.fillMaxWidth().focusRequester(initialFocus).testTag("launcher-options-start"),
-            enabled = enabled,
-            label = { Text(stringResource(R.string.manual_history_started)) },
-        )
-        StartOptionsOffsets(R.string.manual_history_started, draft.startedOffsets, draft.startedOffset, enabled) {
-            onAction(StartActivityAction.ChooseOptionStartOffset(it))
-        }
-    }
-    TemporalInput(
-        value = draft.completedText,
-        zone = draft.zoneId,
-        onValueChange = { onAction(StartActivityAction.EditOptionEnd(it)) },
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .then(
-                    if (draft.template.timeTrackingMode ==
-                        TimeTrackingMode.NO_LIVE_TRACKING
-                    ) {
-                        Modifier.focusRequester(initialFocus)
-                    } else {
-                        Modifier
-                    },
-                ).testTag("launcher-options-end"),
-        enabled = enabled,
-        label = {
-            Text(
-                stringResource(
-                    if (draft.template.timeTrackingMode ==
-                        TimeTrackingMode.NO_LIVE_TRACKING
-                    ) {
-                        R.string.manual_history_completed
-                    } else {
-                        R.string.launcher_optional_end
-                    },
-                ),
-            )
-        },
-        optional = draft.template.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING,
+    LaunchTimeInputs(
+        draft.launchTimes(),
+        enabled,
+        start =
+            MomentActions(
+                { onAction(StartActivityAction.EditOptionStart(it)) },
+                { onAction(StartActivityAction.ChooseOptionStartOffset(it)) },
+            ),
+        end =
+            MomentActions(
+                { onAction(StartActivityAction.EditOptionEnd(it)) },
+                { onAction(StartActivityAction.ChooseOptionEndOffset(it)) },
+            ),
     )
-    StartOptionsOffsets(R.string.manual_history_completed, draft.completedOffsets, draft.completedOffset, enabled) {
-        onAction(StartActivityAction.ChooseOptionEndOffset(it))
-    }
     LifeTracingOutlinedTextField(
         value = draft.comment,
         onValueChange = { onAction(StartActivityAction.EditOptionComment(it)) },
@@ -1096,8 +1047,8 @@ private fun StartOptionsForm(
     draft.template.fields.filter { it.deletedAt == null }.forEach { field ->
         key(field.id) { StartOptionsField(field, draft, enabled, onAction) }
     }
-    draft.issue?.let { issue ->
-        LauncherStatus(stringResource(issue.resource()))
+    if (draft.issueFieldId == null) {
+        draft.issue.messageAt(OptionInput.FORM)?.let { FeedbackLabel(it, error = true) }
     }
     if (draft.overlap != null) {
         LauncherStatus(stringResource(R.string.manual_history_overlap))
@@ -1120,19 +1071,6 @@ private fun StartOptionsForm(
             draft.completedText.isBlank() && draft.template.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING
         val label = if (start) R.string.launcher_one_off_start else R.string.activity_editor_done
         OptionsActions(command, draft.stale, label, onAction)
-    }
-}
-
-@Composable
-private fun StartOptionsOffsets(
-    timestampLabel: Int,
-    offsets: List<java.time.ZoneOffset>,
-    selected: java.time.ZoneOffset?,
-    enabled: Boolean,
-    choose: (java.time.ZoneOffset) -> Unit,
-) {
-    OffsetChoices(stringResource(timestampLabel), offsets, selected, enabled) { _, offset, _ ->
-        OffsetTarget(Modifier) { choose(offset) }
     }
 }
 
@@ -1164,26 +1102,6 @@ private fun StartOptionsField(
             choose = { onAction(StartActivityAction.ChooseOptionCategory(field.id, it)) },
             toggleMissing = { onAction(StartActivityAction.SetOptionMissing(field.id, !draft.missing)) },
         )
-    TemplateEntryField(field, draft, actions, R.string.manual_history_invalid_number.takeIf { invalidNumber })
+    val error = state.issue?.takeIf { state.issueFieldId == field.id }?.resource()
+    TemplateEntryField(field, draft, actions, error ?: R.string.field_invalid_number.takeIf { invalidNumber })
 }
-
-@Suppress("CyclomaticComplexMethod")
-private fun StartOptionsIssue.resource(): Int =
-    when (this) {
-        StartOptionsIssue.INVALID_ELAPSED -> R.string.sequence_elapsed_invalid
-        StartOptionsIssue.INVALID_START, StartOptionsIssue.INVALID_END -> R.string.manual_history_invalid_datetime
-        StartOptionsIssue.NONEXISTENT_START,
-        StartOptionsIssue.NONEXISTENT_END,
-        -> R.string.manual_history_nonexistent_time
-        StartOptionsIssue.AMBIGUOUS_START, StartOptionsIssue.AMBIGUOUS_END -> R.string.manual_history_ambiguous_time
-        StartOptionsIssue.FUTURE_START -> R.string.launcher_options_future_start
-        StartOptionsIssue.FUTURE_END -> R.string.manual_history_future_completion
-        StartOptionsIssue.REVERSED_INTERVAL -> R.string.manual_history_reversed_interval
-        StartOptionsIssue.INVALID_NUMBER -> R.string.manual_history_invalid_number
-        StartOptionsIssue.INVALID_CATEGORY -> R.string.manual_history_invalid_category
-        StartOptionsIssue.EXPIRED_FINISH -> R.string.launcher_options_expired_finish
-        StartOptionsIssue.STALE_TEMPLATE -> R.string.manual_history_template_stale
-        StartOptionsIssue.ZONE_CHANGED -> R.string.launcher_options_zone_changed
-        StartOptionsIssue.READ_FAILURE -> R.string.manual_history_template_failure
-        StartOptionsIssue.SAVE_FAILURE -> R.string.manual_history_save_failure
-    }

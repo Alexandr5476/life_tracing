@@ -19,10 +19,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
@@ -87,5 +85,5 @@ internal fun EditorStatus(
     @StringRes message: Int,
 ) {
     val visible = LocalEditorVisible.current
-    Text(stringResource(message), modifier = Modifier.semantics { if (visible) liveRegion = LiveRegionMode.Polite })
+    FeedbackLabel(stringResource(message), announce = { visible })
 }
