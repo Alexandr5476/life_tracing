@@ -124,7 +124,7 @@ class SequenceTemplateEditorScreenPresentationTest {
     @Test
     fun submissionStaysInReachAtTheTitleOfALongSequence() {
         val controller = existingController(manipulationAuthoring())
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         sequenceInput(R.string.sequence_editor_name).performTextReplacement("Long sequence")
         composeTestRule.onNodeWithTag("sequence-editor-save").assertIsDisplayed().assertIsEnabled()
@@ -134,7 +134,7 @@ class SequenceTemplateEditorScreenPresentationTest {
     @Test
     fun applyAndDiscardStayInReachWhenOrganisingALaterStep() {
         val controller = existingController(manipulationAuthoring())
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         nativeManipulationNode(controller, "c", enter = true).performSemanticsAction(SemanticsActions.OnLongClick)
         val row = nativeManipulationNode(controller, "c").assertIsDisplayed()
@@ -189,7 +189,7 @@ class SequenceTemplateEditorScreenPresentationTest {
             )
         val session = SequenceTemplateEditorRouteSession(controller.target, controller)
         val compositionGeneration = mutableStateOf(0)
-        composeTestRule.setContent {
+        composeTestRule.setEditorContent {
             LifeTracingTheme {
                 key(compositionGeneration.value) {
                     SequenceTemplateEditorRoute(
@@ -281,7 +281,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                     mapOf(archivedSource to ActivityTemplateSourceStatus(archivedSource, 1, true))
                 },
             )
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
 
         composeTestRule
@@ -325,7 +325,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 choice("count", "Count", TimeTrackingMode.NO_LIVE_TRACKING, mainValue = "Reps", unit = "reps"),
             )
         val controller = controller(choices)
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         controller.loadActivityPicker()
         composeTestRule
@@ -501,7 +501,7 @@ class SequenceTemplateEditorScreenPresentationTest {
     fun oneCompactPickerServesTopLevelAndDoesNotRenderItsCatalogUntilOpened() {
         val choice = choice("foldered", "Foldered activity", TimeTrackingMode.TIMER, Duration.ofSeconds(45))
         val controller = controller(listOf(choice))
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
 
         composeTestRule.onNodeWithText("Foldered activity").assertDoesNotExist()
@@ -527,7 +527,7 @@ class SequenceTemplateEditorScreenPresentationTest {
     @Test
     fun settingsAreDisclosedAndInvalidCountdownRemainsVisible() {
         val controller = controller(emptyList())
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
 
         val countdown = text(R.string.sequence_editor_start_countdown)
@@ -548,7 +548,7 @@ class SequenceTemplateEditorScreenPresentationTest {
     fun largeRepeatChildrenRemainLazy() {
         val choices = List(200) { choice("activity-$it", "Activity $it", TimeTrackingMode.STOPWATCH) }
         val controller = controller(choices)
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         composeTestRule.runOnIdle { controller.loadActivityPicker() }
         composeTestRule.waitUntil(5_000) { controller.state.value.availableActivities == choices }
@@ -589,7 +589,7 @@ class SequenceTemplateEditorScreenPresentationTest {
     fun topLevelAndRepeatAddStepShareTheBoundedPicker() {
         val choice = choice("shared", "Shared activity", TimeTrackingMode.STOPWATCH)
         val controller = controller(listOf(choice))
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         composeTestRule.runOnIdle {
             controller.updateDraft {
@@ -627,7 +627,7 @@ class SequenceTemplateEditorScreenPresentationTest {
     @Test
     fun finiteChoicesExposeTheirCurrentSelectedValue() {
         val controller = controller(emptyList())
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         composeTestRule.runOnIdle {
             controller.updateDraft {
@@ -733,7 +733,7 @@ class SequenceTemplateEditorScreenPresentationTest {
     @Test
     fun stepRowOffersEditAndStructureWithoutPermanentControls() {
         val controller = existingController(manipulationAuthoring())
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         val context = text(R.string.sequence_manipulation_top_step, "Same", 1)
         val edit = text(R.string.activity_editor_control_context, text(R.string.sequence_editor_edit_step), context)
@@ -764,7 +764,7 @@ class SequenceTemplateEditorScreenPresentationTest {
     @Test
     fun activeStepCanBeEditedInsideStructureAndDiscardDoesNotOpenADeferredDialog() {
         val controller = existingController(manipulationAuthoring())
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         val first = DraftIdentity.Existing(SequenceNodeId("a"))
         composeTestRule.runOnIdle { controller.enterManipulation(first) }
@@ -822,7 +822,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 { _, _, _, _ -> error("Save is not used") },
                 Instant::now,
             )
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
 
         composeTestRule.onLazyNode(hasText("Warmup")).performTouchInput { longClick() }
@@ -876,7 +876,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                     ActivityStep(SequenceNodeId("b"), 1, ActivitySnapshotId("snapshot-b")),
                 ),
             )
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         composeTestRule.onLazyNode(hasText("Top A")).performTouchInput { longClick() }
         val source = composeTestRule.onNodeWithTag(moveTag("b"), useUnmergedTree = true)
@@ -934,7 +934,7 @@ class SequenceTemplateEditorScreenPresentationTest {
         val session = SequenceTemplateEditorRouteSession(controller.target, controller)
         val compositionGeneration = mutableStateOf(0)
         var deliveries = 0
-        composeTestRule.setContent {
+        composeTestRule.setEditorContent {
             LifeTracingTheme {
                 key(compositionGeneration.value) {
                     SequenceTemplateEditorRoute(
@@ -945,7 +945,7 @@ class SequenceTemplateEditorScreenPresentationTest {
             }
         }
         awaitReady(controller)
-        keyboard.enter()
+        composeTestRule.enterSequenceForm(keyboard)
         val entry =
             text(
                 R.string.activity_editor_control_context,
@@ -965,7 +965,9 @@ class SequenceTemplateEditorScreenPresentationTest {
 
         val focusedRetry = hasText(text(R.string.sequence_editor_retry)) and isFocused()
         composeTestRule.waitUntil(5_000) { composeTestRule.onAllNodes(focusedRetry).fetchSemanticsNodes().size == 1 }
-        activateNative(composeTestRule.onNode(focusedRetry).assertIsDisplayed())
+        val retry = composeTestRule.onNode(focusedRetry).assertIsDisplayed()
+        composeTestRule.assertEditorActionInWindow(retry)
+        activateNative(retry)
         composeTestRule.waitUntil {
             controller.state.value.save is SequenceTemplateEditorSave.Idle &&
                 controller.state.value.manipulation == null
@@ -1023,7 +1025,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 },
                 Instant::now,
             )
-        composeTestRule.setContent {
+        composeTestRule.setEditorContent {
             LifeTracingTheme {
                 SequenceTemplateEditorRoute(
                     controller,
@@ -1074,7 +1076,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                     ActivityStep(SequenceNodeId("a"), 1, ActivitySnapshotId("snapshot-a")),
                 ),
             )
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         composeTestRule.onLazyNode(hasText("Child C")).performTouchInput { longClick() }
 
@@ -1112,7 +1114,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                     SequenceRepeatBlock(SequenceNodeId("r2"), 1, 3, emptyList()),
                 ),
             )
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         composeTestRule.onLazyNode(hasText("Child C")).performTouchInput { longClick() }
         showEditorRows(stepDropTag("c"))
@@ -1185,7 +1187,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 state.copy(activitySnapshots = state.activitySnapshots + between + (id to frozen))
             }
         val controller = existingController(authoring)
-        composeTestRule.setContent {
+        composeTestRule.setEditorContent {
             LifeTracingTheme {
                 // Keep the viewport deterministic across the API matrix, with the target below the source.
                 Box(Modifier.fillMaxWidth().height(360.dp)) { SequenceTemplateEditorRoute(controller) {} }
@@ -1294,7 +1296,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                     ActivityStep(SequenceNodeId("c"), 2, ActivitySnapshotId("snapshot-c")),
                 ),
             )
-        composeTestRule.setContent {
+        composeTestRule.setEditorContent {
             LifeTracingTheme {
                 Box(Modifier.fillMaxWidth().height(360.dp)) { SequenceTemplateEditorRoute(controller) {} }
             }
@@ -1355,7 +1357,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                     SequenceRepeatBlock(SequenceNodeId("r2"), 1, 3, emptyList()),
                 ),
             )
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         composeTestRule.onLazyNode(hasText("Top A")).performTouchInput { longClick() }
 
@@ -1398,7 +1400,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                     ),
                 ),
             )
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         composeTestRule.onLazyNode(hasText("Top A")).performTouchInput { longClick() }
 
@@ -1441,7 +1443,7 @@ class SequenceTemplateEditorScreenPresentationTest {
     @Test
     fun newContextHeadingsNativeSetTextAndTabKeepDraftUncommitted() {
         val controller = controller(emptyList())
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         keyboard.enter()
         sequenceInput(R.string.sequence_editor_name).apply { keyboard.awaitFocus(this) }
@@ -1499,7 +1501,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 { _, _, _, _ -> error("No write") },
                 Instant::now,
             )
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) { exits++ } } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) { exits++ } } }
         keyboard.enter()
         composeTestRule
             .onLazyNode(
@@ -1711,7 +1713,7 @@ class SequenceTemplateEditorScreenPresentationTest {
     fun localStepMainValueNativeUncheckKeepsPublishedIntentWhenAnotherFieldBecomesMain() {
         var writes = 0
         val controller = controller(emptyList(), onWrite = { writes++ })
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         val identity = DraftIdentity.New("local-main-step")
         val fields =
@@ -1943,14 +1945,14 @@ class SequenceTemplateEditorScreenPresentationTest {
             java.util.concurrent.atomic
                 .AtomicReference<androidx.compose.ui.focus.FocusManager>()
         val controller = controller(emptyList())
-        composeTestRule.setContent {
+        composeTestRule.setEditorContent {
             val manager = LocalFocusManager.current
             SideEffect { nativeFocus.set(manager) }
             LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} }
         }
         awaitReady(controller)
         composeTestRule.runOnIdle { controller.updateDraft { it.copy(fields = listOf(first, second)) } }
-        keyboard.enter()
+        composeTestRule.enterSequenceForm(keyboard)
         sequenceControl(
             controller,
             1,
@@ -2057,7 +2059,7 @@ class SequenceTemplateEditorScreenPresentationTest {
         val visible = mutableStateOf(true)
         val shown = mutableStateOf(true)
         val controller = controller(emptyList())
-        composeTestRule.setContent {
+        composeTestRule.setEditorContent {
             LifeTracingTheme {
                 androidx.compose.foundation.layout.Column {
                     androidx.compose.material3.Button(onClick = {}) { androidx.compose.material3.Text("Foreground") }
@@ -2154,7 +2156,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 },
                 Instant::now,
             )
-        composeTestRule.setContent {
+        composeTestRule.setEditorContent {
             LifeTracingTheme {
                 SequenceTemplateEditorRoute(controller, onCommitted = { deliveries++ }) {}
             }
@@ -2241,7 +2243,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 },
                 Instant::now,
             )
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         sequenceInput(R.string.sequence_editor_name).performTextReplacement("Retained")
         composeTestRule.onLazyNode(hasTestTag("sequence-editor-save")).revealInViewport().performClick()
@@ -2275,7 +2277,7 @@ class SequenceTemplateEditorScreenPresentationTest {
         var writes = 0
         var exits = 0
         val controller = controller(emptyList(), onWrite = { writes++ })
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) { exits++ } } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) { exits++ } } }
         awaitReady(controller)
         val identity = DraftIdentity.New("step")
         val activity = StepActivityDraft.Local(controller.newLocalActivityDraft().copy(name = "Step"))
@@ -2394,7 +2396,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 },
                 Instant::now,
             )
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) { exits++ } } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) { exits++ } } }
         awaitReady(controller)
         val identity = DraftIdentity.Existing(SequenceNodeId("step"))
         composeTestRule.runOnIdle {
@@ -2436,7 +2438,7 @@ class SequenceTemplateEditorScreenPresentationTest {
     fun settingsCollapseRevokesNativeCallbacksAndRecoversOnlyMissingFocus() {
         var writes = 0
         val controller = controller(emptyList(), onWrite = { writes++ })
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         keyboard.enter()
         composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_settings))).performClick()
@@ -2540,11 +2542,16 @@ class SequenceTemplateEditorScreenPresentationTest {
     @Test
     fun nativeManipulationMovesEveryContainerShapeDuplicatesAndDiscardsToPreEntryEdits() {
         val controller = existingController(manipulationAuthoring())
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         keyboard.enter()
-        sequenceInput(R.string.sequence_editor_name).performTextReplacement("Before manipulation")
+        val name = sequenceInput(R.string.sequence_editor_name)
+        keyboard.awaitFocus(name)
+        name.performTextReplacement("Before manipulation")
+        name.assertTextContains("Before manipulation")
+        composeTestRule.awaitSequenceFormLanding(keyboard)
         val baseline = controller.state.value.readyDraft()!!
+        assertEquals("Before manipulation", baseline.name)
         activateNative(nativeManipulationNode(controller, "a", enter = true), structure = true)
         composeTestRule.waitUntil(5_000) {
             composeTestRule
@@ -2614,7 +2621,7 @@ class SequenceTemplateEditorScreenPresentationTest {
     @Test
     fun nativeMoveThenPointerDragUsesTheCurrentSourceContainer() {
         val controller = existingController(manipulationAuthoring())
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         composeTestRule.enterSequenceForm(keyboard)
         activateNative(nativeManipulationNode(controller, "a", enter = true), structure = true)
@@ -2634,7 +2641,7 @@ class SequenceTemplateEditorScreenPresentationTest {
     @Test
     fun nativeRepeatEntryHasOnlyTopLevelSlotsAndDismissalRestoresAnExistingControl() {
         val controller = existingController(manipulationAuthoring())
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         composeTestRule.enterSequenceForm(keyboard)
         activateNative(nativeManipulationNode(controller, "r1", enter = true), structure = true)
@@ -2676,7 +2683,7 @@ class SequenceTemplateEditorScreenPresentationTest {
         val controller = existingController(manipulationAuthoring())
         val visible = mutableStateOf(true)
         val shown = mutableStateOf(true)
-        composeTestRule.setContent {
+        composeTestRule.setEditorContent {
             LifeTracingTheme {
                 if (shown.value) {
                     SequenceTemplateEditorRoute(
@@ -2770,7 +2777,7 @@ class SequenceTemplateEditorScreenPresentationTest {
         val nodes = List(count) { index -> initial.copy(id = SequenceNodeId("row-$index"), position = index) }
         val authoring = base.copy(sequence = base.sequence.copy(nodes = nodes))
         val controller = existingController(authoring)
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         composeTestRule.enterSequenceForm(keyboard)
         activateNative(nativeManipulationNode(controller, "row-0", enter = true), structure = true)
@@ -2813,7 +2820,7 @@ class SequenceTemplateEditorScreenPresentationTest {
         val canonical = manipulationAuthoring()
         val controller = existingController(canonical)
         var exits = 0
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) { exits++ } } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) { exits++ } } }
         awaitReady(controller)
         composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_settings))).performClick()
         sequenceInput(R.string.sequence_editor_start_countdown).performTextReplacement("00")
@@ -2860,7 +2867,7 @@ class SequenceTemplateEditorScreenPresentationTest {
         val context = composeTestRule.activity.createConfigurationContext(configuration)
         val appearance = mutableStateOf(AppearancePreferences(interfaceScalePercent = 90, textScalePercent = 90))
         val controller = existingController(manipulationAuthoring())
-        composeTestRule.setContent {
+        composeTestRule.setEditorContent {
             val density = LocalDensity.current
             CompositionLocalProvider(
                 LocalContext provides context,
@@ -3089,7 +3096,7 @@ class SequenceTemplateEditorScreenPresentationTest {
         val context = composeTestRule.activity.createConfigurationContext(configuration)
         val appearance = mutableStateOf(AppearancePreferences(interfaceScalePercent = 90, textScalePercent = 90))
         val controller = controller(emptyList())
-        composeTestRule.setContent {
+        composeTestRule.setEditorContent {
             val density = LocalDensity.current
             CompositionLocalProvider(
                 LocalContext provides context,
@@ -3175,7 +3182,7 @@ class SequenceTemplateEditorScreenPresentationTest {
 
     private fun presentSequenceFields(vararg fields: SequenceFieldDraft): SequenceTemplateEditorController {
         val controller = controller(emptyList())
-        composeTestRule.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         composeTestRule.runOnIdle { controller.updateDraft { it.copy(fields = fields.toList()) } }
         return controller

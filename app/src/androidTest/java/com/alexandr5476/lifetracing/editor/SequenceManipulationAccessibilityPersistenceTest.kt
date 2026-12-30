@@ -220,7 +220,7 @@ class SequenceManipulationAccessibilityPersistenceTest {
             controller = editor
             val session = SequenceTemplateEditorRouteSession(SequenceTemplateEditorTarget.Existing(created.id), editor)
             val attachment = mutableStateOf(0)
-            compose.setContent {
+            compose.setEditorContent {
                 key(attachment.value) {
                     LifeTracingTheme {
                         SequenceTemplateEditorRoute(editor, onApplied = { generation ->
@@ -420,7 +420,7 @@ class SequenceManipulationAccessibilityPersistenceTest {
                     { Instant.EPOCH.plusSeconds(1) },
                 )
             editor = controller
-            compose.setContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
+            compose.setEditorContent { LifeTracingTheme { SequenceTemplateEditorRoute(controller) {} } }
             compose.waitUntil(5000) { controller.state.value.load is SequenceTemplateEditorLoad.Ready }
 
             fun control(

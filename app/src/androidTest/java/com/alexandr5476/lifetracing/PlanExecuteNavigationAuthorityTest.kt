@@ -26,6 +26,7 @@ import com.alexandr5476.lifetracing.plan.PlanController
 import com.alexandr5476.lifetracing.plan.PlanExecutionController
 import com.alexandr5476.lifetracing.plan.PlanExecutionOrigin
 import com.alexandr5476.lifetracing.plan.PlanLoad
+import com.alexandr5476.lifetracing.runtime.inDisposableRuntime
 import com.alexandr5476.lifetracing.ui.revealInViewport
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -46,7 +47,10 @@ import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
 
 class PlanExecuteNavigationAuthorityTest {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    private val compose = createAndroidComposeRule<MainActivity>()
+
+    @get:Rule
+    val rules = compose.inDisposableRuntime()
 
     @Test
     fun staleDayWeekAndReplacedRowsCannotNavigateButCurrentDuplicateCan() {

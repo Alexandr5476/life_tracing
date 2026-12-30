@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
+import com.alexandr5476.lifetracing.runtime.inDisposableRuntime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -16,8 +17,10 @@ import org.junit.Test
 
 /** The framework accessibility focus belongs to a specific virtual node, even across screen changes. */
 class MainActivityAccessibilityTest {
+    private val compose = createAndroidComposeRule<MainActivity>()
+
     @get:Rule
-    val compose = createAndroidComposeRule<MainActivity>()
+    val rules = compose.inDisposableRuntime()
 
     @Test
     fun dayAndOtherDestinationsKeepTheActivatedAccessibilityTab() {

@@ -67,7 +67,7 @@ class HistoricalFieldChoiceTest {
                             { now.plusSeconds(10) },
                         )
                     try {
-                        compose.setContent { LifeTracingTheme { ActivityTemplateEditorRoute(editor) {} } }
+                        compose.setEditorContent { LifeTracingTheme { ActivityTemplateEditorRoute(editor) {} } }
                         compose.waitUntil(5_000) { editor.state.value.load is ActivityTemplateEditorLoad.Ready }
                         compose.runOnIdle {
                             editor.updateDraft { draft ->

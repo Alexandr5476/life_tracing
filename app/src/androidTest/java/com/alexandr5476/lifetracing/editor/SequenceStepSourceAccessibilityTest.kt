@@ -532,7 +532,7 @@ class SequenceStepSourceAccessibilityTest {
             )
         editor = controller
         val session = SequenceTemplateEditorRouteSession(controller.target, controller)
-        compose.setContent {
+        compose.setEditorContent {
             val configuration =
                 Configuration(LocalConfiguration.current).apply {
                     setLocale(this@SequenceStepSourceAccessibilityTest.locale.value)

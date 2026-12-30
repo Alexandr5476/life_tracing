@@ -20,6 +20,7 @@ import com.alexandr5476.lifetracing.domain.WeekPlanQuery
 import com.alexandr5476.lifetracing.plan.PlanAction
 import com.alexandr5476.lifetracing.plan.PlanController
 import com.alexandr5476.lifetracing.plan.PlanLoad
+import com.alexandr5476.lifetracing.runtime.inDisposableRuntime
 import com.alexandr5476.lifetracing.ui.revealInViewport
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -37,8 +38,10 @@ import java.time.Instant
 import java.time.ZoneId
 
 class MainActivityPlanVisibilityTest {
+    private val compose = createAndroidComposeRule<MainActivity>()
+
     @get:Rule
-    val compose = createAndroidComposeRule<MainActivity>()
+    val rules = compose.inDisposableRuntime()
 
     @Test
     fun forwardExecutionHidesPendingCalendarWorkAndBackReloadsTheRetainedDate() {

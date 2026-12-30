@@ -831,7 +831,7 @@ class SequenceStepAccessibilityTest {
         val controller = create({ emptyList() })
         val locale = mutableStateOf(Locale.ENGLISH)
         val appearance = mutableStateOf(AppearancePreferences(interfaceScalePercent = 90, textScalePercent = 90))
-        compose.setContent {
+        compose.setEditorContent {
             val configuration =
                 Configuration(LocalConfiguration.current).apply {
                     setLocale(locale.value)
@@ -919,7 +919,7 @@ class SequenceStepAccessibilityTest {
         controller: SequenceTemplateEditorController,
         draft: SequenceTemplateDraft,
     ) {
-        compose.setContent {
+        compose.setEditorContent {
             LifeTracingTheme {
                 key(attachment.value) { SequenceTemplateEditorRoute(controller, isRouteVisible = visible.value) {} }
             }

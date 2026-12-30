@@ -45,6 +45,7 @@ import com.alexandr5476.lifetracing.data.persistence.TemplateAuthoringRepository
 import com.alexandr5476.lifetracing.domain.ActiveSessionKind
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.runtime.inDisposableRuntime
 import com.alexandr5476.lifetracing.settings.SettingsRoute
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.appearance.AppLanguage
@@ -82,7 +83,7 @@ class SettingsProductionRouteTest {
     private val keyboard = KeyboardInputFixture(compose)
 
     @get:Rule
-    val rules: RuleChain = RuleChain.outerRule(keyboard).around(compose)
+    val rules = RuleChain.outerRule(keyboard).around(compose).inDisposableRuntime()
 
     @Test
     @Suppress("LongMethod")

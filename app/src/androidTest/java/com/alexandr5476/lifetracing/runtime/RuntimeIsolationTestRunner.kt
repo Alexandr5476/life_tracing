@@ -6,6 +6,7 @@ import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.runner.AndroidJUnitRunner
 import com.alexandr5476.lifetracing.LifeTracingApplication
 import com.alexandr5476.lifetracing.LifeTracingRuntimeGraph
@@ -15,7 +16,10 @@ import com.alexandr5476.lifetracing.data.persistence.RuntimeRecoveryStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import org.junit.rules.TestRule
+import org.junit.runners.model.Statement
 import java.io.File
 import java.util.UUID
 
@@ -27,6 +31,19 @@ class RuntimeIsolationTestRunner : AndroidJUnitRunner() {
         context: Context,
     ): Application = super.newApplication(cl, RuntimeIsolationApplication::class.java.name, context)
 }
+
+/** Enclose Activity startup, recreation and teardown in one database and platform lease. */
+internal fun TestRule.inDisposableRuntime(): TestRule =
+    TestRule { base, description ->
+        val scenario = apply(base, description)
+        object : Statement() {
+            override fun evaluate() {
+                val app = ApplicationProvider.getApplicationContext<RuntimeIsolationApplication>()
+                runBlocking { app.withDisposableRuntime { scenario.evaluate() } }
+                RuntimePlatformFixture.requireVacant(app)
+            }
+        }
+    }
 
 /** Real manifest acquisition and production repositories share one disposable physical database. */
 class RuntimeIsolationApplication : LifeTracingApplication() {

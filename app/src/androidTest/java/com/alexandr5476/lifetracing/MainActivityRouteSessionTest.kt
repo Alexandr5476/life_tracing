@@ -1,5 +1,6 @@
 package com.alexandr5476.lifetracing
 
+import android.database.sqlite.SQLiteDatabase
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -102,6 +103,8 @@ import com.alexandr5476.lifetracing.launcher.PreflightScheduler
 import com.alexandr5476.lifetracing.launcher.StartActivityRouteSession
 import com.alexandr5476.lifetracing.library.LibraryLoad
 import com.alexandr5476.lifetracing.plan.PlanExecutionController
+import com.alexandr5476.lifetracing.runtime.RuntimeDeadlineIntentCodec
+import com.alexandr5476.lifetracing.runtime.inDisposableRuntime
 import com.alexandr5476.lifetracing.ui.onLazyNode
 import com.alexandr5476.lifetracing.ui.planControl
 import com.alexandr5476.lifetracing.ui.revealInViewport
@@ -121,7 +124,6 @@ import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import java.time.Duration
@@ -133,25 +135,10 @@ import java.time.format.DateTimeFormatter
 import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivityRouteSessionTest {
-    @get:Rule
-    val composeTestRule = createAndroidComposeRule<MainActivity>()
+    private val composeTestRule = createAndroidComposeRule<MainActivity>()
 
-    @Before
-    fun removeStaleMovedHistoryFixture() {
-        val commandNow = Instant.parse("2099-09-17T20:00:00Z")
-        val oldDate = LocalDate.parse("2099-09-17")
-        val commands = ActivityCommandRepository.create(composeTestRule.activity)
-        HistoryReadRepository
-            .create(composeTestRule.activity)
-            .getCompletedRoots(CompletedHistoryQuery(HistoryDateRange(oldDate, oldDate.plusDays(1)), 100))
-            .filterIsInstance<CompletedActivityHistoryRoot>()
-            .filter { it.title.startsWith("Moved history ") }
-            .forEach { root ->
-                commands.getHistory(root.executionId)?.execution?.takeIf { it.deletedAt == null }?.let { stale ->
-                    commands.softDeleteHistory(root.executionId, stale.updatedAt, commandNow.plusSeconds(1))
-                }
-            }
-    }
+    @get:Rule
+    val rules = composeTestRule.inDisposableRuntime()
 
     private fun deviceBack() =
         composeTestRule.runOnUiThread {
@@ -218,7 +205,7 @@ class MainActivityRouteSessionTest {
     ) {
         val authoring = TemplateAuthoringRepository.create(composeTestRule.activity)
         val live = LiveSessionRepository.create(composeTestRule.activity)
-        clearLiveSession(live)
+        assertNull(live.getActiveSession())
         val at =
             Instant.parse(
                 when {
@@ -1295,7 +1282,7 @@ class MainActivityRouteSessionTest {
         val library = LibraryRepository.create(composeTestRule.activity)
         val live = LiveSessionRepository.create(composeTestRule.activity)
         val plans = PlanRepository.create(composeTestRule.activity)
-        clearLiveSession(live)
+        assertNull(live.getActiveSession())
         val unrelated =
             authoring.createActivityTemplate(
                 ActivityTemplateDraft("Unrelated live $suffix", null, TimeTrackingMode.STOPWATCH, null),
@@ -1475,7 +1462,7 @@ class MainActivityRouteSessionTest {
         val live = LiveSessionRepository.create(composeTestRule.activity)
         val plans = PlanRepository.create(composeTestRule.activity)
         val reads = PlanReadRepository.create(composeTestRule.activity)
-        clearLiveSession(live)
+        assertNull(live.getActiveSession())
         val template =
             authoring.createActivityTemplate(
                 ActivityTemplateDraft("Blocked Plan commit $suffix", null, TimeTrackingMode.NO_LIVE_TRACKING, null),
@@ -1549,7 +1536,7 @@ class MainActivityRouteSessionTest {
         val authoring = TemplateAuthoringRepository.create(composeTestRule.activity)
         val live = LiveSessionRepository.create(composeTestRule.activity)
         val plans = PlanRepository.create(composeTestRule.activity)
-        clearLiveSession(live)
+        assertNull(live.getActiveSession())
         val template =
             authoring.createActivityTemplate(
                 ActivityTemplateDraft(
@@ -1623,7 +1610,7 @@ class MainActivityRouteSessionTest {
         val live = LiveSessionRepository.create(composeTestRule.activity)
         val plans = PlanRepository.create(composeTestRule.activity)
         val library = LibraryRepository.create(composeTestRule.activity)
-        clearLiveSession(live)
+        assertNull(live.getActiveSession())
         val template =
             authoring.createActivityTemplate(
                 ActivityTemplateDraft(
@@ -1676,7 +1663,7 @@ class MainActivityRouteSessionTest {
         val plans = PlanRepository.create(composeTestRule.activity)
         val reads = PlanReadRepository.create(composeTestRule.activity)
         val library = LibraryRepository.create(composeTestRule.activity)
-        clearLiveSession(live)
+        assertNull(live.getActiveSession())
         val timed =
             authoring.createActivityTemplate(
                 ActivityTemplateDraft(
@@ -1729,7 +1716,20 @@ class MainActivityRouteSessionTest {
         assertEquals(PlanEntryStatus.PLANNED, plans.getPlan(timedPlan.id)?.status)
         assertTrue(reads.getFocusedAction(timedPlan.id).engaged)
         assertTrue(library.getRecent(100).any { it.id == LibraryTemplateId.Activity(timed.id) })
-        live.completeActiveActivity(Instant.now())
+        val app = composeTestRule.activity.applicationContext
+        val finish =
+            hasText(composeTestRule.activity.getString(R.string.daily_finish)) and hasClickAction() and isEnabled()
+        composeTestRule.waitUntil(5_000) {
+            RuntimeDeadlineIntentCodec.existingPendingIntent(app) != null &&
+                composeTestRule.onAllNodes(finish).fetchSemanticsNodes().size == 1
+        }
+        composeTestRule.onNode(finish).assertIsDisplayed().performClick()
+        composeTestRule.waitUntil(5_000) {
+            live.getActiveSession() == null &&
+                plans.getPlan(timedPlan.id)?.status == PlanEntryStatus.FULFILLED &&
+                RuntimeDeadlineIntentCodec.existingPendingIntent(app) == null
+        }
+        assertEquals(1, planExecutionCount(timedPlan.id.value))
 
         composeTestRule.onNodeWithTag("primary-tab-plan").performClick()
         composeTestRule.waitUntil(5_000) {
@@ -1775,7 +1775,7 @@ class MainActivityRouteSessionTest {
         val library = LibraryRepository.create(composeTestRule.activity)
         val live = LiveSessionRepository.create(composeTestRule.activity)
         val plans = PlanRepository.create(composeTestRule.activity)
-        clearLiveSession(live)
+        assertNull(live.getActiveSession())
         val planned =
             authoring.createActivityTemplate(
                 ActivityTemplateDraft(
@@ -1846,7 +1846,7 @@ class MainActivityRouteSessionTest {
         val live = LiveSessionRepository.create(composeTestRule.activity)
         val plans = PlanRepository.create(composeTestRule.activity)
         val reads = PlanReadRepository.create(composeTestRule.activity)
-        clearLiveSession(live)
+        assertNull(live.getActiveSession())
         val staleTemplate =
             authoring.createActivityTemplate(
                 ActivityTemplateDraft("Stale production plan $suffix", null, TimeTrackingMode.STOPWATCH, null),
@@ -1939,7 +1939,7 @@ class MainActivityRouteSessionTest {
         val authoring = TemplateAuthoringRepository.create(composeTestRule.activity)
         val live = LiveSessionRepository.create(composeTestRule.activity)
         val plans = PlanRepository.create(composeTestRule.activity)
-        clearLiveSession(live)
+        assertNull(live.getActiveSession())
         val activity =
             authoring.createActivityTemplate(
                 ActivityTemplateDraft("Planned sequence step $suffix", null, TimeTrackingMode.STOPWATCH, null),
@@ -2017,7 +2017,7 @@ class MainActivityRouteSessionTest {
         val name = "Expanded route $suffix"
         val authoring = TemplateAuthoringRepository.create(composeTestRule.activity)
         val live = LiveSessionRepository.create(composeTestRule.activity)
-        clearLiveSession(live)
+        assertNull(live.getActiveSession())
         val createdAt = Instant.now()
         val activity =
             authoring.createActivityTemplate(
@@ -2625,7 +2625,7 @@ class MainActivityRouteSessionTest {
     fun libraryPlayRevealsTheSingleActiveExecutionOnTodayAndSurvivesRecreation() {
         val fixture = returnFixture(countdown = Duration.ZERO, withMainValue = false)
         val live = LiveSessionRepository.create(composeTestRule.activity)
-        clearLiveSession(live)
+        assertNull(live.getActiveSession())
         try {
             composeTestRule
                 .onNodeWithContentDescription(
@@ -2670,7 +2670,7 @@ class MainActivityRouteSessionTest {
     fun replacingActiveActivityHasOneChoiceAndKeepsTheSameExecutionAndStart() {
         val fixture = returnFixture(countdown = Duration.ofSeconds(30), withMainValue = false)
         val live = LiveSessionRepository.create(composeTestRule.activity)
-        clearLiveSession(live)
+        assertNull(live.getActiveSession())
         val now = Instant.now()
         val existing =
             fixture.authoring.createActivityTemplate(
@@ -2719,7 +2719,7 @@ class MainActivityRouteSessionTest {
     @Test
     fun librarySequenceOptionsKeepOneInstantAndShowTheReconciledStepOnToday() {
         val live = LiveSessionRepository.create(composeTestRule.activity)
-        clearLiveSession(live)
+        assertNull(live.getActiveSession())
         val suffix = System.nanoTime().toString()
         val sequence =
             TemplateAuthoringRepository.create(composeTestRule.activity).createSequenceTemplate(
@@ -2800,7 +2800,7 @@ class MainActivityRouteSessionTest {
     fun libraryConflictCanReturnToDayWithoutChangingEitherExecution() {
         val fixture = returnFixture(countdown = Duration.ZERO, withMainValue = false)
         val live = LiveSessionRepository.create(composeTestRule.activity)
-        clearLiveSession(live)
+        assertNull(live.getActiveSession())
         val now = Instant.now()
         val existing =
             fixture.authoring.createActivityTemplate(
@@ -2831,7 +2831,7 @@ class MainActivityRouteSessionTest {
     fun libraryOriginCancelKeepsRetainedBrowseStateAndCreatesNoDurableResidueOrRefresh() {
         val fixture = returnFixture(countdown = Duration.ofDays(1), withMainValue = false)
         val live = LiveSessionRepository.create(composeTestRule.activity)
-        clearLiveSession(live)
+        assertNull(live.getActiveSession())
         enterFilteredFolderSearch(fixture)
 
         composeTestRule
@@ -2880,7 +2880,7 @@ class MainActivityRouteSessionTest {
     fun cancellingLibraryOptionsPreservesTheCatalogAndCreatesNoHistory() {
         val fixture = returnFixture(countdown = Duration.ZERO, withMainValue = false)
         val live = LiveSessionRepository.create(composeTestRule.activity)
-        clearLiveSession(live)
+        assertNull(live.getActiveSession())
         enterFilteredFolderSearch(fixture)
         val choose = composeTestRule.activity.getString(R.string.launcher_options_for, fixture.activity.name)
         composeTestRule.onNodeWithContentDescription(choose).revealInViewport().performClick()
@@ -2903,7 +2903,7 @@ class MainActivityRouteSessionTest {
     fun cancelFromAnOldEntryCannotDismissANewLibraryLaunch() {
         val fixture = returnFixture(countdown = Duration.ZERO, withMainValue = true)
         val live = LiveSessionRepository.create(composeTestRule.activity)
-        clearLiveSession(live)
+        assertNull(live.getActiveSession())
         enterFilteredFolderSearch(fixture)
 
         fun openQuick() {
@@ -2936,7 +2936,7 @@ class MainActivityRouteSessionTest {
     fun cancellingTheMainValueFromLibraryReturnsDirectlyToTheFilteredFolder() {
         val fixture = returnFixture(countdown = Duration.ZERO, withMainValue = true)
         val live = LiveSessionRepository.create(composeTestRule.activity)
-        clearLiveSession(live)
+        assertNull(live.getActiveSession())
         enterFilteredFolderSearch(fixture)
         composeTestRule.onNodeWithTag("library-quick-start").revealInViewport().performClick()
         composeTestRule.waitUntil(5_000) {
@@ -2961,7 +2961,7 @@ class MainActivityRouteSessionTest {
     fun libraryNoLiveMarkConfirmsHistoryAndRefreshesTheRetainedFilteredFolder() {
         val fixture = returnFixture(countdown = Duration.ZERO, withMainValue = true)
         val live = LiveSessionRepository.create(composeTestRule.activity)
-        clearLiveSession(live)
+        assertNull(live.getActiveSession())
         composeTestRule
             .onNodeWithContentDescription(composeTestRule.activity.getString(R.string.daily_previous_day))
             .performClick()
@@ -3302,17 +3302,17 @@ class MainActivityRouteSessionTest {
             .filterIsInstance<CompletedActivityHistoryRoot>()
             .filter { it.executionId.value == executionId }
 
+    private fun openRecords(): SQLiteDatabase {
+        val app = composeTestRule.activity.applicationContext
+        val path = app.getDatabasePath("lifetracing.db").path
+        return SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY)
+    }
+
     private fun durableCount(
         table: String,
         sourceTemplateId: String,
-    ): Int {
-        val database =
-            android.database.sqlite.SQLiteDatabase.openDatabase(
-                composeTestRule.activity.getDatabasePath("lifetracing.db").path,
-                null,
-                android.database.sqlite.SQLiteDatabase.OPEN_READONLY,
-            )
-        return database.use { db ->
+    ): Int =
+        openRecords().use { db ->
             val query =
                 if (table == "activity_snapshots") {
                     "SELECT COUNT(*) FROM activity_snapshots WHERE source_template_id = ?"
@@ -3328,17 +3328,10 @@ class MainActivityRouteSessionTest {
                 cursor.getInt(0)
             }
         }
-    }
 
     private fun tableCount(table: String): Int {
         require(table in setOf("activity_snapshots", "activity_executions", "activity_execution_field_values"))
-        val database =
-            android.database.sqlite.SQLiteDatabase.openDatabase(
-                composeTestRule.activity.getDatabasePath("lifetracing.db").path,
-                null,
-                android.database.sqlite.SQLiteDatabase.OPEN_READONLY,
-            )
-        return database.use { db ->
+        return openRecords().use { db ->
             db.rawQuery("SELECT COUNT(*) FROM $table", null).use { cursor ->
                 check(cursor.moveToFirst())
                 cursor.getInt(0)
@@ -3346,14 +3339,8 @@ class MainActivityRouteSessionTest {
         }
     }
 
-    private fun executionValues(planEntryId: String): List<PersistedExecutionValue> {
-        val database =
-            android.database.sqlite.SQLiteDatabase.openDatabase(
-                composeTestRule.activity.getDatabasePath("lifetracing.db").path,
-                null,
-                android.database.sqlite.SQLiteDatabase.OPEN_READONLY,
-            )
-        return database.use { db ->
+    private fun executionValues(planEntryId: String): List<PersistedExecutionValue> =
+        openRecords().use { db ->
             db
                 .rawQuery(
                     "SELECT values_.snapshot_field_id, values_.number_scaled, values_.category_option_id, " +
@@ -3376,16 +3363,9 @@ class MainActivityRouteSessionTest {
                     }
                 }
         }
-    }
 
-    private fun planExecutionCount(planEntryId: String): Int {
-        val database =
-            android.database.sqlite.SQLiteDatabase.openDatabase(
-                composeTestRule.activity.getDatabasePath("lifetracing.db").path,
-                null,
-                android.database.sqlite.SQLiteDatabase.OPEN_READONLY,
-            )
-        return database.use { db ->
+    private fun planExecutionCount(planEntryId: String): Int =
+        openRecords().use { db ->
             db
                 .rawQuery(
                     "SELECT COUNT(*) FROM activity_executions WHERE plan_entry_id = ?",
@@ -3395,7 +3375,6 @@ class MainActivityRouteSessionTest {
                     cursor.getInt(0)
                 }
         }
-    }
 
     private fun clearLiveSession(live: LiveSessionRepository) {
         val at = Instant.now()

@@ -91,7 +91,7 @@ class ActivityTemplateEditorScreenPresentationTest {
                 },
             )
         val controller = controller(draft)
-        composeTestRule.setContent { LifeTracingTheme { ActivityTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { ActivityTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         val last = composeTestRule.onNodeWithTag("editor-add-checkbox").revealInViewport().assertIsDisplayed()
         val save = composeTestRule.onNodeWithTag("activity-editor-save").assertIsDisplayed().assertIsEnabled()
@@ -103,7 +103,7 @@ class ActivityTemplateEditorScreenPresentationTest {
     fun cleanSystemBackExitsAndFocusedEditorHasNoPrimaryNavigation() {
         var exits = 0
         val controller = controller()
-        composeTestRule.setContent {
+        composeTestRule.setEditorContent {
             LifeTracingTheme { ActivityTemplateEditorRoute(controller) { exits++ } }
         }
         awaitReady(controller)
@@ -120,7 +120,7 @@ class ActivityTemplateEditorScreenPresentationTest {
     fun dirtySystemBackOffersDiscardAndCancelKeepsDraft() {
         var exits = 0
         val controller = controller()
-        composeTestRule.setContent {
+        composeTestRule.setEditorContent {
             LifeTracingTheme { ActivityTemplateEditorRoute(controller) { exits++ } }
         }
         awaitReady(controller)
@@ -167,7 +167,7 @@ class ActivityTemplateEditorScreenPresentationTest {
                     ),
             )
         val controller = controller(draft) { saved = it }
-        composeTestRule.setContent { LifeTracingTheme { ActivityTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { ActivityTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
 
         composeTestRule.onNodeWithText(text(R.string.activity_editor_clear_default)).revealInViewport().performClick()
@@ -200,7 +200,7 @@ class ActivityTemplateEditorScreenPresentationTest {
             )
         var callbacks = 0
         var callbackLooper: Looper? = null
-        composeTestRule.setContent {
+        composeTestRule.setEditorContent {
             LifeTracingTheme {
                 ActivityTemplateEditorRoute(
                     controller,
@@ -313,7 +313,7 @@ class ActivityTemplateEditorScreenPresentationTest {
 
                 override fun requestInputMode(inputMode: InputMode) = inputMode == InputMode.Touch
             }
-        composeTestRule.setContent {
+        composeTestRule.setEditorContent {
             CompositionLocalProvider(LocalInputModeManager provides touch) {
                 LifeTracingTheme { ActivityTemplateEditorRoute(controller) {} }
             }
@@ -342,7 +342,7 @@ class ActivityTemplateEditorScreenPresentationTest {
                 }
                 template(ActivityTemplateDraft("Existing", null, TimeTrackingMode.STOPWATCH, null)).copy(id = id)
             })
-        composeTestRule.setContent { LifeTracingTheme { ActivityTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { ActivityTemplateEditorRoute(controller) {} } }
         keyboard.enter()
         composeTestRule.onNodeWithText(text(R.string.activity_editor_existing_context)).assertIsDisplayed()
         composeTestRule.onNodeWithText(text(R.string.activity_editor_loading)).assertIsDisplayed()
@@ -427,7 +427,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         val field =
             ActivityFieldDraft(DraftIdentity.New("number"), 0, "Same", CustomFieldType.NUMBER, displayPrecision = 2)
         val controller = controller(fieldsDraft(field))
-        present(controller)
+        presentFields(controller)
         val context = fieldContext(field, 1)
         control(R.string.activity_editor_unit, context).revealInViewport().performTextReplacement("kg")
         control(R.string.activity_editor_precision, context).revealInViewport().performTextReplacement("2")
@@ -482,7 +482,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         val first = ActivityFieldDraft(DraftIdentity.New("one"), 0, "Same", CustomFieldType.NUMBER, isMainValue = true)
         val second = first.copy(identity = DraftIdentity.New("two"), position = 1, isMainValue = false)
         val controller = controller(fieldsDraft(first, second))
-        present(controller)
+        presentFields(controller)
         val oldUncheck =
             requireNotNull(
                 control(R.string.activity_editor_main_value, fieldContext(first, 1))
@@ -511,16 +511,27 @@ class ActivityTemplateEditorScreenPresentationTest {
         val second = first.copy(identity = DraftIdentity.New("two"), position = 1)
         val textField = first.copy(identity = DraftIdentity.New("three"), position = 2, type = CustomFieldType.TEXT)
         val controller = controller(fieldsDraft(first, second, textField))
-        present(controller)
-        control(
-            R.string.activity_editor_main_value,
-            fieldContext(first, 1),
-        ).revealInViewport().assertIsOff().performClick()
-        control(R.string.activity_editor_main_value, fieldContext(first, 1)).assertIsOn()
-        control(
-            R.string.activity_editor_main_value,
-            fieldContext(second, 2),
-        ).revealInViewport().performClick().assertIsOn()
+        presentFields(controller)
+
+        fun chooseMain(
+            field: ActivityFieldDraft,
+            position: Int,
+        ) {
+            val main = control(R.string.activity_editor_main_value, fieldContext(field, position))
+            main.revealInViewport().assertIsDisplayed().assertIsOff()
+            composeTestRule.assertEditorActionInWindow(main)
+            main.performClick()
+            composeTestRule.runOnIdle {
+                val draft = requireNotNull(controller.state.value.readyDraft())
+                assertEquals(field.identity, draft.fields.single { it.isMainValue }.identity)
+            }
+            main.assertIsOn()
+        }
+
+        chooseMain(first, 1)
+        val save = composeTestRule.onNodeWithTag("activity-editor-save").assertIsDisplayed()
+        composeTestRule.assertEditorActionInWindow(save)
+        chooseMain(second, 2)
         control(R.string.activity_editor_main_value, fieldContext(first, 1)).assertIsOff()
         assertEquals(
             listOf(false, true, false),
@@ -567,7 +578,7 @@ class ActivityTemplateEditorScreenPresentationTest {
                 categoryOptions = listOf(first, second),
             )
         val controller = controller(fieldsDraft(field))
-        present(controller)
+        presentFields(controller)
         val context = fieldContext(field, 1)
         val firstContext = optionContext(context, 1, "Same")
         val secondContext = optionContext(context, 2, "Same")
@@ -644,7 +655,7 @@ class ActivityTemplateEditorScreenPresentationTest {
                 categoryOptions = listOf(option.copy(identity = DraftIdentity.New("survivor-option"))),
             )
         val controller = controller(fieldsDraft(category, survivor))
-        present(controller)
+        presentFields(controller)
         val context = fieldContext(category, 1)
         val label =
             control(
@@ -690,7 +701,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         val first = ActivityFieldDraft(DraftIdentity.New("first"), 0, "Same", CustomFieldType.TEXT)
         val second = first.copy(identity = DraftIdentity.New("second"), position = 1)
         val controller = controller(fieldsDraft(first, second))
-        present(controller)
+        presentFields(controller)
         val secondName = control(R.string.activity_editor_field_name, fieldContext(second, 2))
         secondName.revealInViewport().performSemanticsAction(SemanticsActions.RequestFocus).awaitKeyboardFocus()
         // A semantics action removes another row without moving native keyboard focus.
@@ -743,7 +754,7 @@ class ActivityTemplateEditorScreenPresentationTest {
     fun discardInitialKeyboardFocusDismissalAndRetainedDialogActionsAreSafe() {
         var exits = 0
         val controller = controller()
-        composeTestRule.setContent { LifeTracingTheme { ActivityTemplateEditorRoute(controller) { exits++ } } }
+        composeTestRule.setEditorContent { LifeTracingTheme { ActivityTemplateEditorRoute(controller) { exits++ } } }
         awaitReady(controller)
         keyboard.enter()
         input(R.string.activity_editor_name).awaitKeyboardFocus().performTextReplacement("Unsaved")
@@ -785,7 +796,7 @@ class ActivityTemplateEditorScreenPresentationTest {
                 release.await()
                 template(draft)
             })
-        composeTestRule.setContent {
+        composeTestRule.setEditorContent {
             LifeTracingTheme { ActivityTemplateEditorRoute(controller, onCommitted = { exits++ }) {} }
         }
         awaitReady(controller)
@@ -913,7 +924,7 @@ class ActivityTemplateEditorScreenPresentationTest {
                     ),
                 ),
             )
-        composeTestRule.setContent {
+        composeTestRule.setEditorContent {
             val density = LocalDensity.current
             CompositionLocalProvider(
                 LocalConfiguration provides configuration,
@@ -997,7 +1008,7 @@ class ActivityTemplateEditorScreenPresentationTest {
         var writes = 0
         val field = ActivityFieldDraft(DraftIdentity.New("field"), 0, "Same", CustomFieldType.NUMBER)
         val controller = controller(fieldsDraft(field), save = { writes++ })
-        composeTestRule.setContent {
+        composeTestRule.setEditorContent {
             LifeTracingTheme {
                 androidx.compose.foundation.layout.Column {
                     androidx.compose.material3.Button(onClick = {}) { androidx.compose.material3.Text("Foreground") }
@@ -1055,10 +1066,15 @@ class ActivityTemplateEditorScreenPresentationTest {
         apply { keyboard.awaitFocus(this) }
 
     private fun present(controller: ActivityTemplateEditorController) {
-        composeTestRule.setContent { LifeTracingTheme { ActivityTemplateEditorRoute(controller) {} } }
+        composeTestRule.setEditorContent { LifeTracingTheme { ActivityTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
         keyboard.enter()
         input(R.string.activity_editor_name).awaitKeyboardFocus()
+    }
+
+    private fun presentFields(controller: ActivityTemplateEditorController) {
+        present(controller)
+        composeTestRule.tabPastEditorInputs(keyboard, input(R.string.activity_editor_name))
     }
 
     private fun input(id: Int) = composeTestRule.onNode(hasText(text(id)) and hasSetTextAction())
@@ -1115,7 +1131,7 @@ class ActivityTemplateEditorScreenPresentationTest {
             }
         val context = composeTestRule.activity.createConfigurationContext(configuration)
         val controller = controller()
-        composeTestRule.setContent {
+        composeTestRule.setEditorContent {
             CompositionLocalProvider(LocalConfiguration provides configuration, LocalContext provides context) {
                 LifeTracingTheme {
                     Box(Modifier.width(320.dp)) { ActivityTemplateEditorRoute(controller) {} }

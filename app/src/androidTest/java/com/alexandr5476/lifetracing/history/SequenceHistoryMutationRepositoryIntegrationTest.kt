@@ -35,7 +35,6 @@ import com.alexandr5476.lifetracing.data.persistence.PlanRepository
 import com.alexandr5476.lifetracing.data.persistence.SequenceHistoryCommandRepository
 import com.alexandr5476.lifetracing.data.persistence.StatisticsRepository
 import com.alexandr5476.lifetracing.data.persistence.TemplateAuthoringRepository
-import com.alexandr5476.lifetracing.domain.ActiveSessionKind
 import com.alexandr5476.lifetracing.domain.ActivityHistoryActualValue
 import com.alexandr5476.lifetracing.domain.ActivityHistoryTimeCorrection
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
@@ -60,6 +59,7 @@ import com.alexandr5476.lifetracing.domain.StatisticsFieldId
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.runtime.inDisposableRuntime
 import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.showHistoryDate
 import kotlinx.coroutines.flow.first
@@ -83,8 +83,10 @@ import java.util.TimeZone
 
 @RunWith(AndroidJUnit4::class)
 class SequenceHistoryMutationRepositoryIntegrationTest {
+    private val composeTestRule = createAndroidComposeRule<MainActivity>()
+
     @get:Rule
-    val composeTestRule = createAndroidComposeRule<MainActivity>()
+    val rules = composeTestRule.inDisposableRuntime()
 
     private val berlin = ZoneId.of("Europe/Berlin")
 
@@ -107,7 +109,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
     @Test
     fun overlapChoicesIdentifyEachBoundaryAndDoNotRoundAnUntouchedStep() {
         val context = composeTestRule.activity
-        clearActiveSession(context)
+        assertNoActiveSession(context)
         val id =
             sequenceEndingInBerlinOverlap(
                 context,
@@ -152,7 +154,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
     fun selectedFallBackOccurrencePersistsAndReloadsAsTheSameInstant() =
         runBlocking {
             val context = composeTestRule.activity
-            clearActiveSession(context)
+            assertNoActiveSession(context)
             val suffix = System.nanoTime().toString()
             val startZone = ZoneId.of("Europe/Moscow")
             val execution =
@@ -206,12 +208,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
             val context = composeTestRule.activity
             val suffix = System.nanoTime().toString()
             val base = Instant.now().minusSeconds(1_000)
-            val live = LiveSessionRepository.create(context)
-            when (live.getActiveSession()?.kind) {
-                ActiveSessionKind.ACTIVITY -> live.completeActiveActivity(Instant.now())
-                ActiveSessionKind.SEQUENCE -> live.endSequenceEarly(Instant.now())
-                null -> Unit
-            }
+            assertNoActiveSession(context)
             val graph = LifeTracingRuntimeGraph.from(context)
             val history = HistoryReadRepository.create(context)
 
@@ -323,7 +320,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
     @Test
     fun productionRouteStagesPauseAndCloseGapAndCommitsAtParentSave() {
         val context = composeTestRule.activity
-        clearActiveSession(context)
+        assertNoActiveSession(context)
         val suffix = System.nanoTime().toString()
         val base = Instant.now().minusSeconds(1_000)
         val history = HistoryReadRepository.create(context)
@@ -399,7 +396,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
     @Test
     fun wholeSequenceDeletionShowsTitleAndChildCountBeforeReturningToHistory() {
         val context = composeTestRule.activity
-        clearActiveSession(context)
+        assertNoActiveSession(context)
         val execution =
             completedSequence(context, System.nanoTime().toString(), Instant.now().minusSeconds(100), listOf(4, 6))
         val history = HistoryReadRepository.create(context)
@@ -437,7 +434,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
     @Test
     fun cancelStepChangeAfterEditingRootDoesNotFreezeTheOriginalCommentOutOfReach() {
         val context = composeTestRule.activity
-        clearActiveSession(context)
+        assertNoActiveSession(context)
         val suffix = System.nanoTime().toString()
         val execution = completedSequence(context, suffix, Instant.now().minusSeconds(100), listOf(10))
         val history = HistoryReadRepository.create(context)
@@ -476,7 +473,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
     @Test
     fun replacingFromLibraryCanBeDiscardedThenSavedWithoutLosingStepTimes() {
         val context = composeTestRule.activity
-        clearActiveSession(context)
+        assertNoActiveSession(context)
         val suffix = System.nanoTime().toString()
         val execution = completedSequence(context, suffix, Instant.now().minusSeconds(100), listOf(10))
         val title = "Replacement $suffix"
@@ -555,7 +552,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
     fun productionControllerCloseGapPersistsMovedNoLiveChildWithoutTimedFacts() =
         runBlocking {
             val context = composeTestRule.activity
-            clearActiveSession(context)
+            assertNoActiveSession(context)
             val execution =
                 completedSequence(
                     context,
@@ -616,7 +613,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
     @Test
     fun productionRouteRejectsOverlappingDraftAndDateMoveRefreshesCanonicalProjections() {
         val context = composeTestRule.activity
-        clearActiveSession(context)
+        assertNoActiveSession(context)
         val suffix = System.nanoTime().toString()
         val history = HistoryReadRepository.create(context)
         val statistics = StatisticsRepository.create(context)
@@ -703,7 +700,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
     @Test
     fun productionRouteStructuralOverlapWarnsCancelsWithoutWritesAndCommitsCloseGapWithUnionDuration() {
         val context = composeTestRule.activity
-        clearActiveSession(context)
+        assertNoActiveSession(context)
         val history = HistoryReadRepository.create(context)
         val execution =
             completedSequence(
@@ -794,7 +791,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
     @Test
     fun onlySecondRepeatedValueChangesAcrossRecreationAndSaveAtAnAmbiguousMillisecondBoundary() {
         val context = composeTestRule.activity
-        clearActiveSession(context)
+        assertNoActiveSession(context)
         val fixture = createMeasuredRepeat(context)
         val id = fixture.id
         val activity = fixture.activity
@@ -871,7 +868,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
     @Test
     fun productionRouteKeepsFulfilledPlanIdentityAndSynchronizesCorrectedEnd() {
         val context = composeTestRule.activity
-        clearActiveSession(context)
+        assertNoActiveSession(context)
         val suffix = System.nanoTime().toString()
         val startedAt = Instant.now().minusSeconds(300)
         val authoring = TemplateAuthoringRepository.create(context)
@@ -938,13 +935,8 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         assertEquals(afterExecution.root.completedAt, afterPlan.fulfilledAt)
     }
 
-    private fun clearActiveSession(context: Context) {
-        val live = LiveSessionRepository.create(context)
-        when (live.getActiveSession()?.kind) {
-            ActiveSessionKind.ACTIVITY -> live.completeActiveActivity(Instant.now())
-            ActiveSessionKind.SEQUENCE -> live.endSequenceEarly(Instant.now())
-            null -> Unit
-        }
+    private fun assertNoActiveSession(context: Context) {
+        assertNull(LiveSessionRepository.create(context).getActiveSession())
     }
 
     private fun openSequence(id: com.alexandr5476.lifetracing.domain.SequenceExecutionId) {
