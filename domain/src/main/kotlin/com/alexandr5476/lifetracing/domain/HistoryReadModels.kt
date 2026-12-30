@@ -54,6 +54,19 @@ fun CompletedHistoryRoot.cursor(): CompletedHistoryCursor =
             CompletedHistoryCursor(primaryLocalDate, completedAt, CompletedHistoryRootKind.SEQUENCE, executionId.value)
     }
 
+/** A recorded value for a compact history row, never a configured default. */
+data class HistoryHighlight(
+    val name: String,
+    val actual: ActivityHistoryActualValue,
+    val unit: String? = null,
+    val displayPrecision: Int? = null,
+)
+
+fun ActivityConfigSnapshot.historyFieldId(preferences: Map<ActivityTemplateId, ActivityTemplateFieldId>) =
+    sourceTemplateId?.let(preferences::get).let { selected ->
+        fields.firstOrNull { if (selected == null) it.isMainValue else it.sourceFieldId == selected }?.id
+    }
+
 data class CompletedActivityGroup(
     val id: String,
     val name: String,
@@ -63,6 +76,7 @@ data class CompletedActivityGroup(
     val zoneId: ZoneId? = null,
     val endZoneId: ZoneId? = null,
     val shortComment: String? = null,
+    val highlight: HistoryHighlight? = null,
 )
 
 data class CompletedActivityHistoryRoot(
@@ -82,6 +96,7 @@ data class CompletedActivityHistoryRoot(
     val group: CompletedActivityGroup? = null,
     val nestedGroups: List<CompletedActivityGroup> = emptyList(),
     override val endZoneId: ZoneId? = null,
+    val highlight: HistoryHighlight? = null,
 ) : CompletedHistoryRoot {
     val groupPath: List<CompletedActivityGroup> get() = listOfNotNull(group) + nestedGroups
 }

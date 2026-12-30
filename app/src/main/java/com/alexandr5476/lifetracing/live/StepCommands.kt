@@ -22,6 +22,7 @@ import com.alexandr5476.lifetracing.ui.theme.spacing
 internal class StepCommands(
     val pause: () -> Unit,
     val resume: () -> Unit,
+    val finish: () -> Unit,
     val next: () -> Unit,
     val complete: () -> Unit,
     val previous: (() -> Unit)? = null,
@@ -55,6 +56,11 @@ internal fun StepControls(
                 LifeTracingPrimaryButton(onClick = commands.resume, enabled = enabled) {
                     Text(stringResource(R.string.daily_resume))
                 }
+        }
+        if (actions.resume && actions.endEarly) {
+            LifeTracingSecondaryButton(onClick = commands.finish, enabled = enabled) {
+                Text(stringResource(R.string.sequence_finish_all))
+            }
         }
         commands.previous?.let {
             LifeTracingSecondaryButton(

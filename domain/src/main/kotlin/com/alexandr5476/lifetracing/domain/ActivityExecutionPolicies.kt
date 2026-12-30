@@ -439,6 +439,7 @@ object ActivityHistoryCorrectionPolicy {
         requireEligible(execution)
         require(correction.replacement == null)
         return sameTime(execution, correction) &&
+            (correction.pauses == null || correction.pauses == execution.pauses) &&
             sameValues(execution.values, correction.values) &&
             snapshot.shortComment == correction.shortComment
     }
@@ -451,7 +452,10 @@ object ActivityHistoryCorrectionPolicy {
         val time = correction.time
         if (!detail.canEditTime || time !is ActivityHistoryTimeCorrection.Timed) return null
         val root = detail.root
-        return time.takeUnless { correction.replacement != null && it.matches(root.startedAt, root.completedAt) }
+        return time.takeUnless {
+            (correction.replacement != null || correction.pauses != null) &&
+                it.matches(root.startedAt, root.completedAt)
+        }
     }
 
     private fun ActivityHistoryTimeCorrection.Timed.matches(
@@ -481,11 +485,12 @@ object ActivityHistoryCorrectionPolicy {
         require(correction.replacement == null)
         val persistedCorrectionTime = correctedAt.toPersistenceInstant()
         require(persistedCorrectionTime > execution.updatedAt) { "Historical correction time must advance" }
+        val revised = execution.withRecordedPauses(correction)
         val timed =
             if (sameTime(execution, correction)) {
-                execution.copy(updatedAt = persistedCorrectionTime)
+                revised.copy(updatedAt = persistedCorrectionTime)
             } else {
-                correctTime(execution, snapshot, correction, persistedCorrectionTime)
+                correctTime(revised, snapshot, correction, persistedCorrectionTime)
             }
         val corrected = timed.copy(values = correction.values.sortedBy { it.snapshotFieldId.value })
         ActivityExecutionValidator.requireValid(corrected, snapshot)

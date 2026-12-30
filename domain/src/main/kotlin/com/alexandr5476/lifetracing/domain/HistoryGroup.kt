@@ -38,6 +38,7 @@ data class GroupActivityDraft(
     val creation: ActivityTemplateDraft? = null,
     val comment: String? = snapshot.shortComment,
     val values: List<ActivityExecutionFieldValue> = snapshot.materializedDefaults(),
+    val saveToLibrary: Boolean = true,
 ) {
     fun actualsFor(frozen: ActivityConfigSnapshot): List<ActivityExecutionFieldValue> {
         ActivityExecutionValidator.requireValidValues(values, snapshot)

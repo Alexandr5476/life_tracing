@@ -49,6 +49,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
@@ -80,6 +81,7 @@ import com.alexandr5476.lifetracing.domain.DailyPlan
 import com.alexandr5476.lifetracing.domain.DailyPlanSnapshot
 import com.alexandr5476.lifetracing.domain.DailyRead
 import com.alexandr5476.lifetracing.domain.DailySequenceOccurrence
+import com.alexandr5476.lifetracing.domain.LiveActivityTimingEdit
 import com.alexandr5476.lifetracing.domain.NextRuntimeDeadlineResolver
 import com.alexandr5476.lifetracing.domain.NoLiveTimeAccounting
 import com.alexandr5476.lifetracing.domain.PlanActionIdentity
@@ -91,6 +93,7 @@ import com.alexandr5476.lifetracing.domain.PlanTarget
 import com.alexandr5476.lifetracing.domain.PlanTrackableKind
 import com.alexandr5476.lifetracing.domain.RecordedTime
 import com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline
+import com.alexandr5476.lifetracing.domain.RuntimeDisplayIdentity
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceMaterializer
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceStatus
 import com.alexandr5476.lifetracing.domain.SequenceConfigSnapshot
@@ -286,6 +289,49 @@ class DailyScreenPresentationTest {
         composeTestRule.onNodeWithText(string(android.R.string.cancel)).performClick()
         composeTestRule.onNodeWithText("Other").revealInViewport().assertIsDisplayed()
         composeTestRule.runOnIdle { assertEquals(0, writes) }
+    }
+
+    @Test
+    fun pausedCardSubmitsRevisedStartAndBothPauseNotesWithoutResuming() {
+        val original = activity("Walk", TimeTrackingMode.STOPWATCH, pausedAtSeconds = 4)
+        val resumed = ActivityExecutionTransitions.resume(original.execution, instant(9))
+        val second = ActivityExecutionPauseId("second")
+        val paused = ActivityExecutionTransitions.pause(resumed, second, instant(15))
+        val active = DailyActive.Activity(original.copy(execution = paused))
+        var submitted: LiveActivityTimingEdit? = null
+        composeTestRule.setContent {
+            LifeTracingTheme {
+                DailyScreen(daily(active, null), { error("No command expected") }, onSaveLive = {
+                    runtime,
+                    _,
+                    _,
+                    edit,
+                    ->
+                    assertEquals(paused, runtime.execution)
+                    submitted = edit
+                })
+            }
+        }
+        // The full card also contains independent Resume and Finish actions.
+        composeTestRule.onNodeWithText("Walk", useUnmergedTree = true).revealInViewport().performClick()
+        composeTestRule
+            .onNodeWithTag("live-start")
+            .revealInViewport()
+            .performSemanticsAction(SemanticsActions.SetText) {
+                assertTrue(it(AnnotatedString("2026-08-20 09:59:15")))
+            }
+        listOf("Tea", "Train").forEachIndexed { index, note ->
+            composeTestRule
+                .onNodeWithText(string(R.string.pause_comment_label, index + 1))
+                .revealInViewport()
+                .performTextReplacement(note)
+        }
+        composeTestRule.onNodeWithText(string(R.string.activity_editor_done)).performClick()
+        composeTestRule.runOnIdle {
+            val edit = requireNotNull(submitted)
+            assertEquals(instant(-45), edit.startedAt)
+            assertEquals(mapOf(paused.pauses.first().id to "Tea", second to "Train"), edit.pauseComments)
+        }
     }
 
     @Test
@@ -1461,7 +1507,7 @@ class DailyScreenPresentationTest {
                 Triple(
                     stopwatchAfterPriorStep(true).active(),
                     R.string.daily_sequence_paused_current,
-                    listOf(R.string.daily_resume),
+                    listOf(R.string.daily_resume, R.string.sequence_finish_all),
                 ),
                 Triple(waitingSequence().active(), R.string.daily_waiting, listOf(R.string.daily_start_next)),
                 Triple(
@@ -1472,12 +1518,18 @@ class DailyScreenPresentationTest {
                 Triple(
                     countdownSequence(true).active(),
                     R.string.daily_sequence_paused_transition,
-                    listOf(R.string.daily_resume),
+                    listOf(R.string.daily_resume, R.string.sequence_finish_all),
                 ),
             )
         val harness = screen(daily(variants.first().first, null), actions, 20_000, expanded)
         val allControls =
-            listOf(R.string.daily_pause, R.string.daily_resume, R.string.daily_complete_step, R.string.daily_start_next)
+            listOf(
+                R.string.daily_pause,
+                R.string.daily_resume,
+                R.string.daily_complete_step,
+                R.string.daily_start_next,
+                R.string.sequence_finish_all,
+            )
         for ((active, stateLabel, legal) in variants) {
             harness.state.value = daily(active, baseline(active.runtime, 20))
             composeTestRule.onNodeWithText(active.runtime.snapshot.name).assertExists()
@@ -1492,7 +1544,13 @@ class DailyScreenPresentationTest {
                     ).assertExists()
             }
             for (control in allControls) {
-                if (control in legal) {
+                if (control == R.string.sequence_finish_all && control in legal) {
+                    runtimeAction(control).performSemanticsAction(SemanticsActions.OnClick)
+                    composeTestRule.onNodeWithText(string(R.string.expanded_sequence_cancel)).performClick()
+                    assertEquals(listOf(DailyAction.ResumeSequence), actions)
+                    runtimeAction(control).performSemanticsAction(SemanticsActions.OnClick)
+                    composeTestRule.onNodeWithText(string(R.string.expanded_sequence_confirm)).performClick()
+                } else if (control in legal) {
                     runtimeAction(control).performSemanticsAction(SemanticsActions.OnClick)
                 } else {
                     runtimeAction(control).assertDoesNotExist()
@@ -1506,7 +1564,10 @@ class DailyScreenPresentationTest {
                             DailyAction.CompleteCurrentSequenceStep(active.current!!.occurrence.id),
                         )
                     DailyActiveSequenceState.PAUSED_CURRENT, DailyActiveSequenceState.PAUSED_TRANSITION_COUNTDOWN ->
-                        listOf(DailyAction.ResumeSequence)
+                        listOf(
+                            DailyAction.ResumeSequence,
+                            DailyAction.EndPausedSequence(RuntimeDisplayIdentity.capture(active.runtime)),
+                        )
                     DailyActiveSequenceState.WAITING_NEXT -> listOf(DailyAction.StartNextSequenceStep)
                     DailyActiveSequenceState.RUNNING_TRANSITION_COUNTDOWN -> listOf(DailyAction.PauseSequence)
                 }

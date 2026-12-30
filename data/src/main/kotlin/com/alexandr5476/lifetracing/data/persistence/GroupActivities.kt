@@ -41,23 +41,24 @@ class GroupActivities internal constructor(
     ): ActivityConfigSnapshot {
         check(db.inTransaction())
         val authoring = TemplateAuthoringRepository(db, ids)
-        val template =
-            draft.creation?.let { authoring.createActivityTemplate(it, createdAt = now) }
-                ?: requireNotNull(authoring.getActivityTemplate(requireNotNull(draft.snapshot.sourceTemplateId))).also {
+        val creating = draft.creation
+        val snapshot =
+            when {
+                creating == null -> {
+                    val id = requireNotNull(draft.snapshot.sourceTemplateId)
+                    val template = requireNotNull(authoring.getActivityTemplate(id))
                     require(
-                        it.deletedAt == null &&
-                            it.revision == draft.snapshot.sourceRevision &&
-                            it.name == draft.snapshot.name,
-                    ) {
-                        "Group activity has changed"
-                    }
+                        template.deletedAt == null &&
+                            template.revision == draft.snapshot.sourceRevision &&
+                            template.name == draft.snapshot.name,
+                    ) { "Group activity has changed" }
+                    factory.fromTemplate(template, now)
                 }
-        return factory
-            .fromTemplate(
-                template,
-                now,
-            ).copy(shortComment = draft.comment?.trim()?.ifEmpty { null })
-            .forGroup()
+                draft.saveToLibrary ->
+                    factory.fromTemplate(authoring.createActivityTemplate(creating, createdAt = now), now)
+                else -> factory.fromOneOff(creating.toOneOffDraft(), now).snapshot
+            }
+        return snapshot.copy(shortComment = draft.comment?.trim()?.ifEmpty { null }).forGroup()
     }
 }
 

@@ -2,6 +2,9 @@ package com.alexandr5476.lifetracing.domain
 
 import java.time.Duration
 
+/** Mixed catalog window. Filter by allowed type after choosing the newest reusable templates. */
+const val RECENT_TEMPLATE_LIMIT = 12
+
 /** A global query does not replace the folder the user was browsing. */
 data class CatalogLocation(
     val query: String = "",
@@ -34,6 +37,7 @@ data class TemplateChoice(
     val folderId: FolderId? = null,
     val pinnedRank: Int? = null,
     val mainValue: CatalogMainNumber? = null,
+    val recentRank: Int? = null,
 ) {
     constructor(
         id: ActivityTemplateId,

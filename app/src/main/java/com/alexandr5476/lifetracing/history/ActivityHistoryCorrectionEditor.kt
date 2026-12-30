@@ -25,7 +25,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setText
 import com.alexandr5476.lifetracing.R
-import com.alexandr5476.lifetracing.domain.ActivityExecutionDurationCalculator
 import com.alexandr5476.lifetracing.domain.ActivityHistoryDetail
 import com.alexandr5476.lifetracing.domain.ActivityHistoryField
 import com.alexandr5476.lifetracing.domain.CustomFieldType
@@ -51,13 +50,11 @@ internal fun ActivityCorrectionEditor(
     val initial = remember { FocusRequester() }
     if (!state.directEditor) CorrectionRecoveryTarget(initial)
     CorrectionEditorFocus(state, initial, recovery)
-    val preview =
-        remember(detail, draft.startedText, draft.completedText, draft.startedOffset, draft.completedOffset) {
-            draft.timePreview(detail)
-        }
+    val preview = remember(detail, draft) { draft.timePreview(detail) }
+    val sections: @Composable () -> Unit = { ActivitySections(draft.pauses, preview.range, enabled) }
     val metrics = preview.range.activityMetrics(preview.duration, detail.pauses)
     if (detail.canEditTime) {
-        RecordTiming(preview.range, metrics) { point, label ->
+        RecordTiming(preview.range, metrics, between = sections) { point, label ->
             val start = point == RecordBoundary.STARTED
             CorrectionTimeInput(
                 if (start) requireNotNull(draft.startedText) else draft.completedText,
@@ -77,9 +74,8 @@ internal fun ActivityCorrectionEditor(
             )
         }
     } else {
-        RecordTiming(preview.range, metrics)
+        RecordTiming(preview.range, metrics, between = sections)
     }
-    detail.PauseComments()
     CorrectionInput(
         draft.shortComment,
         ActivityHistoryMutationAction::EditComment,
@@ -88,6 +84,17 @@ internal fun ActivityCorrectionEditor(
         enabled,
         requester = initial.takeUnless { detail.canEditTime },
     )
+    draft.pauses.forEachIndexed { index, pause ->
+        key(pause.source.id) {
+            CorrectionInput(
+                pause.comment,
+                { ActivityHistoryMutationAction.EditPause(pause.source.id, PausePart.COMMENT, it) },
+                stringResource(R.string.pause_comment_label, index + 1),
+                "history-pause-${pause.source.id.value}-comment",
+                enabled,
+            )
+        }
+    }
     draft.fields(detail).forEach { field ->
         key(field.id) {
             CorrectionField(field, draft.values.getValue(field.id), state, enabled)
@@ -178,16 +185,8 @@ private fun ActivityHistoryCorrectionDraft.timePreview(detail: ActivityHistoryDe
     val duration =
         when {
             first == null || last == null || root.activeDuration == null -> null
-            first == root.startedAt && last == root.completedAt -> root.activeDuration
-            else ->
-                try {
-                    ActivityExecutionDurationCalculator.calculate(first, last, detail.pauses)
-                } catch (_: IllegalArgumentException) {
-                    // Editing a boundary can temporarily leave a pause outside the interval.
-                    null
-                } catch (_: ArithmeticException) {
-                    null
-                }
+            first == root.startedAt && last == root.completedAt && pauses.isEmpty() -> root.activeDuration
+            else -> pauses.preview(first, last)?.active
         }
     return CorrectionTimePreview(range, duration)
 }

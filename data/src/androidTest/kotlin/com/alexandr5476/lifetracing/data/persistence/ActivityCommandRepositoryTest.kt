@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
+import com.alexandr5476.lifetracing.domain.ActivityCategoryOptionDraft
 import com.alexandr5476.lifetracing.domain.ActivityConfigSnapshot
 import com.alexandr5476.lifetracing.domain.ActivityEntryFieldReference
 import com.alexandr5476.lifetracing.domain.ActivityEntryOptionReference
@@ -19,6 +20,7 @@ import com.alexandr5476.lifetracing.domain.ActivityExecutionStatistics
 import com.alexandr5476.lifetracing.domain.ActivityExecutionStatus
 import com.alexandr5476.lifetracing.domain.ActivityExecutionTransitions
 import com.alexandr5476.lifetracing.domain.ActivityExecutionValueOverride
+import com.alexandr5476.lifetracing.domain.ActivityFieldDraft
 import com.alexandr5476.lifetracing.domain.ActivityHistoricalSnapshotPolicy
 import com.alexandr5476.lifetracing.domain.ActivityHistoryActualValue
 import com.alexandr5476.lifetracing.domain.ActivityHistoryCorrection
@@ -30,6 +32,7 @@ import com.alexandr5476.lifetracing.domain.ActivitySnapshotFactory
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldDraft
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
+import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.CategoryExecutionValue
@@ -43,6 +46,7 @@ import com.alexandr5476.lifetracing.domain.DailyQuery
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.ExpiredFinishTimerStartException
 import com.alexandr5476.lifetracing.domain.HistoryDateRange
+import com.alexandr5476.lifetracing.domain.LiveActivityTimingEdit
 import com.alexandr5476.lifetracing.domain.NextRuntimeDeadlineResolver
 import com.alexandr5476.lifetracing.domain.NumberExecutionValue
 import com.alexandr5476.lifetracing.domain.PlanEntryId
@@ -67,6 +71,7 @@ import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
 import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.actionIdentity
+import com.alexandr5476.lifetracing.domain.toOneOffDraft
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -104,6 +109,80 @@ class ActivityCommandRepositoryTest {
 
     @After
     fun tearDown() = database.close()
+
+    @Test
+    fun manualCreationCommitsDefinitionAndActualValuesTogetherOrNeither() {
+        val writer = repository("manual")
+        val option = ActivityCategoryOptionDraft(DraftIdentity.New("park"), 0, "Park")
+        val route =
+            ActivityFieldDraft(
+                DraftIdentity.New("route"),
+                0,
+                "Route",
+                CustomFieldType.CATEGORY,
+                categoryOptions = listOf(option),
+            )
+        val definition =
+            ActivityTemplateDraft(
+                "Walk",
+                "Default",
+                TimeTrackingMode.TIMER,
+                Duration.ofSeconds(1),
+                fields = listOf(route),
+            )
+        val source = ActivityEntrySource.OneOff(definition.toOneOffDraft())
+
+        fun write(
+            save: Boolean,
+            selected: String,
+        ): ActivityExecution {
+            val category = ActivityEntryValue.Category(ActivityEntryOptionReference.OneOff(selected))
+            val input = ActivityEntryValueOverride(ActivityEntryFieldReference.OneOff("route"), category)
+            return writer.addManualTimed(
+                source,
+                instant(17),
+                instant(83),
+                instant(105),
+                ZoneOffset.UTC,
+                listOf(input),
+                comment = "With friends",
+                saveAsTemplate = definition.takeIf { save },
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) { write(true, "unknown") }
+        assertEquals(0, count("activity_templates"))
+        assertEquals(0, count("activity_executions"))
+        assertEquals(0, count("activity_snapshots"))
+        for (save in listOf(false, true)) {
+            val result = write(save, "park")
+            val item = requireNotNull(repository("read").getHistory(result.id))
+            assertEquals("With friends", item.snapshot.shortComment)
+            assertEquals(instant(17), item.execution.startedAt)
+            assertEquals(instant(83), item.execution.completedAt)
+            assertEquals(Duration.ofSeconds(66), item.execution.activeDuration)
+            assertEquals(save, item.snapshot.sourceTemplateId != null)
+            val actual = item.execution.values.single() as CategoryExecutionValue
+            val frozen = item.snapshot.fields.single()
+            assertEquals(frozen.id, actual.snapshotFieldId)
+            assertEquals(frozen.categoryOptions.single().id, actual.optionId)
+            assertEquals(if (save) 1 else 0, count("activity_templates"))
+            assertNull(liveRepository("review").getActiveRuntime())
+        }
+        assertEquals(2, count("activity_executions"))
+        val mark = definition.copy(timeTrackingMode = TimeTrackingMode.NO_LIVE_TRACKING, timerTarget = null)
+        val saved =
+            writer.addManualNoLive(
+                ActivityEntrySource.OneOff(mark.toOneOffDraft()),
+                instant(117),
+                instant(130),
+                ZoneOffset.UTC,
+                comment = "",
+            )
+        assertNull(saved.startedAt)
+        assertNull(saved.activeDuration)
+        assertNull(requireNotNull(writer.getHistory(saved.id)).snapshot.shortComment)
+        assertEquals(1, count("activity_templates"))
+    }
 
     @Test
     fun launcherCommentOnlyOverridesThisPerformanceIncludingExplicitClear() {
@@ -168,6 +247,113 @@ class ActivityCommandRepositoryTest {
         assertEquals("replacement", detail.root.shortComment)
         assertEquals(listOf("phone call", "second note"), detail.pauses.map { it.comment })
         assertEquals(200_000L, detail.root.activeDuration?.toMillis())
+        assertEquals(1, count("activity_executions"))
+    }
+
+    @Test
+    fun activeAndFinishedPauseEditsUseTheSameIdsAndExactTimesAfterReload() {
+        template("walk", TimeTrackingMode.STOPWATCH, fields = true)
+        val writer = repository("walk")
+        val live = liveRepository("operations")
+        val source = ActivityEntrySource.Template(ActivityTemplateId("walk"))
+        val started = writer.startLive(source, instant(100), instant(100), ZoneOffset.UTC)
+        val first = ActivityExecutionPauseId("first")
+        val last = ActivityExecutionPauseId("last")
+        val time = instant(200).plusMillis(327)
+        live.pauseActiveActivity(first, time)
+        live.resumeActiveActivity(instant(220).plusMillis(727))
+        live.pauseActiveActivity(last, instant(300))
+        val current = (live.getActiveRuntime() as ActiveActivityRuntime).execution
+        val timing = LiveActivityTimingEdit(instant(80), mapOf(first to "Tea", last to "Train"))
+        writer.updateLiveDetails(current, null, current.values, instant(320), timing = timing)
+        val reloaded = (liveRepository("reopen").getActiveRuntime() as ActiveActivityRuntime).execution
+        assertEquals(started.id, reloaded.id)
+        assertEquals(instant(80), reloaded.startedAt)
+        assertEquals(time, reloaded.pauses.first().startedAt)
+        assertEquals(listOf("Tea", "Train"), reloaded.pauses.map { it.comment })
+        assertEquals(current.snapshotId, reloaded.snapshotId)
+        assertEquals(current.values, reloaded.values)
+        assertThrows(ConcurrentModificationException::class.java) {
+            writer.updateLiveDetails(current, null, emptyList(), instant(321), timing = timing)
+        }
+        val before = live.getActiveRuntime() as ActiveActivityRuntime
+        writer.updateLiveDetails(reloaded, "Library", reloaded.values, instant(323), timing = timing)
+        val changedNote = live.getActiveRuntime() as ActiveActivityRuntime
+        assertNotEquals(current.snapshotId, changedNote.snapshot.id)
+        assertEquals(reloaded.pauses, changedNote.execution.pauses)
+        assertEquals(before.bySource(), changedNote.bySource())
+        live.completeActiveActivity(instant(340))
+        val item = requireNotNull(writer.getHistory(started.id))
+        val previous = item.execution
+        assertEquals(instant(340), previous.pauses.last().endedAt)
+        val revised =
+            listOf(
+                previous.pauses.first().copy(comment = null, startedAt = instant(201).plusMillis(327)),
+                previous.pauses.last().copy(comment = "Stop", endedAt = instant(345)),
+            )
+        val edit =
+            ActivityHistoryCorrection(
+                previous.updatedAt,
+                ActivityHistoryTimeCorrection.Timed(instant(80), instant(345)),
+                ZoneOffset.UTC,
+                previous.values,
+                item.snapshot.shortComment,
+                pauses = revised,
+            )
+        val invalid = edit.copy(pauses = listOf(revised.first().copy(endedAt = instant(301)), revised.last()))
+        assertThrows(IllegalArgumentException::class.java) {
+            writer.correctHistory(started.id, invalid, instant(350))
+        }
+        assertEquals(item, writer.getHistory(started.id))
+        writer.correctHistory(started.id, edit, instant(360))
+        val result = requireNotNull(HistoryReadRepository(database).getActivityDetail(started.id))
+        assertEquals(revised, result.pauses)
+        assertEquals(Duration.ofMillis(200_600), result.root.activeDuration)
+        assertEquals("Library", result.root.shortComment)
+        val next = requireNotNull(writer.getHistory(started.id))
+        val notes = revised.map { it.copy(comment = "Coffee") }
+        val changed = edit.copy(expectedUpdatedAt = next.execution.updatedAt, pauses = notes)
+        writer.correctHistory(started.id, changed, instant(370))
+        val after = requireNotNull(repository("again").getHistory(started.id))
+        assertEquals(next.copy(execution = next.execution.copy(pauses = notes, updatedAt = instant(370))), after)
+        assertEquals(1, count("activity_executions"))
+    }
+
+    private fun ActiveActivityRuntime.bySource(): Map<ActivityTemplateFieldId, Any> =
+        execution.values.associate { value ->
+            val field = snapshot.fields.single { it.id == value.snapshotFieldId }
+            val actual: Any =
+                when (value) {
+                    is NumberExecutionValue -> value.scaledValue
+                    is TextExecutionValue -> value.value
+                    is CategoryExecutionValue -> {
+                        val selected = field.categoryOptions.single { it.id == value.optionId }
+                        requireNotNull(selected.sourceOptionId)
+                    }
+                }
+            requireNotNull(field.sourceFieldId) to actual
+        }
+
+    @Test
+    fun editingLiveStartRearmsTimerAndCommitsAnElapsedDeadlineExactlyOnce() {
+        template("timer", TimeTrackingMode.TIMER, targetMs = 100_000)
+        val writer = repository("timer")
+        val live = liveRepository("commands")
+        val source = ActivityEntrySource.Template(ActivityTemplateId("timer"))
+        val started = writer.startLive(source, instant(100), instant(100), ZoneOffset.UTC)
+        val early = LiveActivityTimingEdit(instant(90), emptyMap())
+        assertNull(writer.updateLiveDetails(started, null, emptyList(), instant(120), timing = early))
+        val active = live.getActiveRuntime() as ActiveActivityRuntime
+        assertEquals(instant(190), NextRuntimeDeadlineResolver.resolve(active)?.at)
+        val elapsed = early.copy(startedAt = instant(5).plusMillis(773))
+        val event = writer.updateLiveDetails(active.execution, "done", emptyList(), instant(130), timing = elapsed)
+        assertEquals(instant(105).plusMillis(773), event?.deadline?.at)
+        assertNull(live.getActiveRuntime())
+        assertTrue(live.reconcileActiveSession(instant(200)).appliedEvents.isEmpty())
+        val stored = requireNotNull(repository("again").getHistory(started.id))
+        assertEquals(event?.deadline?.at, stored.execution.completedAt)
+        assertEquals(Duration.ofSeconds(100), stored.execution.activeDuration)
+        assertEquals("done", stored.snapshot.shortComment)
         assertEquals(1, count("activity_executions"))
     }
 

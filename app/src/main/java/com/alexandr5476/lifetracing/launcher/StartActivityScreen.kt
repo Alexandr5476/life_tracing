@@ -71,6 +71,7 @@ import com.alexandr5476.lifetracing.ui.components.CatalogControls
 import com.alexandr5476.lifetracing.ui.components.CatalogFolders
 import com.alexandr5476.lifetracing.ui.components.CatalogItemsSection
 import com.alexandr5476.lifetracing.ui.components.CatalogKindSelector
+import com.alexandr5476.lifetracing.ui.components.CatalogMembership
 import com.alexandr5476.lifetracing.ui.components.CatalogOrderActions
 import com.alexandr5476.lifetracing.ui.components.CatalogOrganizationDialog
 import com.alexandr5476.lifetracing.ui.components.CatalogRow
@@ -90,7 +91,6 @@ import com.alexandr5476.lifetracing.ui.components.PinnedOrder
 import com.alexandr5476.lifetracing.ui.components.RecordList
 import com.alexandr5476.lifetracing.ui.components.RecordStyle
 import com.alexandr5476.lifetracing.ui.components.SectionHeading
-import com.alexandr5476.lifetracing.ui.components.catalogItems
 import com.alexandr5476.lifetracing.ui.components.catalogMatches
 import com.alexandr5476.lifetracing.ui.components.catalogNeedsKeyboardSpace
 import com.alexandr5476.lifetracing.ui.components.catalogPagePadding
@@ -236,7 +236,11 @@ internal fun StartActivityScreen(
     var chosenType by rememberSaveable { mutableStateOf(LibraryKindFilter.ALL) }
     val filter = if (replacementMode) LibraryKindFilter.ACTIVITIES else chosenType
     val home = (state.home as? LauncherLoad.Content)?.value
-    val order = remember(home?.pinned, filter) { PinnedOrder(home?.pinned.orEmpty(), filter) }
+    val catalog =
+        remember(home?.pinned, home?.recent, filter) {
+            CatalogMembership(home?.pinned.orEmpty(), home?.recent.orEmpty(), filter)
+        }
+    val order = catalog.pins
     val selected = state.selected
     val quickEditor = interaction.quickEditor
     val quickTarget =
@@ -421,7 +425,7 @@ internal fun StartActivityScreen(
                                     )
                                 }
                             }
-                            val recent = home?.recent.orEmpty().catalogMatches(filter)
+                            val recent = catalog.recent
                             if (recent.isNotEmpty()) {
                                 item(key = "recent") {
                                     TrackableSection(R.string.launcher_recent, recent, enabled, select, options)
@@ -432,7 +436,7 @@ internal fun StartActivityScreen(
                             BrowseSection(
                                 state = state.browse,
                                 folder = interaction.browsePath.lastOrNull()?.id,
-                                order = order,
+                                catalog = catalog,
                                 enabled = enabled,
                                 onFolder = { folder ->
                                     interaction.openFolder(folder)
@@ -740,7 +744,7 @@ private fun SearchSection(
 private fun BrowseSection(
     state: LauncherLoad<LibraryContents>,
     folder: FolderId?,
-    order: PinnedOrder,
+    catalog: CatalogMembership,
     enabled: Boolean,
     onFolder: (Folder) -> Unit,
     onSelect: (LibraryTemplateId) -> Unit,
@@ -754,7 +758,7 @@ private fun BrowseSection(
             is LauncherLoad.Failure -> LauncherFailure(R.string.launcher_browse_failure) { onRetry() }
             is LauncherLoad.Content -> {
                 val contents = state.value
-                val items = contents.catalogItems(folder, order)
+                val items = catalog.remaining(contents, folder)
                 if (folder != null && contents.folders.isEmpty() && items.isEmpty()) {
                     LauncherStatus(stringResource(R.string.launcher_browse_empty))
                 }

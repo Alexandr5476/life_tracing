@@ -829,7 +829,11 @@ class HistoryReadRepositoryTest {
         val queries = synchronized(observedSql) { observedSql.map(String::lowercase) }
 
         assertEquals(1, queries.count { "from activity_executions" in it && "limit" in it })
-        val rootQueries = queries.filter { "from activity_executions" in it || "from sequence_executions" in it }
+        val (fieldQueries, historyQueries) = queries.partition { "activity_execution_field_values" in it }
+        assertEquals(1, fieldQueries.size)
+        assertTrue(" in (" in fieldQueries.single())
+        val rootQueries = historyQueries.filter { "from activity_executions" in it || "from sequence_executions" in it }
+        assertEquals(2, rootQueries.size)
         assertTrue(rootQueries.all { "original_zone_id" in it && "original_utc_offset_minutes" in it })
         assertEquals(1, queries.count { "from sequence_executions" in it && "limit" in it })
         assertEquals(1, queries.count { "from activity_snapshots" in it && " in (" in it })

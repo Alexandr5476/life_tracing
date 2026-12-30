@@ -25,7 +25,9 @@ import com.alexandr5476.lifetracing.domain.ActivityStepDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateSettings
 import com.alexandr5476.lifetracing.domain.DraftIdentity
+import com.alexandr5476.lifetracing.domain.LiveActivityTimingEdit
 import com.alexandr5476.lifetracing.domain.LiveControl
+import com.alexandr5476.lifetracing.domain.NextRuntimeDeadlineResolver
 import com.alexandr5476.lifetracing.domain.RuntimeDisplayIdentity
 import com.alexandr5476.lifetracing.domain.SequenceExecutionStatus
 import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
@@ -523,6 +525,64 @@ class RuntimeNotificationControlAndroidTest {
                     .first()
                     .actionIntent,
             )
+        }
+
+    @Test
+    fun editingTheStartReplacesSystemCountdownRejectsOldActionsAndKeepsTheElapsedAlert() =
+        withNotifications { _, store, manager ->
+            val graph = LifeTracingRuntimeGraph.from(app)
+            val duration = Duration.ofMinutes(5)
+            val template =
+                store.authoring.createActivityTemplate(
+                    ActivityTemplateDraft(
+                        "Timer",
+                        null,
+                        TimeTrackingMode.TIMER,
+                        duration,
+                        ActivityTemplateSettings(timerEndSound = false, timerEndVibration = false),
+                    ),
+                    createdAt = started,
+                )
+            val execution =
+                store.activityCommands.startLive(
+                    ActivityEntrySource.Template(template.id),
+                    started,
+                    started,
+                    ZoneOffset.UTC,
+                )
+            graph.coordinator.onRuntimeStateChanged()
+            val first = manager.expectActions(2)
+            val active = store.live.getActiveRuntime() as ActiveActivityRuntime
+            val oldDeadline = requireNotNull(NextRuntimeDeadlineResolver.resolve(active))
+            val change = LiveActivityTimingEdit(started.minusSeconds(60), emptyMap())
+            val feedback = graph.saveLiveDetails(active, null, emptyList(), change)
+            assertNull(feedback)
+            graph.coordinator.onActivityEdited(feedback)
+            val expected = change.startedAt.plus(duration)
+            awaitRuntimeSystemState("deadline replaced on the system chronometer") {
+                manager.current()?.`when` == expected.toEpochMilli()
+            }
+            val updated = manager.expectActions(2)
+            assertTrue(updated.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+            requireNotNull(first.actions[0].actionIntent).deliver()
+            graph.coordinator.onDeadlineSignal(oldDeadline)
+            val revised = store.live.getActiveRuntime() as ActiveActivityRuntime
+            assertEquals(execution.id, revised.execution.id)
+            assertEquals(change.startedAt, revised.execution.startedAt)
+            val elapsed = change.copy(startedAt = started.minusSeconds(285))
+            val ended = graph.saveLiveDetails(revised, null, emptyList(), elapsed)
+            assertEquals(elapsed.startedAt.plus(duration), ended?.deadline?.at)
+            graph.coordinator.onActivityEdited(ended)
+            awaitRuntimeSystemState("elapsed alarm replaces controls") {
+                manager.current()?.extras?.getString(Notification.EXTRA_TITLE) ==
+                    display.getString(R.string.runtime_notification_due)
+            }
+            assertFalse(manager.hasRuntimeControls())
+            graph.coordinator.onRuntimeStateChanged()
+            assertNotNull(manager.current())
+            assertNull(store.live.getActiveRuntime())
+            assertEquals(1L to 0L, store.executionCounts())
+            assertEquals(ended?.deadline?.at, store.activity(execution.id).completedAt)
         }
 
     @Test

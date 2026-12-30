@@ -48,7 +48,10 @@ internal fun ActivityHistoryCorrectionDraft.hasChanges(detail: ActivityHistoryDe
     val startChanged =
         start != null &&
             (start !is HistoricalLocalDateTimeResolution.Resolved || start.instant != detail.root.startedAt)
-    return endChanged || startChanged || detail.fields.any { field -> values[field.id]?.matches(field) != true }
+    return endChanged ||
+        startChanged ||
+        pauses.any { it.resolved(detail.root.completedAt) != it.source } ||
+        detail.fields.any { field -> values[field.id]?.matches(field) != true }
 }
 
 private fun ActivityHistoryFieldDraft.matches(field: ActivityHistoryField): Boolean {

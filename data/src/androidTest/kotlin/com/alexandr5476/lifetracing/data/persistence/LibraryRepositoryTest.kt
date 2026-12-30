@@ -44,6 +44,7 @@ import com.alexandr5476.lifetracing.domain.LibraryLaunchTarget
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LiveSessionConflictException
 import com.alexandr5476.lifetracing.domain.NumberExecutionValue
+import com.alexandr5476.lifetracing.domain.RECENT_TEMPLATE_LIMIT
 import com.alexandr5476.lifetracing.domain.SequenceExecutionId
 import com.alexandr5476.lifetracing.domain.SequenceIntervalId
 import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
@@ -64,6 +65,7 @@ import com.alexandr5476.lifetracing.domain.StaleLauncherTargetException
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
 import com.alexandr5476.lifetracing.domain.StepActivityDraft
 import com.alexandr5476.lifetracing.domain.TagId
+import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.toAuthoringDraft
 import org.junit.After
@@ -249,6 +251,48 @@ class LibraryRepositoryTest {
         assertTrue(!library.hasBrowseableContents())
         activity("unused", "Unused")
         assertTrue(library.hasBrowseableContents())
+    }
+
+    @Test
+    fun sameRecentWindowFeedsFoldersPinsPickersAndKeysetPagesWithoutHidingDroppedRows() {
+        val repo = repository()
+        val folder = FolderId("leaf")
+        repo.createFolder(folder, "Side", null, instant(1))
+        activity("same", "Book", folder = "leaf", recent = 500, pinned = 4)
+        sequence("same", "Book", recent = 500)
+        activity("archived", "Book", recent = 999, deleted = 1000)
+        val extras = RECENT_TEMPLATE_LIMIT - 2
+        repeat(extras) { activity("used-$it", "Book", recent = 100L + it) }
+        activity("extra", "Book")
+        val mixed = CatalogRequest(filter = LibraryKindFilter.ALL)
+        val window = repo.getRoot().recent.map { it.id }
+        assertEquals(RECENT_TEMPLATE_LIMIT, window.size)
+        assertEquals(LibraryTemplateId.Activity(ActivityTemplateId("same")), window[0])
+        assertEquals(LibraryTemplateId.Sequence(SequenceTemplateId("same")), window[1])
+        assertEquals(window, repo.getRecent(RECENT_TEMPLATE_LIMIT).map { it.id })
+        val page = repo.choices(mixed)
+        assertEquals(window, page.items.filter { it.recentRank != null }.map { it.id })
+        assertEquals(listOf("extra"), page.items.filter { it.recentRank == null }.map { it.id.value })
+        assertEquals(4, page.items.first().pinnedRank)
+        val activities = repo.stepChoices(CatalogRequest()).items
+        assertEquals(window.filterIsInstance<LibraryTemplateId.Activity>(), activities.dropLast(1).map { it.id })
+        val nested = repo.choices(mixed.copy(location = CatalogLocation(folderId = folder))).items.single()
+        assertEquals(window.first(), nested.id)
+        assertNull(nested.recentRank)
+        val search = repo.choices(mixed.copy(location = CatalogLocation("Book", folder))).items
+        assertEquals(page.items.map { it.id }.toSet(), search.map { it.id }.toSet())
+        assertEquals(search.distinctBy { it.id }, search)
+        var cursor: TemplateChoice? = null
+        for (item in page.items) {
+            val single = repo.choices(mixed.copy(limit = 1, after = cursor)).items.single()
+            assertEquals(item, single)
+            cursor = single
+        }
+        assertTrue(repo.choices(mixed.copy(limit = 1, after = cursor)).empty)
+        activity("new", "Book", recent = 700)
+        val updated = repository().choices(mixed).items
+        assertEquals("new", updated.first().id.value)
+        assertEquals(listOf("extra", "used-0"), updated.filter { it.recentRank == null }.map { it.id.value })
     }
 
     @Test

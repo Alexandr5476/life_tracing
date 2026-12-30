@@ -35,6 +35,7 @@ import com.alexandr5476.lifetracing.domain.LibraryRoot
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
 import com.alexandr5476.lifetracing.domain.LibraryTrackableKind
+import com.alexandr5476.lifetracing.domain.RECENT_TEMPLATE_LIMIT
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceCardinalityPolicy
 import com.alexandr5476.lifetracing.domain.SequenceNode
 import com.alexandr5476.lifetracing.domain.SequenceNodeId
@@ -88,12 +89,12 @@ class LibraryRepository internal constructor(
 
     fun getRoot(): LibraryRoot =
         transaction {
-            LibraryRoot(contentsLocked(null), pinnedLocked())
+            LibraryRoot(contentsLocked(null), pinnedLocked(), recentLocked(RECENT_TEMPLATE_LIMIT))
         }
 
-    fun getFolderContents(folderId: FolderId): LibraryContents =
+    fun getFolderContents(folderId: FolderId?): LibraryContents =
         transaction {
-            requireFolder(folderId)
+            if (folderId != null) requireFolder(folderId)
             contentsLocked(folderId)
         }
 
@@ -169,12 +170,15 @@ class LibraryRepository internal constructor(
 
     fun getRecent(limit: Int): List<LibraryTrackable> {
         require(limit > 0) { "Recent limit must be positive" }
-        return transaction {
-            rowsToTrackables(
-                database.libraryDao().getRecentActivities(limit),
-                database.libraryDao().getRecentSequences(limit),
-            ).sortedWith(recentComparator).take(limit)
-        }
+        return transaction { recentLocked(limit) }
+    }
+
+    private fun recentLocked(limit: Int): List<LibraryTrackable> {
+        val ordered = database.libraryDao().recentChoices(limit)
+        val (activities, sequences) = ordered.partition { it.template.kind == "ACTIVITY" }
+        val rows = rowsToTrackables(activities.map { it.summary() }, sequences.map { it.summary() })
+        val byId = rows.associateBy { it.id }
+        return ordered.map { byId.getValue(it.template.identity()) }
     }
 
     fun getLaunchTarget(id: LibraryTemplateId): LibraryLaunchTarget =
@@ -636,7 +640,9 @@ class LibraryRepository internal constructor(
             val source = requireActiveActivity(sourceId)
             val id = nextActivityTemplateId()
             val seriesId = nextStatisticsSeriesId()
-            val fields = source.fields.filter { it.deletedAt == null }.map { it.duplicate(createdAt) }
+            val active = source.fields.filter { it.deletedAt == null }
+            val fields = active.map { it.duplicate(createdAt) }
+            val historyIndex = active.indexOfFirst { it.id == source.historyFieldId }
             val duplicate =
                 source.copy(
                     id = id,
@@ -646,6 +652,7 @@ class LibraryRepository internal constructor(
                     updatedAt = createdAt,
                     deletedAt = null,
                     fields = fields,
+                    historyFieldId = fields.getOrNull(historyIndex)?.id,
                 )
             database.statisticsSeriesDao().insert(
                 StatisticsSeries(seriesId, StatisticsSeriesKind.ACTIVITY, duplicate.name, createdAt, null).toEntity(),
@@ -657,7 +664,7 @@ class LibraryRepository internal constructor(
                     fields.map { it.toEntity(id) },
                     fields.flatMap { field -> field.categoryOptions.map { it.toEntity(field.id) } },
                     duplicate.tagIds.map { ActivityTemplateTagEntity(id.value, it.value) },
-                    ActivityTemplateUserState().toEntity(id),
+                    ActivityTemplateUserState(historyFieldId = duplicate.historyFieldId).toEntity(id),
                 ),
             )
             duplicate
@@ -942,6 +949,20 @@ class LibraryRepository internal constructor(
     }
 }
 
+private fun RecentChoiceRow.summary(): LibrarySummaryRow {
+    val row = template
+    return LibrarySummaryRow(
+        row.id,
+        row.name,
+        row.shortComment,
+        row.folderId,
+        row.pinnedRank,
+        lastUsedAtMs,
+        null,
+        row.timeTrackingMode,
+    )
+}
+
 private fun LibrarySummaryRow.toDomain(
     activity: Boolean,
     tagIds: Set<TagId>,
@@ -1007,10 +1028,5 @@ private val catalogComparator =
 
 private val pinnedComparator =
     compareBy<LibraryTrackable> { requireNotNull(it.pinnedRank) }
-        .thenBy(LibraryTrackable::kind)
-        .thenComparator { left, right -> catalogComparator.compare(left, right) }
-
-private val recentComparator =
-    compareByDescending<LibraryTrackable> { requireNotNull(it.lastUsedAt) }
         .thenBy(LibraryTrackable::kind)
         .thenComparator { left, right -> catalogComparator.compare(left, right) }

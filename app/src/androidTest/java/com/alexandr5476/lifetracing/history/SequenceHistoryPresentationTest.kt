@@ -33,6 +33,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -845,6 +846,44 @@ class SequenceHistoryPresentationTest {
         for (metric in metrics) {
             compose.onNode(hasText(metric) and hasAnyAncestor(isDialog())).revealInViewport().assertIsDisplayed()
         }
+    }
+
+    @Test
+    fun alreadyRecordedPauseCommentCanChangeAndClearWithoutLocalTimeEdits() {
+        val pause =
+            SequenceInterval(
+                SequenceIntervalId("recorded"),
+                SequenceIntervalKind.EXPLICIT_PAUSE,
+                start.plusSeconds(50),
+                end,
+                null,
+                "Before",
+            )
+        val history = detail().copy(intervals = listOf(pause))
+        val draft = mutableStateOf(SequenceTimelineEdit())
+        compose.setContent {
+            TestTheme {
+                CompositionLocalProvider(
+                    LocalTimelineActions provides
+                        TimelineActions({ _, edit -> draft.value = edit }, { error("Draft") }),
+                ) { SequenceDetail(history, edit = draft.value) }
+            }
+        }
+        val row = compose.onNodeWithTag("history-interval-recorded")
+        for (note in listOf("Phone call", "", "Before")) {
+            row.revealInViewport().performClick()
+            val label = compose.activity.getString(R.string.history_short_comment)
+            compose
+                .onNode(hasSetTextAction() and hasText(label) and hasAnyAncestor(isDialog()))
+                .revealInViewport()
+                .performTextReplacement(note)
+            compose.onNodeWithTag("timeline-apply").performClick()
+            compose.waitForIdle()
+            if (note.isNotEmpty()) row.assertTextContains(note, substring = true)
+            assertTrue(draft.value.intervalTimes.isEmpty())
+            assertTrue(draft.value.addedPauses.isEmpty())
+        }
+        assertEquals(SequenceTimelineEdit(), draft.value)
     }
 
     @Test

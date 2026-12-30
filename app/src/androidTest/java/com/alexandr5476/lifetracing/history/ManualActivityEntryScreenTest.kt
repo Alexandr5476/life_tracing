@@ -28,6 +28,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.Lifecycle
@@ -49,6 +50,7 @@ import com.alexandr5476.lifetracing.domain.CategoryOption
 import com.alexandr5476.lifetracing.domain.CategoryOptionId
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
+import com.alexandr5476.lifetracing.domain.NewActivityEntry
 import com.alexandr5476.lifetracing.domain.PlanActivityRowMetadata
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
 import com.alexandr5476.lifetracing.domain.TemplateChoice
@@ -73,6 +75,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -257,8 +260,11 @@ class ManualActivityEntryScreenTest {
             ),
         )
 
-        compose.onNodeWithText("First occurrence (UTC+02:00)").revealInViewport().assertIsDisplayed()
-        compose.onNodeWithText("Second occurrence (UTC+01:00)").revealInViewport().assertIsDisplayed()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val first = context.getString(R.string.manual_history_first_occurrence, "UTC+02:00")
+        val second = context.getString(R.string.manual_history_second_occurrence, "UTC+01:00")
+        compose.onNodeWithText(first).revealInViewport().assertIsDisplayed()
+        compose.onNodeWithText(second).revealInViewport().assertIsDisplayed()
         compose.onNodeWithTag("manual-history-started-offset-0").revealInViewport().assertIsDisplayed()
         compose.onNodeWithTag("manual-history-started-offset-1").revealInViewport().assertIsDisplayed()
     }
@@ -311,6 +317,45 @@ class ManualActivityEntryScreenTest {
         androidx.test.espresso.Espresso
             .pressBack()
         compose.runOnIdle { assertEquals(1, backs) }
+    }
+
+    @Test
+    fun creatingFromThePickerReturnsAnUnpublishedActivityAndKeepsTheSelectedDay() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val labels = ApplicationProvider.getApplicationContext<Context>()
+        val day = LocalDate.of(2026, 1, 15)
+        val controller =
+            ManualActivityEntryController(
+                scope,
+                { CatalogPage() },
+                { error("Created locally") },
+                { _, _ -> error("No overlap lookup before confirmation") },
+                { error("No timed write before confirmation") },
+                { error("No mark before confirmation") },
+                { Instant.parse("2026-01-17T12:14:27Z") },
+                { ZoneOffset.UTC },
+                entryDate = day,
+            )
+        try {
+            compose.setContent { LifeTracingTheme { ManualActivityEntryRoute(controller, {}, {}) } }
+            compose.onNodeWithTag("manual-history-new").revealInViewport().performClick()
+            val toggle = labels.getString(R.string.creation_save_to_library)
+            compose.onNodeWithText(toggle).revealInViewport().performClick()
+            compose.onNodeWithTag("activity-editor-name").revealInViewport().performTextReplacement("Museum")
+            compose.onNodeWithText(labels.getString(R.string.activity_editor_done)).performClick()
+            compose.onNodeWithTag("manual-history-comment").revealInViewport().performTextReplacement("Park")
+            compose.runOnIdle {
+                val state = controller.state.value
+                val created = (state.selected as ManualEntryLoad.Content).value as NewActivityEntry
+                assertFalse(created.saveToLibrary)
+                assertEquals("Museum", created.name)
+                assertEquals("Park", state.comment)
+                assertEquals("2026-01-15T12:14:27", state.completedText)
+            }
+        } finally {
+            controller.close()
+            scope.cancel()
+        }
     }
 
     @Test
@@ -398,6 +443,16 @@ class ManualActivityEntryScreenTest {
                 R.string.manual_history_selected_source,
             )
         ids.forEach { id -> assertNotEquals(english.getString(id), russian.getString(id)) }
+        assertEquals("Missing", english.getString(R.string.manual_history_missing_value))
+        assertEquals("Нет значения", russian.getString(R.string.manual_history_missing_value))
+        assertEquals(
+            "First occurrence (UTC+02:00)",
+            english.getString(R.string.manual_history_first_occurrence, "UTC+02:00"),
+        )
+        assertEquals(
+            "Второй вариант (UTC+01:00)",
+            russian.getString(R.string.manual_history_second_occurrence, "UTC+01:00"),
+        )
     }
 
     @Test
@@ -434,27 +489,29 @@ class ManualActivityEntryScreenTest {
 
     @Test
     fun actualFieldInteractionsPreserveZeroEmptyAndStableCategoryIdentityAcrossMissing() {
+        val labels = ApplicationProvider.getApplicationContext<Context>()
+        val missing = labels.getString(R.string.manual_history_missing_value)
         showInteractive()
 
-        compose.onAllNodesWithText("Missing").assertCountEquals(0)
+        compose.onAllNodesWithText(missing).assertCountEquals(0)
         compose.onNodeWithTag("entry-field-number-actual").assertTextContains("0")
         compose.onNodeWithTag("entry-field-number-missing").revealInViewport().performClick()
-        compose.onAllNodesWithText("Missing").assertCountEquals(1)
+        compose.onAllNodesWithText(missing).assertCountEquals(1)
         compose.onNodeWithTag("entry-field-number-missing").revealInViewport().performClick()
-        compose.onAllNodesWithText("Missing").assertCountEquals(0)
+        compose.onAllNodesWithText(missing).assertCountEquals(0)
         compose.onNodeWithTag("entry-field-number-actual").assertTextContains("0")
 
         compose.onNodeWithTag("entry-field-text-missing").revealInViewport().performClick()
-        compose.onAllNodesWithText("Missing").assertCountEquals(1)
+        compose.onAllNodesWithText(missing).assertCountEquals(1)
         compose.onNodeWithTag("entry-field-text-missing").revealInViewport().performClick()
-        compose.onAllNodesWithText("Missing").assertCountEquals(0)
+        compose.onAllNodesWithText(missing).assertCountEquals(0)
         compose.onNodeWithTag("entry-field-text-actual").revealInViewport().performTextInput("restored")
         compose.onNodeWithTag("entry-field-text-actual").assertTextContains("restored")
 
         compose.onNodeWithTag("entry-option-option-b").revealInViewport().performClick()
         compose.onNodeWithTag("entry-option-option-b").revealInViewport().assertIsSelected()
         compose.onNodeWithTag("entry-field-category-missing").revealInViewport().performClick()
-        compose.onAllNodesWithText("Missing").assertCountEquals(1)
+        compose.onAllNodesWithText(missing).assertCountEquals(1)
         compose.onNodeWithTag("entry-field-category-missing").revealInViewport().performClick()
         compose.onNodeWithTag("entry-option-option-b").revealInViewport().assertIsSelected()
         compose.onNodeWithText("Archived").assertDoesNotExist()
@@ -474,7 +531,8 @@ class ManualActivityEntryScreenTest {
             ),
         ) { dispatched = it }
 
-        val gap = "This local time does not exist because the clock moves forward."
+        val labels = ApplicationProvider.getApplicationContext<Context>()
+        val gap = labels.getString(R.string.manual_history_nonexistent_time)
         compose.onNodeWithTag("manual-history-started").assert(
             SemanticsMatcher.expectValue(SemanticsProperties.Error, gap),
         )
@@ -486,10 +544,11 @@ class ManualActivityEntryScreenTest {
             .onNodeWithText(gap)
             .revealInViewport()
             .assertIsDisplayed()
-        compose.onNodeWithText("Review current activity").revealInViewport().performClick()
+        val review = labels.getString(R.string.manual_history_review_current)
+        compose.onNodeWithText(review).revealInViewport().performClick()
         compose.runOnIdle { assertEquals(ManualActivityEntryAction.ReviewStaleTemplate, dispatched) }
         compose
-            .onNodeWithText("The selected activity changed. Select it again to review the current configuration.")
+            .onNodeWithText(labels.getString(R.string.manual_history_template_stale))
             .revealInViewport()
             .assertIsDisplayed()
     }

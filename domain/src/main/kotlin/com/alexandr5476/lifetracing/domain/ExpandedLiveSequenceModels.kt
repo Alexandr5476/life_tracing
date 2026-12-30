@@ -21,12 +21,14 @@ data class ExpandedLiveSequenceOccurrence(
     val activity: ActivityConfigSnapshot,
     val childExecution: ActivityExecution?,
     val effectiveSettings: EffectiveSequenceStepSettings,
+    val historyFieldId: ActivitySnapshotFieldId? = activity.historyFieldId(emptyMap()),
 )
 
 object ExpandedLiveSequenceProjector {
     fun project(
         runtime: ActiveSequenceRuntime,
         children: List<ActivityExecution>,
+        historyFields: Map<ActivityTemplateId, ActivityTemplateFieldId> = emptyMap(),
     ): ExpandedLiveSequence {
         SequenceExecutionValidator.requireValid(runtime.execution, runtime.snapshot)
         val state = ActiveSequenceStateResolver.resolve(runtime)
@@ -108,6 +110,7 @@ object ExpandedLiveSequenceProjector {
                         runtime.snapshot.settings,
                         isFirstStep = false,
                     ),
+                    activity.historyFieldId(historyFields),
                 )
             }
         return ExpandedLiveSequence(runtime, state, projected)

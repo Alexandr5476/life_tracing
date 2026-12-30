@@ -84,6 +84,7 @@ data class ActivityHistoryCorrection(
     val values: List<ActivityExecutionFieldValue>,
     val shortComment: String?,
     val replacement: ActivityConfigSnapshot? = null,
+    val pauses: List<ActivityExecutionPause>? = null,
 )
 
 data class ActivityHistoryItem(

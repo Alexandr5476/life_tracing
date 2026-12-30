@@ -51,7 +51,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ActiveSessionEntity::class,
         PlanEntryEntity::class,
     ],
-    version = HISTORY_REPLACEMENT_VERSION,
+    version = HISTORY_DISPLAY_VERSION,
     exportSchema = true,
 )
 @Suppress("TooManyFunctions")
@@ -108,6 +108,7 @@ internal abstract class LifeTracingDatabase : RoomDatabase() {
                     MIGRATION_14_15,
                     MIGRATION_15_16,
                     MIGRATION_16_17,
+                    MIGRATION_17_18,
                 )
 
         fun builder(
@@ -135,6 +136,7 @@ internal abstract class LifeTracingDatabase : RoomDatabase() {
                     MIGRATION_14_15,
                     MIGRATION_15_16,
                     MIGRATION_16_17,
+                    MIGRATION_17_18,
                 )
 
         // NORMAL can lose a completed transaction on a sudden shutdown, restoring the old live session.
@@ -181,6 +183,7 @@ internal abstract class LifeTracingDatabase : RoomDatabase() {
                     MIGRATION_14_15.migrate(db)
                     MIGRATION_15_16.migrate(db)
                     MIGRATION_16_17.migrate(db)
+                    MIGRATION_17_18.migrate(db)
                     installContinuousTriggers(db)
                 }
             }

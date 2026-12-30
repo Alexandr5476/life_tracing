@@ -771,6 +771,16 @@ class MainActivityRouteSessionTest {
                 createdAt = Instant.now(),
             )
 
+        composeTestRule.onNodeWithTag("primary-tab-library").performClick()
+        composeTestRule.onNodeWithTag("library-search").assertIsDisplayed()
+        val library = composeTestRule.activity.libraryControllerOwner.get { error("Missing Library") }
+
+        fun recent() = (library.state.value.browse as? LibraryLoad.Content)?.value?.recent
+
+        composeTestRule.waitUntil(5_000) { recent() != null }
+        assertTrue(requireNotNull(recent()).none { it.name == name })
+        composeTestRule.onNodeWithTag("primary-tab-day").performClick()
+
         openManualEntry()
         findManualTemplate(name)
         composeTestRule.onNodeWithText(name).revealInViewport().performSemanticsAction(SemanticsActions.OnClick)
@@ -801,6 +811,10 @@ class MainActivityRouteSessionTest {
                 )
         val matching = roots.filterIsInstance<CompletedActivityHistoryRoot>().count { it.title == name }
         assertEquals(1, matching)
+        composeTestRule.onNodeWithTag("primary-tab-library").performClick()
+        composeTestRule.onNodeWithTag("library-search").assertIsDisplayed()
+        composeTestRule.waitUntil(5_000) { recent() != null }
+        assertTrue("Recorded Activity must appear in Recent", requireNotNull(recent()).any { it.name == name })
     }
 
     @Test
@@ -3033,7 +3047,7 @@ class MainActivityRouteSessionTest {
 
         deviceBack()
         composeTestRule.waitUntil(5_000) {
-            composeTestRule.onAllNodesWithText("Library / ${fixture.folderName}").fetchSemanticsNodes().isEmpty()
+            composeTestRule.onAllNodesWithText(folderPath(fixture)).fetchSemanticsNodes().isEmpty()
         }
         deviceBack()
         composeTestRule.waitUntil(5_000) {
@@ -3195,10 +3209,15 @@ class MainActivityRouteSessionTest {
         assertRetainedFilteredFolderState(fixture)
     }
 
+    private fun folderPath(fixture: ReturnFixture): String {
+        val root = composeTestRule.activity.getString(R.string.library_root)
+        return "$root / ${fixture.folderName}"
+    }
+
     private fun assertRetainedFilteredFolderState(fixture: ReturnFixture) {
         composeTestRule.onNodeWithText(fixture.query).assertIsDisplayed()
         composeTestRule
-            .onNodeWithText("Library / ${fixture.folderName}")
+            .onNodeWithText(folderPath(fixture))
             .assertIsDisplayed()
         composeTestRule.onNodeWithText(fixture.activity.name).assertIsDisplayed()
         composeTestRule.onNodeWithText("${fixture.query} sequence").assertDoesNotExist()

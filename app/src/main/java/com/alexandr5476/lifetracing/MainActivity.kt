@@ -58,6 +58,7 @@ import com.alexandr5476.lifetracing.daily.SaveLiveDetails
 import com.alexandr5476.lifetracing.domain.ActivityExecutionStatistics
 import com.alexandr5476.lifetracing.domain.PlanActionIdentity
 import com.alexandr5476.lifetracing.domain.PlanTarget
+import com.alexandr5476.lifetracing.domain.RuntimeDeadlineFeedback
 import com.alexandr5476.lifetracing.domain.SequenceExecutionId
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
@@ -243,9 +244,10 @@ class MainActivity : AppCompatActivity() {
 private suspend fun notifyEditedRuntime(
     graph: LifeTracingRuntimeGraph,
     controller: com.alexandr5476.lifetracing.daily.DailyController,
+    ended: RuntimeDeadlineFeedback?,
 ) {
     try {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { graph.coordinator.onRuntimeStateChanged() }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { graph.coordinator.onActivityEdited(ended) }
     } catch (cancel: kotlinx.coroutines.CancellationException) {
         throw cancel
     } catch (failure: Exception) {
@@ -534,10 +536,10 @@ internal fun LifeTracingApp(
                     { completePlanExecution(session, it, restoring = true) },
                 )
             }
-            val saveLive: SaveLiveDetails = { runtime, comment, values, pauseComment ->
-                runtimeGraph.saveLiveDetails(runtime, comment, values, pauseComment)
+            val saveLive: SaveLiveDetails = { runtime, comment, values, timing ->
+                val ended = runtimeGraph.saveLiveDetails(runtime, comment, values, timing)
                 controller.dispatch(DailyAction.Retry)
-                notifyEditedRuntime(runtimeGraph, controller)
+                notifyEditedRuntime(runtimeGraph, controller, ended)
             }
             val displayedRoute = backStack.lastOrNull()
             val timerVisit = backStack.visit
@@ -1389,7 +1391,11 @@ internal fun LifeTracingApp(
                             }
                             PrimaryTab.DAY -> Unit
                             PrimaryTab.PLAN -> backStack.openPlan()
-                            PrimaryTab.LIBRARY -> backStack.openLibrary()
+                            PrimaryTab.LIBRARY -> {
+                                // Manual entries, groups and Plan starts can all change a retained catalog.
+                                libraryOwner.refreshIfInitialized()
+                                backStack.openLibrary()
+                            }
                             PrimaryTab.STATISTICS -> backStack.openStatistics()
                         }
                     }

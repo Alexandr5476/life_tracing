@@ -178,6 +178,38 @@ class ActivityCommandPoliciesTest {
     }
 
     @Test
+    fun pauseCorrectionsKeepTheOrderedIdsAndShareTheFinalEndpoint() {
+        val snapshot = timedSnapshot()
+        val initial = executions.createManualTimed(snapshot, instant(10), instant(40), instant(50), ZoneOffset.UTC)
+        val first = ActivityExecutionPause(ActivityExecutionPauseId("one"), instant(20), instant(25))
+        val last = ActivityExecutionPause(ActivityExecutionPauseId("two"), instant(30), instant(40))
+        val record = initial.copy(pauses = listOf(first, last), activeDuration = Duration.ofSeconds(15))
+        val updated = last.copy(endedAt = instant(45), comment = "Tea")
+        val correction =
+            ActivityHistoryCorrection(
+                record.updatedAt,
+                ActivityHistoryTimeCorrection.Timed(instant(10), instant(45)),
+                ZoneOffset.UTC,
+                record.values,
+                snapshot.shortComment,
+                pauses = listOf(first.copy(endedAt = instant(30)), updated),
+            )
+        val saved = ActivityHistoryCorrectionPolicy.correct(record, snapshot, correction, instant(60))
+        assertEquals(Duration.ofSeconds(10), saved.activeDuration)
+        assertEquals(updated, saved.pauses.last())
+        assertFalse(ActivityHistoryCorrectionPolicy.isNoOp(record, snapshot, correction))
+        for (bad in listOf(listOf(first), listOf(first, last), listOf(last, first), listOf(first, first))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                ActivityHistoryCorrectionPolicy.correct(record, snapshot, correction.copy(pauses = bad), instant(60))
+            }
+        }
+        val overlap = correction.copy(pauses = listOf(first.copy(endedAt = instant(31)), updated))
+        assertThrows(IllegalArgumentException::class.java) {
+            ActivityHistoryCorrectionPolicy.correct(record, snapshot, overlap, instant(60))
+        }
+    }
+
+    @Test
     fun replacementRequiresTheSameMeasurementShape() {
         for (mode in TimeTrackingMode.entries) {
             for (target in TimeTrackingMode.entries) {

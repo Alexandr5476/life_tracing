@@ -45,16 +45,30 @@ internal class PinnedOrder(
     }
 }
 
-internal fun LibraryContents.catalogItems(
-    folder: FolderId?,
-    order: PinnedOrder,
-): List<LibraryTrackable> = (activities + sequences).catalogItems(folder, order)
+/** Membership is determined before disclosure and independently of each section's visibility. */
+internal class CatalogMembership(
+    pinned: List<LibraryTrackable>,
+    recent: List<LibraryTrackable>,
+    filter: LibraryKindFilter = LibraryKindFilter.ALL,
+) {
+    val pins = PinnedOrder(pinned, filter)
+    val recent = recent.catalogMatches(filter)
+    private val recentIds = recent.mapTo(hashSetOf()) { it.id }
 
-internal fun List<LibraryTrackable>.catalogItems(
-    folder: FolderId?,
-    order: PinnedOrder,
-): List<LibraryTrackable> =
-    catalogMatches(order.filter).filter {
-        // The folder query already scopes its rows to direct descendants. Pins stay visible there.
-        folder != null || (it.folderId == null && it.pinnedRank == null && !order.contains(it.id))
-    }
+    fun remaining(
+        contents: LibraryContents,
+        folder: FolderId?,
+    ): List<LibraryTrackable> = remaining(contents.activities + contents.sequences, folder)
+
+    fun remaining(
+        rows: List<LibraryTrackable>,
+        folder: FolderId?,
+    ): List<LibraryTrackable> =
+        rows.catalogMatches(pins.filter).filter {
+            // A folder lists all its direct children, including pinned and recently used entries.
+            folder != null || unassigned(it)
+        }
+
+    private fun unassigned(item: LibraryTrackable): Boolean =
+        item.folderId == null && item.pinnedRank == null && !pins.contains(item.id) && item.id !in recentIds
+}

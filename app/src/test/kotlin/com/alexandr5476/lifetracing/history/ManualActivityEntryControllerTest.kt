@@ -5,13 +5,16 @@ package com.alexandr5476.lifetracing.history
 import com.alexandr5476.lifetracing.domain.ActivityCompletionReason
 import com.alexandr5476.lifetracing.domain.ActivityEntryFieldReference
 import com.alexandr5476.lifetracing.domain.ActivityEntryOptionReference
+import com.alexandr5476.lifetracing.domain.ActivityEntrySource
 import com.alexandr5476.lifetracing.domain.ActivityEntryValue
 import com.alexandr5476.lifetracing.domain.ActivityExecution
 import com.alexandr5476.lifetracing.domain.ActivityExecutionContext
 import com.alexandr5476.lifetracing.domain.ActivityExecutionId
 import com.alexandr5476.lifetracing.domain.ActivityExecutionStatus
+import com.alexandr5476.lifetracing.domain.ActivityFieldDraft
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
 import com.alexandr5476.lifetracing.domain.ActivityTemplate
+import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateField
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
@@ -19,6 +22,7 @@ import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.CategoryOption
 import com.alexandr5476.lifetracing.domain.CategoryOptionId
 import com.alexandr5476.lifetracing.domain.CustomFieldType
+import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.PlanActivityRowMetadata
 import com.alexandr5476.lifetracing.domain.StaleLauncherTargetException
@@ -327,6 +331,31 @@ class ManualActivityEntryControllerTest {
             )
             assertEquals(ActivityEntryValue.Text(""), values.getValue(TEXT_ID).value)
             fixture.close()
+        }
+
+    @Test
+    fun manualEntryRetainsEachSecondAndCommitsOnlyOnce() =
+        runBlocking {
+            val fixture = fixture(timedTemplate(), zone = BERLIN)
+            try {
+                fixture.select()
+                fixture.editTimes("2026-01-15 10:00:17", "2026-01-15 11:00:23")
+                fixture.controller.dispatch(ManualActivityEntryAction.Save)
+                val command =
+                    withTimeout(2_000) {
+                        val result =
+                            fixture.controller.state.first {
+                                it.command is ManualEntryCommand.Committed || it.command is ManualEntryCommand.Invalid
+                            }
+                        result.command
+                    }
+                assertInstanceOf(ManualEntryCommand.Committed::class.java, command)
+                fixture.controller.dispatch(ManualActivityEntryAction.Save)
+                assertEquals(Instant.parse("2026-01-15T09:00:17Z"), fixture.timed.single().startedAt)
+                assertEquals(Instant.parse("2026-01-15T10:00:23Z"), fixture.timed.single().completedAt)
+            } finally {
+                fixture.close()
+            }
         }
 
     @Test
@@ -964,6 +993,39 @@ class ManualActivityEntryControllerTest {
 
     private fun invalidIssue(fixture: Fixture) =
         (fixture.controller.state.value.command as ManualEntryCommand.Invalid).issue
+
+    @Test
+    fun newlyAuthoredActivityStaysLocalUnderBothSwitchSettingsAndKeepsEnteredTimes() =
+        runBlocking {
+            val note = ActivityFieldDraft(DraftIdentity.New("note"), 0, "Note", CustomFieldType.TEXT)
+            val source = ActivityTemplateDraft("Trip", "Idea", TimeTrackingMode.STOPWATCH, null, fields = listOf(note))
+            for (save in listOf(false, true)) {
+                val fixture = fixture(timedTemplate(), zone = BERLIN)
+                try {
+                    fixture.select()
+                    fixture.editTimes("2026-01-15 10:00:17", "2026-01-15 10:40:07")
+                    fixture.controller.dispatch(ManualActivityEntryAction.Create(source, save))
+                    assertEquals("Idea", fixture.controller.state.value.comment)
+                    val created = fixture.controller.state.value
+                    val field = created.values.keys.single()
+                    fixture.controller.dispatch(ManualActivityEntryAction.EditText(field, "Booked"))
+                    fixture.controller.dispatch(ManualActivityEntryAction.EditComment("Park"))
+                    assertTrue(fixture.timed.isEmpty())
+                    fixture.controller.dispatch(ManualActivityEntryAction.Save)
+                    fixture.awaitCommitted()
+                    val saved = fixture.timed.single()
+                    assertInstanceOf(ActivityEntrySource.OneOff::class.java, saved.source)
+                    assertEquals(if (save) source else null, saved.saveAsTemplate)
+                    assertEquals(Instant.parse("2026-01-15T09:00:17Z"), saved.startedAt)
+                    assertEquals(Instant.parse("2026-01-15T09:40:07Z"), saved.completedAt)
+                    assertEquals("Park", saved.comment)
+                    assertEquals(ActivityEntryFieldReference.OneOff("note"), saved.values.single().field)
+                    assertEquals(ActivityEntryValue.Text("Booked"), saved.values.single().value)
+                } finally {
+                    fixture.close()
+                }
+            }
+        }
 
     @Test
     fun choosingAnotherTemplateKeepsBothTypedDateTimes() =

@@ -92,6 +92,7 @@ import com.alexandr5476.lifetracing.domain.ActivityHistoryCorrection
 import com.alexandr5476.lifetracing.domain.ActivityHistoryTimeCorrection
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
+import com.alexandr5476.lifetracing.domain.ActivityTemplate
 import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateSettings
@@ -3316,6 +3317,8 @@ class PrimaryExecutionJourneyTest {
                             .getValue(field.id)
                             .numberText
                     inputHistoryText("$tag-actual", text)
+                    // Close the input window before scrolling the long form. Save must recover focus itself.
+                    keyboard.closeKeyboard(compose.onNodeWithTag("$tag-actual").assertIsFocused())
                     assertTrue(
                         !controller.state.value.values
                             .getValue(field.id)
@@ -3326,6 +3329,7 @@ class PrimaryExecutionJourneyTest {
                         ManualEntryCommand.Invalid(ManualEntryIssue.INVALID_NUMBER, field.id),
                         controller.state.value.command,
                     )
+                    keyboard.awaitFocus(compose.onNodeWithTag("manual-history-save"))
                     assertEquals(before, f.store.durableFacts())
                     // Leave this invalid input Missing; an explicit edit must remain edited after toggles.
                     f.await { tryInvokeCurrent(hasTestTag("$tag-missing"), focusBeforeScroll = true) }
@@ -3340,6 +3344,7 @@ class PrimaryExecutionJourneyTest {
                     inputHistoryText("$tag-actual", "12")
                 }
                 inputHistoryText("$tag-actual", "12.6")
+                keyboard.closeKeyboard(compose.onNodeWithTag("$tag-actual").assertIsFocused())
                 assertTrue(
                     !controller.state.value.values
                         .getValue(field.id)
@@ -3722,6 +3727,9 @@ class PrimaryExecutionJourneyTest {
                 val search = compose.onNodeWithTag("manual-history-search")
                 search.assertIsFocused()
                 search.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Tab) }
+                val create = compose.onNodeWithTag("manual-history-new")
+                create.assertIsFocused()
+                create.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Tab) }
                 val section = compose.onNode(isFocused() and hasClickAction())
                 section.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
                 section.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Tab) }
@@ -3767,6 +3775,10 @@ class PrimaryExecutionJourneyTest {
                 val completionInput = reachable(compose.onNodeWithTag("manual-history-completed"))
                 completionInput.performSemanticsAction(SemanticsActions.RequestFocus)
                 completionInput.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Tab) }
+                val comment = compose.onNodeWithTag("manual-history-comment").assertIsFocused()
+                val note = "Pause by the bridge"
+                comment.performTextReplacement(note)
+                comment.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Tab) }
                 val fields = source.fields.sortedBy { it.position }
                 compose.onNodeWithTag("entry-field-${fields[0].id.value}-actual").assertIsFocused()
                 assertEquals(endLocal.toString().replace('T', ' '), controller.state.value.completedText)
@@ -3875,6 +3887,7 @@ class PrimaryExecutionJourneyTest {
                         .getHistory(saved.executionId)!!
                         .snapshot
                 f.reopen(historyDay = day) {
+                    assertEquals(note, activityCommands.getHistory(saved.executionId)!!.snapshot.shortComment)
                     assertEquals((if (existingOverlap) 2L else 1L) to 0L, executionCounts())
                     assertNull(live.getActiveSession())
                     assertEquals(source, authoring.getActivityTemplate(source.id))
@@ -4107,7 +4120,7 @@ class PrimaryExecutionJourneyTest {
                 (controller.state.value.selected as? ManualEntryLoad.Content)?.value?.id ==
                     secondPage.single().activityId
             }
-            val source = (controller.state.value.selected as ManualEntryLoad.Content).value
+            val source = (controller.state.value.selected as ManualEntryLoad.Content).value as ActivityTemplate
             val draft = controller.state.value.completedText
             compose.runOnIdle { oldText(AnnotatedString("obsolete")) }
             assertEquals(draft, controller.state.value.completedText)

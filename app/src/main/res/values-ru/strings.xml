@@ -1022,4 +1022,18 @@
     <string name="catalog_placement">%1$s, %2$s, элемент %3$d</string>
     <string name="period_show">Показать %1$s</string>
     <string name="plan_go_today">Перейти к сегодняшнему дню</string>
+    <string name="pause_begin_label">Начало паузы %1$d</string>
+    <string name="pause_end_label">Конец паузы %1$d</string>
+    <string name="pause_comment_label">Комментарий к паузе %1$d</string>
+    <string name="pause_order_error">Паузы должны идти по порядку внутри дела и не пересекаться.</string>
+    <string name="segment_active">%1$s работы</string>
+    <string name="segment_paused">%1$s паузы</string>
+    <string name="live_start_invalid">Начало должно быть не позже текущего времени и первой паузы.</string>
+    <string name="live_pause_cutoff">Таймер закончится до записанной паузы. Выберите более позднее начало.</string>
+    <string name="live_start_label">Начало · %1$s</string>
+    <string name="sequence_finish_all">Завершить всё</string>
+    <string name="activity_editor_history_choice">В истории · %1$s</string>
+    <string name="record_highlight">%1$s · %2$s</string>
+    <string name="record_pauses">Паузы %1$s</string>
+    <string name="record_offset_spoken">Изменение смещения UTC %1$s</string>
 </resources>

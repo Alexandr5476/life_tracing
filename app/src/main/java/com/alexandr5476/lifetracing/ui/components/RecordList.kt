@@ -21,24 +21,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.CompletedHistoryRoot
 import com.alexandr5476.lifetracing.domain.CompletedSequenceHistoryRoot
 import com.alexandr5476.lifetracing.domain.RecordedTime
 import com.alexandr5476.lifetracing.domain.SequenceExecutionStatus
-import com.alexandr5476.lifetracing.ui.HistoricalRange
 import com.alexandr5476.lifetracing.ui.describedByParent
-import com.alexandr5476.lifetracing.ui.durationText
-import com.alexandr5476.lifetracing.ui.historicalTimestamp
-import com.alexandr5476.lifetracing.ui.historicalTimestampRange
-import com.alexandr5476.lifetracing.ui.spokenDuration
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 internal enum class RecordStyle { STANDARD, SELECTED, ACTIVE, UPCOMING, INFO, NOTICE, ERROR }
@@ -98,14 +94,24 @@ internal fun RecordLabel(
     titleModifier: Modifier = Modifier,
     reading: RecordReading = RecordReading.FULL,
 ) {
+    RecordedResult(title, comment, null, supporting).Label(titleModifier, reading)
+}
+
+@Composable
+private fun RecordedResult.Label(
+    titleModifier: Modifier = Modifier,
+    reading: RecordReading = RecordReading.ON_PARENT,
+) {
     val identity = Modifier.describedByParent(reading != RecordReading.FULL)
     Text(title, identity.then(titleModifier), style = MaterialTheme.typography.titleSmall.readableWords(title))
+    val facts = Modifier.describedByParent(reading == RecordReading.ON_PARENT)
+    highlight?.let {
+        Text(it, facts, style = MaterialTheme.typography.labelLarge.readableWords(it))
+    }
     comment?.takeIf(String::isNotBlank)?.let {
-        Text(
-            it,
-            Modifier.describedByParent(reading == RecordReading.ON_PARENT),
-            style = MaterialTheme.typography.bodySmall.readableWords(it),
-        )
+        val paragraph = MaterialTheme.typography.bodySmall.readableWords(it)
+        val compact = paragraph.copy(lineHeight = paragraph.fontSize * 1.28f, lineBreak = LineBreak.Paragraph)
+        Text(it, facts, style = compact)
     }
     supporting?.takeIf(String::isNotBlank)?.let {
         Text(it, identity, style = MaterialTheme.typography.labelMedium.readableWords(it))
@@ -131,8 +137,9 @@ internal fun CompletedContent(
         RecordedResult(
             root.title,
             root.shortComment,
-            RecordedTime(root.startedAt, root.completedAt, root.originalZoneId, root.endZoneId, root.activeDuration),
+            root.recordedTime(),
             status,
+            (root as? CompletedActivityHistoryRoot)?.highlight?.displayText(),
         ),
         modifier,
         reading,
@@ -147,6 +154,8 @@ internal data class RecordedResult(
     val comment: String?,
     val time: RecordedTime?,
     val supporting: String? = null,
+    val highlight: String? = null,
+    val spokenHighlight: String? = null,
 )
 
 @Composable
@@ -163,6 +172,7 @@ internal fun CompletedContent(
         } else {
             listOfNotNull(
                 title.takeIf { reading == RecordReading.FULL },
+                result.spokenHighlight ?: result.highlight,
                 comment,
                 supporting,
                 time?.let { spokenTime(it) },
@@ -180,13 +190,8 @@ internal fun CompletedContent(
         val space = MaterialTheme.spacing.small
         if (time == null || maxWidth < sideBySideWidth * LocalDensity.current.fontScale) {
             Column {
-                RecordLabel(title, comment, supporting, reading = RecordReading.ON_PARENT)
-                if (time != null) {
-                    androidx.compose.foundation.layout.FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(space),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) { TimeContent(time) }
-                }
+                result.Label()
+                if (time != null) TimeContent(time, inline = true)
             }
         } else {
             val maxTimeWidth = maxWidth * TIME_SHARE
@@ -197,31 +202,11 @@ internal fun CompletedContent(
             ) {
                 Column(
                     Modifier.weight(1f),
-                ) { RecordLabel(title, comment, supporting, reading = RecordReading.ON_PARENT) }
-                Column(Modifier.widthIn(max = maxTimeWidth), horizontalAlignment = Alignment.End) { TimeContent(time) }
+                ) { result.Label() }
+                Column(Modifier.widthIn(max = maxTimeWidth), horizontalAlignment = Alignment.End) {
+                    TimeContent(time, inline = false)
+                }
             }
         }
     }
-}
-
-@Composable
-private fun spokenTime(time: RecordedTime): String {
-    val zone = time.endZone ?: time.zone
-    val exact =
-        time.start?.let { historicalTimestampRange(it, time.end, time.zone, zone) }
-            ?: historicalTimestamp(time.end, zone, includeDate = false)
-    val spoken = time.duration?.let { spokenDuration(it) } ?: return exact
-    return stringResource(R.string.history_active_duration, spoken) + ". " + exact
-}
-
-@Composable
-private fun TimeContent(time: RecordedTime) {
-    time.duration?.let { duration ->
-        Text(durationText(duration), Modifier.describedByParent(), style = MaterialTheme.typography.labelLarge)
-    }
-    Text(
-        HistoricalRange(time.start, time.end, time.zone, time.endZone).clocks(LocalConfiguration.current.locales[0]),
-        Modifier.describedByParent(),
-        style = MaterialTheme.typography.labelMedium,
-    )
 }

@@ -115,7 +115,7 @@ class HistoryFieldsMigrationTest {
             helper
                 .runMigrationsAndValidate(name, HISTORY_FIELDS_VERSION, false, MIGRATION_15_16)
                 .use { it.historicalPlanFacts() }
-        val expected = facts + ("plan_activity_replacements" to emptyList())
+        val expected = facts.withHistoryFieldPreferenceDefault() + ("plan_activity_replacements" to emptyList())
         repeat(2) {
             open { db ->
                 db.openHelper.readableDatabase.assertCurrentIntegrity()
@@ -128,7 +128,7 @@ class HistoryFieldsMigrationTest {
 
     @Test
     fun populatedPreview15OpensWithoutRewritingFactsAndHistoricalFieldsReachOnlyEditedOccurrenceAfterReopen() {
-        val original = prepare15()
+        val original = prepare15().withHistoryFieldPreferenceDefault()
         val planId = PlanEntryId("sequence-plan")
         val before =
             open { db ->

@@ -78,6 +78,7 @@ sealed interface DailyActive {
         val current: DailySequenceOccurrence?,
         val next: DailySequenceOccurrence?,
         val completedSteps: Map<SequenceOccurrenceId, RecordedTime> = emptyMap(),
+        val completedHighlights: Map<SequenceOccurrenceId, HistoryHighlight> = emptyMap(),
     ) : DailyActive
 }
 
@@ -88,7 +89,22 @@ data class RecordedTime(
     val zone: ZoneId,
     val endZone: ZoneId?,
     val duration: Duration?,
-)
+) {
+    val paused: Duration?
+        get() {
+            if (start == null || duration == null) return null
+            val difference = Duration.between(start, end) - duration
+            return difference.takeIf { it > Duration.ZERO }
+        }
+
+    val offsetDelta: Duration?
+        get() {
+            if (start == null) return null
+            val before = zone.rules.getOffset(start)
+            val after = (endZone ?: zone).rules.getOffset(end)
+            return Duration.ofSeconds((after.totalSeconds - before.totalSeconds).toLong()).takeUnless { it.isZero }
+        }
+}
 
 typealias DailyActiveSequenceState = ActiveSequenceState
 

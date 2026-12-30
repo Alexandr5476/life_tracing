@@ -61,9 +61,11 @@ import com.alexandr5476.lifetracing.domain.DailyActive
 import com.alexandr5476.lifetracing.domain.DailyActiveSequenceState
 import com.alexandr5476.lifetracing.domain.DailyPlan
 import com.alexandr5476.lifetracing.domain.DailyRead
+import com.alexandr5476.lifetracing.domain.LiveActivityTimingEdit
 import com.alexandr5476.lifetracing.domain.NumberSequenceExecutionValue
 import com.alexandr5476.lifetracing.domain.PlanActionIdentity
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
+import com.alexandr5476.lifetracing.domain.RuntimeDisplayIdentity
 import com.alexandr5476.lifetracing.domain.SequenceExecutionId
 import com.alexandr5476.lifetracing.domain.TextSequenceExecutionValue
 import com.alexandr5476.lifetracing.domain.actionIdentity
@@ -74,6 +76,7 @@ import com.alexandr5476.lifetracing.live.ActivityClock
 import com.alexandr5476.lifetracing.live.ActivityHeading
 import com.alexandr5476.lifetracing.live.CurrentStep
 import com.alexandr5476.lifetracing.live.DisplayTime
+import com.alexandr5476.lifetracing.live.SequenceEndConfirmation
 import com.alexandr5476.lifetracing.live.SequenceHeading
 import com.alexandr5476.lifetracing.live.SequenceStatus
 import com.alexandr5476.lifetracing.live.SequenceTimes
@@ -126,7 +129,7 @@ private fun LiveEditorIfOpen(
 }
 
 internal typealias SaveLiveDetails =
-    suspend (ActiveActivityRuntime, String?, List<ActivityExecutionFieldValue>, String?) -> Unit
+    suspend (ActiveActivityRuntime, String?, List<ActivityExecutionFieldValue>, LiveActivityTimingEdit) -> Unit
 
 internal val LocalOpenCompletedActivity = staticCompositionLocalOf<(ActivityExecutionId) -> Unit> { {} }
 private val LocalOpenCompletedSequence = staticCompositionLocalOf<(SequenceExecutionId) -> Unit> { {} }
@@ -629,6 +632,7 @@ private fun ActiveSequenceCard(
 ) {
     val runtime = active.runtime
     var editNote by remember(runtime.execution.id) { mutableStateOf(false) }
+    val finish = rememberPausedEnd(active, state.commandInFlight, onAction)
     val status = sequenceStateDescription(active.state)
     val editComment = { editNote = true }
     if (editNote) SequenceNote(runtime) { editNote = false }
@@ -658,6 +662,7 @@ private fun ActiveSequenceCard(
             StepCommands(
                 pause = { onAction(DailyAction.PauseSequence) },
                 resume = { onAction(DailyAction.ResumeSequence) },
+                finish = finish,
                 next = { onAction(DailyAction.StartNextSequenceStep) },
                 complete = { if (id != null) onAction(DailyAction.CompleteCurrentSequenceStep(id)) },
             ),
@@ -676,6 +681,29 @@ private fun ActiveSequenceCard(
                 String::isNotBlank,
             )?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         SequenceFields(runtime)
+    }
+}
+
+@Composable
+private fun rememberPausedEnd(
+    active: DailyActive.Sequence,
+    busy: Boolean,
+    onAction: (DailyAction) -> Unit,
+): () -> Unit {
+    val runtime = active.runtime
+    val target = RuntimeDisplayIdentity.capture(runtime)
+    var confirming by remember(target) { mutableStateOf(false) }
+    val finish = { onAction(DailyAction.EndPausedSequence(target)) }
+    if (confirming && !busy) {
+        SequenceEndConfirmation(runtime.snapshot.name, true, { confirming = false }) {
+            if (confirming) {
+                confirming = false
+                finish()
+            }
+        }
+    }
+    return {
+        if (runtime.snapshot.settings.confirmEarlyEnd) confirming = true else finish()
     }
 }
 

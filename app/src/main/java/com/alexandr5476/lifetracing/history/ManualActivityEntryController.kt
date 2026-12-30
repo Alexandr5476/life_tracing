@@ -11,10 +11,12 @@
 
 package com.alexandr5476.lifetracing.history
 
+import com.alexandr5476.lifetracing.domain.ActivityEntryDefinition
 import com.alexandr5476.lifetracing.domain.ActivityEntrySource
 import com.alexandr5476.lifetracing.domain.ActivityEntryValueOverride
 import com.alexandr5476.lifetracing.domain.ActivityExecution
 import com.alexandr5476.lifetracing.domain.ActivityTemplate
+import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.CatalogLocation
@@ -22,6 +24,7 @@ import com.alexandr5476.lifetracing.domain.CatalogRequest
 import com.alexandr5476.lifetracing.domain.CategoryOptionId
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.Folder
+import com.alexandr5476.lifetracing.domain.NewActivityEntry
 import com.alexandr5476.lifetracing.domain.PlanHistoricalOverlapException
 import com.alexandr5476.lifetracing.domain.ReadCatalog
 import com.alexandr5476.lifetracing.domain.StaleLauncherTargetException
@@ -95,8 +98,8 @@ sealed interface ManualEntryCommand {
 }
 
 data class ManualEntryProposal(
-    val source: ActivityEntrySource.Template,
-    val expectedTemplateRevision: Long,
+    val source: ActivityEntrySource,
+    val expectedTemplateRevision: Long?,
     val startedAt: Instant?,
     val completedAt: Instant,
     val commandAt: Instant,
@@ -104,6 +107,8 @@ data class ManualEntryProposal(
     val values: List<ActivityEntryValueOverride>,
     internal val draftVersion: Long = 0,
     val overlapApproved: Boolean = false,
+    val comment: String? = null,
+    val saveAsTemplate: ActivityTemplateDraft? = null,
 ) {
     internal val intervalKey = ManualEntryIntervalKey(startedAt, completedAt, zoneId)
 }
@@ -140,7 +145,8 @@ data class ManualActivityEntryState(
     val nextCatalogCursor: TemplateChoice? = null,
     val catalogPageNumber: Int = 1,
     val catalogReplacing: Boolean = false,
-    val selected: ManualEntryLoad<ActivityTemplate> = ManualEntryLoad.Idle,
+    val selected: ManualEntryLoad<ActivityEntryDefinition> = ManualEntryLoad.Idle,
+    val comment: String = "",
     val selectedTemplateId: ActivityTemplateId? = null,
     val entryZoneId: ZoneId = ZoneId.systemDefault(),
     val startedText: String = "",
@@ -171,6 +177,15 @@ sealed interface ManualActivityEntryAction {
 
     data class Select(
         val id: ActivityTemplateId,
+    ) : ManualActivityEntryAction
+
+    data class Create(
+        val draft: ActivityTemplateDraft,
+        val saveToLibrary: Boolean,
+    ) : ManualActivityEntryAction
+
+    data class EditComment(
+        val text: String,
     ) : ManualActivityEntryAction
 
     data class EditStarted(
@@ -259,6 +274,8 @@ class ManualActivityEntryController internal constructor(
             ManualActivityEntryAction.RetryCatalog -> loadCatalog(catalogRequestCursor)
             ManualActivityEntryAction.LoadMore -> mutableState.value.nextCatalogCursor?.let(::loadCatalog)
             is ManualActivityEntryAction.Select -> select(action.id)
+            is ManualActivityEntryAction.Create -> acceptCreation(action)
+            is ManualActivityEntryAction.EditComment -> editComment(action.text)
             is ManualActivityEntryAction.EditStarted -> editTime(started = action.text)
             is ManualActivityEntryAction.EditCompleted -> editTime(completed = action.text)
             is ManualActivityEntryAction.SelectStartedOffset -> selectOffset(started = action.offset)
@@ -399,18 +416,33 @@ class ManualActivityEntryController internal constructor(
         }
     }
 
-    private fun ActivityTemplate.initialState(): ManualActivityEntryState {
+    private fun acceptCreation(action: ManualActivityEntryAction.Create) {
+        if (mutationInFlight || mutableState.value.selected is ManualEntryLoad.Loading) return
+        staleTemplateId = null
+        val entry = NewActivityEntry(action.draft, action.saveToLibrary, now())
+        mutableState.value = entry.initialState()
+    }
+
+    private fun editComment(text: String) {
+        mutableState.update {
+            it.copy(comment = text, draftVersion = it.draftVersion + 1, command = it.command.dropOverlap())
+        }
+    }
+
+    private fun ActivityEntryDefinition.initialState(): ManualActivityEntryState {
         val zone = zoneId()
         val localNow = LocalDateTime.ofInstant(now(), zone)
         val timestamp =
             DATE_TIME.format(
-                (entryDate ?: localNow.toLocalDate()).atTime(localNow.toLocalTime()).withSecond(0).withNano(0),
+                (entryDate ?: localNow.toLocalDate()).atTime(localNow.toLocalTime()).withNano(0),
             )
         val draft = mutableState.value
         val sameZone = draft.entryZoneId == zone
         return draft.copy(
             selected = ManualEntryLoad.Content(this),
             selectedTemplateId = id,
+            comment = shortComment.orEmpty(),
+            command = ManualEntryCommand.Idle,
             entryZoneId = zone,
             startedText = if (draft.timesInitialized) draft.startedText else timestamp,
             completedText = if (draft.timesInitialized) draft.completedText else timestamp,
@@ -595,7 +627,7 @@ class ManualActivityEntryController internal constructor(
         }
     }
 
-    private fun buildProposal(template: ActivityTemplate): ManualEntryProposal {
+    private fun buildProposal(template: ActivityEntryDefinition): ManualEntryProposal {
         val commandAt = now()
         refreshZoneContext()
         val zone = zoneId()
@@ -633,8 +665,9 @@ class ManualActivityEntryController internal constructor(
                     fieldId = proposed.fieldId,
                 )
             }
+        val newActivity = template as? NewActivityEntry
         return ManualEntryProposal(
-            ActivityEntrySource.Template(template.id),
+            newActivity?.source ?: ActivityEntrySource.Template(requireNotNull(template.id)),
             template.revision,
             started?.instant,
             completed.instant,
@@ -642,6 +675,8 @@ class ManualActivityEntryController internal constructor(
             zone,
             overrides,
             state.draftVersion,
+            comment = state.comment,
+            saveAsTemplate = newActivity?.takeIf { it.saveToLibrary }?.draft,
         )
     }
 
@@ -710,4 +745,4 @@ class ManualActivityEntryController internal constructor(
 
 internal const val MANUAL_ACTIVITY_CATALOG_PAGE_SIZE = 50
 private val DATE_TIME: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm").withResolverStyle(ResolverStyle.STRICT)
+    DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm[:ss]").withResolverStyle(ResolverStyle.STRICT)

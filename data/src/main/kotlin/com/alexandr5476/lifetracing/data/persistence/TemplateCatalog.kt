@@ -9,6 +9,7 @@ import com.alexandr5476.lifetracing.domain.LibraryKindFilter
 import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTrackableKind
 import com.alexandr5476.lifetracing.domain.PlanActivityRowMetadata
+import com.alexandr5476.lifetracing.domain.RECENT_TEMPLATE_LIMIT
 import com.alexandr5476.lifetracing.domain.SequenceTemplateId
 import com.alexandr5476.lifetracing.domain.TemplateChoice
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
@@ -36,25 +37,51 @@ internal fun LifeTracingDatabase.templateCatalog(
                     current == null -> folderDao().getRoots()
                     else -> folderDao().getChildren(current.id.value)
                 }
-            val rows =
-                if (stepMetadata) {
-                    request.fetchPage(libraryDao()::stepChoices).map { it.toChoice() }
-                } else {
-                    request.fetchPage(libraryDao()::templateChoices).map { it.toChoice() }
-                }
+            val rows = request.pageWithRecent(libraryDao(), stepMetadata)
             CatalogPage(rows, folders.map(FolderEntity::toDomain), current)
         },
     )
 
-private fun <T> CatalogRequest.fetchPage(
-    read: (String?, String?, String?, Boolean, Int, Long, String?, String?, String?) -> List<T>,
-): List<T> {
-    val kind =
+/** Negative slots are reserved for the bounded mixed Recent prefix of the root keyset. */
+private fun CatalogRequest.pageWithRecent(
+    dao: LibraryDao,
+    stepMetadata: Boolean,
+): List<TemplateChoice> =
+    if (stepMetadata) {
+        fetchPage(dao::stepChoices).map { it.toChoice() }
+    } else {
+        fetchPage(dao::templateChoices).map { it.toChoice() }
+    }
+
+private val CatalogRequest.afterSlot: Long
+    get() =
+        when {
+            !location.atRoot -> 0L
+            after?.recentRank != null -> requireNotNull(after?.recentRank).toLong() - RECENT_TEMPLATE_LIMIT
+            else -> after?.pinnedRank?.toLong() ?: UNPINNED_SLOT
+        }
+
+private val CatalogRequest.kind: String?
+    get() =
         when (filter) {
             LibraryKindFilter.ALL -> null
             LibraryKindFilter.ACTIVITIES -> LibraryTrackableKind.ACTIVITY.name
             LibraryKindFilter.SEQUENCES -> LibraryTrackableKind.SEQUENCE.name
         }
+
+private fun <T> CatalogRequest.fetchPage(
+    read: (
+        String?,
+        String?,
+        String?,
+        Boolean,
+        Int,
+        Long,
+        String?,
+        String?,
+        String?,
+    ) -> List<T>,
+): List<T> {
     val folder = location.folderId?.takeUnless { location.searching }
     return read(
         location.query.takeIf { location.searching }?.toLikePattern(),
@@ -62,21 +89,22 @@ private fun <T> CatalogRequest.fetchPage(
         folder?.value,
         location.atRoot,
         limit,
-        if (location.atRoot) after?.pinnedRank?.toLong() ?: UNPINNED_SLOT else 0L,
+        afterSlot,
         after?.name,
         after?.id?.let { if (it is LibraryTemplateId.Activity) "ACTIVITY" else "SEQUENCE" },
         after?.id?.value,
     )
 }
 
-private fun TemplateChoiceRow.toChoice(): TemplateChoice {
-    val identity =
-        when (LibraryTrackableKind.valueOf(kind)) {
-            LibraryTrackableKind.ACTIVITY -> LibraryTemplateId.Activity(ActivityTemplateId(id))
-            LibraryTrackableKind.SEQUENCE -> LibraryTemplateId.Sequence(SequenceTemplateId(id))
-        }
-    return TemplateChoice(
-        identity,
+internal fun TemplateChoiceRow.identity(): LibraryTemplateId =
+    when (LibraryTrackableKind.valueOf(kind)) {
+        LibraryTrackableKind.ACTIVITY -> LibraryTemplateId.Activity(ActivityTemplateId(id))
+        LibraryTrackableKind.SEQUENCE -> LibraryTemplateId.Sequence(SequenceTemplateId(id))
+    }
+
+private fun TemplateChoiceRow.toChoice(): TemplateChoice =
+    TemplateChoice(
+        identity(),
         name,
         shortComment,
         timeTrackingMode?.let {
@@ -87,8 +115,8 @@ private fun TemplateChoiceRow.toChoice(): TemplateChoice {
         },
         folderId?.let(::FolderId),
         pinnedRank,
+        recentRank = slot.takeIf { it < 0L }?.let { it.toInt() + RECENT_TEMPLATE_LIMIT },
     )
-}
 
 private fun StepChoiceRow.toChoice(): TemplateChoice =
     template.toChoice().copy(

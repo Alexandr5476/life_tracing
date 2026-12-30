@@ -28,6 +28,7 @@ import com.alexandr5476.lifetracing.domain.LibraryTemplateId
 import com.alexandr5476.lifetracing.domain.LibraryTrackable
 import com.alexandr5476.lifetracing.domain.LiveSessionConflictException
 import com.alexandr5476.lifetracing.domain.PlanHistoricalOverlapException
+import com.alexandr5476.lifetracing.domain.RECENT_TEMPLATE_LIMIT
 import com.alexandr5476.lifetracing.domain.RuntimeDisplayIdentity
 import com.alexandr5476.lifetracing.domain.SequenceExecutionId
 import com.alexandr5476.lifetracing.domain.StaleLauncherTargetException
@@ -423,7 +424,7 @@ class StartActivityController internal constructor(
     private val wallClock: WallClock,
     private val zoneId: () -> ZoneId,
     private val preflightScheduler: PreflightScheduler,
-    private val recentLimit: Int = DEFAULT_RECENT_LIMIT,
+    private val recentLimit: Int = RECENT_TEMPLATE_LIMIT,
     private val initialLiveConflict: (suspend (LibraryLaunchTarget) -> Boolean)? = null,
     private val onSelectObserved: (LauncherCommandState) -> Unit = {},
     private val onReadPublicationChecked: (LauncherReadChannel) -> Unit = {},
@@ -1642,10 +1643,6 @@ class StartActivityController internal constructor(
     }
 
     private fun Throwable.message(): String = message ?: javaClass.simpleName
-
-    private companion object {
-        const val DEFAULT_RECENT_LIMIT = 12
-    }
 }
 
 internal fun QuickMainValueOverride.toEntryValue(): ActivityEntryValue =

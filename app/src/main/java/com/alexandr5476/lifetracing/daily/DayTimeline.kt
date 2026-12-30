@@ -33,6 +33,7 @@ import com.alexandr5476.lifetracing.live.activeSupportingColor
 import com.alexandr5476.lifetracing.ui.HistoricalRange
 import com.alexandr5476.lifetracing.ui.components.CompletedContent
 import com.alexandr5476.lifetracing.ui.components.RecordedResult
+import com.alexandr5476.lifetracing.ui.components.displayText
 import com.alexandr5476.lifetracing.ui.durationValue
 import com.alexandr5476.lifetracing.ui.spokenText
 import com.alexandr5476.lifetracing.ui.stepIndicators
@@ -113,6 +114,7 @@ internal fun SequenceDayTimeline(active: DailyActive.Sequence) {
                             runtime.stepComments[step.id] ?: activity.shortComment,
                             active.completedSteps[step.id],
                             summary.joinToString(" · "),
+                            active.completedHighlights[step.id]?.displayText(),
                         ),
                     )
                 }

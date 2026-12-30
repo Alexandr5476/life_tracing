@@ -68,6 +68,7 @@ import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.CategoryExecutionValue
+import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.EffectiveSequenceStepSettings
 import com.alexandr5476.lifetracing.domain.ExpandedLiveSequence
 import com.alexandr5476.lifetracing.domain.ExpandedLiveSequenceOccurrence
@@ -1371,6 +1372,51 @@ class ExpandedLiveSequenceScreenTest {
     }
 
     @Test
+    fun completedStepShowsZeroAndItsUnitOnceAndRetainsTheRecordedValueDescription() {
+        val field =
+            ActivitySnapshotField(
+                ActivitySnapshotFieldId("value"),
+                null,
+                0,
+                "Quantity",
+                type = CustomFieldType.NUMBER,
+                unit = "kg",
+                displayPrecision = 0,
+                defaultNumberScaled = 7_000,
+                isMainValue = true,
+            )
+        val sequence = expanded(3, listOf(field))
+        val owner = controller(sequence)
+        composeRule.setContent {
+            LifeTracingTheme {
+                ExpandedLiveSequenceScreen(
+                    ExpandedLiveSequenceState(sequence = sequence, loading = false),
+                    owner,
+                    {},
+                    0,
+                )
+            }
+        }
+        val spoken =
+            string(
+                R.string.expanded_sequence_field_summary,
+                string(R.string.expanded_sequence_actual_values),
+                string(R.string.field_main_value, "Quantity kg"),
+                string(R.string.activity_editor_number),
+                "0",
+            )
+        composeRule.onLazyNode(hasText("Activity 0")).assertIsDisplayed()
+        composeRule
+            .onNodeWithText(string(R.string.record_highlight, "Quantity", "0 kg"), useUnmergedTree = true)
+            .revealInViewport()
+            .assertIsDisplayed()
+        composeRule.onNode(hasContentDescription(spoken, substring = true)).assertExists()
+        composeRule
+            .onNodeWithTag("expanded-sequence-value-occurrence-0-value", useUnmergedTree = true)
+            .assertDoesNotExist()
+    }
+
+    @Test
     fun frozenMainValueSummaryKeepsContextTypeMissingAndZeroInBothLanguages() {
         val original = InstrumentationRegistry.getInstrumentation().targetContext
         val language = mutableStateOf("en")
@@ -1759,12 +1805,13 @@ class ExpandedLiveSequenceScreenTest {
             } else {
                 composeRule.onNodeWithText(string(R.string.expanded_sequence_make_next)).assertIsEnabled()
             }
+        } else if (popup == "end") {
+            composeRule.onNodeWithText(string(R.string.sequence_finish_all)).performClick()
         } else {
             composeRule
                 .onNodeWithContentDescription(string(R.string.expanded_sequence_global_actions))
                 .performClick()
             when (popup) {
-                "end" -> composeRule.onNodeWithText(string(R.string.expanded_sequence_end_early)).performClick()
                 "add" -> {
                     composeRule.onNodeWithText(string(R.string.expanded_sequence_runtime_add)).performClick()
                     composeRule

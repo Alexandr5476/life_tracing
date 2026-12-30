@@ -103,6 +103,7 @@ data class LibraryContents(
 data class LibraryRoot(
     val contents: LibraryContents,
     val pinned: List<LibraryTrackable>,
+    val recent: List<LibraryTrackable> = emptyList(),
 )
 
 sealed interface LibraryLaunchTarget {

@@ -11,19 +11,22 @@ import androidx.activity.ComponentActivity
 import com.alexandr5476.lifetracing.daily.CoroutineLocalDateBoundaryScheduler
 import com.alexandr5476.lifetracing.daily.DailyController
 import com.alexandr5476.lifetracing.daily.DailyRuntimeCommand
-import com.alexandr5476.lifetracing.daily.SaveLiveDetails
 import com.alexandr5476.lifetracing.data.persistence.ActivityCommandRepository
 import com.alexandr5476.lifetracing.data.persistence.LibraryRepository
 import com.alexandr5476.lifetracing.data.persistence.LifeTracingRepositories
 import com.alexandr5476.lifetracing.data.persistence.LiveSessionRepository
 import com.alexandr5476.lifetracing.data.persistence.PlanRepository
+import com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
 import com.alexandr5476.lifetracing.domain.ActivityEntryFieldReference
 import com.alexandr5476.lifetracing.domain.ActivityEntrySource
 import com.alexandr5476.lifetracing.domain.ActivityEntryValueOverride
 import com.alexandr5476.lifetracing.domain.ActivityExecution
+import com.alexandr5476.lifetracing.domain.ActivityExecutionFieldValue
 import com.alexandr5476.lifetracing.domain.ActivityExecutionPauseId
 import com.alexandr5476.lifetracing.domain.ActivityTemplate
+import com.alexandr5476.lifetracing.domain.LiveActivityTimingEdit
 import com.alexandr5476.lifetracing.domain.PlanActionIdentity
+import com.alexandr5476.lifetracing.domain.RuntimeDeadlineFeedback
 import com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline
 import com.alexandr5476.lifetracing.domain.RuntimeDisplayIdentity
 import com.alexandr5476.lifetracing.domain.SequenceExecutionId
@@ -205,7 +208,7 @@ class LifeTracingRuntimeGraph internal constructor(
         com.alexandr5476.lifetracing.domain.ActivityExecution,
         LauncherDurableCommand,
     ) -> LauncherCommit = { _, _ -> error("Replacement unavailable") },
-    internal val saveLiveDetails: SaveLiveDetails = { _, _, _, _ -> error("Live editing unavailable") },
+    internal val saveLiveDetails: SaveActiveFacts = { _, _, _, _ -> error("Live editing unavailable") },
 ) {
     internal val appearanceMutations by lazy { SettingsAppearanceMutations(scope) }
     internal val archivedRestores = ArchivedRestoreCoordinator()
@@ -373,6 +376,8 @@ class LifeTracingRuntimeGraph internal constructor(
                                             repository.pauseActiveSequence(command.at)
                                         is DailyRuntimeCommand.ResumeSequence ->
                                             repository.resumeActiveSequence(command.at)
+                                        is DailyRuntimeCommand.EndPausedSequence ->
+                                            repository.endSequenceEarly(command.at)
                                         is DailyRuntimeCommand.StartNextSequenceStep ->
                                             repository.startNextSequenceStep(command.at)
                                         is DailyRuntimeCommand.CompleteCurrentSequenceStep ->
@@ -662,6 +667,8 @@ class LifeTracingRuntimeGraph internal constructor(
                                     proposal.values,
                                     proposal.expectedTemplateRevision,
                                     proposal.overlapApproved,
+                                    proposal.comment,
+                                    proposal.saveAsTemplate,
                                 )
                             }
                         },
@@ -674,6 +681,8 @@ class LifeTracingRuntimeGraph internal constructor(
                                     proposal.zoneId,
                                     proposal.values,
                                     proposal.expectedTemplateRevision,
+                                    proposal.comment,
+                                    proposal.saveAsTemplate,
                                 )
                             }
                         },
@@ -782,14 +791,14 @@ class LifeTracingRuntimeGraph internal constructor(
                         executeReplacement(expected, command, activityCommandRepository, libraryRepository)
                     }
                 },
-                saveLiveDetails = { runtime, comment, values, pauseComment ->
+                saveLiveDetails = { runtime, comment, values, timing ->
                     withContext(kotlinx.coroutines.Dispatchers.IO) {
                         activityCommandRepository.updateLiveDetails(
                             runtime.execution,
                             comment,
                             values,
                             java.time.Instant.now(),
-                            pauseComment,
+                            timing = timing,
                         )
                     }
                 },
@@ -1257,3 +1266,11 @@ private fun runtimeCoordinator(
             AppLanguageController.forBackground(context).getString(R.string.continuous_loss)
         },
     )
+
+internal typealias SaveActiveFacts =
+    suspend (
+        ActiveActivityRuntime,
+        String?,
+        List<ActivityExecutionFieldValue>,
+        LiveActivityTimingEdit,
+    ) -> RuntimeDeadlineFeedback?

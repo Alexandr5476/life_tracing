@@ -92,6 +92,7 @@ internal data class ActivityTemplateUserStateEntity(
     val activityTemplateId: String,
     @ColumnInfo(name = "pinned_rank") val pinnedRank: Int?,
     @ColumnInfo(name = "last_used_at_ms") val lastUsedAtMs: Long?,
+    @ColumnInfo(name = "history_field_id") val historyFieldId: String? = null,
 )
 
 @Entity(

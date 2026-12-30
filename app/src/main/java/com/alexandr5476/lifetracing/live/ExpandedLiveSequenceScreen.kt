@@ -105,6 +105,7 @@ import com.alexandr5476.lifetracing.ui.components.StepCatalogActions
 import com.alexandr5476.lifetracing.ui.components.StepCatalogPicker
 import com.alexandr5476.lifetracing.ui.components.caption
 import com.alexandr5476.lifetracing.ui.components.contextKey
+import com.alexandr5476.lifetracing.ui.components.highlightText
 import com.alexandr5476.lifetracing.ui.components.readingFocus
 import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.durationText
@@ -630,6 +631,7 @@ private fun PrimaryControls(
             StepCommands(
                 pause = callbacks.wrap(controller::pause),
                 resume = callbacks.wrap(controller::resume),
+                finish = callbacks.wrap(controller::requestEndEarly),
                 next = callbacks.wrap(controller::startNext),
                 complete = callbacks.wrap(controller::completeCurrent),
                 previous = previous?.let { callbacks.wrap(controller::previous) },
@@ -654,6 +656,7 @@ private fun OccurrenceRow(
             RuntimeOccurrenceStatus.DELETED_EXECUTION -> RecordStyle.ERROR
             else -> RecordStyle.UPCOMING
         }
+    val highlight = row.completedHighlight()
     RecordList(
         modifier =
             Modifier
@@ -662,12 +665,12 @@ private fun OccurrenceRow(
         style = style,
     ) {
         OccurrenceMenu(sequence, row, inFlight, controller, editorFocus, isSuspended) {
-            OccurrenceContent(sequence, row)
+            OccurrenceContent(sequence, row, highlight)
         }
         if (row.occurrence.status != RuntimeOccurrenceStatus.DELETED_EXECUTION &&
             row.occurrence.status != RuntimeOccurrenceStatus.SKIPPED
         ) {
-            ValueSummary(row, null)
+            ValueSummary(row, null, shownInHeading = highlight?.id)
         }
     }
 }
@@ -676,6 +679,7 @@ private fun OccurrenceRow(
 private fun OccurrenceContent(
     sequence: ExpandedLiveSequence,
     row: ExpandedLiveSequenceOccurrence,
+    highlight: CompletedField?,
 ) {
     val step = row.occurrence
     val note = row.commentIn(sequence)
@@ -688,7 +692,14 @@ private fun OccurrenceContent(
             }
         val summary = stepIndicators(step.repeatIteration, step.status, step.completionReason)
         CompletedContent(
-            RecordedResult(row.activity.name, note, time, summary.joinToString(" · ")),
+            RecordedResult(
+                row.activity.name,
+                note,
+                time,
+                summary.joinToString(" · "),
+                highlight?.text,
+                highlight?.spoken,
+            ),
             modifier = Modifier.semantics { heading() },
             reading = RecordReading.FACTS_ONLY,
         )
@@ -895,10 +906,29 @@ private fun CurrentValueEditor(
     }
 }
 
+private data class CompletedField(
+    val id: ActivitySnapshotFieldId,
+    val text: String,
+    val spoken: String,
+)
+
+@Composable
+private fun ExpandedLiveSequenceOccurrence.completedHighlight(): CompletedField? {
+    val field = activity.fields.firstOrNull { it.id == historyFieldId }
+    val actual = childExecution?.values?.firstOrNull { it.snapshotFieldId == historyFieldId }
+    if (occurrence.status != RuntimeOccurrenceStatus.COMPLETED || field == null || actual == null) return null
+    val value = field.valueText(actual)
+    return highlightText(field.localNameOverride ?: field.nameAtCreation, value, field.unit)?.let { text ->
+        val spoken = field.valueDescription(stringResource(R.string.expanded_sequence_actual_values), value)
+        CompletedField(field.id, text, spoken)
+    }
+}
+
 @Composable
 internal fun ValueSummary(
     row: ExpandedLiveSequenceOccurrence,
     draft: CurrentValueDraft?,
+    shownInHeading: ActivitySnapshotFieldId? = null,
 ) {
     val values = draft?.values ?: row.displayValues()
     val projectionLabel =
@@ -912,6 +942,7 @@ internal fun ValueSummary(
     if (row.activity.fields.isNotEmpty() && draft != null) Text(projectionLabel)
     row.activity.fields.sortedBy(ActivitySnapshotField::position).forEach { field ->
         if (draft == null && values[field.id] == null) return@forEach
+        if (field.id == shownInHeading) return@forEach
         val fieldName = field.caption()
         val value = field.valueText(values[field.id])
         val description = field.valueDescription(projectionLabel, value)
@@ -1022,33 +1053,55 @@ private fun ConfirmationDialog(
         LaunchedEffect(confirmation) { controller.dismissConfirmation() }
         return
     }
-    val title =
-        stringResource(
-            if (confirmation is ExpandedSequenceConfirmation.GoNow) {
-                R.string.expanded_sequence_confirm_jump_title
-            } else {
-                R.string.expanded_sequence_confirm_end_title
-            },
-        )
     val callbacks = rememberComposedActions()
     val dismiss = callbacks.wrap(controller::dismissConfirmation)
+    val confirm = callbacks.wrap(controller::confirmPending)
+    if (target == null) {
+        SequenceEndConfirmation(sequence.runtime.snapshot.name, !state.commandInFlight, dismiss, confirm)
+    } else {
+        SequenceActionConfirmation(
+            stringResource(R.string.expanded_sequence_confirm_jump_title),
+            occurrenceIdentity(target),
+            !state.commandInFlight,
+            dismiss,
+            confirm,
+        ) { JumpEffects(sequence, target) }
+    }
+}
+
+@Composable
+internal fun SequenceEndConfirmation(
+    name: String,
+    enabled: Boolean,
+    dismiss: () -> Unit,
+    confirm: () -> Unit,
+) {
+    SequenceActionConfirmation(
+        stringResource(R.string.expanded_sequence_confirm_end_title),
+        name,
+        enabled,
+        dismiss,
+        confirm,
+    ) { Text(stringResource(R.string.expanded_sequence_confirm_detail)) }
+}
+
+@Composable
+private fun SequenceActionConfirmation(
+    title: String,
+    subject: String,
+    enabled: Boolean,
+    dismiss: () -> Unit,
+    confirm: () -> Unit,
+    effects: @Composable () -> Unit,
+) {
     RecordDialog(
         onDismissRequest = dismiss,
         title = title,
-        content = {
-            val subject = target?.let { occurrenceIdentity(it) } ?: sequence.runtime.snapshot.name
-            ConfirmationReview(subject) {
-                if (target == null) {
-                    Text(stringResource(R.string.expanded_sequence_confirm_detail))
-                } else {
-                    JumpEffects(sequence, target)
-                }
-            }
-        },
+        content = { ConfirmationReview(subject) { effects() } },
         confirmButton = {
             LifeTracingTextButton(
-                enabled = !state.commandInFlight,
-                onClick = callbacks.wrap(controller::confirmPending),
+                enabled = enabled,
+                onClick = confirm,
             ) { Text(stringResource(R.string.expanded_sequence_confirm)) }
         },
         dismissButton = {

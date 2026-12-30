@@ -96,6 +96,7 @@ import com.alexandr5476.lifetracing.library.LibraryLoad
 import com.alexandr5476.lifetracing.runtime.RuntimeIsolationApplication
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.PrimaryWorkflowAppearance
+import com.alexandr5476.lifetracing.ui.components.CatalogMembership
 import com.alexandr5476.lifetracing.ui.hasLongPressLabel
 import com.alexandr5476.lifetracing.ui.onLazyNode
 import com.alexandr5476.lifetracing.ui.revealInViewport
@@ -3669,20 +3670,13 @@ class LibraryAccessibilityRouteTest {
         ): Pair<List<LibraryTrackable>, Int> {
             val state = library.state.value
             if (searching) return (state.search as LibraryLoad.Content).value to R.string.library_search_results
-            if (browse.folderId != null) {
-                return (browse.contents.activities + browse.contents.sequences) to R.string.catalog_contents
-            }
-            val pins =
-                browse.pinned.filter {
-                    when (state.filter) {
-                        LibraryKindFilter.ACTIVITIES -> it.id is LibraryTemplateId.Activity
-                        LibraryKindFilter.SEQUENCES -> it.id is LibraryTemplateId.Sequence
-                        LibraryKindFilter.ALL -> true
-                    }
-                }
+            val catalog = CatalogMembership(browse.pinned, browse.recent, state.filter)
+            val contents = catalog.remaining(browse.contents, browse.folderId)
+            if (browse.folderId != null) return contents to R.string.catalog_contents
+            val pins = catalog.pins.visible
             if (pins.any { it.id == id }) return pins to R.string.library_pinned
-            return (browse.contents.activities + browse.contents.sequences).filter { it.pinnedRank == null } to
-                R.string.library_all
+            if (catalog.recent.any { it.id == id }) return catalog.recent to R.string.launcher_recent
+            return contents to R.string.library_all
         }
 
         fun templateContext(id: LibraryTemplateId): String {

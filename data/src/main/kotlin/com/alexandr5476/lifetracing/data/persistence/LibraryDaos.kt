@@ -7,6 +7,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import com.alexandr5476.lifetracing.domain.RECENT_TEMPLATE_LIMIT
 
 internal data class LibrarySummaryRow(
     val id: String,
@@ -22,6 +23,11 @@ internal data class LibrarySummaryRow(
 internal data class LibraryTagLinkRow(
     @ColumnInfo(name = "template_id") val templateId: String,
     @ColumnInfo(name = "tag_id") val tagId: String,
+)
+
+internal data class RecentChoiceRow(
+    @Embedded val template: TemplateChoiceRow,
+    @ColumnInfo(name = "last_used_at_ms") val lastUsedAtMs: Long,
 )
 
 internal data class StepChoiceRow(
@@ -159,22 +165,50 @@ internal interface StatisticsSeriesDao {
 // The keyset starts with all pins at the root. Folder and search results have one
 // alphabetic order, independent of pin status. A typed final key separates namesakes.
 internal const val UNPINNED_SLOT = 2147483648L
-private const val TEMPLATE_PAGE = """
-        WITH available AS (
+private const val AVAILABLE_TEMPLATES = """
           SELECT t.id, t.name, t.short_comment, 'ACTIVITY' AS kind, t.time_tracking_mode,
-            t.timer_target_ms, t.folder_id, s.pinned_rank
+            t.timer_target_ms, t.folder_id, s.pinned_rank, s.last_used_at_ms
           FROM activity_templates t LEFT JOIN activity_template_user_state s ON s.activity_template_id = t.id
           WHERE t.deleted_at_ms IS NULL
           UNION ALL
-          SELECT t.id, t.name, t.short_comment, 'SEQUENCE', NULL, NULL, t.folder_id, s.pinned_rank
+          SELECT t.id, t.name, t.short_comment, 'SEQUENCE', NULL, NULL, t.folder_id, s.pinned_rank, s.last_used_at_ms
           FROM sequence_templates t LEFT JOIN sequence_template_user_state s ON s.sequence_template_id = t.id
           WHERE t.deleted_at_ms IS NULL
+        """
+
+private const val WITH_MAIN_VALUE =
+    "SELECT page.*, fields.name AS main_value_name, fields.unit AS main_value_unit, " +
+        "fields.display_precision AS main_value_display_precision, " +
+        "fields.default_number_scaled AS main_value_default_number_scaled FROM ("
+
+private const val MAIN_VALUE_JOIN =
+    ") AS page LEFT JOIN activity_template_fields AS fields ON page.kind = 'ACTIVITY' " +
+        "AND fields.activity_template_id = page.id AND fields.deleted_at_ms IS NULL " +
+        "AND fields.is_main_value = 1 AND fields.field_type = 'NUMBER' "
+
+private const val RECENT_ORDER = "page.last_used_at_ms DESC, page.kind, page.name COLLATE NOCASE, page.id"
+
+// Older supported SQLite versions lack row_number(). Rank only the fixed-size Recent window,
+// before applying the type filter, so both template pickers still need just one read per page.
+private const val TEMPLATE_PAGE = """
+        WITH available AS (
+          $AVAILABLE_TEMPLATES
+        ), recent AS (
+          SELECT * FROM available AS page WHERE :atRoot AND page.last_used_at_ms IS NOT NULL
+          ORDER BY $RECENT_ORDER LIMIT $RECENT_TEMPLATE_LIMIT
+        ), ranks AS (
+          SELECT r.kind, r.id, (SELECT COUNT(*) FROM recent b WHERE b.last_used_at_ms > r.last_used_at_ms
+            OR (b.last_used_at_ms = r.last_used_at_ms AND (b.kind < r.kind OR
+              (b.kind = r.kind AND (b.name COLLATE NOCASE < r.name COLLATE NOCASE OR
+                (b.name COLLATE NOCASE = r.name COLLATE NOCASE AND b.id < r.id))))))
+                - $RECENT_TEMPLATE_LIMIT AS recent_slot
+          FROM recent r
         ), visible AS (
-          SELECT *, CASE WHEN :atRoot THEN coalesce(pinned_rank, $UNPINNED_SLOT) ELSE 0 END AS slot
-          FROM available
-          WHERE (:kind IS NULL OR kind = :kind)
-            AND ((:pattern IS NOT NULL AND name LIKE :pattern ESCAPE '\')
-              OR (:pattern IS NULL AND (folder_id IS :folder OR (:atRoot AND pinned_rank IS NOT NULL))))
+          SELECT a.*, CASE WHEN :atRoot THEN coalesce(p.recent_slot, a.pinned_rank, $UNPINNED_SLOT) ELSE 0 END AS slot
+          FROM available a LEFT JOIN ranks p ON p.kind = a.kind AND p.id = a.id
+          WHERE (:kind IS NULL OR a.kind = :kind) AND (p.recent_slot IS NOT NULL
+            OR (:pattern IS NOT NULL AND a.name LIKE :pattern ESCAPE '\')
+            OR (:pattern IS NULL AND (a.folder_id IS :folder OR (:atRoot AND a.pinned_rank IS NOT NULL))))
         )
         SELECT id, name, short_comment, kind, time_tracking_mode, timer_target_ms, folder_id, pinned_rank, slot
         FROM visible WHERE :afterName IS NULL OR slot > :afterSlot OR
@@ -211,12 +245,7 @@ internal interface LibraryDao {
 
     @Suppress("LongParameterList")
     @Query(
-        "SELECT page.*, fields.name AS main_value_name, fields.unit AS main_value_unit, " +
-            "fields.display_precision AS main_value_display_precision, " +
-            "fields.default_number_scaled AS main_value_default_number_scaled " +
-            "FROM (" + TEMPLATE_PAGE + ") AS page LEFT JOIN activity_template_fields AS fields " +
-            "ON fields.activity_template_id = page.id AND fields.deleted_at_ms IS NULL " +
-            "AND fields.is_main_value = 1 AND fields.field_type = 'NUMBER' " +
+        WITH_MAIN_VALUE + TEMPLATE_PAGE + MAIN_VALUE_JOIN +
             "ORDER BY page.slot, page.name COLLATE NOCASE, page.kind, page.id",
     )
     fun stepChoices(
@@ -348,24 +377,10 @@ internal interface LibraryDao {
     fun getPinnedSequences(): List<LibrarySummaryRow>
 
     @Query(
-        "SELECT templates.id, templates.name, templates.short_comment, templates.folder_id, " +
-            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms, templates.time_tracking_mode " +
-            "FROM activity_templates AS templates INNER JOIN activity_template_user_state AS state " +
-            "ON state.activity_template_id = templates.id WHERE templates.deleted_at_ms IS NULL " +
-            "AND state.last_used_at_ms IS NOT NULL ORDER BY state.last_used_at_ms DESC, " +
-            "templates.name COLLATE NOCASE, templates.id LIMIT :limit",
+        "SELECT *, 0 AS slot FROM (" + AVAILABLE_TEMPLATES + ") " +
+            "AS page WHERE last_used_at_ms IS NOT NULL ORDER BY " + RECENT_ORDER + " LIMIT :limit",
     )
-    fun getRecentActivities(limit: Int): List<LibrarySummaryRow>
-
-    @Query(
-        "SELECT templates.id, templates.name, templates.short_comment, templates.folder_id, " +
-            "state.pinned_rank, state.last_used_at_ms, templates.deleted_at_ms, NULL AS time_tracking_mode " +
-            "FROM sequence_templates AS templates INNER JOIN sequence_template_user_state AS state " +
-            "ON state.sequence_template_id = templates.id WHERE templates.deleted_at_ms IS NULL " +
-            "AND state.last_used_at_ms IS NOT NULL ORDER BY state.last_used_at_ms DESC, " +
-            "templates.name COLLATE NOCASE, templates.id LIMIT :limit",
-    )
-    fun getRecentSequences(limit: Int): List<LibrarySummaryRow>
+    fun recentChoices(limit: Int): List<RecentChoiceRow>
 
     @Query(
         "SELECT activity_template_id AS template_id, tag_id FROM activity_template_tags " +

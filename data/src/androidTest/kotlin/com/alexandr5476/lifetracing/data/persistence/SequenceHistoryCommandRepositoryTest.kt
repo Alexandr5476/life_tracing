@@ -336,7 +336,26 @@ class SequenceHistoryCommandRepositoryTest {
             SequenceHistoryTimingCorrection(before.updatedAt, timeline = edit),
             second(44),
         )
-        assertEquals(projected.copy(updatedAt = second(44)), read.getSequenceDetail(SEQUENCE_ID))
+        var expected = projected.copy(updatedAt = second(44))
+        assertEquals(expected, read.getSequenceDetail(SEQUENCE_ID))
+        for ((index, note) in listOf("Tea", "Walk", "").withIndex()) {
+            val stamp = second(45L + index)
+            val annotations = SequenceTimelineEdit(pauseComments = mapOf(pause.id to note))
+            repository.correctTiming(
+                SEQUENCE_ID,
+                SequenceHistoryTimingCorrection(expected.updatedAt, timeline = annotations),
+                stamp,
+            )
+            expected =
+                expected.copy(
+                    updatedAt = stamp,
+                    intervals =
+                        expected.intervals.map {
+                            if (it.id == pause.id) it.copy(comment = note.ifEmpty { null }) else it
+                        },
+                )
+            assertEquals(expected, HistoryReadRepository(database).getSequenceDetail(SEQUENCE_ID))
+        }
     }
 
     @Test

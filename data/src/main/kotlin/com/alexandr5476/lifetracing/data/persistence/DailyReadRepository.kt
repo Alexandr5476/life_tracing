@@ -383,29 +383,35 @@ class DailyReadRepository internal constructor(
             is ActiveSequenceRuntime -> {
                 val current = execution.currentOccurrenceId?.let { id -> execution.occurrences.single { it.id == id } }
                 val next = nextRemainingOccurrence(execution)
+                val steps = completedSteps()
+                val highlights = database.highlights(steps.map { it.id })
                 DailyActive.Sequence(
                     this,
                     ActiveSequenceStateResolver.resolve(this),
                     current?.toDailyOccurrence(this),
                     next?.toDailyOccurrence(this),
-                    completedTimes(),
+                    steps.associate { SequenceOccurrenceId(it.occurrence) to it.recordedTime() },
+                    steps
+                        .mapNotNull { step ->
+                            highlights[step.id]?.let { SequenceOccurrenceId(step.occurrence) to it }
+                        }.toMap(),
                 )
             }
         }
 
-    private fun ActiveSequenceRuntime.completedTimes(): Map<SequenceOccurrenceId, RecordedTime> {
-        if (execution.occurrences.none { it.status == RuntimeOccurrenceStatus.COMPLETED }) return emptyMap()
-        return database.activityExecutionDao().completedSteps(execution.id.value).associate { row ->
-            SequenceOccurrenceId(row.occurrence) to
-                RecordedTime(
-                    row.started?.let(Instant::ofEpochMilli),
-                    Instant.ofEpochMilli(row.completed),
-                    ZoneId.of(row.zone),
-                    row.endZone?.let(ZoneId::of),
-                    row.active?.let(Duration::ofMillis),
-                )
-        }
+    private fun ActiveSequenceRuntime.completedSteps(): List<CompletedStepTimingRow> {
+        if (execution.occurrences.none { it.status == RuntimeOccurrenceStatus.COMPLETED }) return emptyList()
+        return database.activityExecutionDao().completedSteps(execution.id.value)
     }
+
+    private fun CompletedStepTimingRow.recordedTime() =
+        RecordedTime(
+            started?.let(Instant::ofEpochMilli),
+            Instant.ofEpochMilli(completed),
+            ZoneId.of(zone),
+            endZone?.let(ZoneId::of),
+            active?.let(Duration::ofMillis),
+        )
 
     private fun RuntimeOccurrence.toDailyOccurrence(runtime: ActiveSequenceRuntime) =
         DailySequenceOccurrence(

@@ -201,13 +201,9 @@ class PreviewRepository internal constructor(
                 dao.attach(leaves.map { HistoryGroupMember(it, execution.id.value) })
                 db.activitySnapshotDao().insertAggregate(snapshot.toEntityAggregate())
                 db.activityExecutionDao().insertAggregate(execution.toEntityAggregate())
-                check(
-                    db.libraryDao().touchActivity(
-                        requireNotNull(snapshot.sourceTemplateId).value,
-                        now.toEpochMilli(),
-                    ) ==
-                        1,
-                )
+                snapshot.sourceTemplateId?.let { source ->
+                    check(db.libraryDao().touchActivity(source.value, now.toEpochMilli()) == 1)
+                }
                 execution.id
             },
         )
@@ -266,10 +262,10 @@ internal fun LifeTracingDatabase.withHistoryGroups(
     }
 }
 
-private fun LifeTracingDatabase.groupMembership(ids: List<String>): Map<String, List<CompletedActivityGroup>> =
-    ids
-        .chunked(GROUP_QUERY_BATCH)
-        .flatMap { previewDao().groups(it) }
+private fun LifeTracingDatabase.groupMembership(ids: List<String>): Map<String, List<CompletedActivityGroup>> {
+    val rows = ids.chunked(GROUP_QUERY_BATCH).flatMap { previewDao().groups(it) }
+    val highlights = highlights(rows.map { it.groupId }.distinct())
+    return rows
         .groupBy({ it.executionId }) {
             CompletedActivityGroup(
                 it.groupId,
@@ -280,7 +276,9 @@ private fun LifeTracingDatabase.groupMembership(ids: List<String>): Map<String, 
                 java.time.ZoneId.of(it.zoneId),
                 it.endZoneId?.let(java.time.ZoneId::of),
                 it.shortComment,
+                highlights[it.groupId],
             )
         }.mapValues { (_, path) -> path.sortedByDescending { it.memberCount } }
+}
 
 private const val GROUP_QUERY_BATCH = 800

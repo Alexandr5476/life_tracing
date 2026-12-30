@@ -33,7 +33,9 @@ fun ActivityHistoryItem.replacePerformedActivity(
             ActivityHistoryCorrectionPolicy.correct(reassigned, target, correction.copy(replacement = null), stamp)
         } else {
             require(ActivityHistoryCorrectionPolicy.sameTime(execution, correction))
-            reassigned.copy(updatedAt = stamp).also { ActivityExecutionValidator.requireValid(it, target) }
+            reassigned.withRecordedPauses(correction).copy(updatedAt = stamp).also {
+                ActivityExecutionValidator.requireValid(it, target)
+            }
         }
     return ActivityHistoryItem(result, target)
 }

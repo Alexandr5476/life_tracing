@@ -73,6 +73,31 @@ private const val ELIGIBLE_HISTORY =
 
 @Dao
 internal interface HistoryFieldDao {
+    @Query(
+        "SELECT * FROM activity_template_user_state WHERE activity_template_id IN (:ids) " +
+            "AND history_field_id IS NOT NULL",
+    )
+    fun preferences(ids: List<String>): List<ActivityTemplateUserStateEntity>
+
+    // Only the recorded value table participates. Additional fields must be attached to this execution.
+    @Query(
+        "SELECT e.id AS executionId, COALESCE(f.local_name_override, f.name_at_creation) AS name, " +
+            "f.unit, f.display_precision AS precision, v.number_scaled AS number, v.text_value AS textValue, " +
+            "v.category_option_id AS optionId, COALESCE(o.local_label_override, o.label_at_creation) AS label " +
+            "FROM activity_executions e JOIN activity_snapshots s ON s.id = e.snapshot_id " +
+            "LEFT JOIN activity_template_user_state u ON u.activity_template_id = s.source_template_id " +
+            "JOIN activity_execution_field_values v ON v.activity_execution_id = e.id " +
+            "JOIN activity_snapshot_fields f ON f.id = v.snapshot_field_id " +
+            "LEFT JOIN activity_snapshot_category_options o ON o.id = v.category_option_id " +
+            "AND o.snapshot_field_id=f.id " +
+            "WHERE e.id IN (:ids) AND ((u.history_field_id IS NULL AND f.is_main_value=1 " +
+            "AND f.snapshot_id=e.snapshot_id) " +
+            "OR (u.history_field_id=f.source_field_id AND (f.snapshot_id=e.snapshot_id OR EXISTS (" +
+            "SELECT 1 FROM activity_history_field_sets a WHERE a.activity_execution_id=e.id " +
+            "AND a.snapshot_id=f.snapshot_id))))",
+    )
+    fun highlights(ids: List<String>): List<HighlightRow>
+
     @Query("SELECT e.id, e.updated_at_ms " + ELIGIBLE_HISTORY + " ORDER BY e.id")
     fun reviewRows(source: String): Cursor
 

@@ -69,8 +69,10 @@ internal fun ActivityFactsDraft.Inputs(
     item: ActivityConfigSnapshot,
     enabled: Boolean,
     readOnly: Boolean = false,
+    afterComment: @Composable () -> Unit = {},
 ) {
     NoteInput(comment, stringResource(R.string.live_comment), enabled, readOnly) { comment = it }
+    afterComment()
     item.fields.sortedBy { it.position }.forEach { field ->
         key(field.id) { ValueInput(field, enabled, readOnly) }
     }

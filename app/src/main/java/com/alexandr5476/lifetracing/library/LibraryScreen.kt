@@ -60,6 +60,7 @@ import com.alexandr5476.lifetracing.ui.components.AddIconButton
 import com.alexandr5476.lifetracing.ui.components.CatalogControls
 import com.alexandr5476.lifetracing.ui.components.CatalogItemsSection
 import com.alexandr5476.lifetracing.ui.components.CatalogKindSelector
+import com.alexandr5476.lifetracing.ui.components.CatalogMembership
 import com.alexandr5476.lifetracing.ui.components.CatalogOrderActions
 import com.alexandr5476.lifetracing.ui.components.CatalogOrganizationDialog
 import com.alexandr5476.lifetracing.ui.components.CatalogRow
@@ -78,7 +79,6 @@ import com.alexandr5476.lifetracing.ui.components.RecordStyle
 import com.alexandr5476.lifetracing.ui.components.StatusArea
 import com.alexandr5476.lifetracing.ui.components.StatusLayout
 import com.alexandr5476.lifetracing.ui.components.announceStatus
-import com.alexandr5476.lifetracing.ui.components.catalogItems
 import com.alexandr5476.lifetracing.ui.components.catalogPagePadding
 import com.alexandr5476.lifetracing.ui.components.contextKey
 import com.alexandr5476.lifetracing.ui.components.startOptionsLabel
@@ -416,8 +416,9 @@ private fun BrowseContent(
         is LibraryLoad.Failure -> FailureCard(R.string.library_load_failure, onAction)
         is LibraryLoad.Content -> {
             val browse = load.value
-            val order = PinnedOrder(browse.pinned, filter)
-            val items = browse.contents.catalogItems(browse.folderId, order)
+            val catalog = CatalogMembership(browse.pinned, browse.recent, filter)
+            val order = catalog.pins
+            val items = catalog.remaining(browse.contents, browse.folderId)
             val folders = browse.contents.folders
             if (order.visible.isNotEmpty()) {
                 TrackableSection(
@@ -430,6 +431,18 @@ private fun BrowseContent(
                     onOpenSequence,
                     onQuickStart,
                     order,
+                )
+            }
+            if (catalog.recent.isNotEmpty()) {
+                TrackableSection(
+                    R.string.launcher_recent,
+                    catalog.recent,
+                    organization,
+                    isMutating,
+                    onAction,
+                    onOpenActivity,
+                    onOpenSequence,
+                    onQuickStart,
                 )
             }
             if (folders.isNotEmpty()) {
@@ -452,7 +465,8 @@ private fun BrowseContent(
                     location = browse.folderId?.value,
                 )
             }
-            if (order.visible.isEmpty() && folders.isEmpty() && items.isEmpty()) {
+            val noRows = order.visible.isEmpty() && catalog.recent.isEmpty() && items.isEmpty()
+            if (noRows && folders.isEmpty()) {
                 RecordList { Text(stringResource(R.string.library_empty)) }
             }
         }

@@ -94,9 +94,9 @@ internal fun SupportSQLiteDatabase.historicalPlanFacts(): Map<String, List<List<
     }
 }
 
-/** A pre-v12 row keeps every original fact when the migration appends live and history columns. */
+/** Compare every pre-v12 fact plus the precise defaults added by subsequent production migrations. */
 internal fun Map<String, List<List<String?>>>.withCurrentHistoryDefaults() =
-    mapValues { (table, rows) ->
+    withHistoryFieldPreferenceDefault().mapValues { (table, rows) ->
         when (table) {
             "activity_execution_pauses", "sequence_intervals" -> rows.map { it + listOf(null) }
             "sequence_occurrences" -> rows.map { it + listOf("0", null, "0") }
@@ -104,4 +104,10 @@ internal fun Map<String, List<List<String?>>>.withCurrentHistoryDefaults() =
             "sequence_executions" -> rows.map { it + listOf(null, null) }
             else -> rows
         }
+    }
+
+/** The only new value on a migrated template is the unset history display preference. */
+internal fun Map<String, List<List<String?>>>.withHistoryFieldPreferenceDefault() =
+    mapValues { (table, rows) ->
+        if (table == "activity_template_user_state") rows.map { it + listOf(null) } else rows
     }

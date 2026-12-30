@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
@@ -30,17 +29,14 @@ import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.GroupActivityDraft
 import com.alexandr5476.lifetracing.domain.GroupRestriction
-import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorController
-import com.alexandr5476.lifetracing.editor.ActivityTemplateEditorTarget
-import com.alexandr5476.lifetracing.editor.EmbeddedActivityEditor
 import com.alexandr5476.lifetracing.history.HistoryActivityPicker
+import com.alexandr5476.lifetracing.history.HistoryCreationEditor
 import com.alexandr5476.lifetracing.ui.components.CompletedContent
 import com.alexandr5476.lifetracing.ui.components.DisclosureIndicator
 import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.RecordDialog
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -97,20 +93,10 @@ private fun GroupWarning(label: Int) {
     )
 }
 
-private class GroupCreator(
-    scope: CoroutineScope,
-) {
+private class GroupCreator {
     var creating by mutableStateOf(false)
     var chosen by mutableStateOf<GroupActivityDraft?>(null)
-    val editor =
-        ActivityTemplateEditorController(
-            scope,
-            ActivityTemplateEditorTarget.New,
-            { null },
-            { _, _, _ -> error("Submitted as a draft") },
-            { _, _, _, _ -> error("Submitted as a draft") },
-            java.time.Instant::now,
-        )
+    val editor = HistoryCreationEditor()
 
     val backLabel: Int get() =
         when {
@@ -119,8 +105,8 @@ private class GroupCreator(
             else -> R.string.manual_history_cancel
         }
 
-    fun useDraft(repo: PreviewRepository) {
-        if (creating && chosen == null) editor.submit { chosen = repo.groupActivities.prepare(it) }
+    fun acceptCreation(deferred: () -> GroupActivityDraft) {
+        if (creating && chosen == null) chosen = deferred()
     }
 
     fun back(dismiss: () -> Unit) {
@@ -142,7 +128,7 @@ private fun GroupCreation(
 ) {
     val current by rememberUpdatedState(proposal)
     val submission = rememberRecordSubmission(R.string.group_save_failed, saved)
-    val creator = retain(submission) { GroupCreator(submission.scope) }
+    val creator = retain(submission) { GroupCreator() }
     RetainedEffect(creator) { onRetire { creator.editor.close() } }
     val selected = creator.chosen
     val draft = retain(selected) { ActivityFactsDraft(selected?.comment, selected?.values.orEmpty()) }
@@ -167,12 +153,8 @@ private fun GroupCreation(
                 modifier = Modifier.testTag("group-confirm"),
             ) { Text(stringResource(R.string.group_merge)) }
         } else if (creator.creating) {
-            val editor by creator.editor.state.collectAsState()
-            LifeTracingTextButton(
-                enabled = editor.canUseDraft,
-                onClick = { creator.useDraft(repo) },
-            ) {
-                Text(stringResource(R.string.activity_editor_done))
+            creator.editor.Done { draft, save ->
+                creator.acceptCreation { repo.groupActivities.prepare(draft).copy(saveToLibrary = save) }
             }
         }
     }) {
@@ -191,8 +173,7 @@ private fun GroupActivityPicker(
     creator: GroupCreator,
 ) {
     if (creator.creating) {
-        val state by creator.editor.state.collectAsState()
-        EmbeddedActivityEditor(state, creator.editor, true) { Modifier }
+        creator.editor.Form()
     } else {
         LifeTracingTextButton(
             onClick = { creator.creating = true },

@@ -433,7 +433,7 @@ An Activity checkbox is a preset for a two-option Category. An unchecked default
 
 Daily is the history entry point. Past dates show completed records. Today places completed records below active and planned work. A record opens its detail directly. Compact rows use local clock times. Details show the event date and original zone, with a second date when an interval crosses midnight.
 
-The running or paused standalone activity card opens a local editor for actual values and the short comment. A comment replacement preserves the frozen template and plan. Finishing a linked activity fulfills the original plan and keeps the actual execution values. Sequence history comments belong to a single execution or occurrence, including when one activity appears several times. Saving an empty comment explicitly clears the inherited text.
+The running or paused standalone activity card opens a local editor for the start time, actual values, execution comment and comments on every recorded pause. A live start change updates the existing execution with its original zone and keeps the active session pointer, fields, closed and open pauses. Check its version and reconcile the corrected deadline in the same transaction. A logical finish before the command timestamp retains that deadline as completion. No edit may move an automatic finish across a recorded pause. A comment replacement preserves the frozen template and plan. Finishing a linked activity fulfills the original plan and keeps the actual execution values. Sequence history comments belong to a single execution or occurrence, including when one activity appears several times. Saving an empty comment explicitly clears the inherited text.
 
 After a planned Activity is completed, its history detail allows editing the actual field values and the execution comment or explicitly selecting the performed Activity. Its timestamps and the fulfilled Plan Entry retain their original values.
 
@@ -464,6 +464,8 @@ When a live start from the launcher or a Plan encounters an occupied slot, show 
 Date/time controls present localized calendar and clock wheels. Confirming an unchanged time preserves the stored precision. Statistics display whole seconds with unit labels, while calculations retain the stored precision.
 
 ### Editing completed Sequence steps (2026-12-04)
+
+Standalone history edits address existing pauses by their stable IDs in saved order. Validate all final endpoints together before updating any row. A terminal pause shares its end with completion. Legacy pauses have instants and no independent zones. Render them against the original zone, and preserve the end zone at completion. Update the duration cache with the revised intervals. A comment-only correction preserves precise instants, zones, IDs and order. Explicit Sequence pause annotations follow interval IDs and participate in the same atomic draft as Step comments and fields.
 
 The completed Sequence detail orders performed steps and separately recorded pauses, waiting and countdown intervals by their historical start. Unperformed occurrences retain their status and runtime order. Each step opens its own local editor. Applying that editor stages its comment, actual frozen-field values and endpoints in the Sequence draft. Saving the Sequence commits all staged changes in one transaction with its existing revision check.
 
@@ -508,3 +510,9 @@ Only explicit reassignment may replace the source, field schema and statistics s
 A fulfilled Plan retains its frozen configuration and the same completed execution. The v17 replacement link records the explicit exception to snapshot equivalence. Live linkage, initial fulfillment, ordinary correction and all ownership checks remain strict. Keep that association when correcting the replacement comment. A different source name alone never establishes identity.
 
 Reading or browsing a catalog is side-effect-free. Choosing an Activity for a new Step uses the same catalog with bounded main-value metadata. A library choice inserts into the template draft or invokes the existing live insertion command for the selected position. Cancel returns to the calling form. A confirmed selection replaces only the appropriate draft, preserving dates, typed time and execution comments. Dirty state is based on current input compared to initial facts, including invalid edits. Restore the original values without leaving save/discard actions visible. A delete action must never discard a working draft.
+
+### History value and catalog projections
+
+A single bounded Recent query supplies both launch catalogs and all selection contexts. Select the latest 12 before filtering by permitted kind. Keep all folder and pin memberships. Keyset cursors identify an object by kind and ID. A recent item can have a second visible placement among pins. Search and continuation count it only once. Creating an Activity for manual history or a group stages the definition, actual fields and a save-to-library choice. Only confirmation materializes a template when requested. Otherwise the fact uses its own snapshot and the one-off series.
+
+Room 18 adds an optional history presentation field ID to ActivityTemplate user state. Resolve it by stable field identity, with the recorded main field as the default mode. A source choice with a missing actual value has no fallback. Read page projections in bounded batches. A commented or renamed execution keeps the same source choice. Changing the display field alone has no semantic revision or snapshot cost.

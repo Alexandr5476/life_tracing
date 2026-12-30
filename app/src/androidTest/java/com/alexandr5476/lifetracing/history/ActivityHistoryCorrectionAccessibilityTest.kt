@@ -127,6 +127,30 @@ class ActivityHistoryCorrectionAccessibilityTest {
     }
 
     @Test
+    fun closingPauseUsesCompletionAndEditingBothNotesCanBeDiscarded() {
+        val item = detail()
+        val start = requireNotNull(item.root.startedAt)
+        val first = ActivityExecutionPause(ActivityExecutionPauseId("a"), start.plusSeconds(10), start.plusSeconds(20))
+        val last = ActivityExecutionPause(ActivityExecutionPauseId("b"), start.plusSeconds(60), item.root.completedAt)
+        val original =
+            item.copy(
+                root = item.root.copy(activeDuration = Duration.ofSeconds(50)),
+                pauses = listOf(first, last),
+            )
+        val editor = controller(original, correct = { error("No writes while editing") })
+        show(editor)
+        compose.waitUntil(5_000) { editor.state.value.draft != null }
+        compose.onNodeWithTag("history-pause-b-end").assertDoesNotExist()
+        input("history-pause-a-start", "2026-01-15 11:00:15")
+        input("history-pause-a-comment", "Coffee")
+        input("history-pause-b-comment", "Telephone")
+        click("history-correction-cancel")
+        assertFalse(editor.state.value.unsavedChanges)
+        compose.onNodeWithText("Coffee").assertDoesNotExist()
+        compose.onNodeWithText("Telephone").assertDoesNotExist()
+    }
+
+    @Test
     fun onlyRealEditsOfferSaveAndDiscardIncludingInvalidInput() {
         val editor = controller(correct = { error("No writes while editing") })
         show(editor)

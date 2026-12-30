@@ -12,6 +12,7 @@ package com.alexandr5476.lifetracing.editor
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,9 +51,12 @@ import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.launcher.AuthoredLaunch
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
+import com.alexandr5476.lifetracing.ui.components.LifeTracingDropdownMenu
+import com.alexandr5476.lifetracing.ui.components.LifeTracingMenuItem
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
+import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
 import com.alexandr5476.lifetracing.ui.components.RecordList
 import com.alexandr5476.lifetracing.ui.components.SectionHeading
@@ -204,6 +208,9 @@ private fun EditorForm(
             SectionHeading(title)
             if (creation != null) SaveToLibrarySwitch(creation.saveToLibrary, editable) { creation.saveToLibrary = it }
             ActivityEditorFields(draft, state, controller, actions, editable)
+            if (creation?.saveToLibrary != false && draft.fields.isNotEmpty()) {
+                HistoryFieldChoice(draft, actions, editable)
+            }
         }
     }
 }
@@ -343,6 +350,52 @@ private fun ActivityEditorFields(
 }
 
 @Composable
+private fun HistoryFieldChoice(
+    draft: ActivityTemplateDraft,
+    actions: ActivityTemplateEditorActions,
+    editable: Boolean,
+) {
+    var open by remember(actions, editable) { mutableStateOf(false) }
+    val selected = draft.fields.firstOrNull { it.identity == draft.historyField }
+    val standard = stringResource(R.string.activity_editor_main_value)
+    val label = selected?.name?.takeIf(String::isNotBlank) ?: standard
+    Box {
+        LifeTracingTextButton(
+            onClick = { actions.invoke { open = true } },
+            enabled = editable,
+            modifier = editorFocusTarget().testTag("activity-history-field"),
+        ) { Text(stringResource(R.string.activity_editor_history_choice, label)) }
+        LifeTracingDropdownMenu(open, { open = false }) {
+            LifeTracingMenuItem(
+                standard,
+                onClick = {
+                    open = false
+                    actions.update { it.copy(historyField = null) }
+                },
+                checked = draft.historyField == null,
+            )
+            draft.fields.forEachIndexed { index, field ->
+                val name = fieldLabel(index + 1, field.type, field.name)
+                LifeTracingMenuItem(
+                    if (field.name.isBlank()) name.visible else name.spoken,
+                    onClick = {
+                        open = false
+                        actions.update { current ->
+                            if (current.fields.any { it.identity == field.identity }) {
+                                current.copy(historyField = field.identity)
+                            } else {
+                                current
+                            }
+                        }
+                    },
+                    checked = draft.historyField == field.identity,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun FieldEditor(
     index: Int,
     field: ActivityFieldDraft,
@@ -358,7 +411,10 @@ private fun FieldEditor(
         editable,
         remove = {
             actions.update { draft ->
-                draft.copy(fields = draft.fields.filterNot { it.identity == field.identity })
+                draft.copy(
+                    fields = draft.fields.filterNot { it.identity == field.identity },
+                    historyField = draft.historyField.takeUnless { it == field.identity },
+                )
             }
         },
     ) {

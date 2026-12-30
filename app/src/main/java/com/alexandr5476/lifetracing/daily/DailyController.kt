@@ -116,6 +116,10 @@ sealed interface DailyAction {
 
     data object ResumeSequence : Runtime
 
+    data class EndPausedSequence(
+        val target: RuntimeDisplayIdentity.Sequence,
+    ) : Runtime
+
     data object StartNextSequenceStep : Runtime
 
     data class CompleteCurrentSequenceStep(
@@ -149,6 +153,11 @@ internal sealed interface DailyRuntimeCommand {
     ) : DailyRuntimeCommand
 
     data class ResumeSequence(
+        override val at: Instant,
+        override val expected: RuntimeDisplayIdentity,
+    ) : DailyRuntimeCommand
+
+    data class EndPausedSequence(
         override val at: Instant,
         override val expected: RuntimeDisplayIdentity,
     ) : DailyRuntimeCommand
@@ -638,6 +647,15 @@ class DailyController internal constructor(
                         it.state == DailyActiveSequenceState.PAUSED_CURRENT ||
                             it.state == DailyActiveSequenceState.PAUSED_TRANSITION_COUNTDOWN
                     }?.let { DailyRuntimeCommand.ResumeSequence(at, expected) }
+            is DailyAction.EndPausedSequence ->
+                (active as? DailyActive.Sequence)
+                    ?.takeIf {
+                        action.target == expected &&
+                            (
+                                it.state == DailyActiveSequenceState.PAUSED_CURRENT ||
+                                    it.state == DailyActiveSequenceState.PAUSED_TRANSITION_COUNTDOWN
+                            )
+                    }?.let { DailyRuntimeCommand.EndPausedSequence(at, expected) }
             DailyAction.StartNextSequenceStep ->
                 (active as? DailyActive.Sequence)
                     ?.takeIf { it.state == DailyActiveSequenceState.WAITING_NEXT }

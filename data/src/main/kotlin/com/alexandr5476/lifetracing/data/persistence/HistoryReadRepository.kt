@@ -12,6 +12,7 @@ import com.alexandr5476.lifetracing.domain.ActivityHistoryCategoryOption
 import com.alexandr5476.lifetracing.domain.ActivityHistoryConfiguredValue
 import com.alexandr5476.lifetracing.domain.ActivityHistoryDetail
 import com.alexandr5476.lifetracing.domain.ActivityHistoryField
+import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
 import com.alexandr5476.lifetracing.domain.CompletedActivityHistoryRoot
 import com.alexandr5476.lifetracing.domain.CompletedHistoryQuery
@@ -33,6 +34,7 @@ import com.alexandr5476.lifetracing.domain.SequenceHistoryOccurrence
 import com.alexandr5476.lifetracing.domain.SequenceHistoryOccurrenceActivity
 import com.alexandr5476.lifetracing.domain.SequenceSnapshotId
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.domain.historyFieldId
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -91,36 +93,43 @@ class HistoryReadRepository internal constructor(
                     cursor?.kind?.name,
                     cursor?.executionId,
                 )
-            val activitySnapshots =
-                activityRows
-                    .map(ActivityHistoryRootEntity::snapshotId)
-                    .distinct()
-                    .takeIf(List<String>::isNotEmpty)
-                    ?.let(database.activitySnapshotDao()::getSummaries)
-                    .orEmpty()
-                    .associateBy(ActivitySnapshotSummaryEntity::id)
-            val sequenceSnapshots =
-                sequenceRows
-                    .map(SequenceHistoryRootEntity::snapshotId)
-                    .distinct()
-                    .takeIf(List<String>::isNotEmpty)
-                    ?.let(database.sequenceSnapshotDao()::getSummaries)
-                    .orEmpty()
-                    .associateBy(SequenceSnapshotSummaryEntity::id)
-            require(activitySnapshots.keys.containsAll(activityRows.map(ActivityHistoryRootEntity::snapshotId))) {
-                "History Activity root references a missing snapshot"
-            }
-            require(sequenceSnapshots.keys.containsAll(sequenceRows.map(SequenceHistoryRootEntity::snapshotId))) {
-                "History Sequence root references a missing snapshot"
-            }
-            val comments = rootComments(sequenceRows)
-            (
-                activityRows.map { row -> row.toDomain(activitySnapshots.getValue(row.snapshotId)) } +
-                    sequenceRows.map { row ->
-                        row.toDomain(sequenceSnapshots.getValue(row.snapshotId), comments[row.id])
-                    }
-            ).sortedWith(HISTORY_ORDER)
-                .take(query.limit)
+            (activityRoots(activityRows) + sequenceRoots(sequenceRows)).sortedWith(HISTORY_ORDER).take(query.limit)
+        }
+    }
+
+    private fun activityRoots(activityRows: List<ActivityHistoryRootEntity>): List<CompletedActivityHistoryRoot> {
+        val activitySnapshots =
+            activityRows
+                .map(ActivityHistoryRootEntity::snapshotId)
+                .distinct()
+                .takeIf(List<String>::isNotEmpty)
+                ?.let(database.activitySnapshotDao()::getSummaries)
+                .orEmpty()
+                .associateBy(ActivitySnapshotSummaryEntity::id)
+        require(activitySnapshots.keys.containsAll(activityRows.map(ActivityHistoryRootEntity::snapshotId))) {
+            "History Activity root references a missing snapshot"
+        }
+        val highlights = database.highlights(activityRows.map { it.id })
+        return activityRows.map { row ->
+            row.toDomain(activitySnapshots.getValue(row.snapshotId)).copy(highlight = highlights[row.id])
+        }
+    }
+
+    private fun sequenceRoots(sequenceRows: List<SequenceHistoryRootEntity>): List<CompletedSequenceHistoryRoot> {
+        val sequenceSnapshots =
+            sequenceRows
+                .map(SequenceHistoryRootEntity::snapshotId)
+                .distinct()
+                .takeIf(List<String>::isNotEmpty)
+                ?.let(database.sequenceSnapshotDao()::getSummaries)
+                .orEmpty()
+                .associateBy(SequenceSnapshotSummaryEntity::id)
+        require(sequenceSnapshots.keys.containsAll(sequenceRows.map(SequenceHistoryRootEntity::snapshotId))) {
+            "History Sequence root references a missing snapshot"
+        }
+        val comments = rootComments(sequenceRows)
+        return sequenceRows.map { row ->
+            row.toDomain(sequenceSnapshots.getValue(row.snapshotId), comments[row.id])
         }
     }
 
@@ -149,8 +158,9 @@ class HistoryReadRepository internal constructor(
                 }.toDomain()
             val snapshot = database.historicalFields(listOf(execution.id.value)).project(execution, original)
             ActivityExecutionValidator.requireValid(execution, snapshot)
+            val highlight = database.highlights(listOf(id.value))[id.value]
             ActivityHistoryDetail(
-                root = execution.toHistoryRoot(snapshot),
+                root = execution.toHistoryRoot(snapshot).copy(highlight = highlight),
                 updatedAt = execution.updatedAt,
                 originalZoneId = execution.originalZoneId,
                 settings = snapshot.settings,
@@ -185,6 +195,7 @@ class HistoryReadRepository internal constructor(
             )
             val snapshot = graph.snapshot
             val activitySnapshots = graph.activities
+            val preferences = database.historyPreferences(activitySnapshots.values)
             val children =
                 graph.children.associate {
                     requireNotNull(
@@ -241,7 +252,10 @@ class HistoryReadRepository internal constructor(
                                 ),
                                 children[occurrence.id]
                                     ?.takeIf { it.execution.deletedAt == null }
-                                    ?.let { it.execution.toHistoryChild(it.snapshot) },
+                                    ?.let {
+                                        val preferred = it.snapshot.historyFieldId(preferences)
+                                        it.execution.toHistoryChild(it.snapshot, preferred)
+                                    },
                                 children[occurrence.id]?.execution?.toHistoryMutationFacts(),
                             )
                         },
@@ -277,18 +291,21 @@ class HistoryReadRepository internal constructor(
         }
     }
 
-    private fun ActivityExecution.toHistoryChild(snapshot: ActivityConfigSnapshot) =
-        SequenceHistoryChildActivity(
-            id,
-            status,
-            startedAt,
-            completedAt,
-            activeDuration,
-            snapshot.toHistoryFields(values),
-            originalZoneId,
-            originalUtcOffsetMinutes,
-            endZoneId = endZoneId,
-        )
+    private fun ActivityExecution.toHistoryChild(
+        snapshot: ActivityConfigSnapshot,
+        historyField: ActivitySnapshotFieldId?,
+    ) = SequenceHistoryChildActivity(
+        id,
+        status,
+        startedAt,
+        completedAt,
+        activeDuration,
+        snapshot.toHistoryFields(values),
+        originalZoneId,
+        originalUtcOffsetMinutes,
+        endZoneId = endZoneId,
+        historyFieldId = historyField,
+    )
 
     private fun ActivityExecution.toHistoryMutationFacts() =
         SequenceHistoryChildMutationFacts(

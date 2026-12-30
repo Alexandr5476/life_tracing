@@ -48,6 +48,7 @@ data class LibraryBrowse(
     val path: List<Folder>,
     val pinned: List<LibraryTrackable>,
     val contents: LibraryContents,
+    val recent: List<LibraryTrackable> = emptyList(),
 )
 
 data class LibraryOrganization(
@@ -580,11 +581,12 @@ class LibraryController internal constructor(
     }
 }
 
-private fun LibraryRoot.toBrowse() = LibraryBrowse(null, emptyList(), pinned, contents)
+private fun LibraryRoot.toBrowse() = LibraryBrowse(null, emptyList(), pinned, contents, recent)
 
 private fun LibraryBrowse.activeOnly() =
     copy(
         pinned = pinned.filterNot(LibraryTrackable::isArchived),
+        recent = recent.filterNot(LibraryTrackable::isArchived),
         contents =
             contents.copy(
                 activities = contents.activities.filterNot(LibraryTrackable::isArchived),

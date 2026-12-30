@@ -25,6 +25,7 @@
       "migrationFromExactV7PreservesRepresentativeRowsAndAddsConstrainedSingleton"
     ],
     "com.alexandr5476.lifetracing.data.persistence.ActivityCommandRepositoryTest": [
+      "activeAndFinishedPauseEditsUseTheSameIdsAndExactTimesAfterReload",
       "archivedPlanSourceDoesNotInvalidateFrozenTimeEntry",
       "backdatedFinishReconcilesAtPersistedStartPlusTargetRatherThanCommandPlusTarget",
       "backdatedTemplateStartUsesCanonicalLiveSlotRecentAndRollsBackSecondSnapshot",
@@ -38,6 +39,7 @@
       "currentOneOffTimerReloadsAuthoredTargetAndCanonicalDeadline",
       "daoRejectsPlanLinkedAndArbitrarySnapshotCorrections",
       "editingActivePlanPreservesItsSnapshotAndCarriesActualValuesThroughPauseAndCompletion",
+      "editingLiveStartRearmsTimerAndCommitsAnElapsedDeadlineExactlyOnce",
       "expiredFinishIsSurfacedWithoutResidueWhileOvertimeRemainsLive",
       "finishDeadlineAfterCommandAllowsBackdatedLiveStart",
       "finishDeadlineExactlyAtCommandIsRejectedWithoutDurableResidue",
@@ -45,6 +47,7 @@
       "idCollisionsRollBackOneOffExecutionAndCommentReplacement",
       "launcherCommentOnlyOverridesThisPerformanceIncludingExplicitClear",
       "liveTemplateMissingOrArchivedAfterReviewIsStaleWithoutResidue",
+      "manualCreationCommitsDefinitionAndActualValuesTogetherOrNeither",
       "manualHistoryLeavesNoActivityRunningSequenceAndPausedSequenceRuntimeExactlyUnchanged",
       "manualHistoryPreservesDefaultsMissingZeroOverlapNoLiveAndStatistics",
       "manualNoLiveMissingArchivedAndStaleSourcesLeaveNoResidue",
@@ -295,6 +298,7 @@
       "reusableActivityCatalogIncludesFolderedTemplatesInOneBoundedProjection",
       "reusableActivityCatalogUsesBoundedKeysetPages",
       "reusablePlanCatalogUsesTypedDeterministicBoundedKeysetWithoutGraphHydration",
+      "sameRecentWindowFeedsFoldersPinsPickersAndKeysetPagesWithoutHidingDroppedRows",
       "selectionPagesKeepPinnedOrderFolderMembershipAndGlobalSearchAcrossTypedCursors",
       "semanticAuthoringSavesInvalidateOldLauncherTargetsBeforeAnyDurableResidue",
       "sourceLinkedPlanUseStillFeedsTheMixedRecentProjection",
@@ -531,7 +535,9 @@
       "groupDraftCommitsActualsWithoutStartingOrLeakingCancelledTemplates",
       "groupUsesTheActualLastEndpointZoneAndReturnsItsOwnCommentEvenOnPartialPages",
       "groupsRequireAdjacentUnownedFactsAndSummarizeFullSpanOnPartialPage",
+      "historyChoiceKeepsQuickInputAndSnapshotsAndDistinguishesAnAbsentFactFromZero",
       "nestedRangesCanBeCreatedInEitherDirectionAndCannotCrossOrExceedThreeLevels",
+      "oneOffGroupReopensWithFieldsAndCountsItsSpanOnlyInSeries",
       "ordinaryPausedActivityAndReplacementNeverGetStoppedAsAutomatic",
       "reassignmentOfTheGroupItselfKeepsDerivedTimeEvenForAnUntimedTemplate",
       "recoveryAfterFiveHoursStopsAtLogicalDeadlineOnce",
@@ -1024,6 +1030,7 @@
       "daily_formatting_uses_effective_configuration_locale_and_recomposes",
       "dayExactAndWeekRowsExposeFrozenModeActionsAndExactClickedIdentity",
       "header_empty_idle_failure_and_temporal_order_are_explicit",
+      "pausedCardSubmitsRevisedStartAndBothPauseNotesWithoutResuming",
       "plans_keep_original_context_lifecycle_source_and_absent_comment_semantics",
       "repeated_hour_labels_use_canonical_occurrence_offsets",
       "sequence_timer_and_no_live_current_use_their_frozen_values",
@@ -1084,6 +1091,7 @@
       "russianCombinedScaleExtremesKeepNativeTargetsReachable",
       "russianCompactChoicesStayInsideBounds",
       "selectedCategoryDefaultCanBeClearedWithoutRemovingItsOption",
+      "selectingCategoryForHistoryLeavesNumericQuickEntryAlone",
       "stableSurvivingFieldFocusAndNativeAddTypeChangeRemainReachable"
     ],
     "com.alexandr5476.lifetracing.editor.SequenceTemplateEditorPersistenceTest": [
@@ -1191,6 +1199,7 @@
       "productionActivityOpensWithDeleteAndNoPendingChanges"
     ],
     "com.alexandr5476.lifetracing.history.ManualActivityEntryScreenTest": [
+      "creatingFromThePickerReturnsAnUnpublishedActivityAndKeepsTheSelectedDay",
       "failedTerminalCatalogRetryRestoresSelectableLastPageAndRevokesRetry",
       "setTextReportsAdmissionInBothTreesAcrossStaleHiddenPendingAndDisposedInputs",
       "actualFieldInteractionsPreserveZeroEmptyAndStableCategoryIdentityAcrossMissing",
@@ -1379,7 +1388,8 @@
       "tenThousandOccurrenceGraphOnlyComposesVisibleLazyRows",
       "textAndCategoryEditorsKeepExactFieldAndOptionIdsUntilExplicitComplete",
       "waitingNextHasExplicitNoCurrentStateAndStartNext",
-      "expandedRouteKeepsCurrentIdentityTimingAndValuesVisibleAcrossAppearanceChanges"
+      "expandedRouteKeepsCurrentIdentityTimingAndValuesVisibleAcrossAppearanceChanges",
+      "completedStepShowsZeroAndItsUnitOnceAndRetainsTheRecordedValueDescription"
     ],
     "com.alexandr5476.lifetracing.plan.PlanCatalogPresentationTest": [
       "confirmedEmptySearchRemovesOldResultsAndRetainsNativeCloseInBothLanguages",
@@ -1849,6 +1859,7 @@
       "nativeUntouchedReschedulePreservesExactTargetTimestampsAndSnapshotAfterZoneTravel"
     ],
     "com.alexandr5476.lifetracing.history.ActivityHistoryCorrectionAccessibilityTest": [
+      "closingPauseUsesCompletionAndEditingBothNotesCanBeDiscarded",
       "setTextReturnsFalseForUnavailableCorrectionAndTrueForRepeatedCurrentEditsInBothTrees",
       "committedReadFailureExposesReadOnlyRetryAndPendingBackKeepsTheSession",
       "hiddenDisposedAndReplacedRoutesRevokeRetainedNativeInputAndSaveActions",
@@ -1869,6 +1880,7 @@
       "fieldEditAfterReloadCannotOverlapThePreviousRepeat"
     ],
     "com.alexandr5476.lifetracing.history.SequenceHistoryPresentationTest": [
+      "alreadyRecordedPauseCommentCanChangeAndClearWithoutLocalTimeEdits",
       "closeGapReviewExposesMovedIntervalOwnersAndExactEndpointsInBothLanguages",
       "loadingFailureRetryAndReplacementContentReadOncePerRequestedLoad",
       "unavailableCanonicalReadKeepsBackAndStatusReachable",
@@ -1945,6 +1957,7 @@
       "compactRussianPhonePreservesBothStepCommandsAndMirrorsEveryOriginalAction",
       "dismissalOnlyRestoresCurrentAndSwitchMakesOldFinishHarmless",
       "editingTheSourceRefreshesAnAlreadyPostedActivityWithoutRestartingIt",
+      "editingTheStartReplacesSystemCountdownRejectsOldActionsAndKeepsTheElapsedAlert",
       "finishCapturedOnDayBeforeWatchSwitchCannotFinishTheReplacement",
       "lastStepSwitchFinishesNaturallyAndStartsOneOffAtTheSameBoundary",
       "oldNotificationCannotCompleteNextOccurrenceOfSameActivityEvenAfterRuntimeRestart",

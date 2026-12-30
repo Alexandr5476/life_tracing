@@ -49,6 +49,7 @@ internal data class ActivitySnapshotOptionValueMetadataRow(
 )
 
 internal data class CompletedStepTimingRow(
+    val id: String,
     val occurrence: String,
     val started: Long?,
     val completed: Long,
@@ -140,7 +141,8 @@ internal abstract class ActivityExecutionDao {
     protected abstract fun getSequenceChildren(sequenceExecutionId: String): List<ActivityExecutionEntity>
 
     @Query(
-        "SELECT sequence_occurrence_id AS occurrence, started_at_ms AS started, completed_at_ms AS completed, " +
+        "SELECT id, sequence_occurrence_id AS occurrence, started_at_ms AS started, " +
+            "completed_at_ms AS completed, " +
             "original_zone_id AS zone, end_zone_id AS endZone, active_duration_ms AS active " +
             "FROM activity_executions WHERE context_type='SEQUENCE_CHILD' AND sequence_execution_id=:sequence " +
             "AND status='COMPLETED' AND deleted_at_ms IS NULL",
@@ -747,7 +749,17 @@ internal abstract class ActivityExecutionDao {
         after: ActivityExecutionAggregateEntity,
     ) {
         val row = after.execution
-        check(row.copy(snapshotId = before.snapshotId, updatedAtMs = before.updatedAtMs) == before)
+        val live = before.completedAtMs == null
+        val allowed =
+            before.copy(
+                snapshotId = row.snapshotId,
+                updatedAtMs = row.updatedAtMs,
+                activeDurationMs = row.activeDurationMs,
+                startedAtMs = if (live) row.startedAtMs else before.startedAtMs,
+                primaryLocalDate = if (live) row.primaryLocalDate else before.primaryLocalDate,
+                originalUtcOffsetMinutes = if (live) row.originalUtcOffsetMinutes else before.originalUtcOffsetMinutes,
+            )
+        check(row == allowed && row.updatedAtMs > before.updatedAtMs)
         if (before.planEntryId != null && before.snapshotId != row.snapshotId) {
             require(matchingActivityConfiguration(before.snapshotId, row.snapshotId))
             movePlanReplacement(row.id, before.snapshotId, row.snapshotId)
@@ -756,6 +768,10 @@ internal abstract class ActivityExecutionDao {
         check(
             updateActualDetailsRow(row.id, before.snapshotId, before.updatedAtMs, row.snapshotId, row.updatedAtMs) == 1,
         )
+        if (row.startedAtMs != before.startedAtMs || row.activeDurationMs != before.activeDurationMs) {
+            check(updateReplacement(row) == 1)
+        }
+        reviseOwnedPauses(getPauses(row.id), after.pauses, live)
         deleteValuesUnchecked(row.id)
         if (after.values.isNotEmpty()) insertValuesUnchecked(after.values)
     }
@@ -766,15 +782,22 @@ internal abstract class ActivityExecutionDao {
     @Query("DELETE FROM activity_execution_pauses WHERE activity_execution_id = :id")
     protected abstract fun deleteOwnedPauses(id: String)
 
-    @Query(
-        "UPDATE activity_execution_pauses SET comment = :text " +
-            "WHERE id = :id AND activity_execution_id = :owner AND ended_at_ms IS NULL",
-    )
-    abstract fun updateOpenPauseComment(
-        owner: String,
-        id: String,
-        text: String?,
-    ): Int
+    @androidx.room.Update
+    protected abstract fun revisePause(pause: ActivityExecutionPauseEntity): Int
+
+    private fun reviseOwnedPauses(
+        before: List<ActivityExecutionPauseEntity>,
+        after: List<ActivityExecutionPauseEntity>,
+        live: Boolean,
+    ) {
+        require(before.size == after.size)
+        before.forEachIndexed { index, original ->
+            val row = after[index]
+            require(row.id == original.id && row.activityExecutionId == original.activityExecutionId)
+            if (live) require(row.copy(comment = original.comment) == original)
+            if (original != row) check(revisePause(row) == 1)
+        }
+    }
 
     @Query(
         "DELETE FROM activity_executions WHERE id = :id AND context_type = 'SEQUENCE_CHILD' " +
@@ -853,7 +876,6 @@ internal abstract class ActivityExecutionDao {
         require(after.execution.updatedAtMs > current.execution.updatedAtMs) {
             "Historical correction time must advance"
         }
-        require(after.pauses == current.pauses) { "Historical correction cannot edit pause rows" }
         require(after.execution.correctionIdentity() == current.execution.correctionIdentity()) {
             "Historical correction cannot change execution identity or frozen linkage"
         }
@@ -884,6 +906,7 @@ internal abstract class ActivityExecutionDao {
         ) {
             throw ConcurrentModificationException("Activity history changed concurrently")
         }
+        reviseOwnedPauses(current.pauses, after.pauses, live = false)
         if (after.values != current.values) {
             deleteValuesUnchecked(row.id)
             if (after.values.isNotEmpty()) insertValuesUnchecked(after.values)

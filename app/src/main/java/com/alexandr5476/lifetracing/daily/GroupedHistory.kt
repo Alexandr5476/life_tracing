@@ -46,6 +46,7 @@ import com.alexandr5476.lifetracing.ui.components.LifeTracingIconButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.RecordedResult
 import com.alexandr5476.lifetracing.ui.components.contextKey
+import com.alexandr5476.lifetracing.ui.components.displayText
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.Duration
 import java.time.LocalDate
@@ -336,6 +337,7 @@ private fun GroupHeader(
                     group.endZoneId,
                     Duration.between(group.start, group.end),
                 ),
+                highlight = group.highlight?.displayText(),
             ),
             modifier = if (selecting) Modifier.padding(end = MaterialTheme.spacing.small) else Modifier,
         )

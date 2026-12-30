@@ -4,6 +4,7 @@ package com.alexandr5476.lifetracing.data.persistence
 
 import com.alexandr5476.lifetracing.domain.ActivityTemplate
 import com.alexandr5476.lifetracing.domain.ActivityTemplateField
+import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateId
 import com.alexandr5476.lifetracing.domain.ActivityTemplateSettings
 import com.alexandr5476.lifetracing.domain.ActivityTemplateUserState
@@ -60,7 +61,8 @@ internal fun ActivityTemplateAggregateEntity.toDomain(): ActivityTemplate {
                 field.toDomain(options[field.id].orEmpty().map(ActivityTemplateCategoryOptionEntity::toDomain))
             },
             tags.map { TagId(it.tagId) }.toSet(),
-        ).also(com.alexandr5476.lifetracing.domain.ActivityTemplateValidator::requireValid)
+        ).copy(historyFieldId = userState?.historyFieldId?.let(::ActivityTemplateFieldId))
+        .also(com.alexandr5476.lifetracing.domain.ActivityTemplateValidator::requireValid)
 }
 
 internal fun ActivityTemplateSettings.toEntity(templateId: ActivityTemplateId) =
@@ -87,10 +89,14 @@ internal fun ActivityTemplateSettingsEntity.toDomain() =
     )
 
 internal fun ActivityTemplateUserState.toEntity(templateId: ActivityTemplateId) =
-    ActivityTemplateUserStateEntity(templateId.value, pinnedRank, lastUsedAt?.toEpochMilli())
+    ActivityTemplateUserStateEntity(templateId.value, pinnedRank, lastUsedAt?.toEpochMilli(), historyFieldId?.value)
 
 internal fun ActivityTemplateUserStateEntity.toDomain() =
-    ActivityTemplateUserState(pinnedRank, lastUsedAtMs?.let(Instant::ofEpochMilli))
+    ActivityTemplateUserState(
+        pinnedRank,
+        lastUsedAtMs?.let(Instant::ofEpochMilli),
+        historyFieldId?.let(::ActivityTemplateFieldId),
+    )
 
 private fun TimeTrackingMode.toStorageCode() =
     when (this) {

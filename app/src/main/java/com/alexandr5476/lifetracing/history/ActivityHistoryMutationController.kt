@@ -12,6 +12,7 @@ package com.alexandr5476.lifetracing.history
 
 import androidx.lifecycle.ViewModel
 import com.alexandr5476.lifetracing.domain.ActivityExecutionId
+import com.alexandr5476.lifetracing.domain.ActivityExecutionPauseId
 import com.alexandr5476.lifetracing.domain.ActivityHistoryCorrection
 import com.alexandr5476.lifetracing.domain.ActivityHistoryCorrectionPolicy
 import com.alexandr5476.lifetracing.domain.ActivityHistoryDetail
@@ -41,6 +42,7 @@ enum class ActivityHistoryMutationIssue {
     AMBIGUOUS_LOCAL_TIME,
     FUTURE_COMPLETION,
     REVERSED_INTERVAL,
+    INVALID_PAUSE,
     INVALID_NUMBER,
     INVALID_CATEGORY,
     STALE,
@@ -75,6 +77,7 @@ data class ActivityHistoryCorrectionDraft(
     val endZoneId: ZoneId = eventZoneId,
     val replacement: HistoryReplacementActivity? = null,
     val priorValues: Map<ActivitySnapshotFieldId, ActivityHistoryFieldDraft>? = null,
+    val pauses: List<PauseDraft> = emptyList(),
 )
 
 enum class RecordBoundary { STARTED, COMPLETED }
@@ -126,6 +129,13 @@ sealed interface ActivityHistoryMutationAction {
 
     data class SelectCompletedOffset(
         val offset: ZoneOffset,
+    ) : ActivityHistoryMutationAction
+
+    data class EditPause(
+        val id: ActivityExecutionPauseId,
+        val part: PausePart,
+        val text: String,
+        val offset: ZoneOffset? = null,
     ) : ActivityHistoryMutationAction
 
     data class EditNumber(
@@ -220,6 +230,10 @@ class ActivityHistoryMutationController internal constructor(
                     } else {
                         withEditedTime(action.text, detail?.root?.completedAt, start = false)
                     }
+                }
+            is ActivityHistoryMutationAction.EditPause ->
+                editDraft {
+                    copy(pauses = pauses.map { if (it.source.id == action.id) it.edit(action) else it })
                 }
             is ActivityHistoryMutationAction.EditComment ->
                 editDraft { copy(shortComment = action.text, shortCommentWasEdited = true) }
@@ -366,6 +380,7 @@ class ActivityHistoryMutationController internal constructor(
                         values = detail.fields.associate { field -> field.id to field.actualDraft() },
                         shortComment = detail.root.shortComment.orEmpty(),
                         originalShortComment = detail.root.shortComment,
+                        pauses = detail.pauseDrafts(),
                     ),
                 deleteConfirmation = false,
                 draftGeneration = it.draftGeneration + 1,
@@ -615,6 +630,15 @@ class ActivityHistoryMutationController internal constructor(
                 endpoint = RecordBoundary.STARTED,
             )
         }
+        val pauses =
+            if (draft.pauses.isEmpty()) {
+                null
+            } else {
+                val result =
+                    started?.let { draft.pauses.preview(it, completed) }
+                        ?: return invalid(ActivityHistoryMutationIssue.INVALID_PAUSE)
+                result.pauses.takeUnless { it == detail.pauses }
+            }
         val values =
             draft.fields(detail).mapNotNull { field ->
                 val value = draft.values[field.id] ?: return invalid(ActivityHistoryMutationIssue.SAVE_FAILURE)
@@ -647,6 +671,7 @@ class ActivityHistoryMutationController internal constructor(
             values,
             draft.resolvedComment(),
             draft.replacement?.snapshot,
+            pauses,
         )
     }
 

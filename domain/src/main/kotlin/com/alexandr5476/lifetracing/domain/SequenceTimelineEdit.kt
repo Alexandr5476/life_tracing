@@ -29,7 +29,19 @@ data class SequenceTimelineEdit(
     val rootComment: String? = null,
     val rootValues: List<SequenceExecutionFieldValue>? = null,
     val operations: List<SequenceHistoryDraftOperation> = emptyList(),
+    val pauseComments: Map<SequenceIntervalId, String> = emptyMap(),
 ) {
+    fun commentFor(interval: SequenceInterval): String? =
+        pauseComments[interval.id]?.sequenceCommentValue()?.ifEmpty { null }
+            ?: interval.comment.takeUnless { interval.id in pauseComments }
+
+    private fun withComments(intervals: List<SequenceInterval>): List<SequenceInterval> =
+        if (pauseComments.isEmpty()) {
+            intervals
+        } else {
+            intervals.map { it.copy(comment = commentFor(it)) }
+        }
+
     internal fun resolve(
         execution: SequenceExecution,
         snapshot: SequenceConfigSnapshot,
@@ -40,7 +52,11 @@ data class SequenceTimelineEdit(
         val changes = TimelineAdjustments(this, execution.intervals)
         val childTimings = children.mapNotNull { correctedChild(it.execution, changes) }
         if (stepTimes.isEmpty() && intervalTimes.isEmpty() && addedPauses.isEmpty()) {
-            return SequenceHistoryTimingCorrection(execution.updatedAt, childTimings = childTimings)
+            return SequenceHistoryTimingCorrection(
+                execution.updatedAt,
+                finalIntervals = execution.intervals.takeIf { pauseComments.isNotEmpty() }?.let(::withComments),
+                childTimings = childTimings,
+            )
         }
         val byOccurrence = children.associateBy { it.execution.sequenceOccurrenceId }
         val originals =
@@ -70,7 +86,7 @@ data class SequenceTimelineEdit(
             points.minOfOrNull { it.start },
             points.maxOfOrNull { it.end },
             stepTimes.map { (id, span) -> SequenceOccurrenceTimingCorrection(id, span.start, span.end) },
-            intervals.sortedBy { it.startedAt },
+            withComments(intervals.sortedBy { it.startedAt }),
             childTimings,
         )
     }
@@ -84,6 +100,7 @@ data class SequenceTimelineEdit(
         require(stepComments.keys.all(visible::containsKey))
         val originals = intervals.associateBy { it.id }
         require(intervalTimes.keys.all { originals[it]?.isStepClassification == false })
+        require(pauseComments.keys.all { originals[it]?.kind == SequenceIntervalKind.EXPLICIT_PAUSE })
         require(
             addedPauses.all {
                 it.kind == SequenceIntervalKind.EXPLICIT_PAUSE &&

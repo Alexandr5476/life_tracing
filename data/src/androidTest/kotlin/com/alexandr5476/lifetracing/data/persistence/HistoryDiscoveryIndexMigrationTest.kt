@@ -83,7 +83,24 @@ class HistoryDiscoveryIndexMigrationTest {
                 assertEquals("break", db.text("SELECT comment FROM activity_execution_pauses WHERE id='p'"))
                 assertEquals("0", db.text("SELECT COUNT(*) FROM continuous_measurement"))
                 assertEquals("0", db.text("SELECT COUNT(*) FROM history_group_members"))
+                db.execSQL(
+                    "INSERT INTO activity_templates VALUES " +
+                        "('owner', 'Read', NULL, 'STOPWATCH', NULL, 'activity-series', 9, 10, 20, NULL, NULL)",
+                )
+                db.execSQL("INSERT INTO activity_template_settings (activity_template_id) VALUES ('owner')")
+                db.execSQL("INSERT INTO activity_template_user_state VALUES ('owner', 1, 20)")
             }
+        helper.runMigrationsAndValidate(names[0], HISTORY_DISPLAY_VERSION, true, MIGRATION_17_18).use { db ->
+            assertEquals(
+                "1",
+                db.text(
+                    "SELECT COUNT(*) FROM activity_template_user_state WHERE activity_template_id='owner' " +
+                        "AND pinned_rank=1 AND last_used_at_ms=20 AND history_field_id IS NULL",
+                ),
+            )
+            assertEquals("break", db.text("SELECT comment FROM activity_execution_pauses WHERE id='p'"))
+            assertEquals("1", db.text("SELECT COUNT(*) FROM sequence_executions WHERE id='sequence'"))
+        }
     }
 
     @Test
@@ -124,7 +141,7 @@ class HistoryDiscoveryIndexMigrationTest {
             helper
                 .runMigrationsAndValidate(
                     names[0],
-                    HISTORY_REPLACEMENT_VERSION,
+                    HISTORY_DISPLAY_VERSION,
                     true,
                     MIGRATION_9_10,
                     MIGRATION_10_11,
@@ -134,6 +151,7 @@ class HistoryDiscoveryIndexMigrationTest {
                     MIGRATION_14_15,
                     MIGRATION_15_16,
                     MIGRATION_16_17,
+                    MIGRATION_17_18,
                 ).use { it.latestDiscoveryIndexShape() }
         assertEquals(freshShape, migrated)
     }

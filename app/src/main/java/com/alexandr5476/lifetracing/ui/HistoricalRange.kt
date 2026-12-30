@@ -56,9 +56,14 @@ internal class HistoricalRange(
     fun endpointLabel(
         label: Int,
         at: ZonedDateTime,
+    ): String = endpointLabel(stringResource(label), at)
+
+    fun endpointLabel(
+        label: String,
+        at: ZonedDateTime,
     ): String =
         listOfNotNull(
-            stringResource(label),
+            label,
             at.zone.id.takeIf { splitZones },
             offset(at).takeIf { showOffset(at) },
         ).joinToString(" · ")

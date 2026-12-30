@@ -46,6 +46,8 @@ internal class ManualEntryAdmission(
             state.command !is ManualEntryCommand.Committing &&
             state.command !is ManualEntryCommand.Committed
 
+    val zone get() = publication.entryZoneId
+
     fun canFocus(): Boolean = attached && !revoked && ownsRoute()
 
     fun back(block: () -> Unit): () -> Unit =
@@ -82,6 +84,10 @@ internal class ManualEntryAdmission(
     ): Boolean {
         val selection = state.selected === expected.selected
         return when (action) {
+            is ManualActivityEntryAction.Create ->
+                selection &&
+                    state.selected !is ManualEntryLoad.Loading &&
+                    state.draftVersion == expected.draftVersion
             is ManualActivityEntryAction.Select ->
                 selection &&
                     state.draftVersion == expected.draftVersion &&

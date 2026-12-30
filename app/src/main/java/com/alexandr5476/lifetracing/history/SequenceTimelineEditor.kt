@@ -86,6 +86,7 @@ import com.alexandr5476.lifetracing.ui.components.ScreenHeading
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
 import com.alexandr5476.lifetracing.ui.components.ValidationMessage
 import com.alexandr5476.lifetracing.ui.components.closingDialogAction
+import com.alexandr5476.lifetracing.ui.components.highlightText
 import com.alexandr5476.lifetracing.ui.stepIndicators
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.Instant
@@ -242,7 +243,7 @@ internal fun SequenceDetail(
                             listOfNotNull(
                                 stringResource(intervalKindResource(interval.kind)),
                                 range,
-                                interval.comment?.takeIf(String::isNotBlank),
+                                edit.commentFor(interval)?.takeIf(String::isNotBlank),
                             ).joinToString(" · "),
                             modifier =
                                 Modifier
@@ -357,7 +358,7 @@ internal fun SequenceDetail(
                 TimelineIntervalDialog(
                     original,
                     detail.originalZoneId,
-                    interval,
+                    interval?.let { it.copy(comment = edit.commentFor(it)) },
                     enabled && actions != null,
                     close,
                 ) { span, comment ->
@@ -395,6 +396,12 @@ internal fun SequenceDetail(
                                 )
                             else ->
                                 edit.copy(
+                                    pauseComments =
+                                        edit.pauseComments.changed(
+                                            interval.id,
+                                            comment.sequenceCommentValue(),
+                                            interval.comment.orEmpty().sequenceCommentValue(),
+                                        ),
                                     intervalTimes =
                                         edit.intervalTimes.changed(
                                             interval.id,
@@ -463,6 +470,7 @@ private fun StepResult(
     val id = step.occurrenceId
     val values = edit.stepValues[id] ?: child?.fields.orEmpty().mapNotNull { it.recordedValue() }
     val actual = values.associateBy { it.snapshotFieldId }
+    var highlight: String? = null
     val summary =
         buildList {
             addAll(stepIndicators(step.repeatIteration, step.status, step.completionReason))
@@ -476,7 +484,9 @@ private fun StepResult(
                                 ?.label
                         else -> field.input(value)
                     }
-                if (!label.isNullOrBlank()) {
+                if (field.id == child.historyFieldId) {
+                    highlight = highlightText(field.name, label, field.unit)
+                } else if (!label.isNullOrBlank()) {
                     add(
                         stringResource(
                             R.string.history_field_value,
@@ -499,6 +509,7 @@ private fun StepResult(
             edit.stepComments[id] ?: step.activity.shortComment,
             timing,
             summary.joinToString(" · "),
+            highlight,
         ),
     )
 }
@@ -837,6 +848,8 @@ private fun TimelineMomentInput(
     }
 }
 
+private fun SequenceInterval?.canAnnotate() = this == null || kind == SequenceIntervalKind.EXPLICIT_PAUSE
+
 @Composable
 private fun TimelineIntervalDialog(
     initial: TimelineSpan,
@@ -873,14 +886,15 @@ private fun TimelineIntervalDialog(
         val recorded = interval?.let { TimelineSpan(it.startedAt, requireNotNull(it.endedAt)) } ?: initial
         TimelineTiming(start, end, initial, zone, zone, editable, recorded)
         ValidationMessage(stringResource(R.string.timeline_invalid_pause).takeIf { reversed })
-        if (interval == null) {
+        if (editable && interval.canAnnotate()) {
             LifeTracingOutlinedTextField(
                 comment,
                 { comment = it },
                 label = stringResource(R.string.history_short_comment),
+                modifier = Modifier.fillMaxWidth().testTag("timeline-pause-comment"),
             )
         } else {
-            interval.comment?.let { Text(it) }
+            interval?.comment?.let { Text(it) }
         }
     }
 }

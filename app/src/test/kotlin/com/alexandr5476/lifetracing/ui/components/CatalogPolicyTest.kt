@@ -30,13 +30,28 @@ class CatalogPolicyTest {
         val inside = loose.copy(folderId = folder)
         val archived = hidden.copy(archivedAt = Instant.EPOCH)
         val root = LibraryContents(emptyList(), listOf(first.copy(pinnedRank = null), last), listOf(loose, archived))
-        val order = PinnedOrder(pins, LibraryKindFilter.ALL)
-        assertEquals(listOf(loose), root.catalogItems(null, order))
-        assertEquals(listOf(first, hidden, last), order.visible)
+        val catalog = CatalogMembership(pins, emptyList())
+        assertEquals(listOf(loose), catalog.remaining(root, null))
+        assertEquals(listOf(first, hidden, last), catalog.pins.visible)
         val nested = LibraryContents(emptyList(), listOf(last), listOf(inside))
-        assertEquals(listOf(last, inside), nested.catalogItems(folder, order))
+        assertEquals(listOf(last, inside), catalog.remaining(nested, folder))
         assertEquals(listOf(first, loose), listOf(first, loose, first, archived).catalogMatches(LibraryKindFilter.ALL))
         assertEquals(listOf(loose), listOf(first, loose).catalogMatches(LibraryKindFilter.SEQUENCES))
+    }
+
+    @Test
+    fun recentKeepsItsPinAndFolderButNeverAppearsInTheRemainderUntilItFallsOut() {
+        val root = listOf(first, last, loose)
+        val recent = listOf(loose, last, loose)
+        val catalog = CatalogMembership(pins, recent)
+        assertEquals(listOf(loose, last), catalog.recent)
+        assertEquals(pins, catalog.pins.visible)
+        assertEquals(emptyList<LibraryTrackable>(), catalog.remaining(root, null))
+        assertEquals(listOf(last), catalog.remaining(listOf(last), folder))
+        assertEquals(listOf(loose), CatalogMembership(pins, listOf(last)).remaining(root, null))
+        val activities = CatalogMembership(pins, recent, LibraryKindFilter.ACTIVITIES)
+        assertEquals(listOf(last), activities.recent)
+        assertEquals(listOf(first, last), activities.pins.visible)
     }
 
     @Test

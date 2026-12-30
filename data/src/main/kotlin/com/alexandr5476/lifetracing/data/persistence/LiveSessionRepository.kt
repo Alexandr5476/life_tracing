@@ -74,6 +74,7 @@ import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.TimerDeadlineCalculator
 import com.alexandr5476.lifetracing.domain.TimerZeroBehavior
 import com.alexandr5476.lifetracing.domain.actionIdentity
+import com.alexandr5476.lifetracing.domain.measuredActivityDuration
 import com.alexandr5476.lifetracing.domain.nextRemainingOccurrence
 import com.alexandr5476.lifetracing.domain.previousCompletedStep
 import com.alexandr5476.lifetracing.domain.returnToPreviousStep
@@ -242,7 +243,10 @@ class LiveSessionRepository internal constructor(
                     currentChild,
                     transitionCountdownTargetId(session, execution),
                 )
-            ExpandedLiveSequenceRead.Active(ExpandedLiveSequenceProjector.project(withComments(runtime), children))
+            val preferences = database.historyPreferences(activities.values)
+            ExpandedLiveSequenceRead.Active(
+                ExpandedLiveSequenceProjector.project(withComments(runtime), children, preferences),
+            )
         }
 
     fun startStandaloneTimedActivityFromSnapshot(
@@ -983,7 +987,24 @@ class LiveSessionRepository internal constructor(
                 snapshot.settings.timerZeroBehavior,
             ) ?: return emptyList()
         if (deadline <= persisted(now)) {
-            completeObservedActivity(id, deadline.toEpochMilli(), now)
+            if (deadline < execution.updatedAt) {
+                // A corrected start can put zero before the edit (even before creation).
+                // Keep the mutation clock monotonic and the completion at the logical timer boundary.
+                val duration = measuredActivityDuration(requireNotNull(execution.startedAt), deadline, execution.pauses)
+                check(duration == snapshot.timerTarget)
+                val finished =
+                    execution.copy(
+                        status = ActivityExecutionStatus.COMPLETED,
+                        completedAt = deadline,
+                        activeDuration = duration,
+                        updatedAt = maxOf(execution.updatedAt, persisted(now)),
+                        endZoneId = endpointZones?.takeIf { deadline == persisted(now) }?.currentZoneId(),
+                    )
+                ActivityExecutionValidator.requireValid(finished, snapshot)
+                database.activityExecutionDao().replaceActivityAggregate(finished.toEntityAggregate())
+            } else {
+                completeObservedActivity(id, deadline.toEpochMilli(), now)
+            }
             fulfillActivityPlanIfLinked(ActivityExecutionId(id))
             check(database.activeSessionDao().clear() == 1)
             return listOf(

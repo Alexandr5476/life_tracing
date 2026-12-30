@@ -4,11 +4,16 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.alexandr5476.lifetracing.domain.ActiveActivityRuntime
+import com.alexandr5476.lifetracing.domain.ActivityCategoryOptionDraft
+import com.alexandr5476.lifetracing.domain.ActivityEntryFieldReference
 import com.alexandr5476.lifetracing.domain.ActivityEntrySource
+import com.alexandr5476.lifetracing.domain.ActivityEntryValue
+import com.alexandr5476.lifetracing.domain.ActivityEntryValueOverride
 import com.alexandr5476.lifetracing.domain.ActivityExecutionFieldValue
 import com.alexandr5476.lifetracing.domain.ActivityExecutionPauseId
 import com.alexandr5476.lifetracing.domain.ActivityExecutionStatistics
 import com.alexandr5476.lifetracing.domain.ActivityFieldDraft
+import com.alexandr5476.lifetracing.domain.ActivityHistoryActualValue
 import com.alexandr5476.lifetracing.domain.ActivityHistoryCorrection
 import com.alexandr5476.lifetracing.domain.ActivityHistoryItem
 import com.alexandr5476.lifetracing.domain.ActivityHistoryTimeCorrection
@@ -22,6 +27,7 @@ import com.alexandr5476.lifetracing.domain.DailyQuery
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.domain.toAuthoringDraft
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -254,6 +260,89 @@ class PreviewRepositoryTest {
         )
         assertNull(requireNotNull(activities.getHistory(first.id)).execution.originalUtcOffsetMinutes)
         assertEquals(before, requireNotNull(repo.groupDetails(group)).execution)
+    }
+
+    @Test fun historyChoiceKeepsQuickInputAndSnapshotsAndDistinguishesAnAbsentFactFromZero() {
+        val amount =
+            ActivityFieldDraft(
+                DraftIdentity.New("amount"),
+                0,
+                "Amount",
+                CustomFieldType.NUMBER,
+                displayPrecision = 0,
+                isMainValue = true,
+                defaultNumberScaled = 0,
+            )
+        val park = ActivityCategoryOptionDraft(DraftIdentity.New("park"), 0, "Park")
+        val route =
+            ActivityFieldDraft(
+                DraftIdentity.New("route"),
+                1,
+                "Route",
+                CustomFieldType.CATEGORY,
+                defaultCategoryOption = park.identity,
+                categoryOptions = listOf(park),
+            )
+        val author = TemplateAuthoringRepository(db, TemplateAuthoringIds.random())
+        val input =
+            ActivityTemplateDraft("Walk", null, TimeTrackingMode.STOPWATCH, null, fields = listOf(amount, route))
+        val template = author.createActivityTemplate(input, createdAt = at(1))
+        val source = ActivityEntrySource.Template(template.id)
+        val record = activities.addManualTimed(source, at(10), at(20), at(21), zone)
+        val routeField = template.fields.last()
+        val missing =
+            ActivityEntryValueOverride(ActivityEntryFieldReference.Template(routeField.id), ActivityEntryValue.Missing)
+        activities.addManualTimed(source, at(30), at(40), at(41), zone, listOf(missing))
+        val roots = daily().filterIsInstance<CompletedActivityHistoryRoot>()
+        assertEquals(2, roots.size)
+        assertTrue(roots.all { it.highlight?.actual == ActivityHistoryActualValue.Number(0) })
+        val before = template.toAuthoringDraft()
+        val selected = before.copy(historyField = before.fields.last().identity)
+        val updated = author.saveActivityTemplate(template.id, template.revision, selected, at(50))
+        assertEquals(template.copy(historyFieldId = routeField.id), updated)
+        assertEquals(updated, author.getActivityTemplate(template.id))
+        assertThrows(ConcurrentModificationException::class.java) {
+            author.saveActivityTemplate(template.id, template.revision, before, at(51))
+        }
+        val after = daily().filterIsInstance<CompletedActivityHistoryRoot>()
+        assertNull(after.first().highlight)
+        val actual = requireNotNull(after.last().highlight)
+        assertEquals("Route", actual.name)
+        assertEquals("Park", (actual.actual as ActivityHistoryActualValue.Category).label)
+        assertEquals(roots, after.map { it.copy(highlight = roots.first().highlight) })
+        assertEquals(record, activities.getHistory(record.id)?.execution)
+        assertEquals(actual, HistoryReadRepository(db).getActivityDetail(record.id)?.root?.highlight)
+    }
+
+    @Test fun oneOffGroupReopensWithFieldsAndCountsItsSpanOnlyInSeries() {
+        val ids = listOf(manual("Second", 30, 40), manual("First", 10, 20))
+        val note = ActivityFieldDraft(DraftIdentity.New("note"), 0, "Place", CustomFieldType.TEXT)
+        val input = ActivityTemplateDraft("Trip", null, TimeTrackingMode.NO_LIVE_TRACKING, null, fields = listOf(note))
+        val draft = repo.groupActivities.prepare(input)
+        val field = draft.snapshot.fields.single()
+        val submission =
+            draft.copy(
+                saveToLibrary = false,
+                values = listOf(TextExecutionValue(field.id, "Park")),
+                comment = "Family",
+            )
+        val id = repo.group(submission, ids, day)
+        val opened = requireNotNull(PreviewRepository(db).groupDetails(id))
+        assertNull(opened.snapshot.sourceTemplateId)
+        assertEquals("Family", opened.snapshot.shortComment)
+        assertEquals("Park", (opened.execution.values.single() as TextExecutionValue).value)
+        assertEquals(Duration.ofSeconds(30), opened.execution.activeDuration)
+        assertEquals("Trip", (daily(1).single() as CompletedActivityHistoryRoot).group?.name)
+        val available = repo.groupActivities.choices(CatalogRequest())
+        assertTrue(available.items.isEmpty())
+        assertNull(live.getActiveRuntime())
+        val bucket = ActivityExecutionStatistics.ONE_OFF_BUCKET_ID.value
+        val totals = db.statisticsDao().global(null, null, bucket)
+        assertEquals(3L, totals.executionCount)
+        assertEquals(20_000L, totals.totalTrackedMs)
+        val series = requireNotNull(db.statisticsDao().oneOffAggregate(bucket, null, null))
+        assertEquals(3L, series.executionCount)
+        assertEquals(50_000L, series.totalDurationMs)
     }
 
     @Test fun groupDraftCommitsActualsWithoutStartingOrLeakingCancelledTemplates() {

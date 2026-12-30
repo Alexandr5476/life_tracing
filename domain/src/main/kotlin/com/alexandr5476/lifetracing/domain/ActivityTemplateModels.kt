@@ -55,6 +55,7 @@ data class ActivityTemplateSettings(
 data class ActivityTemplateUserState(
     val pinnedRank: Int? = null,
     val lastUsedAt: Instant? = null,
+    val historyFieldId: ActivityTemplateFieldId? = null,
 )
 
 data class CategoryOption(
@@ -82,21 +83,22 @@ data class ActivityTemplateField(
 )
 
 data class ActivityTemplate(
-    val id: ActivityTemplateId,
-    val name: String,
-    val shortComment: String?,
-    val timeTrackingMode: TimeTrackingMode,
-    val timerTarget: Duration?,
+    override val id: ActivityTemplateId,
+    override val name: String,
+    override val shortComment: String?,
+    override val timeTrackingMode: TimeTrackingMode,
+    override val timerTarget: Duration?,
     val statisticsSeriesId: StatisticsSeriesId,
-    val revision: Long = ActivityTemplateRevisionPolicy.INITIAL_REVISION,
+    override val revision: Long = ActivityTemplateRevisionPolicy.INITIAL_REVISION,
     val createdAt: Instant,
     val updatedAt: Instant,
     val deletedAt: Instant? = null,
     val folderId: FolderId? = null,
     val settings: ActivityTemplateSettings = ActivityTemplateSettings(),
-    val fields: List<ActivityTemplateField> = emptyList(),
+    override val fields: List<ActivityTemplateField> = emptyList(),
     val tagIds: Set<TagId> = emptySet(),
-)
+    val historyFieldId: ActivityTemplateFieldId? = null,
+) : ActivityEntryDefinition
 
 object ActivityTemplateValidator {
     fun requireValid(template: ActivityTemplate) {

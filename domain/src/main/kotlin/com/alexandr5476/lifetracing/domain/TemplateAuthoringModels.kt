@@ -50,6 +50,8 @@ data class ActivityTemplateDraft(
     val fields: List<ActivityFieldDraft> = emptyList(),
     val expectedName: String? = null,
     val historyDecision: HistoricalFieldDecision? = null,
+    val historyField: DraftIdentity<ActivityTemplateFieldId>? = null,
+    val expectedHistoryFieldId: ActivityTemplateFieldId? = null,
 )
 
 /** Author-created fields have local draft identities until a template or snapshot is committed. */
@@ -287,7 +289,7 @@ object TemplateAuthoringPolicy {
         )
 
     private fun activityPresentationState(template: ActivityTemplate) =
-        template.name to
+        (template.name to template.historyFieldId) to
             template.fields.associate { field ->
                 field.id to
                     (field.name to field.categoryOptions.associate { it.id to it.label })
@@ -380,6 +382,9 @@ object TemplateAuthoringDraftValidator {
         ActivityTemplateValidator.requireValidTracking(draft.timeTrackingMode, draft.timerTarget)
         require(!draft.settings.startCountdown.isNegative) { "Start countdown must not be negative" }
         requireUniqueIdentities(draft.fields.map(ActivityFieldDraft::identity), "Activity Field")
+        require(draft.historyField == null || draft.fields.any { it.identity == draft.historyField }) {
+            "History display field must belong to this ActivityTemplate"
+        }
         require(draft.fields.count(ActivityFieldDraft::isMainValue) <= 1) {
             "ActivityTemplate may have at most one Main Value"
         }
@@ -470,6 +475,8 @@ fun ActivityTemplate.toAuthoringDraft() =
             )
         },
         expectedName = name,
+        historyField = historyFieldId?.let { DraftIdentity.Existing(it) },
+        expectedHistoryFieldId = historyFieldId,
     )
 
 fun ActivityConfigSnapshot.toAuthoringDraft() =

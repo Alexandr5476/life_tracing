@@ -320,6 +320,7 @@ class TemplateAuthoringRepository internal constructor(
                 settings = draft.settings,
                 fields = fields,
                 tagIds = placement.tagIds,
+                historyFieldId = draft.selectedHistoryField(fields),
             ).also(ActivityTemplateValidator::requireValid)
         database.statisticsSeriesDao().insert(
             StatisticsSeries(seriesId, StatisticsSeriesKind.ACTIVITY, template.name, createdAt, null).toEntity(),
@@ -331,7 +332,7 @@ class TemplateAuthoringRepository internal constructor(
                 fields.map { it.toEntity(id) },
                 fields.flatMap { field -> field.categoryOptions.map { it.toEntity(field.id) } },
                 template.tagIds.map { ActivityTemplateTagEntity(id.value, it.value) },
-                ActivityTemplateUserState().toEntity(id),
+                ActivityTemplateUserState(historyFieldId = template.historyFieldId).toEntity(id),
             ),
         )
         return template
@@ -354,6 +355,9 @@ class TemplateAuthoringRepository internal constructor(
         if (draft.expectedName != null && current.name != draft.expectedName) {
             throw ConcurrentModificationException("Activity name changed concurrently")
         }
+        if (draft.expectedName != null && current.historyFieldId != draft.expectedHistoryFieldId) {
+            throw ConcurrentModificationException("History display field changed concurrently")
+        }
         val historyCount = database.reviewHistoricalFields(current, draft)
         val fields = resolveActivityFields(draft.fields, current.fields, savedAt)
         val proposed =
@@ -365,23 +369,34 @@ class TemplateAuthoringRepository internal constructor(
                     timerTarget = draft.timerTarget,
                     settings = draft.settings,
                     fields = fields,
+                    historyFieldId = draft.selectedHistoryField(fields),
                 ).also(ActivityTemplateValidator::requireValid)
-        return when (TemplateAuthoringPolicy.classify(current, proposed)) {
-            AuthoringSaveKind.NO_OP -> current
-            AuthoringSaveKind.PRESENTATION_ONLY -> {
-                persistActivityPresentation(current, proposed, savedAt)
-                requireNotNull(database.activityTemplateDao().getAggregate(id.value)).toDomain()
-            }
+        val dao = database.activityTemplateDao()
+        when (TemplateAuthoringPolicy.classify(current, proposed)) {
+            AuthoringSaveKind.NO_OP -> return current
+            AuthoringSaveKind.PRESENTATION_ONLY -> persistActivityPresentation(current, proposed, savedAt)
             AuthoringSaveKind.SEMANTIC -> {
                 requireStrictlyLater(savedAt, current.updatedAt, "Activity save")
                 val committed = proposed.copy(revision = current.revision + 1, updatedAt = savedAt)
                 val aggregate = committed.toSemanticUpdate(currentAggregate, expectedRevision)
                 database.activityTemplateDao().updateSemanticAggregate(aggregate)
                 database.applyHistoricalFields(committed, draft, historyCount, activitySnapshotFactory(), savedAt)
-                requireNotNull(database.activityTemplateDao().getAggregate(id.value)).toDomain()
             }
         }
+        if (proposed.historyFieldId != current.historyFieldId) {
+            val state = currentAggregate.userState
+            if (state == null) {
+                dao.insertUserState(ActivityTemplateUserState(historyFieldId = proposed.historyFieldId).toEntity(id))
+            } else {
+                dao.updateUserState(state.copy(historyFieldId = proposed.historyFieldId?.value))
+            }
+        }
+        return requireNotNull(dao.getAggregate(id.value)).toDomain()
     }
+
+    // resolveActivityFields retains the draft order and appends archived fields afterwards.
+    private fun ActivityTemplateDraft.selectedHistoryField(resolved: List<ActivityTemplateField>) =
+        historyField?.let { selected -> resolved[fields.indexOfFirst { it.identity == selected }].id }
 
     private fun createSequenceTemplateLocked(
         draft: SequenceTemplateDraft,

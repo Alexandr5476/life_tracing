@@ -34,6 +34,7 @@ import com.alexandr5476.lifetracing.domain.PlanSourceState
 import com.alexandr5476.lifetracing.domain.PlanTarget
 import com.alexandr5476.lifetracing.domain.PlanTrackableKind
 import com.alexandr5476.lifetracing.domain.RuntimeDisplayBaseline
+import com.alexandr5476.lifetracing.domain.RuntimeDisplayIdentity
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrence
 import com.alexandr5476.lifetracing.domain.RuntimeOccurrenceStatus
 import com.alexandr5476.lifetracing.domain.SequenceConfigSnapshot
@@ -629,6 +630,28 @@ class DailyControllerTest {
                         (harness.commands.single() as DailyRuntimeCommand.CompleteCurrentSequenceStep).occurrenceId,
                     )
                 }
+                controller.close()
+            }
+        }
+
+    @Test
+    fun pausedEndTargetsTheExactChildOrCountdownAndNeverRequiresResume() =
+        runBlocking {
+            val pausedStates =
+                listOf(DailyActiveSequenceState.PAUSED_CURRENT, DailyActiveSequenceState.PAUSED_TRANSITION_COUNTDOWN)
+            for (state in pausedStates) {
+                val active = sequenceActive(state, SequenceOccurrenceId("paused"))
+                val harness = Harness()
+                harness.daily = daily(active)
+                val controller = harness.controller(this)
+                controller.awaitLoaded()
+                val target = RuntimeDisplayIdentity.capture(active.runtime)
+                controller.dispatch(DailyAction.EndPausedSequence(target.copy(sessionUpdatedAt = Instant.MAX)))
+                assertTrue(harness.commands.isEmpty())
+                controller.dispatch(DailyAction.EndPausedSequence(target))
+                harness.awaitCommandFinished(controller)
+                val expected = DailyRuntimeCommand.EndPausedSequence(harness.wall.value, target)
+                assertEquals(expected, harness.commands.single())
                 controller.close()
             }
         }

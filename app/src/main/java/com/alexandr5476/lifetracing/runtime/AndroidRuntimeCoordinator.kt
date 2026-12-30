@@ -258,14 +258,13 @@ class AndroidRuntimeCoordinator internal constructor(
         }
     }
 
-    suspend fun onRuntimeStateChanged() {
+    suspend fun onRuntimeStateChanged() = onActivityEdited(null)
+
+    suspend fun onActivityEdited(ended: RuntimeDeadlineFeedback?) {
         mutationGate.admit().run {
             mutex.withLock {
                 advanceMeasurement()
-                val runtime = loadRuntime()
-                schedule(runtime)
-                publishNotification(runtime, null)
-                invalidateSemanticState()
+                finishEvent(loadRuntime(), ended)
             }
         }
     }

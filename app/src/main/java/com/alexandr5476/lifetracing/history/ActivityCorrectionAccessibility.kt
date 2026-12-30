@@ -101,6 +101,10 @@ internal class ActivityCorrectionAdmission(
             is ActivityHistoryMutationAction.EditStarted -> draft.startedText != null
             is ActivityHistoryMutationAction.SelectStartedOffset -> action.offset in draft.startedOffsets
             is ActivityHistoryMutationAction.SelectCompletedOffset -> action.offset in draft.completedOffsets
+            is ActivityHistoryMutationAction.EditPause ->
+                draft.pauses.any {
+                    it.source.id == action.id && (action.part != PausePart.END || it.end != null)
+                }
             is ActivityHistoryMutationAction.EditNumber -> draft.values[action.id]?.type == CustomFieldType.NUMBER
             is ActivityHistoryMutationAction.EditText -> draft.values[action.id]?.type == CustomFieldType.TEXT
             is ActivityHistoryMutationAction.SetMissing -> action.id in draft.values

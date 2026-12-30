@@ -71,9 +71,12 @@ import com.alexandr5476.lifetracing.ui.components.RecordReading
 import com.alexandr5476.lifetracing.ui.components.RecordStyle
 import com.alexandr5476.lifetracing.ui.components.ScreenHeading
 import com.alexandr5476.lifetracing.ui.components.SectionHeading
+import com.alexandr5476.lifetracing.ui.components.additionalTime
 import com.alexandr5476.lifetracing.ui.components.announceStatus
+import com.alexandr5476.lifetracing.ui.components.displayText
 import com.alexandr5476.lifetracing.ui.components.periodHeading
 import com.alexandr5476.lifetracing.ui.components.readingFocus
+import com.alexandr5476.lifetracing.ui.components.recordedTime
 import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.spokenDuration
 import com.alexandr5476.lifetracing.ui.theme.spacing
@@ -484,7 +487,10 @@ internal fun historyRootDescription(
                 listOf(stringResource(sequenceStatusResource(root.status))) +
                     recordMetrics(root.activeDuration, root.pauseDuration, root.wallDuration).map { it.spoken() }
         }
-    return (listOf(record, root.title, timing) + facts + root.shortComment.orEmpty())
+    val highlight = (root as? CompletedActivityHistoryRoot)?.highlight?.displayText()
+    val additional =
+        root.recordedTime().additionalTime(spoken = true, includePauses = root is CompletedActivityHistoryRoot)
+    return (listOfNotNull(record, root.title, highlight, timing, additional) + facts + root.shortComment.orEmpty())
         .filter(String::isNotBlank)
         .joinToString(". ")
 }
@@ -502,7 +508,11 @@ internal fun ActivityDetail(
         ?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
     val range =
         HistoricalRange(detail.root.startedAt, detail.root.completedAt, detail.originalZoneId, detail.root.endZoneId)
-    RecordTiming(range, range.activityMetrics(detail.root.activeDuration, detail.pauses))
+    RecordTiming(
+        range,
+        range.activityMetrics(detail.root.activeDuration, detail.pauses),
+        between = { ActivitySections(detail.pauseDrafts(), range, editable = null) },
+    )
     detail.PauseComments()
     HistoryTrackingLabel(detail.root.timeTrackingMode, detail.root.timerTarget, MaterialTheme.typography.labelLarge)
     if (detail.fields.isNotEmpty()) {
@@ -641,6 +651,7 @@ internal fun ActivityHistoryMutationIssue.correctionMessage(): Int =
         ActivityHistoryMutationIssue.AMBIGUOUS_LOCAL_TIME -> R.string.manual_history_ambiguous_time
         ActivityHistoryMutationIssue.FUTURE_COMPLETION -> R.string.manual_history_future_completion
         ActivityHistoryMutationIssue.REVERSED_INTERVAL -> R.string.manual_history_reversed_interval
+        ActivityHistoryMutationIssue.INVALID_PAUSE -> R.string.pause_order_error
         ActivityHistoryMutationIssue.INVALID_NUMBER -> R.string.field_invalid_number
         ActivityHistoryMutationIssue.INVALID_CATEGORY -> R.string.manual_history_invalid_category
         ActivityHistoryMutationIssue.STALE -> R.string.history_changed_review

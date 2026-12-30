@@ -27,8 +27,10 @@ import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFactory
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldId
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotId
+import com.alexandr5476.lifetracing.domain.ActivityTemplateDraft
 import com.alexandr5476.lifetracing.domain.CategoryExecutionValue
 import com.alexandr5476.lifetracing.domain.ExpiredFinishTimerStartException
+import com.alexandr5476.lifetracing.domain.LiveActivityTimingEdit
 import com.alexandr5476.lifetracing.domain.NumberExecutionValue
 import com.alexandr5476.lifetracing.domain.PlanActionIdentity
 import com.alexandr5476.lifetracing.domain.PlanEntry
@@ -36,12 +38,17 @@ import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanHistoricalOverlapException
 import com.alexandr5476.lifetracing.domain.PlanTrackableKind
 import com.alexandr5476.lifetracing.domain.PlanningPrecision
+import com.alexandr5476.lifetracing.domain.RuntimeDeadlineFeedback
 import com.alexandr5476.lifetracing.domain.StaleLauncherTargetException
 import com.alexandr5476.lifetracing.domain.StalePlanActionException
 import com.alexandr5476.lifetracing.domain.TextExecutionValue
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.domain.TimerZeroBehavior
 import com.alexandr5476.lifetracing.domain.actionIdentity
+import com.alexandr5476.lifetracing.domain.editLiveTiming
+import com.alexandr5476.lifetracing.domain.localKey
+import com.alexandr5476.lifetracing.domain.toOneOffDraft
+import com.alexandr5476.lifetracing.domain.withRecordedPauses
 import java.time.Instant
 import java.time.ZoneId
 import java.util.ConcurrentModificationException
@@ -122,16 +129,11 @@ class ActivityCommandRepository internal constructor(
         expectedTemplateRevision: Long? = null,
         overlapApproved: Boolean = true,
         comment: String? = null,
+        saveAsTemplate: ActivityTemplateDraft? = null,
     ): ActivityExecution =
         transaction {
             val prepared =
-                prepare(
-                    source,
-                    createdAt,
-                    expectedTemplateRevision,
-                    staleOnUnavailableTemplate = expectedTemplateRevision != null,
-                    comment = comment,
-                )
+                prepareManual(source, createdAt, expectedTemplateRevision, comment, saveAsTemplate)
             require(prepared.snapshot.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING) {
                 "Timed history requires a timed Activity"
             }
@@ -158,16 +160,11 @@ class ActivityCommandRepository internal constructor(
         valueOverrides: List<ActivityEntryValueOverride> = emptyList(),
         expectedTemplateRevision: Long? = null,
         comment: String? = null,
+        saveAsTemplate: ActivityTemplateDraft? = null,
     ): ActivityExecution =
         transaction {
             val prepared =
-                prepare(
-                    source,
-                    createdAt,
-                    expectedTemplateRevision,
-                    staleOnUnavailableTemplate = expectedTemplateRevision != null,
-                    comment = comment,
-                )
+                prepareManual(source, createdAt, expectedTemplateRevision, comment, saveAsTemplate)
             require(prepared.snapshot.timeTrackingMode == TimeTrackingMode.NO_LIVE_TRACKING) {
                 "No-live history requires a NO_LIVE_TRACKING Activity"
             }
@@ -181,6 +178,24 @@ class ActivityCommandRepository internal constructor(
                 )
             persistManual(prepared, generated, valueOverrides, createdAt)
         }
+
+    private fun prepareManual(
+        source: ActivityEntrySource,
+        at: Instant,
+        revision: Long?,
+        comment: String?,
+        saveAsTemplate: ActivityTemplateDraft?,
+    ): PreparedSource {
+        if (saveAsTemplate == null) {
+            return prepare(source, at, revision, staleOnUnavailableTemplate = revision != null, comment = comment)
+        }
+        require(source is ActivityEntrySource.OneOff && revision == null && saveAsTemplate.name.isNotBlank())
+        require(saveAsTemplate.toOneOffDraft() == source.draft)
+        val authoring = TemplateAuthoringRepository(database, TemplateAuthoringIds.random())
+        val template = authoring.createActivityTemplate(saveAsTemplate, createdAt = at)
+        val prepared = prepare(ActivityEntrySource.Template(template.id), at, template.revision, comment = comment)
+        return prepared.bindCreatedFields(saveAsTemplate)
+    }
 
     fun startLiveFromPlan(
         expected: PlanActionIdentity,
@@ -221,7 +236,7 @@ class ActivityCommandRepository internal constructor(
                     eventZoneId,
                     expected.planEntryId,
                 )
-            persistSelectedPlanHistory(prepared, generated, valueOverrides, commandAt)
+            database.persistHistory(prepared, generated, valueOverrides, commandAt, selectedPlan = true)
         }
 
     fun addManualNoLiveFromPlan(
@@ -247,7 +262,7 @@ class ActivityCommandRepository internal constructor(
                     eventZoneId,
                     expected.planEntryId,
                 )
-            persistSelectedPlanHistory(prepared, generated, valueOverrides, commandAt)
+            database.persistHistory(prepared, generated, valueOverrides, commandAt, selectedPlan = true)
         }
 
     private fun prepareSelectedPlan(
@@ -273,34 +288,6 @@ class ActivityCommandRepository internal constructor(
             "Activity snapshot",
         )
         return PreparedSource(snapshot, plan = plan)
-    }
-
-    private fun persistSelectedPlanHistory(
-        prepared: PreparedSource,
-        generated: ActivityExecution,
-        valueOverrides: List<ActivityExecutionValueOverride>,
-        commandAt: Instant,
-    ): ActivityExecution {
-        val plan = requireNotNull(prepared.plan)
-        val execution = ActivityExecutionValuePolicy.apply(generated, prepared.snapshot, valueOverrides)
-        database.activityExecutionDao().insertAggregate(execution.toEntityAggregate())
-        if (database.planEntryDao().fulfillHistoricalActivity(
-                plan.id.value,
-                prepared.snapshot.id.value,
-                execution.id.value,
-                plan.updatedAt.toEpochMilli(),
-                requireNotNull(execution.completedAt).toEpochMilli(),
-                commandAt.toEpochMilli(),
-            ) != 1
-        ) {
-            throw StalePlanActionException()
-        }
-        plan.sourceActivityTemplateId?.let {
-            check(database.planEntryDao().touchActivitySource(it.value, commandAt.toEpochMilli()) == 1) {
-                "Plan Activity source Recent update failed"
-            }
-        }
-        return execution
     }
 
     /** Current one-off completion owns only its frozen execution graph and never acquires the live slot. */
@@ -400,34 +387,31 @@ class ActivityCommandRepository internal constructor(
         values: List<ActivityExecutionFieldValue>,
         at: Instant,
         pauseComment: String? = expected.pauses.singleOrNull { it.endedAt == null }?.comment,
-    ) = transaction {
-        val active = liveSessions.getActiveRuntimeLocked() as? ActiveActivityRuntime
-        if (active == null ||
-            active.execution != expected
-        ) {
-            throw ConcurrentModificationException("Active activity changed")
+        timing: LiveActivityTimingEdit? = null,
+    ): RuntimeDeadlineFeedback? =
+        transaction {
+            val active = liveSessions.getActiveRuntimeLocked() as? ActiveActivityRuntime
+            if (active?.execution != expected) throw ConcurrentModificationException("Active activity changed")
+            val change =
+                timing ?: LiveActivityTimingEdit(
+                    requireNotNull(expected.startedAt),
+                    expected.pauses.filter { it.endedAt == null }.associate { it.id to pauseComment },
+                )
+            val revised = expected.editLiveTiming(change, active.snapshot, at)
+            val saved =
+                database.writeActualDetails(
+                    snapshotFactory,
+                    ::pruneActivitySnapshot,
+                    expected,
+                    active.snapshot,
+                    shortComment,
+                    values,
+                    at,
+                    revised,
+                )
+            check(database.activeSessionDao().updateState(saved.status.name, saved.updatedAt.toEpochMilli()) == 1)
+            liveSessions.reconcileActiveSession(at).appliedEvents.singleOrNull()
         }
-        val pause = expected.pauses.singleOrNull { it.endedAt == null }
-        if (pause != null && pause.comment != pauseComment) {
-            check(
-                database.activityExecutionDao().updateOpenPauseComment(
-                    expected.id.value,
-                    pause.id.value,
-                    pauseComment,
-                ) ==
-                    1,
-            )
-        }
-        database.writeActualDetails(
-            snapshotFactory,
-            ::pruneActivitySnapshot,
-            active.execution,
-            active.snapshot,
-            shortComment,
-            values,
-            at,
-        )
-    }
 
     fun updateCompletedPlanDetails(
         id: ActivityExecutionId,
@@ -457,7 +441,9 @@ class ActivityCommandRepository internal constructor(
             correction.shortComment,
             correction.values,
             at,
+            current.withRecordedPauses(correction),
         )
+        Unit
     }
 
     fun correctHistory(
@@ -566,38 +552,8 @@ class ActivityCommandRepository internal constructor(
         generated: ActivityExecution,
         valueOverrides: List<ActivityEntryValueOverride>,
         commandAt: Instant,
-    ): ActivityExecution {
-        val execution =
-            ActivityExecutionValuePolicy.apply(
-                generated,
-                prepared.snapshot,
-                resolveValueOverrides(prepared, valueOverrides),
-            )
-        database.activityExecutionDao().insertAggregate(execution.toEntityAggregate())
-        prepared.plan?.let { plan ->
-            check(
-                database.planEntryDao().fulfillHistoricalActivity(
-                    plan.id.value,
-                    prepared.snapshot.id.value,
-                    execution.id.value,
-                    plan.updatedAt.toEpochMilli(),
-                    requireNotNull(execution.completedAt).toEpochMilli(),
-                    commandAt.toEpochMilli(),
-                ) == 1,
-            ) { "Plan changed before manual completion" }
-            plan.sourceActivityTemplateId?.let { sourceId ->
-                check(database.planEntryDao().touchActivitySource(sourceId.value, commandAt.toEpochMilli()) == 1) {
-                    "Plan source is missing user state"
-                }
-            }
-        }
-        prepared.directTemplateId?.let { templateId ->
-            check(database.libraryDao().touchActivity(templateId, commandAt.toEpochMilli()) == 1) {
-                "ActivityTemplate is missing user state"
-            }
-        }
-        return execution
-    }
+    ): ActivityExecution =
+        database.persistHistory(prepared, generated, resolveValueOverrides(prepared, valueOverrides), commandAt)
 
     private fun prepare(
         source: ActivityEntrySource,
@@ -640,7 +596,13 @@ class ActivityCommandRepository internal constructor(
                 PreparedSource(loadSnapshot(requireNotNull(plan.activitySnapshotId)), plan = plan)
             }
             is ActivityEntrySource.OneOff -> {
-                val built = snapshotFactory.fromOneOff(source.draft, createdAt)
+                val draft =
+                    if (comment == null) {
+                        source.draft
+                    } else {
+                        source.draft.copy(shortComment = comment.trim().ifEmpty { null })
+                    }
+                val built = snapshotFactory.fromOneOff(draft, createdAt)
                 database.activitySnapshotDao().insertAggregate(built.snapshot.toEntityAggregate())
                 PreparedSource(
                     built.snapshot,
@@ -748,6 +710,40 @@ internal fun resolveDirectTemplateValueOverrides(
         )
     }
 
+private fun LifeTracingDatabase.persistHistory(
+    prepared: PreparedSource,
+    generated: ActivityExecution,
+    valueOverrides: List<ActivityExecutionValueOverride>,
+    commandAt: Instant,
+    selectedPlan: Boolean = false,
+): ActivityExecution {
+    val execution = ActivityExecutionValuePolicy.apply(generated, prepared.snapshot, valueOverrides)
+    activityExecutionDao().insertAggregate(execution.toEntityAggregate())
+    val at = commandAt.toEpochMilli()
+    val plan = prepared.plan
+    if (selectedPlan) checkNotNull(plan)
+    if (plan != null) {
+        val changed =
+            planEntryDao().fulfillHistoricalActivity(
+                plan.id.value,
+                prepared.snapshot.id.value,
+                execution.id.value,
+                plan.updatedAt.toEpochMilli(),
+                requireNotNull(execution.completedAt).toEpochMilli(),
+                at,
+            )
+        if (selectedPlan && changed != 1) throw StalePlanActionException()
+        check(changed == 1) { "Plan changed before manual completion" }
+        plan.sourceActivityTemplateId?.let {
+            check(planEntryDao().touchActivitySource(it.value, at) == 1) { "Plan source is missing user state" }
+        }
+    }
+    prepared.directTemplateId?.let {
+        check(libraryDao().touchActivity(it, at) == 1) { "ActivityTemplate is missing user state" }
+    }
+    return execution
+}
+
 private fun LifeTracingDatabase.writeActualDetails(
     snapshotFactory: ActivitySnapshotFactory,
     pruneActivitySnapshot: (ActivitySnapshotId) -> Unit,
@@ -756,9 +752,10 @@ private fun LifeTracingDatabase.writeActualDetails(
     shortComment: String?,
     values: List<ActivityExecutionFieldValue>,
     at: Instant,
-) {
+    timed: ActivityExecution,
+): ActivityExecution {
     val editedAt = maxOf(Instant.ofEpochMilli(at.toEpochMilli()), current.updatedAt.plusMillis(1))
-    var edited = current.copy(values = values, updatedAt = editedAt)
+    var edited = timed.copy(values = values, updatedAt = editedAt)
     ActivityExecutionValidator.requireValid(edited, snapshot)
     if (shortComment != snapshot.shortComment) {
         val frozen = requireNotNull(activitySnapshotDao().getAggregate(snapshot.id.value)).toDomain()
@@ -775,6 +772,7 @@ private fun LifeTracingDatabase.writeActualDetails(
         edited.toEntityAggregate(),
     )
     if (edited.snapshotId != current.snapshotId) pruneActivitySnapshot(current.snapshotId)
+    return edited
 }
 
 private fun LifeTracingDatabase.saveLiveReplacement(
@@ -799,11 +797,31 @@ private data class PreparedSource(
     val oneOffOptionIds: Map<String, ActivitySnapshotCategoryOptionId> = emptyMap(),
 )
 
+/** A just-created definition retains its field and option positions inside this transaction. */
+private fun PreparedSource.bindCreatedFields(draft: ActivityTemplateDraft): PreparedSource {
+    val fields = mutableMapOf<String, ActivitySnapshotFieldId>()
+    val options = mutableMapOf<String, ActivitySnapshotCategoryOptionId>()
+    val targets = snapshot.fields.associateBy { it.position }
+    require(targets.size == draft.fields.size)
+    for (field in draft.fields) {
+        val recorded = targets.getValue(field.position)
+        require(recorded.type == field.type)
+        require(fields.put(field.identity.localKey(), recorded.id) == null)
+        val choices = recorded.categoryOptions.associateBy { it.position }
+        require(choices.size == field.categoryOptions.size)
+        for (option in field.categoryOptions) {
+            val target = choices.getValue(option.position)
+            require(options.put(option.identity.localKey(), target.id) == null)
+        }
+    }
+    return copy(oneOffFieldIds = fields, oneOffOptionIds = options)
+}
+
 private fun resolveValueOverrides(
     prepared: PreparedSource,
     overrides: List<ActivityEntryValueOverride>,
 ): List<ActivityExecutionValueOverride> {
-    if (prepared.directTemplateId != null) {
+    if (prepared.directTemplateId != null && prepared.oneOffFieldIds.isEmpty()) {
         return resolveDirectTemplateValueOverrides(prepared.snapshot, overrides)
     }
     return overrides.map { override ->

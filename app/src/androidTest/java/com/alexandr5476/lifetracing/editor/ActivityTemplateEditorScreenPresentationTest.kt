@@ -35,6 +35,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -513,6 +514,26 @@ class ActivityTemplateEditorScreenPresentationTest {
     }
 
     @Test
+    fun selectingCategoryForHistoryLeavesNumericQuickEntryAlone() {
+        val number =
+            ActivityFieldDraft(DraftIdentity.New("one"), 0, "Same", CustomFieldType.NUMBER, isMainValue = true)
+        val route = ActivityFieldDraft(DraftIdentity.New("two"), 1, "Same", CustomFieldType.CATEGORY)
+        val controller = controller(fieldsDraft(number, route))
+        presentFields(controller)
+        composeTestRule.onNodeWithTag("activity-history-field").revealInViewport().performClick()
+        composeTestRule.onNodeWithText(fieldContext(route, 2)).performClick()
+        val changed = requireNotNull(controller.state.value.readyDraft())
+        assertEquals(route.identity, changed.historyField)
+        assertEquals(listOf(number, route), changed.fields)
+        composeTestRule.onNodeWithTag("activity-history-field").revealInViewport().performClick()
+        val automatic = hasText(text(R.string.activity_editor_main_value)) and hasAnyAncestor(isPopup())
+        composeTestRule.onNode(automatic).performClick()
+        val reset = requireNotNull(controller.state.value.readyDraft())
+        assertEquals(null, reset.historyField)
+        controller.close()
+    }
+
+    @Test
     fun duplicateFieldControlsAndMainValueDispatchToStableIdentities() {
         val first = ActivityFieldDraft(DraftIdentity.New("one"), 0, "Same", CustomFieldType.NUMBER)
         val second = first.copy(identity = DraftIdentity.New("two"), position = 1)
@@ -641,7 +662,8 @@ class ActivityTemplateEditorScreenPresentationTest {
         composeTestRule.waitUntil {
             composeTestRule.onAllNodes(hasContentDescription(description)).fetchSemanticsNodes().size == 1
         }
-        val options = controller.state.value.readyDraft()!!.fields.single().categoryOptions
+        val renamedDraft = requireNotNull(controller.state.value.readyDraft())
+        val options = renamedDraft.fields.single().categoryOptions
         assertEquals(listOf(first, second.copy(label = "Renamed")), options)
         control(R.string.activity_editor_make_default, renamed).revealInViewport().performClick()
         control(R.string.activity_editor_remove, firstContext).revealInViewport().performClick()

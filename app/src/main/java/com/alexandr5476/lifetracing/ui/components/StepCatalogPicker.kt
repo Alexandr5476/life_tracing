@@ -74,7 +74,10 @@ internal fun StepCatalogPicker(
                         itemsIndexed(folders, key = { _, c -> "folder-${c.id.value}" }) { index, child ->
                             PickerFolder(child, index, enabled) { controls.onFolder(it.id) }
                         }
-                        itemsIndexed(section.rows, key = { _, item -> "choice-${item.id.value}" }) { index, item ->
+                        itemsIndexed(
+                            section.rows,
+                            key = { _, item -> "${section.title}-${item.kind}-${item.id.value}" },
+                        ) { index, item ->
                             if (index > 0) HorizontalDivider()
                             val position = positions.getValue(item.id)
                             PickerTitle(

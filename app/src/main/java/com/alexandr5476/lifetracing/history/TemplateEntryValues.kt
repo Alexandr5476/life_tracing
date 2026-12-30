@@ -1,10 +1,10 @@
 package com.alexandr5476.lifetracing.history
 
+import com.alexandr5476.lifetracing.domain.ActivityEntryDefinition
 import com.alexandr5476.lifetracing.domain.ActivityEntryFieldReference
 import com.alexandr5476.lifetracing.domain.ActivityEntryOptionReference
 import com.alexandr5476.lifetracing.domain.ActivityEntryValue
 import com.alexandr5476.lifetracing.domain.ActivityEntryValueOverride
-import com.alexandr5476.lifetracing.domain.ActivityTemplate
 import com.alexandr5476.lifetracing.domain.ActivityTemplateFieldId
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
@@ -23,7 +23,7 @@ internal sealed interface TemplateEntryValues {
     ) : TemplateEntryValues
 }
 
-internal fun ActivityTemplate.initialEntryValues(): Map<ActivityTemplateFieldId, ManualEntryFieldDraft> =
+internal fun ActivityEntryDefinition.initialEntryValues(): Map<ActivityTemplateFieldId, ManualEntryFieldDraft> =
     fields.filter { it.deletedAt == null }.associate { field ->
         field.id to
             ManualEntryFieldDraft(
@@ -56,7 +56,7 @@ internal fun ManualEntryFieldDraft.proposedNumber(displayPrecision: Int?): Long?
     }
 
 @Suppress("ReturnCount")
-internal fun ActivityTemplate.proposeEntryValues(
+internal fun ActivityEntryDefinition.proposeEntryValues(
     drafts: Map<ActivityTemplateFieldId, ManualEntryFieldDraft>,
 ): TemplateEntryValues {
     val values = mutableListOf<ActivityEntryValueOverride>()
@@ -77,11 +77,23 @@ internal fun ActivityTemplate.proposeEntryValues(
                         draft.selectedOptionId?.takeIf { id ->
                             field.categoryOptions.any { it.id == id && !it.isArchived }
                         } ?: return TemplateEntryValues.Invalid(TemplateEntryValueIssue.INVALID_CATEGORY, field.id)
-                    ActivityEntryValue.Category(ActivityEntryOptionReference.Template(selected))
+                    val option =
+                        if (id == null) {
+                            ActivityEntryOptionReference.OneOff(selected.value)
+                        } else {
+                            ActivityEntryOptionReference.Template(selected)
+                        }
+                    ActivityEntryValue.Category(option)
                 }
                 else -> ActivityEntryValue.Text(draft.text)
             }
-        values += ActivityEntryValueOverride(ActivityEntryFieldReference.Template(field.id), value)
+        val reference =
+            if (id == null) {
+                ActivityEntryFieldReference.OneOff(field.id.value)
+            } else {
+                ActivityEntryFieldReference.Template(field.id)
+            }
+        values += ActivityEntryValueOverride(reference, value)
     }
     return TemplateEntryValues.Valid(values)
 }

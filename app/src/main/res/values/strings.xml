@@ -1020,4 +1020,18 @@
     <string name="catalog_placement">%1$s, %2$s, item %3$d</string>
     <string name="period_show">Show %1$s</string>
     <string name="plan_go_today">Go to today</string>
+    <string name="pause_begin_label">Start of pause %1$d</string>
+    <string name="pause_end_label">End of pause %1$d</string>
+    <string name="pause_comment_label">Comment on pause %1$d</string>
+    <string name="pause_order_error">Keep pauses in order, within the activity and without overlap.</string>
+    <string name="segment_active">%1$s of activity</string>
+    <string name="segment_paused">%1$s paused</string>
+    <string name="live_start_invalid">Choose a start no later than now and before the first pause.</string>
+    <string name="live_pause_cutoff">The timer would finish before a recorded pause. Choose a later start.</string>
+    <string name="live_start_label">Start · %1$s</string>
+    <string name="sequence_finish_all">Finish sequence</string>
+    <string name="activity_editor_history_choice">Show in history · %1$s</string>
+    <string name="record_highlight">%1$s · %2$s</string>
+    <string name="record_pauses">Pauses %1$s</string>
+    <string name="record_offset_spoken">UTC offset change %1$s</string>
 </resources>

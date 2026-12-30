@@ -105,19 +105,32 @@ internal data class PickerSection(
     val folders: List<Folder> = emptyList(),
 )
 
+private fun CatalogPage.membership(rows: List<LibraryTrackable>): CatalogMembership {
+    val pinned = rows.filter { it.pinnedRank != null }.sortedBy { it.pinnedRank }
+    val recent =
+        items
+            .filter { it.recentRank != null }
+            .sortedBy { it.recentRank }
+            .map(TemplateChoice::asTrackable)
+    return CatalogMembership(pinned, recent)
+}
+
 internal fun CatalogPage.pickerSections(location: CatalogLocation): List<PickerSection> =
     buildList {
         val rows = items.map(TemplateChoice::asTrackable)
         if (location.searching) {
             if (rows.isNotEmpty()) add(PickerSection(R.string.library_search_results, rows = rows))
         } else {
-            val order = PinnedOrder(rows.filter { it.pinnedRank != null })
-            if (location.atRoot && order.visible.isNotEmpty()) {
-                add(PickerSection(R.string.library_pinned, rows = order.visible))
+            val catalog = membership(rows)
+            if (location.atRoot && catalog.pins.visible.isNotEmpty()) {
+                add(PickerSection(R.string.library_pinned, rows = catalog.pins.visible))
+            }
+            if (location.atRoot && catalog.recent.isNotEmpty()) {
+                add(PickerSection(R.string.launcher_recent, rows = catalog.recent))
             }
             val folder = location.folderId
             if (folders.isNotEmpty()) add(PickerSection(R.string.library_folders, folder?.value, folders = folders))
-            val remaining = rows.catalogItems(folder, order)
+            val remaining = catalog.remaining(rows, folder)
             if (remaining.isNotEmpty()) {
                 val title = if (location.atRoot) R.string.library_all else R.string.catalog_contents
                 add(PickerSection(title, folder?.value, remaining))

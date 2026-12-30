@@ -38,7 +38,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.alexandr5476.lifetracing.R
-import com.alexandr5476.lifetracing.domain.ActivityTemplate
+import com.alexandr5476.lifetracing.domain.ActivityEntryDefinition
 import com.alexandr5476.lifetracing.domain.ActivityTemplateField
 import com.alexandr5476.lifetracing.domain.CatalogLocation
 import com.alexandr5476.lifetracing.domain.CatalogPage
@@ -49,6 +49,7 @@ import com.alexandr5476.lifetracing.ui.components.CatalogTap
 import com.alexandr5476.lifetracing.ui.components.DisclosureHeading
 import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
+import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.OffsetChoices
@@ -168,10 +169,10 @@ private fun EntrySurface(
     EntryRecoveryFocus(state, recovery, sourceRecovery)
     val scroll = rememberScrollState()
     val source = (state.selected as? ManualEntryLoad.Content)?.value
-    var previous by remember { mutableStateOf(source?.id) }
-    LaunchedEffect(source?.id) {
-        if (source != null && source.id != previous) scroll.scrollTo(0)
-        previous = source?.id
+    var previous by remember { mutableStateOf(source) }
+    LaunchedEffect(source) {
+        if (source != null && source !== previous) scroll.scrollTo(0)
+        previous = source
     }
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(
@@ -305,6 +306,7 @@ private fun Catalog(
             enabled = active,
         ),
         status = {
+            CreateManualActivity(active, collapse)
             CatalogStatus(state, enabled, paged, page.empty)
         },
     ) { item, label ->
@@ -385,7 +387,7 @@ private fun CatalogStatus(
 
 @Composable
 private fun EntryForm(
-    template: ActivityTemplate,
+    template: ActivityEntryDefinition,
     state: ManualActivityEntryState,
     enabled: Boolean,
     recovery: FocusRequester,
@@ -402,6 +404,14 @@ private fun EntryForm(
     }
     state.completedAmbiguity?.let { AmbiguityChoices(it, false, enabled) }
     val invalid = state.command as? ManualEntryCommand.Invalid
+    val change = LocalManualEntryAdmission.current.input(ManualActivityEntryAction::EditComment)
+    LifeTracingOutlinedTextField(
+        state.comment,
+        { change(it) },
+        manualEntryInputTarget(enabled).fillMaxWidth().testTag("manual-history-comment"),
+        label = stringResource(R.string.live_comment),
+        enabled = enabled,
+    )
     template.fields.filter { it.deletedAt == null }.forEach { field ->
         key(field.id) {
             Field(
@@ -437,7 +447,7 @@ private fun TimeInput(
         value,
         { input(it) },
         enabled = enabled,
-        minutePrecision = true,
+        zone = LocalManualEntryAdmission.current.zone,
         modifier =
             manualEntryInputTarget(enabled)
                 .fillMaxWidth()

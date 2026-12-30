@@ -29,6 +29,7 @@ internal fun RecordTiming(
     range: HistoricalRange,
     metrics: List<RecordMetric>,
     modifier: Modifier = Modifier,
+    between: @Composable () -> Unit = {},
     editor: (@Composable (RecordBoundary, String) -> Unit)? = null,
 ) {
     Column(
@@ -36,6 +37,7 @@ internal fun RecordTiming(
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
     ) {
         range.first?.let { RecordMoment(RecordBoundary.STARTED, range, it, editor) }
+        between()
         RecordMoment(RecordBoundary.COMPLETED, range, range.last, editor)
         if (!range.splitZones) {
             val zone = stringResource(R.string.record_time_zone, range.last.zone.id)
@@ -47,7 +49,7 @@ internal fun RecordTiming(
         }
         for (metric in metrics) {
             val style =
-                if (metric.label == R.string.history_active_duration) {
+                if (metric.label != R.string.history_wall_duration) {
                     MaterialTheme.typography.titleMedium
                 } else {
                     MaterialTheme.typography.bodyMedium

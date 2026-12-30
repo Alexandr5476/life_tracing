@@ -217,6 +217,7 @@ activity_template_user_state
 activity_template_id TEXT PRIMARY KEY
 pinned_rank INTEGER NULL
 last_used_at_ms INTEGER NULL
+history_field_id TEXT NULL
 ```
 
 Indexes:
@@ -3168,3 +3169,7 @@ ownership is inferred from labels, statistics series, timestamps or the current 
 Add `plan_activity_replacements` without changing existing executions or plans. One row per explicitly reassigned fulfilled Activity links its execution ID, Plan ID and current replacement snapshot ID. Require an exact match when permitting the differing configuration of an already fulfilled Plan. Other checks still require the original Plan type, fulfilled execution, timestamp, completed standalone state and reverse link. Update this row atomically with a subsequent reassignment or replacement of its short comment. A live execution can never rely on this row. Normal deletion is soft and preserves the linkage.
 
 Update the execution snapshot and series in place in the same transaction as field values, removal of old supplemental field links and the successful use of the selected template. Preserve the existing immutable Plan snapshot. Reuse the same identifier for the execution, with no pause rewrites or synthetic completion. Changing a field or comment alone never establishes authorization for another source. No migration infers replacement from different names.
+
+### Room v18 · History field selection
+
+Add nullable TEXT column `history_field_id` to `activity_template_user_state`. Existing rows use NULL and display the actual main value from the recorded snapshot when present. A choice identifies one active source field belonging to the same template. Validate ownership on save and clear the setting when the field is removed. Project the execution value through its snapshot field and optional category label. A missing fact stays missing. Do not rewrite execution snapshots, numeric quick input or statistics to change this preference.

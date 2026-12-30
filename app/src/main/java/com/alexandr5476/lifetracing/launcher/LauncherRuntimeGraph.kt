@@ -27,7 +27,7 @@ internal fun LifeTracingRepositories.createLauncherController(
         readPinned = { withContext(Dispatchers.IO) { library.getPinned() } },
         searchLibrary = { query -> withContext(Dispatchers.IO) { library.search(query) } },
         browseLibrary = { folder ->
-            withContext(Dispatchers.IO) { folder?.let(library::getFolderContents) ?: library.getRoot().contents }
+            withContext(Dispatchers.IO) { library.getFolderContents(folder) }
         },
         readTarget = { id -> withContext(Dispatchers.IO) { library.getLaunchTarget(id) } },
         reorderPinned = { ids -> withContext(Dispatchers.IO) { library.reorderPinned(ids) } },
