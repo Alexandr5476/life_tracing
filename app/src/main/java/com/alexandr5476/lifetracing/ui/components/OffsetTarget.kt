@@ -65,12 +65,11 @@ internal fun OffsetChoices(
 internal fun TimeEntryContext(
     zone: ZoneId,
     timerTarget: Duration? = null,
-    zoneModifier: Modifier = Modifier,
 ) {
     val zoneText = stringResource(R.string.record_time_zone, zone.id)
     val style = MaterialTheme.typography.labelLarge
     FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium)) {
-        Text(zoneText, zoneModifier, style = style.readableWords(zoneText))
+        Text(zoneText, style = style.readableWords(zoneText))
         TimerTarget(timerTarget, style)
     }
 }

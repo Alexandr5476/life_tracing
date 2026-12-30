@@ -412,7 +412,6 @@
     <string name="expanded_sequence_target_stale">Этот шаг изменился. Текущее выполнение не затронуто.</string>
     <string name="expanded_sequence_coordination_failed">Команда сохранена, но требуется восстановить координацию выполнения.</string>
     <string name="manual_history_title">Добавить запись</string>
-    <string name="manual_history_choose_activity">Выберите дело</string>
     <string name="manual_history_loading">Загрузка дел…</string>
     <string name="manual_history_load_more">Загрузить ещё</string>
     <string name="manual_history_template_loading">Загрузка дела…</string>

@@ -390,7 +390,7 @@ private fun EntryForm(
     enabled: Boolean,
     recovery: FocusRequester,
 ) {
-    TimeEntryContext(state.entryZoneId, template.timerTarget, Modifier.testTag("manual-history-zone"))
+    TimeEntryContext(state.entryZoneId, template.timerTarget)
     if (template.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING) {
         TimeInput(R.string.manual_history_started, state.startedText, state.startedIssue, enabled, "started") {
             ManualActivityEntryAction.EditStarted(it)

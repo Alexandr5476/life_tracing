@@ -12,7 +12,6 @@
     <string name="history_step_pause_preview">Сохранить %1$s как паузу. Время следующих шагов останется прежним.</string>
     <string name="history_step_close_preview">Следующие шаги и конец последовательности сдвинутся раньше на %1$s.</string>
     <string name="history_step_no_results">Подходящих дел нет</string>
-    <string name="history_step_previous">Предыдущая страница</string>
     <string name="history_step_overlap">Некоторые интервалы пересекаются. Общее время учитывается один раз.</string>
     <string name="history_action_save">Сохранить</string>
     <string name="history_step_instant_delete_preview">Удалить шаг. Время последовательности сохранится.</string>

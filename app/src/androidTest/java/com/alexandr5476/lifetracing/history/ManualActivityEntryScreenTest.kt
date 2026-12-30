@@ -291,9 +291,9 @@ class ManualActivityEntryScreenTest {
         for (mode in PrimaryWorkflowAppearance.entries) {
             compose.runOnIdle { appearance.value = mode }
             val resources = mode.resourcesContext(ApplicationProvider.getApplicationContext<Context>())
-            compose.onNodeWithTag("manual-history-zone").assertTextFullyVisible()
             val labels =
                 listOf(
+                    resources.getString(R.string.record_time_zone, zone.id),
                     resources.getString(R.string.manual_history_ambiguous_time),
                     resources.getString(R.string.manual_history_first_occurrence, "UTC-04:00"),
                     resources.getString(R.string.manual_history_second_occurrence, "UTC-05:00"),

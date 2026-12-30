@@ -412,7 +412,6 @@
     <string name="expanded_sequence_target_stale">That step changed. The current sequence was not modified.</string>
     <string name="expanded_sequence_coordination_failed">The command was saved, but runtime coordination needs recovery.</string>
     <string name="manual_history_title">Add completed activity</string>
-    <string name="manual_history_choose_activity">Choose an activity</string>
     <string name="manual_history_loading">Loading activities…</string>
     <string name="manual_history_load_more">Load more</string>
     <string name="manual_history_template_loading">Loading activity…</string>
