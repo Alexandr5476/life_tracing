@@ -160,10 +160,10 @@ internal fun SequenceTemplateEditorScreen(
         )
     val title =
         stringResource(
-            if (controller.target is SequenceTemplateEditorTarget.New) {
-                R.string.sequence_editor_new_context
-            } else {
-                R.string.sequence_editor_existing_context
+            when {
+                state.manipulation != null -> R.string.sequence_manipulation_mode
+                controller.target is SequenceTemplateEditorTarget.New -> R.string.sequence_editor_new_context
+                else -> R.string.sequence_editor_existing_context
             },
         )
     // Disclosure survives canonical publication; callback authority still ends with its load generation.
@@ -298,7 +298,7 @@ private fun SequenceEditorForm(
         }
     }
     val choices = state.stepSources
-    val rows = remember(draft.nodes) { draft.sequenceEditorRows() }
+    val rows = remember(draft.nodes, manipulating) { draft.sequenceEditorRows(includeAdd = !manipulating) }
     val nodeContexts = sequenceManipulationContexts(draft, choices, state.sourceStatuses)
     val currentNodeContexts = rememberUpdatedState(nodeContexts)
     LaunchedEffect(rows) {
@@ -390,69 +390,72 @@ private fun SequenceEditorForm(
                     }
                 }
             }
-            item {
-                key(formActions) {
-                    if (creation != null) {
-                        SaveToLibrarySwitch(creation.saveToLibrary, formEditable) { creation.saveToLibrary = it }
-                    }
-                    LifeTracingOutlinedTextField(
-                        value = draft.name,
-                        onValueChange = { name -> formActions.update { it.copy(name = name) } },
-                        modifier =
-                            editorInputFocusTarget()
-                                .testTag("sequence-editor-name")
-                                .then(if (recoveryPending) Modifier else Modifier.focusRequester(focus.landing))
-                                .fillMaxWidth(),
-                        label = stringResource(R.string.sequence_editor_name),
-                        enabled = formEditable,
-                    )
-                    LifeTracingOutlinedTextField(
-                        value = draft.shortComment.orEmpty(),
-                        onValueChange = { value ->
-                            formActions.update { it.copy(shortComment = value.ifBlank { null }) }
-                        },
-                        modifier = editorInputFocusTarget().fillMaxWidth(),
-                        label = stringResource(R.string.sequence_editor_short_comment),
-                        enabled = formEditable,
-                    )
-                }
-            }
-            item {
-                key(formActions) {
-                    val expanded =
-                        stringResource(
-                            if (settingsExpanded.value) {
-                                R.string.sequence_editor_expanded
-                            } else {
-                                R.string.sequence_editor_collapsed
-                            },
-                        )
-                    LifeTracingSecondaryButton(
-                        onClick = {
-                            formActions.invoke {
-                                settingsActions.attached = false
-                                focus.observeLogicalTargets()
-                                settingsPresentation++
-                                settingsExpanded.value = !settingsExpanded.value
-                            }
-                        },
-                        modifier = editorFocusTarget().semantics { stateDescription = expanded },
-                        enabled = formEditable,
-                    ) { Text(stringResource(R.string.sequence_editor_settings)) }
-                }
-            }
-            if (settingsExpanded.value) {
+            // Structure mode owns only steps. Keep invalid inputs reachable when they block Apply.
+            if (!manipulating || state.hasInvalidInput(draft)) {
                 item {
-                    key(settingsActions) {
-                        CompositionLocalProvider(
-                            LocalSequenceEditorActions provides settingsActions,
-                            LocalEditorTargetExists provides { settingsActions.attached && settingsExpanded.value },
-                        ) { SequenceSettings(draft, state, controller, formEditable) }
+                    key(formActions) {
+                        if (creation != null) {
+                            SaveToLibrarySwitch(creation.saveToLibrary, formEditable) { creation.saveToLibrary = it }
+                        }
+                        LifeTracingOutlinedTextField(
+                            value = draft.name,
+                            onValueChange = { name -> formActions.update { it.copy(name = name) } },
+                            modifier =
+                                editorInputFocusTarget()
+                                    .testTag("sequence-editor-name")
+                                    .then(if (recoveryPending) Modifier else Modifier.focusRequester(focus.landing))
+                                    .fillMaxWidth(),
+                            label = stringResource(R.string.sequence_editor_name),
+                            enabled = formEditable,
+                        )
+                        LifeTracingOutlinedTextField(
+                            value = draft.shortComment.orEmpty(),
+                            onValueChange = { value ->
+                                formActions.update { it.copy(shortComment = value.ifBlank { null }) }
+                            },
+                            modifier = editorInputFocusTarget().fillMaxWidth(),
+                            label = stringResource(R.string.sequence_editor_short_comment),
+                            enabled = formEditable,
+                        )
                     }
                 }
+                item {
+                    key(formActions) {
+                        val expanded =
+                            stringResource(
+                                if (settingsExpanded.value) {
+                                    R.string.sequence_editor_expanded
+                                } else {
+                                    R.string.sequence_editor_collapsed
+                                },
+                            )
+                        LifeTracingSecondaryButton(
+                            onClick = {
+                                formActions.invoke {
+                                    settingsActions.attached = false
+                                    focus.observeLogicalTargets()
+                                    settingsPresentation++
+                                    settingsExpanded.value = !settingsExpanded.value
+                                }
+                            },
+                            modifier = editorFocusTarget().semantics { stateDescription = expanded },
+                            enabled = formEditable,
+                        ) { Text(stringResource(R.string.sequence_editor_settings)) }
+                    }
+                }
+                if (settingsExpanded.value) {
+                    item {
+                        key(settingsActions) {
+                            CompositionLocalProvider(
+                                LocalSequenceEditorActions provides settingsActions,
+                                LocalEditorTargetExists provides { settingsActions.attached && settingsExpanded.value },
+                            ) { SequenceSettings(draft, state, controller, formEditable) }
+                        }
+                    }
+                }
+                item { key(formActions) { SequenceFields(draft, controller, formActions, formEditable) } }
+                item { SectionHeading(stringResource(R.string.sequence_editor_steps)) }
             }
-            item { key(formActions) { SequenceFields(draft, controller, formActions, formEditable) } }
-            item { Text(stringResource(R.string.sequence_editor_steps), style = MaterialTheme.typography.titleMedium) }
             items(rows, key = SequenceEditorRow::key) { row ->
                 val identity =
                     when (row) {
@@ -469,7 +472,7 @@ private fun SequenceEditorForm(
                             is SequenceEditorRow.Step ->
                                 StepCard(
                                     row.step,
-                                    nodeContexts.getValue(row.step.identity),
+                                    nodeContexts.getValue(row.step.identity).label.spoken,
                                     expandedSteps,
                                     state,
                                     controller,
@@ -484,7 +487,7 @@ private fun SequenceEditorForm(
                             is SequenceEditorRow.RepeatHeader ->
                                 RepeatHeader(
                                     row.repeat,
-                                    nodeContexts.getValue(row.repeat.identity),
+                                    nodeContexts.getValue(row.repeat.identity).label.spoken,
                                     state,
                                     controller,
                                     editable,
@@ -496,7 +499,7 @@ private fun SequenceEditorForm(
                                 key(formActions, formEditable) {
                                     AddStepAction(
                                         row.repeat.repeatCount,
-                                        nodeContexts.getValue(row.repeat.identity),
+                                        nodeContexts.getValue(row.repeat.identity).label.spoken,
                                         formEditable,
                                     ) {
                                         formActions.invoke {
@@ -511,10 +514,24 @@ private fun SequenceEditorForm(
             }
             item(key = topEnd.key) {
                 SequenceDropTarget(topEnd, dropState) {
-                    key(formActions, formEditable) {
-                        AddTopLevel(draft, controller, formEditable) {
-                            formActions.invoke {
-                                beginLocal(null)
+                    if (manipulating) {
+                        // The last item can be a Repeat. Keep a full-size drop target outside that container.
+                        Box(
+                            Modifier.fillMaxWidth().heightIn(min = LocalMinimumInteractiveComponentSize.current),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                stringResource(R.string.sequence_manipulation_end),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        key(formActions, formEditable) {
+                            AddTopLevel(draft, controller, formEditable) {
+                                formActions.invoke {
+                                    beginLocal(null)
+                                }
                             }
                         }
                     }
@@ -576,7 +593,7 @@ private fun SequenceEditorForm(
                             SequenceSaveFailure(state, controller)
                             StepCard(
                                 row.step,
-                                nodeContexts.getValue(row.step.identity),
+                                nodeContexts.getValue(row.step.identity).label.spoken,
                                 expandedSteps,
                                 state,
                                 controller,
@@ -612,9 +629,8 @@ private fun SequenceEditorForm(
     pickerOffer?.let { offer ->
         if (visible && formEditable && controller.ownsStepInsertion(offer)) {
             key(offer) {
-                SequenceAddStepPicker(offer, state, controller, nodeContexts[offer.parent]) {
-                    pickerOffer =
-                        null
+                SequenceAddStepPicker(offer, state, controller, nodeContexts[offer.parent]?.label) {
+                    pickerOffer = null
                 }
             }
         } else {
@@ -1580,14 +1596,14 @@ private sealed interface SequenceEditorRow {
     }
 }
 
-private fun SequenceTemplateDraft.sequenceEditorRows(): List<SequenceEditorRow> =
+private fun SequenceTemplateDraft.sequenceEditorRows(includeAdd: Boolean): List<SequenceEditorRow> =
     buildList {
         nodes.forEach { node ->
             when (node) {
                 is SequenceNodeDraft.Step -> add(SequenceEditorRow.Step(node.value, null))
                 is SequenceNodeDraft.Repeat -> {
                     add(SequenceEditorRow.RepeatHeader(node.value))
-                    add(SequenceEditorRow.RepeatAdd(node.value))
+                    if (includeAdd) add(SequenceEditorRow.RepeatAdd(node.value))
                     node.value.children.forEach {
                         add(SequenceEditorRow.Step(it, node.identity, node.value.repeatCount))
                     }
@@ -1875,13 +1891,6 @@ private fun SequenceTemplateDraft.addRepeatStep(
             it.children + ActivityStepDraft(identity, it.children.size, activity),
     )
 }
-
-internal fun sequenceFieldTypeLabel(type: CustomFieldType) =
-    when (type) {
-        CustomFieldType.NUMBER -> R.string.activity_editor_number
-        CustomFieldType.CATEGORY -> R.string.activity_editor_category
-        CustomFieldType.TEXT -> R.string.activity_editor_text
-    }
 
 private fun timeTrackingModeLabel(mode: TimeTrackingMode) =
     when (mode) {

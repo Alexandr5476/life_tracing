@@ -19,4 +19,21 @@ class CheckboxPresetTest {
         assertNull(field.copy(defaultCategoryOption = null).defaultCategoryOption)
         assertNotEquals(no.identity, newCheckboxField(3, "Да", "Нет").categoryOptions.last().identity)
     }
+
+    @Test
+    fun defaultActionsReferToTheOptionsAndSelectionFromWhichTheyWereIssued() {
+        val field = newCheckboxField(0, "Yes", "No")
+        val items = field.categoryOptions
+        val (yes, no) = items
+        val options = CategoryOptions(items, no.identity, { it.identity }, { it.label })
+
+        assertEquals(yes.identity, options.selection(yes, no.identity, items))
+        assertNull(options.selection(null, no.identity, items))
+        assertEquals(yes.identity, options.selection(null, yes.identity, items))
+        assertNull(options.selection(yes, null, items))
+        val renamed = listOf(yes.copy(label = "Other"), no)
+        assertEquals(no.identity, options.selection(yes, no.identity, renamed))
+        val foreign = newCheckboxField(1, "Yes", "No").categoryOptions.first()
+        assertEquals(no.identity, options.selection(foreign, no.identity, items))
+    }
 }

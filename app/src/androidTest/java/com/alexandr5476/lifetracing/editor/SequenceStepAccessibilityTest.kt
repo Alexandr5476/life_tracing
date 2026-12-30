@@ -660,7 +660,7 @@ class SequenceStepAccessibilityTest {
         input(R.string.activity_editor_precision, fieldContext(step, 1)).performTextReplacement("2")
         compose.runOnIdle { bDefault(AnnotatedString("-1.25")) }
         assertEquals(-1250L, configuration(controller, step).fields[1].defaultNumberScaled)
-        activate(control(R.string.sequence_editor_remove, fieldContext(step, 0)))
+        activate(control(R.string.activity_editor_remove, fieldContext(step, 0)))
         compose.runOnIdle { staleA(AnnotatedString("0")) }
         assertEquals(-1250L, configuration(controller, step).fields.first().defaultNumberScaled)
         val optionContext = text(R.string.activity_editor_option_context, fieldContext(step, 1), 1, "Same")
@@ -669,8 +669,12 @@ class SequenceStepAccessibilityTest {
                 R.string.activity_editor_option,
                 optionContext,
             ).fetchSemanticsNode().config[SemanticsActions.SetText].action!!
-        activate(control(R.string.activity_editor_default, optionContext))
-        activate(control(R.string.sequence_editor_remove, optionContext))
+        activate(control(R.string.activity_editor_make_default, optionContext))
+        assertEquals(first.identity, configuration(controller, step).fields.last().defaultCategoryOption)
+        activate(control(R.string.activity_editor_clear_default, optionContext))
+        assertNull(configuration(controller, step).fields.last().defaultCategoryOption)
+        activate(control(R.string.activity_editor_make_default, optionContext))
+        activate(control(R.string.activity_editor_remove, optionContext))
         compose.runOnIdle { oldOption(AnnotatedString("Wrong")) }
         val current = configuration(controller, step).fields.last()
         assertNull(current.defaultCategoryOption)
@@ -710,7 +714,13 @@ class SequenceStepAccessibilityTest {
         val textType =
             compose.onLazyNode(
                 hasText(text(R.string.activity_editor_text)) and
-                    SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, fieldContext(step, 0)),
+                    hasContentDescription(
+                        text(
+                            R.string.activity_editor_change_type_context,
+                            text(R.string.activity_editor_text),
+                            fieldContext(step, 0),
+                        ),
+                    ),
             )
         activate(textType)
         compose.runOnIdle { oldDefault(AnnotatedString("17")) }
@@ -793,7 +803,7 @@ class SequenceStepAccessibilityTest {
         open(step)
         val remove =
             control(
-                R.string.sequence_editor_remove,
+                R.string.activity_editor_remove,
                 fieldContext(step, 0),
             ).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         val add =

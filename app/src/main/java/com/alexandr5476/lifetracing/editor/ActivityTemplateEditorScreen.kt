@@ -36,10 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import com.alexandr5476.lifetracing.R
@@ -50,18 +48,14 @@ import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.DraftIdentity
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.launcher.AuthoredLaunch
-import com.alexandr5476.lifetracing.ui.components.CategoryCheckbox
-import com.alexandr5476.lifetracing.ui.components.LabeledCheckbox
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
 import com.alexandr5476.lifetracing.ui.components.LifeTracingChoiceButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 import com.alexandr5476.lifetracing.ui.components.LifeTracingPrimaryButton
 import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
-import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.PendingScreenRead
 import com.alexandr5476.lifetracing.ui.components.RecordList
 import com.alexandr5476.lifetracing.ui.components.SectionHeading
-import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
 import com.alexandr5476.lifetracing.ui.components.readingFocus
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
@@ -323,41 +317,26 @@ private fun ActivityEditorFields(
             vibration = { value -> actions.update { it.copy(settings = it.settings.copy(timerEndVibration = value)) } },
         )
     }
-    RecordList {
-        SectionHeading(stringResource(R.string.activity_editor_fields))
+    FieldSection {
         draft.fields.forEachIndexed { index, field ->
             key(field.identity) { FieldEditor(index, field, state, controller, actions, editable) }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-            val yes = stringResource(R.string.field_yes)
-            val no = stringResource(R.string.field_no)
-            LifeTracingSecondaryButton(
-                onClick = {
-                    actions.update {
-                        val field =
-                            newCheckboxField(nextEditorPosition(it.fields.map(ActivityFieldDraft::position)), yes, no)
-                        it.copy(fields = it.fields + field)
-                    }
-                },
-                modifier = editorFocusTarget().testTag("editor-add-checkbox"),
-                enabled = editable,
-            ) { Text(stringResource(R.string.field_checkbox)) }
-            CustomFieldType.entries.forEach { type ->
-                val description =
-                    stringResource(R.string.activity_editor_add_field_context, stringResource(fieldTypeLabel(type)))
-                LifeTracingSecondaryButton(
-                    onClick = {
-                        actions.update {
-                            it.copy(
-                                fields =
-                                    it.fields +
-                                        newField(type, nextEditorPosition(it.fields.map(ActivityFieldDraft::position))),
-                            )
-                        }
-                    },
-                    modifier = editorFocusTarget(description),
-                    enabled = editable,
-                ) { Text(stringResource(fieldTypeLabel(type))) }
+        AddFieldActions(
+            editable,
+            checkbox = { yes, no ->
+                actions.update {
+                    val field =
+                        newCheckboxField(nextEditorPosition(it.fields.map(ActivityFieldDraft::position)), yes, no)
+                    it.copy(fields = it.fields + field)
+                }
+            },
+        ) { type ->
+            actions.update {
+                it.copy(
+                    fields =
+                        it.fields +
+                            newField(type, nextEditorPosition(it.fields.map(ActivityFieldDraft::position))),
+                )
             }
         }
     }
@@ -371,57 +350,32 @@ private fun FieldEditor(
     controller: ActivityTemplateEditorController,
     actions: ActivityTemplateEditorActions,
     editable: Boolean,
-) = RecordList {
-    val context =
-        stringResource(
-            R.string.activity_editor_field_context,
-            stringResource(fieldTypeLabel(field.type)),
-            index + 1,
-            field.name,
-        )
-    SectionHeading(context)
-    val remove = editorDescription(R.string.activity_editor_remove, context)
-    LifeTracingTextButton(
-        onClick = {
-            actions.update {
-                it.copy(
-                    fields =
-                        it.fields.filterNot { candidate ->
-                            candidate.identity ==
-                                field.identity
-                        },
-                )
+) {
+    val heading = fieldLabel(index + 1, field.type, field.name)
+    val context = heading.spoken
+    FieldGroup(
+        heading,
+        editable,
+        remove = {
+            actions.update { draft ->
+                draft.copy(fields = draft.fields.filterNot { it.identity == field.identity })
             }
         },
-        modifier = editorFocusTarget(remove),
-        enabled = editable,
-    ) { Text(stringResource(R.string.activity_editor_remove)) }
-    EditorInput(field.name, R.string.activity_editor_field_name, context, editable) { value ->
-        actions.field(field) { it.copy(name = value) }
-    }
-    FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-        CustomFieldType.entries.forEach { type ->
-            val change =
-                stringResource(
-                    R.string.activity_editor_change_type_context,
-                    stringResource(fieldTypeLabel(type)),
-                    context,
-                )
-            LifeTracingChoiceButton(
-                selected = field.type == type,
-                onClick = { actions.field(field) { it.copy(type = type) } },
-                modifier = editorFocusTarget(change),
-                enabled = editable,
-            ) { Text(stringResource(fieldTypeLabel(type))) }
+    ) {
+        EditorInput(field.name, R.string.activity_editor_field_name, context, editable) { value ->
+            actions.field(field) { it.copy(name = value) }
         }
-    }
-    when (field.type) {
-        CustomFieldType.NUMBER -> NumberFieldEditor(field, context, state, controller, actions, editable)
-        CustomFieldType.CATEGORY -> CategoryFieldEditor(field, context, actions, editable)
-        CustomFieldType.TEXT ->
-            EditorInput(field.defaultText.orEmpty(), R.string.activity_editor_default, context, editable) { value ->
-                actions.field(field) { it.copy(defaultText = value.ifBlank { null }) }
-            }
+        FieldTypeChoices(field.type, context, editable) { type ->
+            actions.field(field) { it.copy(type = type) }
+        }
+        when (field.type) {
+            CustomFieldType.NUMBER -> NumberFieldEditor(field, context, state, controller, actions, editable)
+            CustomFieldType.CATEGORY -> CategoryFieldEditor(field, context, actions, editable)
+            CustomFieldType.TEXT ->
+                EditorInput(field.defaultText.orEmpty(), R.string.activity_editor_default, context, editable) { value ->
+                    actions.field(field) { it.copy(defaultText = value.ifBlank { null }) }
+                }
+        }
     }
 }
 
@@ -434,37 +388,36 @@ private fun NumberFieldEditor(
     actions: ActivityTemplateEditorActions,
     editable: Boolean,
 ) {
-    EditorInput(field.unit.orEmpty(), R.string.activity_editor_unit, context, editable) { value ->
-        actions.field(field) { it.copy(unit = value.ifBlank { null }) }
-    }
     NumberEditorInputs(
         NumberEditorValues(
             field.defaultNumberScaled,
             field.displayPrecision,
             state.numberInputs[field.identity.editorKey()],
             state.numberInputs[field.precisionKey()],
+            field.unit,
+            field.isMainValue,
         ),
         context,
         editable,
-        onPrecision = { value -> actions.invoke { controller.setDisplayPrecision(field, value) } },
-        onDefault = { value -> actions.invoke { controller.setNumberDefault(field, value) } },
+        NumberEditorActions(
+            onUnit = { value ->
+                actions.field(field) { it.copy(unit = value.ifBlank { null }) }
+            },
+            onPrecision = { value -> actions.invoke { controller.setDisplayPrecision(field, value) } },
+            onDefault = { value -> actions.invoke { controller.setNumberDefault(field, value) } },
+            onMainValue = { checked ->
+                actions.update { draft ->
+                    val fields =
+                        draft.fields.withMainValue(
+                            checked,
+                            { it.identity == field.identity && it.type == CustomFieldType.NUMBER },
+                            { it.isMainValue },
+                        ) { target, main -> target.copy(isMainValue = main) }
+                    draft.copy(fields = fields)
+                }
+            },
+        ),
     )
-    LabeledCheckbox(
-        label = stringResource(R.string.activity_editor_main_value),
-        checked = field.isMainValue,
-        modifier = editorFocusTarget(editorDescription(R.string.activity_editor_main_value, context)).fillMaxWidth(),
-        enabled = editable,
-    ) { checked ->
-        actions.update { draft ->
-            val fields =
-                draft.fields.withMainValue(
-                    checked,
-                    { it.identity == field.identity && it.type == CustomFieldType.NUMBER },
-                    { it.isMainValue },
-                ) { target, main -> target.copy(isMainValue = main) }
-            draft.copy(fields = fields)
-        }
-    }
 }
 
 @Composable
@@ -474,91 +427,20 @@ private fun CategoryFieldEditor(
     actions: ActivityTemplateEditorActions,
     editable: Boolean,
 ) {
-    val checkbox = field.categoryOptions.asCheckboxOptions { it.label }
-    if (checkbox != null) {
-        val selected = field.defaultCategoryOption
-        CategoryCheckbox(
-            stringResource(R.string.field_checkbox_default),
-            selected?.let {
-                it == checkbox.yes.identity
-            },
-            editable,
-        ) { checked ->
-            actions.field(
-                field,
-            ) { it.copy(defaultCategoryOption = if (checked) checkbox.yes.identity else checkbox.no.identity) }
-        }
-        LifeTracingTextButton(onClick = {
-            actions.field(field) { it.copy(defaultCategoryOption = null) }
-        }, enabled = editable) {
-            Text(stringResource(R.string.field_unanswered))
-        }
-        var showOptions by remember(field.identity) { mutableStateOf(false) }
-        LifeTracingTextButton(onClick = {
-            showOptions = !showOptions
-        }) { Text(stringResource(R.string.field_category_options)) }
-        if (!showOptions) return
-    }
-    field.categoryOptions.forEachIndexed { ordinal, option ->
-        key(option.identity) {
-            val optionContext =
-                stringResource(R.string.activity_editor_option_context, context, ordinal + 1, option.label)
-            EditorInput(option.label, R.string.activity_editor_option, optionContext, editable) { value ->
-                actions.field(field) { current ->
-                    current.copy(
-                        categoryOptions =
-                            current.categoryOptions.map {
-                                if (it.identity == option.identity) it.copy(label = value) else it
-                            },
-                    )
-                }
-            }
-            LifeTracingTextButton(
-                onClick = {
-                    actions.field(field) { current ->
-                        if (current.categoryOptions.none { it.identity == option.identity }) return@field current
-                        current.copy(
-                            categoryOptions =
-                                current.categoryOptions
-                                    .filterNot { it.identity == option.identity }
-                                    .mapIndexed { position, candidate -> candidate.copy(position = position) },
-                            defaultCategoryOption = current.defaultCategoryOption.takeUnless { it == option.identity },
-                        )
-                    }
-                },
-                modifier = editorFocusTarget(editorDescription(R.string.activity_editor_remove, optionContext)),
-                enabled = editable,
-            ) { Text(stringResource(R.string.activity_editor_remove)) }
-            val selected = field.defaultCategoryOption == option.identity
-            val label = if (selected) R.string.activity_editor_clear_default else R.string.activity_editor_make_default
-            LifeTracingChoiceButton(
-                selected = selected,
-                onClick = {
-                    actions.field(field) { current ->
-                        if (current.categoryOptions.none { it.identity == option.identity }) {
-                            current
-                        } else {
-                            current.copy(
-                                defaultCategoryOption =
-                                    option.identity.takeUnless {
-                                        it ==
-                                            current.defaultCategoryOption
-                                    },
-                            )
-                        }
-                    }
-                },
-                modifier =
-                    editorFocusTarget(editorDescription(label, optionContext)).semantics {
-                        // This action can also clear the default.
-                        role = Role.Button
-                    },
-                enabled = editable,
-            ) { Text(stringResource(label)) }
+    val options = CategoryOptions(field.categoryOptions, field.defaultCategoryOption, { it.identity }, { it.label })
+
+    fun choose(requested: ActivityCategoryOptionDraft?) {
+        actions.field(field) { current ->
+            val id = options.selection(requested, current.defaultCategoryOption, current.categoryOptions)
+            current.copy(defaultCategoryOption = id)
         }
     }
-    LifeTracingSecondaryButton(
-        onClick = {
+
+    options.CategoryFields(
+        context,
+        editable,
+        choose = ::choose,
+        add = {
             actions.field(field) { current ->
                 val position = nextEditorPosition(current.categoryOptions.map(ActivityCategoryOptionDraft::position))
                 current.copy(
@@ -568,9 +450,35 @@ private fun CategoryFieldEditor(
                 )
             }
         },
-        modifier = editorFocusTarget(editorDescription(R.string.activity_editor_add_option, context)),
-        enabled = editable,
-    ) { Text(stringResource(R.string.activity_editor_add_option)) }
+    ) { option, row ->
+        CategoryOptionEditor(
+            row,
+            editable,
+            rename = { value ->
+                actions.field(field) { current ->
+                    current.copy(
+                        categoryOptions =
+                            current.categoryOptions.map {
+                                if (it.identity == option.identity) it.copy(label = value) else it
+                            },
+                    )
+                }
+            },
+            remove = {
+                actions.field(field) { current ->
+                    if (current.categoryOptions.none { it.identity == option.identity }) return@field current
+                    current.copy(
+                        categoryOptions =
+                            current.categoryOptions
+                                .filterNot { it.identity == option.identity }
+                                .mapIndexed { position, candidate -> candidate.copy(position = position) },
+                        defaultCategoryOption = current.defaultCategoryOption.takeUnless { it == option.identity },
+                    )
+                }
+            },
+            select = ::choose,
+        )
+    }
 }
 
 @Composable
@@ -616,10 +524,3 @@ internal fun nextEditorPosition(positions: Iterable<Int>): Int {
     return generateSequence(0) { value -> value.takeUnless { it == Int.MAX_VALUE }?.plus(1) }
         .first { it !in used }
 }
-
-private fun fieldTypeLabel(type: CustomFieldType) =
-    when (type) {
-        CustomFieldType.NUMBER -> R.string.activity_editor_number
-        CustomFieldType.CATEGORY -> R.string.activity_editor_category
-        CustomFieldType.TEXT -> R.string.activity_editor_text
-    }

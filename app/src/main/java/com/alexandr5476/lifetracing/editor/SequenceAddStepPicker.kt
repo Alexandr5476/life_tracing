@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.ui.DisplayValue
 import com.alexandr5476.lifetracing.ui.components.CatalogTap
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
@@ -33,7 +34,7 @@ internal fun SequenceAddStepPicker(
     offer: SequenceStepInsertionOffer,
     state: SequenceTemplateEditorState,
     controller: SequenceTemplateEditorController,
-    parentContext: String?,
+    parentContext: DisplayValue?,
     closed: () -> Unit,
 ) {
     val lease =
@@ -56,7 +57,7 @@ internal fun SequenceAddStepPicker(
     }
     DisposableEffect(offer) { onDispose { controller.dismissStepInsertion(offer) } }
     val destination =
-        parentContext?.let { stringResource(R.string.sequence_editor_add_step_to_repeat, it) }
+        parentContext?.let { stringResource(R.string.sequence_editor_add_step_to_repeat, it.spoken) }
             ?: stringResource(R.string.sequence_step_top_destination)
     LifeTracingAlertDialog(
         onDismissRequest = dismiss,
@@ -90,7 +91,7 @@ internal fun SequenceAddStepPicker(
                                     }
                                 }
                             },
-                            destination = parentContext,
+                            destination = parentContext?.visible,
                             retryTarget = { editorFocusTarget() },
                         ),
                     ) { choice, ordinal ->

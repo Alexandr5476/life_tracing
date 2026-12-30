@@ -441,7 +441,7 @@ class SequenceManipulationAccessibilityPersistenceTest {
                 ),
             )
 
-            fun main(ordinal: Int) = control(ordinal, R.string.sequence_editor_main_value)
+            fun main(ordinal: Int) = control(ordinal, R.string.activity_editor_main_value)
             main(0).performSemanticsAction(SemanticsActions.OnClick) { it() }
             main(0).assertIsOn()
             val uncheckA = main(0).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
@@ -467,7 +467,7 @@ class SequenceManipulationAccessibilityPersistenceTest {
                     .map { it.isMainValue },
             )
             main(1).performSemanticsAction(SemanticsActions.OnClick) { it() }
-            control(0, R.string.sequence_editor_remove).performSemanticsAction(SemanticsActions.OnClick) { it() }
+            control(0, R.string.activity_editor_remove).performSemanticsAction(SemanticsActions.OnClick) { it() }
             compose.runOnIdle { uncheckA() }
             assertTrue(
                 controller.state.value

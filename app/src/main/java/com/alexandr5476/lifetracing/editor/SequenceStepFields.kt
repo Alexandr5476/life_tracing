@@ -1,13 +1,7 @@
-@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @file:Suppress("FunctionNaming", "LongMethod", "LongParameterList")
 
 package com.alexandr5476.lifetracing.editor
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -15,18 +9,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.res.stringResource
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotCategoryOptionDraft
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotDraft
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotFieldDraft
 import com.alexandr5476.lifetracing.domain.ActivityStepDraft
 import com.alexandr5476.lifetracing.domain.CustomFieldType
-import com.alexandr5476.lifetracing.ui.components.LabeledCheckbox
-import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
-import com.alexandr5476.lifetracing.ui.components.RecordList
-import com.alexandr5476.lifetracing.ui.components.SectionHeading
-import com.alexandr5476.lifetracing.ui.theme.spacing
 
 internal val LocalSequenceStepActions = staticCompositionLocalOf<SequenceStepActions> { error("Step actions missing") }
 internal val LocalSequenceStepContext = staticCompositionLocalOf { "" }
@@ -44,12 +32,11 @@ internal fun LocalActivityFields(
     activity: ActivitySnapshotDraft,
     controller: SequenceTemplateEditorController,
     editable: Boolean,
-) = RecordList {
+) = FieldSection(R.string.sequence_editor_local_fields) {
     val actions = LocalSequenceStepActions.current
     val state by controller.state.collectAsState()
     val stepContext = LocalSequenceStepContext.current
     val parentExists = LocalEditorTargetExists.current
-    SectionHeading(stringResource(R.string.sequence_editor_local_fields))
     activity.fields.forEachIndexed { ordinal, field ->
         key(field.identity, field.type) {
             val lease =
@@ -58,136 +45,93 @@ internal fun LocalActivityFields(
                 })
             val fieldActions =
                 remember(controller, lease, step.identity) { SequenceStepActions(controller, lease, step.identity) }
-            val context =
-                stringResource(
-                    R.string.activity_editor_control_context,
-                    stringResource(
-                        R.string.activity_editor_field_context,
-                        stringResource(sequenceFieldTypeLabel(field.type)),
-                        ordinal + 1,
-                        field.localNameOverride ?: field.nameAtCreation,
-                    ),
-                    stepContext,
-                )
+            val fieldName = field.localNameOverride ?: field.nameAtCreation
+            val heading = fieldLabel(ordinal + 1, field.type, fieldName, stepContext)
+            val context = heading.spoken
             CompositionLocalProvider(
                 LocalSequenceStepContext provides context,
                 LocalSequenceEditorActions provides lease,
                 LocalSequenceStepActions provides fieldActions,
                 LocalEditorTargetExists provides { parentExists?.invoke() != false && actions.fieldExists(field) },
             ) {
-                SectionHeading(context)
-                EditorInput(
-                    field.localNameOverride ?: field.nameAtCreation,
-                    R.string.activity_editor_field_name,
-                    context,
-                    editable,
-                ) { name ->
-                    fieldActions.field(field) { current ->
-                        if (current.sourceFieldId == null) {
-                            current.copy(nameAtCreation = name)
-                        } else {
-                            current.copy(localNameOverride = name.ifBlank { null })
+                FieldGroup(heading, editable, remove = { fieldActions.removeField(field) }) {
+                    EditorInput(fieldName, R.string.activity_editor_field_name, context, editable) { name ->
+                        fieldActions.field(field) { current ->
+                            if (current.sourceFieldId == null) {
+                                current.copy(nameAtCreation = name)
+                            } else {
+                                current.copy(localNameOverride = name.ifBlank { null })
+                            }
                         }
                     }
-                }
-                if (field.sourceFieldId == null) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-                        CustomFieldType.entries.forEach { type ->
-                            ChoiceButton(field.type == type, {
-                                fieldActions.field(field) { current ->
-                                    if (current.sourceFieldId == null) {
-                                        current
-                                            .withCompatibleTypeReplacement(
-                                                type,
-                                                controller.newKey("local-field-replacement"),
-                                            ).normalized()
-                                    } else {
-                                        current
-                                    }
+                    if (field.sourceFieldId == null) {
+                        FieldTypeChoices(field.type, context, editable) { type ->
+                            fieldActions.field(field) { current ->
+                                if (current.sourceFieldId == null) {
+                                    current
+                                        .withCompatibleTypeReplacement(
+                                            type,
+                                            controller.newKey("local-field-replacement"),
+                                        ).normalized()
+                                } else {
+                                    current
                                 }
-                            }, editable) { Text(stringResource(sequenceFieldTypeLabel(type))) }
+                            }
                         }
                     }
+                    when (field.type) {
+                        CustomFieldType.NUMBER -> SnapshotNumberField(field, controller, editable)
+                        CustomFieldType.CATEGORY -> SnapshotCategoryField(field, controller, editable)
+                        CustomFieldType.TEXT ->
+                            EditorInput(
+                                field.defaultText.orEmpty(),
+                                R.string.activity_editor_default,
+                                context,
+                                editable,
+                            ) { text ->
+                                fieldActions.field(field) { it.copy(defaultText = text.ifBlank { null }) }
+                            }
+                    }
                 }
-                when (field.type) {
-                    CustomFieldType.NUMBER -> SnapshotNumberField(field, controller, editable)
-                    CustomFieldType.CATEGORY -> SnapshotCategoryField(field, controller, editable)
-                    CustomFieldType.TEXT ->
-                        EditorInput(
-                            field.defaultText.orEmpty(),
-                            R.string.activity_editor_default,
-                            context,
-                            editable,
-                        ) { text ->
-                            fieldActions.field(field) { it.copy(defaultText = text.ifBlank { null }) }
-                        }
-                }
-                LifeTracingSecondaryButton(
-                    onClick = { if (editable) fieldActions.removeField(field) },
-                    modifier = editorFocusTarget(stepControlDescription(R.string.sequence_editor_remove)),
-                    enabled = editable,
-                ) { Text(stringResource(R.string.sequence_editor_remove)) }
             }
         }
     }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-        val yesLabel = stringResource(R.string.field_yes)
-        val noLabel = stringResource(R.string.field_no)
-        LifeTracingSecondaryButton(
-            onClick = {
-                actions.activity { current ->
-                    val position = nextEditorPosition(current.fields.map(ActivitySnapshotFieldDraft::position))
-                    val yes = ActivitySnapshotCategoryOptionDraft(controller.newKey("yes"), null, 0, yesLabel)
-                    val no = ActivitySnapshotCategoryOptionDraft(controller.newKey("no"), null, 1, noLabel)
-                    val field =
+    AddFieldActions(
+        editable,
+        stepContext,
+        checkbox = { yesLabel, noLabel ->
+            actions.activity { current ->
+                val position = nextEditorPosition(current.fields.map(ActivitySnapshotFieldDraft::position))
+                val yes = ActivitySnapshotCategoryOptionDraft(controller.newKey("yes"), null, 0, yesLabel)
+                val no = ActivitySnapshotCategoryOptionDraft(controller.newKey("no"), null, 1, noLabel)
+                val field =
+                    ActivitySnapshotFieldDraft(
+                        controller.newKey("local-field"),
+                        null,
+                        position,
+                        "",
+                        type = CustomFieldType.CATEGORY,
+                        defaultCategoryOption = no.identity,
+                        categoryOptions = listOf(yes, no),
+                    )
+                current.copy(fields = current.fields + field)
+            }
+        },
+    ) { type ->
+        actions.activity { current ->
+            current.copy(
+                fields =
+                    current.fields +
                         ActivitySnapshotFieldDraft(
                             controller.newKey("local-field"),
                             null,
-                            position,
+                            nextEditorPosition(
+                                current.fields.map(ActivitySnapshotFieldDraft::position),
+                            ),
                             "",
-                            type = CustomFieldType.CATEGORY,
-                            defaultCategoryOption = no.identity,
-                            categoryOptions = listOf(yes, no),
-                        )
-                    current.copy(fields = current.fields + field)
-                }
-            },
-            modifier = editorFocusTarget(stringResource(R.string.field_checkbox)),
-            enabled = editable,
-        ) { Text(stringResource(R.string.field_checkbox)) }
-        CustomFieldType.entries.forEach { type ->
-            val description =
-                stringResource(
-                    R.string.activity_editor_control_context,
-                    stringResource(
-                        R.string.activity_editor_add_field_context,
-                        stringResource(sequenceFieldTypeLabel(type)),
-                    ),
-                    stepContext,
-                )
-            LifeTracingSecondaryButton(
-                onClick = {
-                    if (editable) {
-                        actions.activity { current ->
-                            current.copy(
-                                fields =
-                                    current.fields +
-                                        ActivitySnapshotFieldDraft(
-                                            controller.newKey("local-field"),
-                                            null,
-                                            nextEditorPosition(
-                                                current.fields.map(ActivitySnapshotFieldDraft::position),
-                                            ),
-                                            "",
-                                            type = type,
-                                        ),
-                            )
-                        }
-                    }
-                },
-                modifier = editorFocusTarget(description),
-                enabled = editable,
-            ) { Text(stringResource(sequenceFieldTypeLabel(type))) }
+                            type = type,
+                        ),
+            )
         }
     }
 }
@@ -203,31 +147,33 @@ private fun SnapshotNumberField(
     val defaultKey = actions.numberDefaultKey(field)
     val precisionKey = actions.numberPrecisionKey(field)
     val context = LocalSequenceStepContext.current
-    EditorInput(field.unit.orEmpty(), R.string.activity_editor_unit, context, editable) { unit ->
-        actions.field(field) {
-            it.withCompatibleUnitReplacement(unit.ifBlank { null }, controller.newKey("local-field-replacement"))
-        }
-    }
     NumberEditorInputs(
         NumberEditorValues(
             field.defaultNumberScaled,
             field.displayPrecision,
             state.textInputs[defaultKey],
             state.textInputs[precisionKey],
+            field.unit,
+            field.isMainValue,
         ),
         context,
         editable,
-        onPrecision = { text -> actions.numberPrecision(field, text) },
-        onDefault = { text -> actions.numberDefault(field, text) },
+        NumberEditorActions(
+            onUnit = { unit ->
+                actions.field(field) {
+                    it.withCompatibleUnitReplacement(
+                        unit.ifBlank { null },
+                        controller.newKey("local-field-replacement"),
+                    )
+                }
+            },
+            onPrecision = { text -> actions.numberPrecision(field, text) },
+            onDefault = { text -> actions.numberDefault(field, text) },
+            onMainValue = { checked ->
+                actions.mainValue(field, checked)
+            },
+        ),
     )
-    LabeledCheckbox(
-        label = stringResource(R.string.sequence_editor_main_value),
-        checked = field.isMainValue,
-        modifier = editorFocusTarget(stepControlDescription(R.string.sequence_editor_main_value)).fillMaxWidth(),
-        enabled = editable,
-    ) { checked ->
-        if (editable) actions.mainValue(field, checked)
-    }
 }
 
 @Composable
@@ -238,37 +184,59 @@ private fun SnapshotCategoryField(
 ) {
     val actions = LocalSequenceStepActions.current
     val state by controller.state.collectAsState()
-    ChoiceButton(field.defaultCategoryOption == null, {
-        actions.field(field) { it.copy(defaultCategoryOption = null) }
-    }, editable) { Text(stringResource(R.string.sequence_editor_no_default)) }
-    val fieldContext = LocalSequenceStepContext.current
+    val context = LocalSequenceStepContext.current
     val parentExists = LocalEditorTargetExists.current
-    field.categoryOptions.forEachIndexed { ordinal, option ->
-        key(option.identity) {
-            val lease =
-                rememberSequenceEditorActions(controller, state, available = {
-                    actions.available() && actions.optionExists(field, option)
-                })
-            val optionActions = remember(actions, lease) { actions.scoped(lease) }
-            val context =
-                stringResource(
-                    R.string.activity_editor_option_context,
-                    fieldContext,
-                    ordinal + 1,
-                    option.localLabelOverride ?: option.labelAtCreation,
+    val options =
+        CategoryOptions(field.categoryOptions, field.defaultCategoryOption, { it.identity }) {
+            it.localLabelOverride ?: it.labelAtCreation
+        }
+
+    fun choose(
+        requested: ActivitySnapshotCategoryOptionDraft?,
+        owner: SequenceStepActions = actions,
+    ) {
+        owner.field(field) { current ->
+            val id = options.selection(requested, current.defaultCategoryOption, current.categoryOptions)
+            current.copy(defaultCategoryOption = id)
+        }
+    }
+
+    options.CategoryFields(
+        context,
+        editable,
+        choose = { choose(it) },
+        add = {
+            actions.field(field) { current ->
+                current.copy(
+                    categoryOptions =
+                        current.categoryOptions +
+                            ActivitySnapshotCategoryOptionDraft(
+                                controller.newKey("local-option"),
+                                null,
+                                nextEditorPosition(
+                                    current.categoryOptions.map(ActivitySnapshotCategoryOptionDraft::position),
+                                ),
+                                "",
+                            ),
                 )
-            CompositionLocalProvider(
-                LocalSequenceStepContext provides context,
-                LocalSequenceEditorActions provides lease,
-                LocalEditorTargetExists provides
-                    { parentExists?.invoke() != false && actions.optionExists(field, option) },
-            ) {
-                EditorInput(
-                    option.localLabelOverride ?: option.labelAtCreation,
-                    R.string.activity_editor_option,
-                    context,
-                    editable,
-                ) { label ->
+            }
+        },
+    ) { option, row ->
+        val lease =
+            rememberSequenceEditorActions(controller, state, available = {
+                actions.available() && actions.optionExists(field, option)
+            })
+        val optionActions = remember(actions, lease) { actions.scoped(lease) }
+        CompositionLocalProvider(
+            LocalSequenceStepContext provides row.context,
+            LocalSequenceEditorActions provides lease,
+            LocalEditorTargetExists provides
+                { parentExists?.invoke() != false && actions.optionExists(field, option) },
+        ) {
+            CategoryOptionEditor(
+                row,
+                editable,
+                rename = { label ->
                     optionActions.option(field, option) { current, target ->
                         current.copy(
                             categoryOptions =
@@ -283,60 +251,26 @@ private fun SnapshotCategoryField(
                                 },
                         )
                     }
-                }
-                ChoiceButton(field.defaultCategoryOption == option.identity, {
+                },
+                remove = {
                     optionActions.option(field, option) { current, target ->
-                        current.copy(defaultCategoryOption = target.identity)
+                        current.copy(
+                            categoryOptions =
+                                current.categoryOptions
+                                    .filterNot {
+                                        it.identity == target.identity
+                                    }.mapIndexed { position, value -> value.copy(position = position) },
+                            defaultCategoryOption =
+                                current.defaultCategoryOption.takeUnless {
+                                    it == target.identity
+                                },
+                        )
                     }
-                }, editable, description = stepControlDescription(R.string.activity_editor_default)) {
-                    Text(stringResource(R.string.activity_editor_default))
-                }
-                LifeTracingSecondaryButton(
-                    onClick = {
-                        if (editable) {
-                            optionActions.option(field, option) { current, target ->
-                                current.copy(
-                                    categoryOptions =
-                                        current.categoryOptions
-                                            .filterNot {
-                                                it.identity == target.identity
-                                            }.mapIndexed { position, value -> value.copy(position = position) },
-                                    defaultCategoryOption =
-                                        current.defaultCategoryOption.takeUnless {
-                                            it == target.identity
-                                        },
-                                )
-                            }
-                        }
-                    },
-                    modifier = editorFocusTarget(stepControlDescription(R.string.sequence_editor_remove)),
-                    enabled = editable,
-                ) { Text(stringResource(R.string.sequence_editor_remove)) }
-            }
+                },
+                select = { choose(it, optionActions) },
+            )
         }
     }
-    LifeTracingSecondaryButton(
-        onClick = {
-            if (editable) {
-                actions.field(field) { current ->
-                    current.copy(
-                        categoryOptions =
-                            current.categoryOptions +
-                                ActivitySnapshotCategoryOptionDraft(
-                                    controller.newKey("local-option"),
-                                    null,
-                                    nextEditorPosition(
-                                        current.categoryOptions.map(ActivitySnapshotCategoryOptionDraft::position),
-                                    ),
-                                    "",
-                                ),
-                    )
-                }
-            }
-        },
-        modifier = editorFocusTarget(stepControlDescription(R.string.activity_editor_add_option)),
-        enabled = editable,
-    ) { Text(stringResource(R.string.activity_editor_add_option)) }
 }
 
 private fun ActivitySnapshotFieldDraft.normalized() =

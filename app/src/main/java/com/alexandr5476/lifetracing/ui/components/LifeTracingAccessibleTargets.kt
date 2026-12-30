@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.DpSize
@@ -41,6 +42,22 @@ import com.alexandr5476.lifetracing.ui.theme.spacing
 /** The control retains its name even when a scroll viewport clips the printed label. */
 internal fun Modifier.controlName(label: String?): Modifier =
     if (label.isNullOrBlank()) this else semantics { contentDescription = label }
+
+/** A retained selection action must request the value it described, even after the same button changes role. */
+internal fun Modifier.selectionAction(
+    enabled: Boolean,
+    change: () -> Unit,
+): Modifier =
+    if (!enabled) {
+        this
+    } else {
+        semantics {
+            onClick {
+                change()
+                true
+            }
+        }
+    }
 
 /** Reserves native Material target space even when app interface density is reduced. */
 @Composable

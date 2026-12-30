@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
+import com.alexandr5476.lifetracing.ui.components.LabeledCheckbox
 import com.alexandr5476.lifetracing.ui.components.LifeTracingOutlinedTextField
 
 @Composable
@@ -41,6 +42,15 @@ internal data class NumberEditorValues(
     val precision: Int?,
     val defaultInput: EditorTextInput?,
     val precisionInput: EditorTextInput?,
+    val unit: String?,
+    val mainValue: Boolean,
+)
+
+internal class NumberEditorActions(
+    val onUnit: (String) -> Unit,
+    val onPrecision: (String) -> Unit,
+    val onDefault: (String) -> Unit,
+    val onMainValue: (Boolean) -> Unit,
 )
 
 @Composable
@@ -48,16 +58,16 @@ internal fun NumberEditorInputs(
     values: NumberEditorValues,
     context: String,
     editable: Boolean,
-    onPrecision: (String) -> Unit,
-    onDefault: (String) -> Unit,
+    actions: NumberEditorActions,
 ) {
+    EditorInput(values.unit.orEmpty(), R.string.activity_editor_unit, context, editable, onChange = actions.onUnit)
     EditorInput(
         values.precisionInput?.text ?: values.precision?.toString().orEmpty(),
         R.string.activity_editor_precision,
         context,
         editable,
         R.string.activity_editor_precision_guidance.takeIf { values.precisionInput?.isValid == false },
-        onPrecision,
+        actions.onPrecision,
     )
     EditorInput(
         values.defaultInput?.text ?: formatLauncherNumber(values.number, values.precision),
@@ -65,6 +75,12 @@ internal fun NumberEditorInputs(
         context,
         editable,
         R.string.activity_editor_number_invalid.takeIf { values.defaultInput?.isValid == false },
-        onDefault,
+        actions.onDefault,
     )
+    LabeledCheckbox(
+        label = stringResource(R.string.activity_editor_main_value),
+        checked = values.mainValue,
+        modifier = editorFocusTarget(editorDescription(R.string.activity_editor_main_value, context)).fillMaxWidth(),
+        enabled = editable,
+    ) { checked -> if (editable) actions.onMainValue(checked) }
 }

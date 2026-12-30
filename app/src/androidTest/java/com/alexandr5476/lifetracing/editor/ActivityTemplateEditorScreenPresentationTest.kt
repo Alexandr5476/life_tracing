@@ -31,6 +31,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
@@ -93,7 +94,12 @@ class ActivityTemplateEditorScreenPresentationTest {
         val controller = controller(draft)
         composeTestRule.setEditorContent { LifeTracingTheme { ActivityTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
-        val last = composeTestRule.onNodeWithTag("editor-add-checkbox").revealInViewport().assertIsDisplayed()
+        val checkbox =
+            composeTestRule.activity.getString(
+                R.string.activity_editor_add_field_context,
+                text(R.string.field_checkbox),
+            )
+        val last = composeTestRule.onNodeWithContentDescription(checkbox).revealInViewport().assertIsDisplayed()
         val save = composeTestRule.onNodeWithTag("activity-editor-save").assertIsDisplayed().assertIsEnabled()
         assertFalse(last.fetchSemanticsNode().touchBoundsInRoot.overlaps(save.fetchSemanticsNode().touchBoundsInRoot))
         controller.close()
@@ -170,7 +176,8 @@ class ActivityTemplateEditorScreenPresentationTest {
         composeTestRule.setEditorContent { LifeTracingTheme { ActivityTemplateEditorRoute(controller) {} } }
         awaitReady(controller)
 
-        composeTestRule.onNodeWithText(text(R.string.activity_editor_clear_default)).revealInViewport().performClick()
+        val option = optionContext(fieldContext(draft.fields.single(), 1), 1, "Easy")
+        control(R.string.activity_editor_clear_default, option).revealInViewport().assertIsSelected().performClick()
         composeTestRule.runOnIdle {
             val field =
                 controller.state.value
@@ -517,7 +524,13 @@ class ActivityTemplateEditorScreenPresentationTest {
             field: ActivityFieldDraft,
             position: Int,
         ) {
-            val main = control(R.string.activity_editor_main_value, fieldContext(field, position))
+            val context = fieldContext(field, position)
+            composeTestRule
+                .onNodeWithContentDescription(context)
+                .revealInViewport()
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+            val main = control(R.string.activity_editor_main_value, context)
             main.revealInViewport().assertIsDisplayed().assertIsOff()
             composeTestRule.assertEditorActionInWindow(main)
             main.performClick()
@@ -595,6 +608,24 @@ class ActivityTemplateEditorScreenPresentationTest {
                 .single()
                 .defaultCategoryOption,
         )
+        val clearSecond =
+            control(R.string.activity_editor_clear_default, secondContext)
+                .fetchSemanticsNode()
+                .config[SemanticsActions.OnClick]
+                .action!!
+        control(R.string.activity_editor_make_default, firstContext).revealInViewport().performClick()
+        control(R.string.activity_editor_clear_default, firstContext).assertIsSelected()
+        composeTestRule.runOnIdle { clearSecond() }
+        control(R.string.activity_editor_clear_default, firstContext).assertIsSelected()
+        assertEquals(
+            first.identity,
+            controller.state.value
+                .readyDraft()!!
+                .fields
+                .single()
+                .defaultCategoryOption,
+        )
+        control(R.string.activity_editor_make_default, secondContext).revealInViewport().performClick()
         control(R.string.activity_editor_clear_default, secondContext).performClick()
         assertNull(
             controller.state.value
@@ -604,10 +635,15 @@ class ActivityTemplateEditorScreenPresentationTest {
                 .defaultCategoryOption,
         )
         control(R.string.activity_editor_option, secondContext).revealInViewport().performTextReplacement("Renamed")
-        control(
-            R.string.activity_editor_make_default,
-            optionContext(context, 2, "Renamed"),
-        ).revealInViewport().performClick()
+        val renamed = optionContext(context, 2, "Renamed")
+        val action = text(R.string.activity_editor_make_default)
+        val description = composeTestRule.activity.getString(R.string.activity_editor_control_context, action, renamed)
+        composeTestRule.waitUntil {
+            composeTestRule.onAllNodes(hasContentDescription(description)).fetchSemanticsNodes().size == 1
+        }
+        val options = controller.state.value.readyDraft()!!.fields.single().categoryOptions
+        assertEquals(listOf(first, second.copy(label = "Renamed")), options)
+        control(R.string.activity_editor_make_default, renamed).revealInViewport().performClick()
         control(R.string.activity_editor_remove, firstContext).revealInViewport().performClick()
         val current =
             controller.state.value

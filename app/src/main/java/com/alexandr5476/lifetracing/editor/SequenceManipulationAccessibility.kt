@@ -4,6 +4,7 @@ package com.alexandr5476.lifetracing.editor
 
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -28,9 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalInputModeManager
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -41,74 +40,46 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
-import com.alexandr5476.lifetracing.domain.ActivityStepDraft
-import com.alexandr5476.lifetracing.domain.ActivityTemplateId
-import com.alexandr5476.lifetracing.domain.ActivityTemplateSourceStatus
 import com.alexandr5476.lifetracing.domain.DraftIdentity
-import com.alexandr5476.lifetracing.domain.SequenceNodeDraft
 import com.alexandr5476.lifetracing.domain.SequenceNodeId
-import com.alexandr5476.lifetracing.domain.SequenceTemplateDraft
-import com.alexandr5476.lifetracing.domain.StepActivityDraft
-import com.alexandr5476.lifetracing.domain.TemplateChoice
+import com.alexandr5476.lifetracing.ui.DisplayValue
 import com.alexandr5476.lifetracing.ui.components.DisclosureIndicator
-import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAlertDialog
 import com.alexandr5476.lifetracing.ui.components.LifeTracingTextButton
 import com.alexandr5476.lifetracing.ui.components.SectionHeading
+import com.alexandr5476.lifetracing.ui.components.announceStatus
 import com.alexandr5476.lifetracing.ui.components.contextKey
+import com.alexandr5476.lifetracing.ui.components.readableWords
 import com.alexandr5476.lifetracing.ui.describedByParent
 
-/** Computed once per draft presentation, with O(1) row/context lookup during traversal. */
 @Composable
-internal fun sequenceManipulationContexts(
-    draft: SequenceTemplateDraft,
-    choices: Map<ActivityTemplateId, TemplateChoice>,
-    sources: Map<ActivityTemplateId, ActivityTemplateSourceStatus>,
-): Map<DraftIdentity<SequenceNodeId>, String> {
-    val resources = LocalResources.current
-    val configuration = LocalConfiguration.current
-    return remember(draft.nodes, choices, sources, resources, configuration) {
-        buildMap {
-            fun name(step: ActivityStepDraft): String {
-                val pending = step.activity as? StepActivityDraft.FromTemplate
-                return step.activity.displayName(sources, choices[pending?.templateId])
-                    ?: resources.getString(R.string.sequence_editor_unavailable_activity)
-            }
-            draft.nodes.forEach { node ->
-                when (node) {
-                    is SequenceNodeDraft.Step ->
-                        put(
-                            node.identity,
-                            resources.getString(
-                                R.string.sequence_manipulation_top_step,
-                                name(node.value),
-                                node.position + 1,
-                            ),
-                        )
-                    is SequenceNodeDraft.Repeat -> {
-                        val parent =
-                            resources.getString(
-                                R.string.sequence_manipulation_repeat,
-                                node.value.repeatCount,
-                                node.position + 1,
-                            )
-                        put(node.identity, parent)
-                        node.value.children.forEach { child ->
-                            put(
-                                child.identity,
-                                resources.getString(
-                                    R.string.sequence_manipulation_child,
-                                    name(child),
-                                    child.position + 1,
-                                    parent,
-                                ),
-                            )
-                        }
-                    }
-                }
-            }
-        }
+private fun placement(
+    previous: String?,
+    next: String?,
+): String =
+    when {
+        previous != null && next != null -> stringResource(R.string.sequence_manipulation_between, previous, next)
+        previous != null -> stringResource(R.string.sequence_manipulation_after, previous)
+        next != null -> stringResource(R.string.sequence_manipulation_before, next)
+        else -> stringResource(R.string.sequence_manipulation_empty)
     }
+
+@Composable
+private fun SequenceDestinationChoice.destinationLabel(contexts: EditorNodeLabels): DisplayValue {
+    val group = destination.repeat?.let { contexts[it]?.label }
+    val before = previous?.let { contexts[it] }
+    val after = next?.let { contexts[it] }
+    val index = destination.position + 1
+    val short = stringResource(R.string.sequence_manipulation_slot, index, placement(before?.name, after?.name))
+    return DisplayValue(
+        if (group == null) short else stringResource(R.string.sequence_manipulation_indexed, group.visible, short),
+        stringResource(
+            R.string.sequence_manipulation_destination,
+            group?.spoken ?: stringResource(R.string.sequence_manipulation_top_level),
+            index,
+            placement(before?.label?.spoken, after?.label?.spoken),
+        ),
+    )
 }
 
 private fun SequenceTemplateEditorController.activateNode(
@@ -203,7 +174,7 @@ internal fun SequenceNodeHeader(
 internal fun SequenceManipulationControls(
     state: SequenceTemplateEditorState,
     controller: SequenceTemplateEditorController,
-    contexts: Map<DraftIdentity<SequenceNodeId>, String>,
+    contexts: EditorNodeLabels,
     enabled: Boolean,
 ) {
     val actions = LocalSequenceEditorActions.current
@@ -215,7 +186,7 @@ internal fun SequenceManipulationControls(
     val window = LocalWindowInfo.current
     val inputMode = LocalInputModeManager.current.inputMode
     var offer by remember { mutableStateOf<SequenceDestinationOffer?>(null) }
-    var feedback by remember { mutableStateOf<Int?>(null) }
+    var rejected by remember(selected) { mutableStateOf(false) }
     var origin by remember { mutableStateOf<EditorFocusHandle?>(null) }
     var restorePending by remember { mutableStateOf(false) }
     val close = {
@@ -235,47 +206,53 @@ internal fun SequenceManipulationControls(
             restorePending = false
         }
     }
-    Column {
-        SectionHeading(stringResource(R.string.sequence_manipulation_mode))
-        FeedbackLabel(
-            stringResource(
-                R.string.sequence_manipulation_selected,
-                contexts[selected] ?: stringResource(R.string.sequence_manipulation_selection_unavailable),
-            ),
-            announce = { visible },
+    val label =
+        contexts[selected]?.label
+            ?: DisplayValue(stringResource(R.string.sequence_manipulation_selection_unavailable))
+    val description = stringResource(R.string.sequence_manipulation_selected, label.spoken)
+    val changes =
+        stringResource(
+            if (controller.manipulationModified) {
+                R.string.sequence_manipulation_modified
+            } else {
+                R.string.sequence_manipulation_unchanged
+            },
         )
-        Text(
-            stringResource(
-                if (controller.manipulationModified) {
-                    R.string.sequence_manipulation_modified
-                } else {
-                    R.string.sequence_manipulation_unchanged
+    Column(Modifier.fillMaxWidth()) {
+        SectionHeading(
+            label.visible,
+            Modifier.semantics {
+                contentDescription = description
+                stateDescription = changes
+                announceStatus(visible)
+            },
+        )
+        FlowRow {
+            LifeTracingTextButton(
+                onClick = {
+                    actions.invoke {
+                        origin = focus.owner
+                        offer = controller.offerManipulationDestinations(SequenceDestinationOperation.Move)
+                        rejected = offer == null
+                    }
                 },
-            ),
-        )
-        LifeTracingTextButton(
-            onClick = {
-                actions.invoke {
-                    origin = focus.owner
-                    offer = controller.offerManipulationDestinations(SequenceDestinationOperation.Move)
-                    if (offer == null) feedback = R.string.sequence_manipulation_rejected
-                }
-            },
-            modifier = editorFocusTarget().then(if (enabled) Modifier.focusRequester(focus.landing) else Modifier),
-            enabled = enabled && valid,
-        ) { Text(stringResource(R.string.sequence_manipulation_move)) }
-        LifeTracingTextButton(
-            onClick = {
-                actions.invoke {
-                    origin = focus.owner
-                    offer = controller.offerManipulationDestinations(SequenceDestinationOperation.Duplicate)
-                    if (offer == null) feedback = R.string.sequence_manipulation_rejected
-                }
-            },
-            modifier = editorFocusTarget(),
-            enabled = enabled && valid && ready.draft.canDuplicateManipulation(selected, ready.original),
-        ) { Text(stringResource(R.string.sequence_manipulation_duplicate)) }
-        feedback?.let { EditorStatus(it) }
+                modifier =
+                    editorFocusTarget().then(if (enabled) Modifier.focusRequester(focus.landing) else Modifier),
+                enabled = enabled && valid,
+            ) { Text(stringResource(R.string.sequence_manipulation_move)) }
+            LifeTracingTextButton(
+                onClick = {
+                    actions.invoke {
+                        origin = focus.owner
+                        offer = controller.offerManipulationDestinations(SequenceDestinationOperation.Duplicate)
+                        rejected = offer == null
+                    }
+                },
+                modifier = editorFocusTarget(),
+                enabled = enabled && valid && ready.draft.canDuplicateManipulation(selected, ready.original),
+            ) { Text(stringResource(R.string.sequence_manipulation_duplicate)) }
+        }
+        if (rejected) EditorStatus(R.string.sequence_manipulation_rejected)
     }
     offer?.takeIf { visible && enabled }?.let { current ->
         key(current) {
@@ -287,12 +264,7 @@ internal fun SequenceManipulationControls(
                 dismiss = close,
                 choose = { choice ->
                     actions.invoke {
-                        feedback =
-                            if (controller.chooseManipulationDestination(current, choice)) {
-                                R.string.sequence_manipulation_completed
-                            } else {
-                                R.string.sequence_manipulation_rejected
-                            }
+                        rejected = !controller.chooseManipulationDestination(current, choice)
                         close()
                     }
                 },
@@ -306,7 +278,7 @@ private fun SequenceDestinationDialog(
     offer: SequenceDestinationOffer,
     controller: SequenceTemplateEditorController,
     state: SequenceTemplateEditorState,
-    contexts: Map<DraftIdentity<SequenceNodeId>, String>,
+    contexts: EditorNodeLabels,
     dismiss: () -> Unit,
     choose: (SequenceDestinationChoice) -> Unit,
 ) {
@@ -327,13 +299,16 @@ private fun SequenceDestinationDialog(
                 R.string.sequence_manipulation_duplicate
             },
         )
+    // Labels describe the exact slots in the offer, even if its source is concurrently removed.
+    val offeredLabels = remember(offer) { contexts }
+    val subject = offeredLabels[offer.source]?.label
     val sourceContext =
-        stringResource(R.string.sequence_manipulation_destination_title, operation, contexts[offer.source].orEmpty())
+        stringResource(R.string.sequence_manipulation_destination_title, operation, subject?.spoken.orEmpty())
     LifeTracingAlertDialog(
         onDismissRequest = { lease.invoke(dismiss) },
         title = {
             Text(
-                stringResource(R.string.sequence_manipulation_destinations_heading),
+                operation,
                 Modifier.semantics { contentDescription = sourceContext },
             )
         },
@@ -353,39 +328,14 @@ private fun SequenceDestinationDialog(
                 modifier = Modifier.heightIn(max = 420.dp).testTag("sequence-destinations"),
                 state = listState,
             ) {
-                item(key = "source-context") { SectionHeading(sourceContext) }
+                item(key = "source-context") {
+                    SectionHeading(
+                        subject?.visible ?: stringResource(R.string.sequence_manipulation_selection_unavailable),
+                        Modifier.describedByParent(),
+                    )
+                }
                 items(offer.choices, key = { sequenceDestinationKey(it.destination) }) { choice ->
-                    val container =
-                        choice.destination.repeat?.let { contexts[it] }.orEmpty().ifEmpty {
-                            stringResource(R.string.sequence_manipulation_top_level)
-                        }
-                    val placement =
-                        when {
-                            choice.previous != null && choice.next != null ->
-                                stringResource(
-                                    R.string.sequence_manipulation_between,
-                                    contexts[choice.previous].orEmpty(),
-                                    contexts[choice.next].orEmpty(),
-                                )
-                            choice.previous != null ->
-                                stringResource(
-                                    R.string.sequence_manipulation_after,
-                                    contexts[choice.previous].orEmpty(),
-                                )
-                            choice.next != null ->
-                                stringResource(
-                                    R.string.sequence_manipulation_before,
-                                    contexts[choice.next].orEmpty(),
-                                )
-                            else -> stringResource(R.string.sequence_manipulation_empty)
-                        }
-                    val label =
-                        stringResource(
-                            R.string.sequence_manipulation_destination,
-                            container,
-                            choice.destination.position + 1,
-                            placement,
-                        )
+                    val label = choice.destinationLabel(offeredLabels)
                     LifeTracingTextButton(
                         onClick = { lease.invoke { choose(choice) } },
                         modifier =
@@ -398,8 +348,14 @@ private fun SequenceDestinationDialog(
                                         Modifier
                                     },
                                 ).testTag(sequenceDestinationKey(choice.destination))
-                                .semantics { contentDescription = label },
-                    ) { Text(label, Modifier.describedByParent()) }
+                                .semantics { contentDescription = label.spoken },
+                    ) {
+                        Text(
+                            label.visible,
+                            Modifier.describedByParent(),
+                            style = MaterialTheme.typography.labelLarge.readableWords(label.visible),
+                        )
+                    }
                 }
             }
         },

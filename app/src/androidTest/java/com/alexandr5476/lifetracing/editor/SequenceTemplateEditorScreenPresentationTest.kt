@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
@@ -27,6 +28,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -505,7 +507,7 @@ class SequenceTemplateEditorScreenPresentationTest {
         awaitReady(controller)
 
         composeTestRule.onNodeWithText("Foldered activity").assertDoesNotExist()
-        composeTestRule.onNodeWithText(text(R.string.sequence_editor_add_step)).revealInViewport().performClick()
+        composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_add_step))).assertIsDisplayed().performClick()
         composeTestRule.onNodeWithTag("step-choose-template").performClick()
         composeTestRule.onNodeWithText("Foldered activity").assertIsDisplayed().performClick()
 
@@ -577,11 +579,13 @@ class SequenceTemplateEditorScreenPresentationTest {
         }
 
         composeTestRule.onNodeWithText("Activity 199").assertDoesNotExist()
-        composeTestRule.onLazyNode(hasText("Repeat ×2")).assertIsDisplayed()
+        val label = text(R.string.sequence_editor_repeat_label, 2)
+        composeTestRule.onLazyNode(hasText(label)).assertIsDisplayed()
         composeTestRule.onLazyNode(hasText("Activity 0")).assertIsDisplayed()
         composeTestRule.onNodeWithText("Activity 199").assertDoesNotExist()
-        composeTestRule.onAllNodesWithText("Inside Repeat ×2")[0].assertIsDisplayed()
-        composeTestRule.onLazyNode(hasText("Add step to Repeat ×2")).assertIsDisplayed()
+        val child = text(R.string.sequence_editor_repeat_child_label, label)
+        composeTestRule.onAllNodesWithText(child)[0].assertIsDisplayed()
+        repeatAddStep(repetitions = 2, position = 1).assertIsDisplayed()
         controller.close()
     }
 
@@ -605,7 +609,7 @@ class SequenceTemplateEditorScreenPresentationTest {
         }
 
         composeTestRule.onNodeWithText("Shared activity").assertDoesNotExist()
-        composeTestRule.onNodeWithText("Add step to Repeat ×3").revealInViewport().performClick()
+        repeatAddStep(repetitions = 3, position = 1).assertIsDisplayed().performClick()
         composeTestRule.onNodeWithTag("step-choose-template").performClick()
         composeTestRule.onNodeWithText("Shared activity").assertIsDisplayed().performClick()
         composeTestRule.runOnIdle {
@@ -710,16 +714,26 @@ class SequenceTemplateEditorScreenPresentationTest {
         composeTestRule.onNode(hasText("Category") and isSelected()).assertIsSelected()
         composeTestRule
             .onNode(hasText(text(R.string.activity_editor_default)) and isSelected())
+            .revealInViewport()
             .assertIsSelected()
+            .performClick()
+        assertNull(singleSequenceField(controller).defaultCategoryOption)
+        verifyCheckboxDefault(controller)
         composeTestRule.runOnIdle { controller.updateDraft { it.copy(fields = emptyList()) } }
         composeTestRule
             .onLazyNode(
                 hasClickLabel(text(R.string.sequence_editor_edit_step)),
             ).revealInViewport()
             .performClick()
+        val location = text(R.string.sequence_manipulation_top_step, "Intervals", 1)
+        val name = text(R.string.activity_editor_field_context, text(R.string.activity_editor_category), 2, "Effort")
+        val field = text(R.string.activity_editor_control_context, name, location)
+        val option = text(R.string.activity_editor_option_context, field, 1, "Easy")
+        val target = text(R.string.activity_editor_control_context, text(R.string.activity_editor_make_default), option)
         composeTestRule
-            .onNode(hasText(text(R.string.sequence_editor_no_default)) and isSelected())
-            .assertIsSelected()
+            .onNode(hasContentDescription(target))
+            .revealInViewport()
+            .assertIsNotSelected()
         composeTestRule.onNode(hasText("Timer") and isSelected()).revealInViewport().assertIsSelected()
         composeTestRule
             .onNode(hasText(text(R.string.sequence_editor_timer_zero_finish)) and isSelected())
@@ -936,11 +950,13 @@ class SequenceTemplateEditorScreenPresentationTest {
         var deliveries = 0
         composeTestRule.setEditorContent {
             LifeTracingTheme {
-                key(compositionGeneration.value) {
-                    SequenceTemplateEditorRoute(
-                        controller,
-                        onApplied = { generation -> session.deliverApplied(generation) { deliveries++ } },
-                    ) {}
+                Box(Modifier.size(width = 320.dp, height = 540.dp)) {
+                    key(compositionGeneration.value) {
+                        SequenceTemplateEditorRoute(
+                            controller,
+                            onApplied = { generation -> session.deliverApplied(generation) { deliveries++ } },
+                        ) {}
+                    }
                 }
             }
         }
@@ -954,6 +970,11 @@ class SequenceTemplateEditorScreenPresentationTest {
             )
         activateNative(composeTestRule.onLazyNode(hasLongPressLabel(entry)), structure = true)
         nativeMove(null, 1)
+        val selected = text(R.string.sequence_manipulation_top_step, "Top A", 2)
+        val edit = text(R.string.activity_editor_control_context, text(R.string.sequence_editor_edit_step), selected)
+        // A short pair of steps should be visible with its controls before Apply, without scrolling.
+        composeTestRule.onNodeWithText(text(R.string.sequence_manipulation_move)).assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription(edit).assertIsSelected().assertIsDisplayed()
         val apply = composeTestRule.onLazyNode(hasText(text(R.string.sequence_editor_apply)))
         val retainedApply = apply.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         activateNative(apply)
@@ -1596,7 +1617,7 @@ class SequenceTemplateEditorScreenPresentationTest {
             )
         val controller = presentSequenceFields(first, second)
         val staleFirst =
-            sequenceControl(controller, 0, R.string.sequence_editor_field_name)
+            sequenceControl(controller, 0, R.string.activity_editor_field_name)
                 .fetchSemanticsNode()
                 .config[SemanticsActions.SetText]
                 .action!!
@@ -1606,13 +1627,16 @@ class SequenceTemplateEditorScreenPresentationTest {
                 .config[SemanticsActions.SetText]
                 .action!!
         val staleDefault =
-            sequenceOptionControl(controller, 1, 0, R.string.activity_editor_default)
+            sequenceOptionControl(controller, 1, 0, R.string.activity_editor_make_default)
                 .fetchSemanticsNode()
                 .config[SemanticsActions.OnClick]
                 .action!!
-        sequenceControl(controller, 0, R.string.sequence_editor_remove).performClick()
-        sequenceOptionControl(controller, 0, 0, R.string.sequence_editor_remove).performClick()
-        sequenceOptionControl(controller, 0, 0, R.string.activity_editor_default).performClick().assertIsSelected()
+        sequenceControl(controller, 0, R.string.activity_editor_remove).performClick()
+        sequenceOptionControl(controller, 0, 0, R.string.activity_editor_remove).performClick()
+        sequenceOptionControl(controller, 0, 0, R.string.activity_editor_make_default)
+            .assertIsNotSelected()
+            .performClick()
+        sequenceOptionControl(controller, 0, 0, R.string.activity_editor_clear_default).assertIsSelected()
         sequenceOptionControl(controller, 0, 0, R.string.activity_editor_option).performTextReplacement("Renamed")
         composeTestRule.runOnIdle {
             staleFirst(AnnotatedString("Wrong"))
@@ -1646,11 +1670,11 @@ class SequenceTemplateEditorScreenPresentationTest {
                 .defaultCategoryOption,
         )
         val removedSelection =
-            sequenceOptionControl(controller, 0, 0, R.string.activity_editor_default)
+            sequenceOptionControl(controller, 0, 0, R.string.activity_editor_clear_default)
                 .fetchSemanticsNode()
                 .config[SemanticsActions.OnClick]
                 .action!!
-        sequenceOptionControl(controller, 0, 0, R.string.sequence_editor_remove).performClick()
+        sequenceOptionControl(controller, 0, 0, R.string.activity_editor_remove).performClick()
         assertNull(
             controller.state.value
                 .readyDraft()!!
@@ -1677,7 +1701,10 @@ class SequenceTemplateEditorScreenPresentationTest {
                 .single()
                 .defaultCategoryOption,
         )
-        sequenceOptionControl(controller, 0, 0, R.string.activity_editor_default).performClick().assertIsSelected()
+        sequenceOptionControl(controller, 0, 0, R.string.activity_editor_make_default)
+            .assertIsNotSelected()
+            .performClick()
+        sequenceOptionControl(controller, 0, 0, R.string.activity_editor_clear_default).assertIsSelected()
         val context = sequenceContext(controller, 0)
         composeTestRule
             .onLazyNode(
@@ -1757,7 +1784,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 hasContentDescription(
                     text(
                         R.string.activity_editor_control_context,
-                        text(R.string.sequence_editor_main_value),
+                        text(R.string.activity_editor_main_value),
                         text(
                             R.string.activity_editor_control_context,
                             text(
@@ -1857,18 +1884,18 @@ class SequenceTemplateEditorScreenPresentationTest {
                 .fields[0]
                 .defaultNumberScaled,
         )
-        sequenceControl(controller, 0, R.string.sequence_editor_main_value).performClick().assertIsOn()
+        sequenceControl(controller, 0, R.string.activity_editor_main_value).performClick().assertIsOn()
         val capturedUncheck =
-            sequenceControl(controller, 0, R.string.sequence_editor_main_value)
+            sequenceControl(controller, 0, R.string.activity_editor_main_value)
                 .fetchSemanticsNode()
                 .config[SemanticsActions.OnClick]
                 .action!!
-        sequenceControl(controller, 1, R.string.sequence_editor_main_value).performClick().assertIsOn()
+        sequenceControl(controller, 1, R.string.activity_editor_main_value).performClick().assertIsOn()
         composeTestRule.runOnIdle { capturedUncheck() }
-        sequenceControl(controller, 1, R.string.sequence_editor_main_value).assertIsOn()
-        sequenceControl(controller, 1, R.string.sequence_editor_main_value).performClick().assertIsOff()
-        sequenceControl(controller, 1, R.string.sequence_editor_main_value).performClick().assertIsOn()
-        sequenceControl(controller, 0, R.string.sequence_editor_main_value).assertIsOff()
+        sequenceControl(controller, 1, R.string.activity_editor_main_value).assertIsOn()
+        sequenceControl(controller, 1, R.string.activity_editor_main_value).performClick().assertIsOff()
+        sequenceControl(controller, 1, R.string.activity_editor_main_value).performClick().assertIsOn()
+        sequenceControl(controller, 0, R.string.activity_editor_main_value).assertIsOff()
         sequenceControl(controller, 1, R.string.activity_editor_precision).performTextReplacement("2")
         sequenceControl(controller, 1, R.string.activity_editor_default).performTextReplacement("-1.25")
         assertEquals(
@@ -1912,7 +1939,7 @@ class SequenceTemplateEditorScreenPresentationTest {
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
         assertTrue(controller.state.value.hasInvalidInput(controller.state.value.readyDraft()!!))
         val staleMainValue =
-            sequenceControl(controller, 0, R.string.sequence_editor_main_value)
+            sequenceControl(controller, 0, R.string.activity_editor_main_value)
                 .fetchSemanticsNode()
                 .config[SemanticsActions.OnClick]
                 .action!!
@@ -2295,7 +2322,7 @@ class SequenceTemplateEditorScreenPresentationTest {
                 R.string.sequence_editor_name,
             ).fetchSemanticsNode().config[SemanticsActions.SetText].action!!
         val field =
-            sequenceControl(controller, 0, R.string.sequence_editor_field_name)
+            sequenceControl(controller, 0, R.string.activity_editor_field_name)
                 .fetchSemanticsNode()
                 .config[SemanticsActions.SetText]
                 .action!!
@@ -3188,6 +3215,18 @@ class SequenceTemplateEditorScreenPresentationTest {
         return controller
     }
 
+    private fun repeatAddStep(
+        repetitions: Int,
+        position: Int,
+    ): SemanticsNodeInteraction {
+        val label = text(R.string.sequence_editor_repeat_label, repetitions)
+        val context = text(R.string.sequence_manipulation_repeat, repetitions, position)
+        return composeTestRule.onLazyNode(
+            hasText(text(R.string.sequence_editor_add_step_to_repeat, label)) and
+                hasContentDescription(text(R.string.sequence_editor_add_step_to_repeat, context)),
+        )
+    }
+
     private fun sequenceInput(label: Int) = composeTestRule.onLazyNode(hasText(text(label)) and hasSetTextAction())
 
     private fun sequenceContext(
@@ -3205,6 +3244,37 @@ class SequenceTemplateEditorScreenPresentationTest {
                 CustomFieldType.TEXT -> R.string.activity_editor_text
             }
         return text(R.string.activity_editor_field_context, text(type), ordinal + 1, field.name)
+    }
+
+    private fun singleSequenceField(controller: SequenceTemplateEditorController) =
+        controller.state.value
+            .readyDraft()!!
+            .fields
+            .single()
+
+    private fun verifyCheckboxDefault(controller: SequenceTemplateEditorController) {
+        val no = SequenceCategoryOptionDraft(DraftIdentity.New("no"), 0, "No")
+        val yes = SequenceCategoryOptionDraft(DraftIdentity.New("yes"), 1, "Yes")
+        val preset =
+            SequenceFieldDraft(
+                DraftIdentity.New("checkbox"),
+                0,
+                "Confirmed",
+                CustomFieldType.CATEGORY,
+                defaultCategoryOption = no.identity,
+                categoryOptions = listOf(no, yes),
+            )
+        composeTestRule.runOnIdle { controller.updateDraft { it.copy(fields = listOf(preset)) } }
+        sequenceControl(controller, 0, R.string.field_checkbox_default).assertIsOff().performClick()
+        sequenceControl(controller, 0, R.string.field_checkbox_default).assertIsOn()
+        assertEquals(yes.identity, singleSequenceField(controller).defaultCategoryOption)
+        sequenceControl(controller, 0, R.string.field_unanswered).performClick()
+        val empty = singleSequenceField(controller)
+        assertNull(empty.defaultCategoryOption)
+        sequenceControl(controller, 0, R.string.field_category_options).performClick()
+        sequenceOptionControl(controller, 0, 0, R.string.activity_editor_make_default).assertIsNotSelected()
+        sequenceOptionControl(controller, 0, 1, R.string.activity_editor_make_default).assertIsNotSelected()
+        assertEquals(preset.copy(defaultCategoryOption = null), singleSequenceField(controller))
     }
 
     private fun sequenceControl(

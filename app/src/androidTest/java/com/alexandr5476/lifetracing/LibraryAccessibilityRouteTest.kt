@@ -1584,7 +1584,7 @@ class LibraryAccessibilityRouteTest {
                 .stepFieldControl(
                     local,
                     0,
-                    R.string.sequence_editor_main_value,
+                    R.string.activity_editor_main_value,
                 ).performSemanticsAction(SemanticsActions.OnClick)
             f.stepFieldControl(local, 1, R.string.activity_editor_default).performTextReplacement("0")
             repeat(2) { option ->
@@ -1601,7 +1601,7 @@ class LibraryAccessibilityRouteTest {
                     local,
                     3,
                     1,
-                    R.string.activity_editor_default,
+                    R.string.activity_editor_make_default,
                 ).performSemanticsAction(SemanticsActions.OnClick)
             f.stepFieldControl(local, 4, R.string.activity_editor_default).performTextReplacement("Text")
             val sound =
@@ -1931,20 +1931,20 @@ class LibraryAccessibilityRouteTest {
             }
             assertEquals(beforeCollapse, session.controller.state.value)
             f.addSequenceField(CustomFieldType.NUMBER)
-            f.sequenceControl(0, R.string.sequence_editor_field_name).performTextReplacement("Same")
+            f.sequenceControl(0, R.string.activity_editor_field_name).performTextReplacement("Same")
             f.sequenceControl(0, R.string.activity_editor_unit).performTextReplacement("kg")
             f.sequenceControl(0, R.string.activity_editor_precision).performTextReplacement("2")
             f.sequenceControl(0, R.string.activity_editor_default).performTextReplacement("0")
-            f.sequenceControl(0, R.string.sequence_editor_main_value).performClick()
+            f.sequenceControl(0, R.string.activity_editor_main_value).performClick()
             f.addSequenceField(CustomFieldType.CATEGORY)
-            f.sequenceControl(1, R.string.sequence_editor_field_name).performTextReplacement("Same")
+            f.sequenceControl(1, R.string.activity_editor_field_name).performTextReplacement("Same")
             repeat(2) { option ->
                 f.sequenceControl(1, R.string.activity_editor_add_option).performClick()
                 f.sequenceOptionControl(1, option, R.string.activity_editor_option).performTextReplacement("Same")
             }
-            f.sequenceOptionControl(1, 1, R.string.activity_editor_default).performClick()
+            f.sequenceOptionControl(1, 1, R.string.activity_editor_make_default).performClick()
             f.addSequenceField(CustomFieldType.TEXT)
-            f.sequenceControl(2, R.string.sequence_editor_field_name).performTextReplacement("Same")
+            f.sequenceControl(2, R.string.activity_editor_field_name).performTextReplacement("Same")
             f.sequenceControl(2, R.string.activity_editor_default).performTextReplacement("Default text")
             val submitted = f.sequenceDraft()
             f.recreate()
@@ -2056,12 +2056,12 @@ class LibraryAccessibilityRouteTest {
                 ).revealInViewport()
                 .performClick()
             f.awaitSequenceEditor()
-            f.sequenceControl(0, R.string.sequence_editor_field_name).performTextReplacement("Renamed")
+            f.sequenceControl(0, R.string.activity_editor_field_name).performTextReplacement("Renamed")
             f.sequenceControl(0, R.string.activity_editor_default).performTextReplacement("-1.25")
-            f.sequenceControl(0, R.string.sequence_editor_main_value).performClick()
-            f.sequenceOptionControl(1, 0, R.string.sequence_editor_remove).performClick()
+            f.sequenceControl(0, R.string.activity_editor_main_value).performClick()
+            f.sequenceOptionControl(1, 0, R.string.activity_editor_remove).performClick()
             f.sequenceOptionControl(1, 0, R.string.activity_editor_option).performTextReplacement("Renamed option")
-            f.sequenceOptionControl(1, 0, R.string.activity_editor_default).performClick()
+            f.sequenceOptionControl(1, 0, R.string.activity_editor_make_default).performClick()
             f.sequenceControl(2, R.string.activity_editor_default).performTextReplacement("Text")
             compose
                 .onLazyNode(

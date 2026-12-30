@@ -14,8 +14,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.ui.theme.spacing
@@ -75,14 +73,8 @@ internal fun LabeledCheckbox(
     Row(
         modifier
             .sizeIn(minWidth = minimum, minHeight = minimum)
-            .semantics {
-                if (enabled) {
-                    onClick {
-                        change()
-                        true
-                    }
-                }
-            }.triStateToggleable(state, enabled, Role.Checkbox, onClick = change)
+            .selectionAction(enabled, change)
+            .triStateToggleable(state, enabled, Role.Checkbox, onClick = change)
             .padding(MaterialTheme.spacing.small),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
