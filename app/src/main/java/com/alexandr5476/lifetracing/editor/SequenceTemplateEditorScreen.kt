@@ -102,6 +102,7 @@ import com.alexandr5476.lifetracing.ui.components.RecordList
 import com.alexandr5476.lifetracing.ui.components.RecordStyle
 import com.alexandr5476.lifetracing.ui.components.SectionHeading
 import com.alexandr5476.lifetracing.ui.components.dialogPresentation
+import com.alexandr5476.lifetracing.ui.components.dialogProperties
 import com.alexandr5476.lifetracing.ui.components.readingFocus
 import com.alexandr5476.lifetracing.ui.durationValue
 import com.alexandr5476.lifetracing.ui.theme.spacing
@@ -551,7 +552,7 @@ private fun SequenceEditorForm(
             }
         }
         val present = dialogPresentation()
-        androidx.compose.ui.window.Dialog(onDismissRequest = discard) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = discard, properties = dialogProperties()) {
             present {
                 Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Column(Modifier.fillMaxWidth().heightIn(max = 640.dp).padding(12.dp)) {

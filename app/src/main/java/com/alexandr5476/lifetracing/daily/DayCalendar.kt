@@ -31,7 +31,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.ui.components.CalendarDay
 import com.alexandr5476.lifetracing.ui.components.CalendarWeek
@@ -41,6 +40,7 @@ import com.alexandr5476.lifetracing.ui.components.TemporalInput
 import com.alexandr5476.lifetracing.ui.components.TemporalPart
 import com.alexandr5476.lifetracing.ui.components.calendarDateLabel
 import com.alexandr5476.lifetracing.ui.components.dialogPresentation
+import com.alexandr5476.lifetracing.ui.components.dialogProperties
 import com.alexandr5476.lifetracing.ui.components.periodHeading
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.DayOfWeek
@@ -67,7 +67,7 @@ internal fun DayCalendar(
     // Material's DatePickerDialog requires 360 dp even if the window is narrower.
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = dialogProperties(usePlatformDefaultWidth = false),
     ) {
         present {
             Surface(

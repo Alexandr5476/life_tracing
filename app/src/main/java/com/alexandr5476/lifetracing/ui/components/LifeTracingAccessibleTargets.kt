@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 /** The control retains its name even when a scroll viewport clips the printed label. */
@@ -134,6 +136,20 @@ internal fun LifeTracingMenuItem(
 
 private val maxDialogWidth = 560.dp
 
+private val isOreo = Build.VERSION.SDK_INT <= Build.VERSION_CODES.O_MR1
+
+/**
+ * Oreo matches a retained window to its replacement by title. An empty title can change
+ * between attachment and layout, leaving the retired dialog over the restored editor.
+ * Use a stable app label without putting the user's data in the system window list.
+ */
+@Composable
+internal fun dialogProperties(usePlatformDefaultWidth: Boolean = true): DialogProperties =
+    DialogProperties(
+        usePlatformDefaultWidth = usePlatformDefaultWidth,
+        windowTitle = if (isOreo) stringResource(R.string.app_name) else "",
+    )
+
 /** Use the available width on compact windows and the Material dialog limit on wider screens. */
 @Composable
 @Suppress("FunctionNaming")
@@ -147,7 +163,7 @@ internal fun LifeTracingAlertDialog(
     val present = dialogPresentation()
     AlertDialog(
         onDismissRequest = onDismissRequest,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = dialogProperties(usePlatformDefaultWidth = false),
         modifier =
             Modifier
                 .padding(
@@ -168,7 +184,7 @@ internal fun LifeTracingAlertDialog(
 @Composable
 internal fun closingDialogAction(tryClose: () -> Boolean): () -> Unit {
     val dialog =
-        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.O_MR1) {
+        if (isOreo) {
             (LocalView.current.parent as? DialogWindowProvider)?.window?.callback as? Dialog
         } else {
             null
