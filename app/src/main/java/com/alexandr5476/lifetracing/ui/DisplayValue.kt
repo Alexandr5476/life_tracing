@@ -13,6 +13,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
+import com.alexandr5476.lifetracing.R
+import java.time.Duration
 
 /** Keep the short printed value together with its localized reading for accessibility. */
 internal data class DisplayValue(
@@ -36,6 +38,29 @@ internal fun ValueText(
         modifier = Modifier.semantics { contentDescription = value.spoken },
         style = style,
     )
+}
+
+@Composable
+internal fun durationValue(duration: Duration): DisplayValue =
+    DisplayValue(durationText(duration), spokenDuration(duration))
+
+@Composable
+@Suppress("FunctionNaming")
+internal fun DurationMetric(
+    @StringRes label: Int,
+    value: Duration,
+    style: TextStyle = LocalTextStyle.current,
+) {
+    ValueText(durationValue(value).formatted(label), style)
+}
+
+@Composable
+@Suppress("FunctionNaming")
+internal fun TimerTarget(
+    target: Duration?,
+    style: TextStyle = LocalTextStyle.current,
+) {
+    target?.let { DurationMetric(R.string.record_timer_target, it, style) }
 }
 
 /** Give a group of Text nodes one reading that can merge with a surrounding heading and actions. */

@@ -1029,6 +1029,7 @@ private fun StartOptionsForm(
                 { onAction(StartActivityAction.EditOptionEnd(it)) },
                 { onAction(StartActivityAction.ChooseOptionEndOffset(it)) },
             ),
+        timerTarget = draft.template.timerTarget,
     )
     LifeTracingOutlinedTextField(
         value = draft.comment,

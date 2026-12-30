@@ -1,6 +1,8 @@
 package com.alexandr5476.lifetracing.ui.components
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -11,8 +13,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.alexandr5476.lifetracing.R
+import com.alexandr5476.lifetracing.ui.TimerTarget
 import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.occurrenceLabel
+import com.alexandr5476.lifetracing.ui.theme.spacing
+import java.time.Duration
 import java.time.ZoneId
 import java.time.ZoneOffset
 
@@ -57,6 +62,15 @@ internal fun OffsetChoices(
 
 @Composable
 @Suppress("FunctionNaming")
-internal fun TimeEntryZone(zone: ZoneId) {
-    Text(stringResource(R.string.plan_time_entry_zone, zone.id), style = MaterialTheme.typography.labelLarge)
+internal fun TimeEntryContext(
+    zone: ZoneId,
+    timerTarget: Duration? = null,
+    zoneModifier: Modifier = Modifier,
+) {
+    val zoneText = stringResource(R.string.record_time_zone, zone.id)
+    val style = MaterialTheme.typography.labelLarge
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium)) {
+        Text(zoneText, zoneModifier, style = style.readableWords(zoneText))
+        TimerTarget(timerTarget, style)
+    }
 }

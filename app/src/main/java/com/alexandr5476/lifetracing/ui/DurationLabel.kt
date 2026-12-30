@@ -3,11 +3,9 @@ package com.alexandr5476.lifetracing.ui
 import android.content.res.Resources
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.LiveClock
 import com.alexandr5476.lifetracing.domain.LiveClockKind
@@ -71,20 +69,6 @@ private const val PLURAL_PERIOD = 100
 
 private fun pluralQuantity(count: Long): Int =
     if (count <= Int.MAX_VALUE) count.toInt() else PLURAL_PERIOD + (count % PLURAL_PERIOD).toInt()
-
-@Composable
-internal fun durationValue(duration: Duration): DisplayValue =
-    DisplayValue(durationText(duration), spokenDuration(duration))
-
-@Composable
-@Suppress("FunctionNaming")
-internal fun DurationMetric(
-    @StringRes label: Int,
-    value: Duration,
-    style: TextStyle = LocalTextStyle.current,
-) {
-    ValueText(durationValue(value).formatted(label), style)
-}
 
 internal fun Resources.timerReading(
     clock: LiveClock,

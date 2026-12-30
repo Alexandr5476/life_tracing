@@ -45,7 +45,6 @@ import com.alexandr5476.lifetracing.domain.CatalogPage
 import com.alexandr5476.lifetracing.domain.CategoryOptionId
 import com.alexandr5476.lifetracing.domain.CustomFieldType
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
-import com.alexandr5476.lifetracing.ui.DurationMetric
 import com.alexandr5476.lifetracing.ui.components.CatalogTap
 import com.alexandr5476.lifetracing.ui.components.DisclosureHeading
 import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
@@ -60,6 +59,7 @@ import com.alexandr5476.lifetracing.ui.components.ScreenHeading
 import com.alexandr5476.lifetracing.ui.components.SectionHeading
 import com.alexandr5476.lifetracing.ui.components.TemplatePicker
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
+import com.alexandr5476.lifetracing.ui.components.TimeEntryContext
 import com.alexandr5476.lifetracing.ui.components.readingFocus
 import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.theme.spacing
@@ -390,20 +390,7 @@ private fun EntryForm(
     enabled: Boolean,
     recovery: FocusRequester,
 ) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium)) {
-        Text(
-            stringResource(R.string.manual_history_zone, state.entryZoneId.id),
-            Modifier.testTag("manual-history-zone"),
-            style = MaterialTheme.typography.bodySmall,
-        )
-        if (template.timeTrackingMode == TimeTrackingMode.TIMER) {
-            DurationMetric(
-                R.string.manual_history_timer_target,
-                requireNotNull(template.timerTarget),
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-    }
+    TimeEntryContext(state.entryZoneId, template.timerTarget, Modifier.testTag("manual-history-zone"))
     if (template.timeTrackingMode != TimeTrackingMode.NO_LIVE_TRACKING) {
         TimeInput(R.string.manual_history_started, state.startedText, state.startedIssue, enabled, "started") {
             ManualActivityEntryAction.EditStarted(it)

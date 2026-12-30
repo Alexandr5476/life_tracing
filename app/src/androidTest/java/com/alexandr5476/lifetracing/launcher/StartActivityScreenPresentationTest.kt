@@ -78,6 +78,7 @@ import com.alexandr5476.lifetracing.domain.StatisticsSeriesId
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.assertTextFitsLayout
+import com.alexandr5476.lifetracing.ui.durationLabel
 import com.alexandr5476.lifetracing.ui.onLazyNode
 import com.alexandr5476.lifetracing.ui.renderedTextLayout
 import com.alexandr5476.lifetracing.ui.revealInViewport
@@ -731,12 +732,23 @@ class StartActivityScreenPresentationTest {
             SemanticsMatcher.expectValue(SemanticsProperties.Error, message),
         )
         composeTestRule.onNodeWithText(message, useUnmergedTree = true).assertIsDisplayed()
-        state = state.copy(options = LauncherLoad.Content(draft.copy(issue = StartOptionsIssue.EXPIRED_FINISH)))
+        val target = Duration.ofSeconds(90)
+        val resources = composeTestRule.activity.resources
+        val goal = resources.getString(R.string.record_timer_target, resources.durationLabel(target))
+        val spoken = resources.getString(R.string.record_timer_target, resources.spokenDuration(target))
+        composeTestRule.onNodeWithText(goal).assertDoesNotExist()
+        val timer = template.copy(timeTrackingMode = TimeTrackingMode.TIMER, timerTarget = target)
+        state =
+            state.copy(
+                options = LauncherLoad.Content(draft.copy(template = timer, issue = StartOptionsIssue.EXPIRED_FINISH)),
+            )
         composeTestRule.onNodeWithText(message).assertDoesNotExist()
+        composeTestRule.onNode(hasText(goal) and hasContentDescription(spoken)).assertIsDisplayed()
         val submit = composeTestRule.onNodeWithTag("launcher-options-save")
         submit.assertIsDisplayed().assertIsEnabled().assert(hasText(text(R.string.launcher_one_off_start)))
         state = state.copy(options = LauncherLoad.Content(draft.copy(completedText = "2026-08-20T10:00")))
         submit.assert(hasText(text(R.string.plan_time_entry_save)))
+        composeTestRule.onNodeWithText(goal).assertDoesNotExist()
         state =
             state.copy(
                 options = LauncherLoad.Content(draft.copy(issue = StartOptionsIssue.STALE_TEMPLATE, stale = true)),

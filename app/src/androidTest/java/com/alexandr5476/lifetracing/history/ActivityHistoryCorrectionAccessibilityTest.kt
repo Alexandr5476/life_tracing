@@ -478,7 +478,7 @@ class ActivityHistoryCorrectionAccessibilityTest {
         for (mode in PrimaryWorkflowAppearance.entries) {
             compose.runOnIdle { appearance.value = mode }
             val resources = mode.resourcesContext(compose.activity)
-            compose.onNodeWithText(resources.getString(R.string.history_event_zone, zone.id)).assertTextFullyVisible()
+            compose.onNodeWithText(resources.getString(R.string.record_time_zone, zone.id)).assertTextFullyVisible()
             val gap = resources.getString(R.string.manual_history_nonexistent_time)
             compose.onNodeWithTag("history-correction-started").revealInViewport().assert(
                 SemanticsMatcher.expectValue(SemanticsProperties.Error, gap),

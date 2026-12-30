@@ -162,7 +162,7 @@ class PlanExecutionScreenTest {
             compose.onNodeWithText("Source unavailable").assertExists()
             compose.onNodeWithText(expectedDateLabel(R.string.plan_execution_day, "2026-09-15")).assertExists()
             val context = InstrumentationRegistry.getInstrumentation().targetContext
-            val goal = context.getString(R.string.plan_timer_target, context.getString(R.string.record_minutes, 5))
+            val goal = context.getString(R.string.record_timer_target, context.getString(R.string.record_minutes, 5))
             compose.onNodeWithText(goal).assertIsDisplayed()
             val status = context.getString(R.string.plan_execution_status, context.getString(R.string.plan_planned))
             val heading = compose.onNode(hasText("Activity") and hasClickAction())
@@ -187,6 +187,9 @@ class PlanExecutionScreenTest {
             heading.performClick()
             compose.onNodeWithText(status).assertDoesNotExist()
             compose.onNodeWithText("Source unavailable").assertIsDisplayed()
+            compose.onNodeWithTag("plan-execution-time-entry").revealInViewport().performClick()
+            compose.onNodeWithText(goal).revealInViewport().assertIsDisplayed()
+            compose.onNodeWithTag("launcher-options-start").assertExists()
             controller.close()
         } finally {
             scope.cancel()
@@ -284,8 +287,8 @@ class PlanExecutionScreenTest {
                 }
             }
             compose.onNodeWithTag("plan-execution-time-entry").assertExists().performClick()
-            val startInput = compose.onNodeWithTag("plan-time-start").assertExists()
-            val completion = compose.onNodeWithTag("plan-time-end").assertExists()
+            val startInput = compose.onNodeWithTag("launcher-options-start").assertExists()
+            val completion = compose.onNodeWithTag("launcher-options-end").assertExists()
             val save = compose.onNodeWithTag("plan-time-save").assertExists()
             val context = InstrumentationRegistry.getInstrumentation().targetContext
             save.assert(hasText(context.getString(R.string.launcher_one_off_start)))
@@ -359,7 +362,7 @@ class PlanExecutionScreenTest {
             compose.onNodeWithTag("launcher-options-start").assertExists()
             compose.onNodeWithText(zone.id, substring = true).assertExists()
             compose.onNodeWithTag("launcher-elapsed").assertExists().performTextReplacement("7")
-            compose.onNodeWithTag("plan-time-end").assertDoesNotExist()
+            compose.onNodeWithTag("launcher-options-end").assertDoesNotExist()
             compose.onNodeWithTag("plan-execution-submit").assertDoesNotExist()
             compose.onNodeWithTag("launcher-options-save").assertIsEnabled()
             compose.onNodeWithTag("plan-sequence-cancel").performScrollTo().performClick()
@@ -805,7 +808,7 @@ class PlanExecutionScreenTest {
                     .performSemanticsAction(SemanticsActions.RequestFocus)
                 assertTrue(session.quickDraft!!.changed.isEmpty())
                 actionNode(R.string.plan_time_entry_save).assertIsDisplayed().assertIsEnabled()
-                keyboard.closeKeyboard(compose.onNodeWithTag("plan-time-end"))
+                keyboard.closeKeyboard(compose.onNodeWithTag("launcher-options-end"))
                 androidx.test.espresso.Espresso
                     .pressBack()
                 keyboard.awaitFocus(compose.onNodeWithTag("plan-execution-heading"))
@@ -949,7 +952,7 @@ class PlanExecutionScreenTest {
                     )
                 val start = choice(true, false)
                 val end = choice(false, true)
-                val firstInput = compose.onNodeWithTag("plan-time-start")
+                val firstInput = compose.onNodeWithTag("launcher-options-start")
                 keyboard.awaitFocus(firstInput)
                 keyboard.closeKeyboard(firstInput)
 

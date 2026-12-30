@@ -49,7 +49,7 @@ import com.alexandr5476.lifetracing.ui.components.OffsetChoices
 import com.alexandr5476.lifetracing.ui.components.OffsetTarget
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
 import com.alexandr5476.lifetracing.ui.components.TemporalPart
-import com.alexandr5476.lifetracing.ui.components.TimeEntryZone
+import com.alexandr5476.lifetracing.ui.components.TimeEntryContext
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
 import com.alexandr5476.lifetracing.ui.listClock
 import com.alexandr5476.lifetracing.ui.theme.spacing
@@ -171,7 +171,7 @@ internal fun PlanScheduleDialog(
                                 it != PlanMessage.ZONE_CHANGED
                         }?.label()
                 if (form.kind == PlanScheduleKind.EXACT_DAY) {
-                    TimeEntryZone(form.schedulingZoneId)
+                    TimeEntryContext(form.schedulingZoneId)
                     TemporalInput(
                         form.time,
                         { onAction(PlanAction.ChangeScheduleTime(it, form.formId)) },

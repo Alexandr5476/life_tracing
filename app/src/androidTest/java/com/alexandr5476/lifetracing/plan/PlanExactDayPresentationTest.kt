@@ -168,7 +168,7 @@ class PlanExactDayPresentationTest {
                 .assertIsNotSelected()
             compose
                 .onNodeWithText(
-                    context.getString(R.string.plan_time_entry_zone, "Europe/Berlin"),
+                    context.getString(R.string.record_time_zone, "Europe/Berlin"),
                 ).revealInViewport()
                 .assertIsDisplayed()
             compose.onNodeWithText(context.getString(R.string.plan_save)).assertIsNotEnabled()
@@ -396,7 +396,7 @@ class PlanExactDayPresentationTest {
                 .performClick()
             compose
                 .onNodeWithText(
-                    context.getString(R.string.plan_time_entry_zone, "Pacific/Auckland"),
+                    context.getString(R.string.record_time_zone, "Pacific/Auckland"),
                 ).revealInViewport()
                 .assertIsDisplayed()
             compose.runOnIdle {

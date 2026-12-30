@@ -50,7 +50,8 @@ import com.alexandr5476.lifetracing.domain.PlanReadRow
 import com.alexandr5476.lifetracing.domain.PlanSourceState
 import com.alexandr5476.lifetracing.domain.PlanTarget
 import com.alexandr5476.lifetracing.domain.PlanTrackableKind
-import com.alexandr5476.lifetracing.ui.DurationMetric
+import com.alexandr5476.lifetracing.domain.TimeTrackingMode
+import com.alexandr5476.lifetracing.ui.TimerTarget
 import com.alexandr5476.lifetracing.ui.components.AddIconButton
 import com.alexandr5476.lifetracing.ui.components.CalendarDay
 import com.alexandr5476.lifetracing.ui.components.CalendarText
@@ -524,19 +525,20 @@ internal fun PlanRecordLabel(
 }
 
 @Composable
-internal fun PlanRecordDetails(row: PlanReadRow) =
-    PlanRecordDetails(row.plan.kind, row.activityMetadata, row.sourceState, expanded = true)
+internal fun PlanRecordDetails(row: PlanReadRow) {
+    PlanSourceDetails(row.plan.kind, row.activityMetadata?.timeTrackingMode, row.sourceState, expanded = true)
+    TimerTarget(row.activityMetadata?.timerTarget)
+}
 
 @Composable
-internal fun PlanRecordDetails(
+internal fun PlanSourceDetails(
     kind: PlanTrackableKind,
-    activity: PlanActivityRowMetadata?,
+    mode: TimeTrackingMode?,
     source: PlanSourceState,
     expanded: Boolean,
 ) {
-    if (expanded) Text(kind.kindDescription(activity?.timeTrackingMode))
+    if (expanded) Text(kind.kindDescription(mode))
     if (expanded || source != PlanSourceState.CURRENT) Text(source.sourceLabel())
-    activity?.timerTarget?.let { DurationMetric(R.string.plan_timer_target, it) }
 }
 
 private fun PlanReadRow.hasLifecycleLabel() = engaged || overdue || plan.status != PlanEntryStatus.PLANNED

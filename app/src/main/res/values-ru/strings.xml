@@ -92,7 +92,7 @@
     <string name="history_configured_value">Задано в настройках — %1$s</string>
     <string name="history_field_value">%1$s: %2$s</string>
     <string name="history_no_live">Без учёта времени</string>
-    <string name="history_timer_target">Цель таймера: %1$s</string>
+    <string name="record_timer_target">Цель таймера: %1$s</string>
     <string name="history_stopwatch">Секундомер</string>
     <string name="history_intervals">Интервалы</string>
     <string name="history_interval_active_step">Активный шаг</string>
@@ -133,7 +133,6 @@
     <string name="plan_week_placement">Запланировано на эту неделю</string>
     <string name="plan_exact_at">В %1$s</string>
     <string name="plan_anytime">В любое время в этот день</string>
-    <string name="plan_timer_target">Цель таймера: %1$s</string>
     <string name="plan_complete_action">Завершить</string>
     <string name="plan_start_action">Запустить</string>
     <string name="plan_execution_title">Выполнение плана</string>
@@ -420,7 +419,6 @@
     <string name="manual_history_started">Начало</string>
     <string name="manual_history_completed">Завершение</string>
     <string name="manual_history_datetime_hint">Местные дата и время</string>
-    <string name="manual_history_timer_target">Цель таймера · %1$s</string>
     <string name="manual_history_configured">Настроено: %1$s</string>
     <string name="manual_history_actual">Фактическое значение</string>
     <string name="manual_history_set_missing">Не указывать</string>
@@ -451,7 +449,7 @@
     <string name="history_correct">Исправить</string>
     <string name="history_delete">Удалить</string>
     <string name="history_short_comment">Короткий комментарий</string>
-    <string name="history_event_zone">Часовой пояс: %1$s</string>
+    <string name="record_time_zone">Часовой пояс: %1$s</string>
     <string name="history_save_correction">Сохранить исправление</string>
     <string name="history_saving">Сохранение…</string>
     <string name="history_delete_title">Удалить из истории?</string>
@@ -518,7 +516,6 @@
     <string name="launcher_one_off_invalid_timer">Введите целое число минут больше нуля.</string>
     <string name="launcher_one_off_start">Начать</string>
     <string name="plan_time_entry_action">Указать время</string>
-    <string name="plan_time_entry_zone">Часовой пояс: %1$s</string>
     <string name="plan_time_entry_save">Сохранить</string>
     <string name="plan_time_entry_back">Назад к выполнению плана</string>
     <string name="plan_time_entry_overlap">Этот интервал пересекается с завершённой историей. Всё равно сохранить?</string>
@@ -657,7 +654,6 @@
     <string name="expanded_sequence_catalog_identity">%1$s, %2$s, элемент каталога %3$d</string>
     <string name="expanded_sequence_actual_values">Записанные значения</string>
     <string name="expanded_sequence_configured_values">Настроенные значения по умолчанию</string>
-    <string name="expanded_sequence_timer_target">Цель таймера %1$s</string>
     <string name="expanded_sequence_timer_validation">Введите положительное целое число секунд.</string>
     <string name="plan_execution_action">%1$s: %2$s</string>
     <string name="plan_execution_action_context">%1$s, %2$s, %3$s</string>
@@ -840,7 +836,6 @@
     <string name="manual_history_more_pages">Есть ещё дела. Выбор сохранится.</string>
     <string name="manual_history_catalog_end">Конец списка дел.</string>
     <string name="manual_history_selected">Выбрано: %1$s</string>
-    <string name="manual_history_zone">Часовой пояс · %1$s</string>
     <string name="manual_history_field_context">Поле %1$d: %2$s</string>
     <string name="manual_history_option_context">%1$s. Вариант %2$d: %3$s</string>
     <string name="manual_history_present_value">Значение задано</string>
@@ -906,7 +901,6 @@
     <string name="sequence_timing_interval_id">ID интервала: %1$s</string>
     <string name="sequence_timing_ordinal">Номер метки времени (1–%1$d)</string>
     <string name="sequence_timing_position">Метка времени %1$d из %2$d</string>
-    <string name="sequence_timing_recorded_zone">Часовой пояс: %1$s</string>
     <string name="sequence_timing_go_error">Перейти к метке времени с ошибкой</string>
     <string name="sequence_timing_before_after">%1$s. До: %2$s. После: %3$s.</string>
     <string name="sequence_history_overlap_warning">Интервалы шкалы последовательности пересекаются. Активная длительность рассчитывается по объединению активных интервалов; пересечение активного времени учитывается один раз. Проверьте изменения и явно подтвердите предупреждение, чтобы разрешить сохранение.</string>

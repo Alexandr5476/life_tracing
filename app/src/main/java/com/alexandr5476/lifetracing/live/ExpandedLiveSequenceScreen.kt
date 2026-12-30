@@ -987,7 +987,7 @@ private fun configuredTiming(
     when {
         row.activity.timeTrackingMode == TimeTrackingMode.TIMER ->
             stringResource(
-                R.string.expanded_sequence_timer_target,
+                R.string.record_timer_target,
                 row.activity.timerTarget?.accessibleDuration(spoken)
                     ?: stringResource(R.string.daily_timing_unavailable),
             )

@@ -21,8 +21,9 @@ import com.alexandr5476.lifetracing.ui.components.LifeTracingSecondaryButton
 import com.alexandr5476.lifetracing.ui.components.OffsetChoices
 import com.alexandr5476.lifetracing.ui.components.OffsetTarget
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
-import com.alexandr5476.lifetracing.ui.components.TimeEntryZone
+import com.alexandr5476.lifetracing.ui.components.TimeEntryContext
 import com.alexandr5476.lifetracing.ui.theme.spacing
+import java.time.Duration
 import java.time.ZoneOffset
 
 internal class MomentActions(
@@ -37,9 +38,9 @@ internal fun LaunchTimeInputs(
     enabled: Boolean,
     start: MomentActions? = null,
     end: MomentActions? = null,
-    tagPrefix: String = "launcher-options",
+    timerTarget: Duration? = null,
 ) {
-    TimeEntryZone(times.zone)
+    TimeEntryContext(times.zone, timerTarget)
     val first = remember { FocusRequester() }
     val viewport = remember { BringIntoViewRequester() }
     LaunchedEffect(Unit) {
@@ -56,7 +57,7 @@ internal fun LaunchTimeInputs(
         val isStart = input == OptionInput.START
         val optional = !isStart && times.start != null
         val label = if (isStart) R.string.manual_history_started else R.string.manual_history_completed
-        val tag = if (isStart) "$tagPrefix-start" else "$tagPrefix-end"
+        val tag = if (isStart) "launcher-options-start" else "launcher-options-end"
         val focus =
             if (optional) Modifier else Modifier.focusRequester(first).bringIntoViewRequester(viewport)
         TemporalInput(

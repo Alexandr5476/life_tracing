@@ -16,6 +16,7 @@ import com.alexandr5476.lifetracing.domain.ActivityHistoryDetail
 import com.alexandr5476.lifetracing.ui.DurationMetric
 import com.alexandr5476.lifetracing.ui.HistoricalRange
 import com.alexandr5476.lifetracing.ui.components.ReadOnlyMoment
+import com.alexandr5476.lifetracing.ui.components.readableWords
 import com.alexandr5476.lifetracing.ui.spokenDuration
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.Duration
@@ -37,9 +38,10 @@ internal fun RecordTiming(
         range.first?.let { RecordMoment(RecordBoundary.STARTED, range, it, editor) }
         RecordMoment(RecordBoundary.COMPLETED, range, range.last, editor)
         if (!range.splitZones) {
+            val zone = stringResource(R.string.record_time_zone, range.last.zone.id)
             Text(
-                stringResource(R.string.history_event_zone, range.last.zone.id),
-                style = MaterialTheme.typography.bodySmall,
+                zone,
+                style = MaterialTheme.typography.bodySmall.readableWords(zone),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

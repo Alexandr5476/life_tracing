@@ -251,7 +251,7 @@ class HistoryAccessibilityPresentationTest {
         assertTrue(timed.contains("UTC+01:00"))
         assertEquals(ZoneId.of("Europe/Berlin"), zero.originalZoneId)
         assertTrue(timed.contains(text(R.string.history_active_duration, resources.spokenDuration(Duration.ZERO))))
-        assertTrue(timed.contains(text(R.string.history_timer_target, resources.spokenDuration(Duration.ofMinutes(5)))))
+        assertTrue(timed.contains(text(R.string.record_timer_target, resources.spokenDuration(Duration.ofMinutes(5)))))
         val crossing = description(midnight)
         val dates =
             java.time.format.DateTimeFormatter

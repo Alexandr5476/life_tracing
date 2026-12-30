@@ -57,8 +57,8 @@ import com.alexandr5476.lifetracing.domain.SequenceHistoryDetail
 import com.alexandr5476.lifetracing.domain.SequenceIntervalKind
 import com.alexandr5476.lifetracing.domain.TimeTrackingMode
 import com.alexandr5476.lifetracing.launcher.formatLauncherNumber
-import com.alexandr5476.lifetracing.ui.DurationMetric
 import com.alexandr5476.lifetracing.ui.HistoricalRange
+import com.alexandr5476.lifetracing.ui.TimerTarget
 import com.alexandr5476.lifetracing.ui.components.CompletedContent
 import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.LifeTracingAccessibleTargets
@@ -808,7 +808,7 @@ internal fun HistoryTrackingLabel(
     style: TextStyle = LocalTextStyle.current,
 ) {
     if (mode == TimeTrackingMode.TIMER && target != null) {
-        DurationMetric(R.string.history_timer_target, target, style)
+        TimerTarget(target, style)
     } else {
         Text(historyTracking(mode, target), style = style)
     }
@@ -823,7 +823,7 @@ private fun historyTracking(
         TimeTrackingMode.NO_LIVE_TRACKING -> stringResource(R.string.history_no_live)
         TimeTrackingMode.TIMER ->
             stringResource(
-                R.string.history_timer_target,
+                R.string.record_timer_target,
                 target?.let { spokenDuration(it) } ?: stringResource(R.string.history_missing_value),
             )
         TimeTrackingMode.STOPWATCH -> stringResource(R.string.history_stopwatch)

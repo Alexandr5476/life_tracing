@@ -1240,7 +1240,7 @@ class HistoryScreenPresentationTest {
                 ).assertIsDisplayed()
             composeTestRule
                 .onNodeWithText(
-                    text(R.string.history_timer_target, text(R.string.record_minutes, 5)),
+                    text(R.string.record_timer_target, text(R.string.record_minutes, 5)),
                 ).assertIsDisplayed()
             composeTestRule
                 .onNodeWithText(text(R.string.history_field_value, "Weight", "0 kg"))

@@ -132,7 +132,7 @@
     <string name="history_configured_value">Configured value — %1$s</string>
     <string name="history_field_value">%1$s: %2$s</string>
     <string name="history_no_live">No live time</string>
-    <string name="history_timer_target">Timer target: %1$s</string>
+    <string name="record_timer_target">Timer target: %1$s</string>
     <string name="history_stopwatch">Stopwatch</string>
     <string name="history_intervals">Intervals</string>
     <string name="history_interval_active_step">Active step</string>
@@ -173,7 +173,6 @@
     <string name="plan_week_placement">Scheduled for this week</string>
     <string name="plan_exact_at">At %1$s</string>
     <string name="plan_anytime">Any time on this day</string>
-    <string name="plan_timer_target">Timer target: %1$s</string>
     <string name="plan_complete_action">Complete</string>
     <string name="plan_start_action">Start</string>
     <string name="plan_execution_title">Plan execution</string>
@@ -420,7 +419,6 @@
     <string name="manual_history_started">Started</string>
     <string name="manual_history_completed">Completed</string>
     <string name="manual_history_datetime_hint">Local date and time</string>
-    <string name="manual_history_timer_target">Timer target · %1$s</string>
     <string name="manual_history_configured">Configured: %1$s</string>
     <string name="manual_history_actual">Actual value</string>
     <string name="manual_history_set_missing">Set missing</string>
@@ -451,7 +449,7 @@
     <string name="history_correct">Correct</string>
     <string name="history_delete">Delete</string>
     <string name="history_short_comment">Short comment</string>
-    <string name="history_event_zone">Time zone: %1$s</string>
+    <string name="record_time_zone">Time zone: %1$s</string>
     <string name="history_save_correction">Save correction</string>
     <string name="history_saving">Saving…</string>
     <string name="history_delete_title">Delete from history?</string>
@@ -518,7 +516,6 @@
     <string name="launcher_one_off_invalid_timer">Enter a whole number of minutes greater than zero.</string>
     <string name="launcher_one_off_start">Start</string>
     <string name="plan_time_entry_action">Enter time</string>
-    <string name="plan_time_entry_zone">Time zone: %1$s</string>
     <string name="plan_time_entry_save">Save time entry</string>
     <string name="plan_time_entry_back">Back to Plan action</string>
     <string name="plan_time_entry_overlap">This interval overlaps completed history. Save anyway?</string>
@@ -655,7 +652,6 @@
     <string name="expanded_sequence_catalog_identity">%1$s, %2$s, catalog item %3$d</string>
     <string name="expanded_sequence_actual_values">Recorded values</string>
     <string name="expanded_sequence_configured_values">Configured defaults</string>
-    <string name="expanded_sequence_timer_target">Timer target %1$s</string>
     <string name="expanded_sequence_timer_validation">Enter a positive whole number of seconds.</string>
     <string name="plan_execution_action">%1$s: %2$s</string>
     <string name="plan_execution_action_context">%1$s, %2$s, %3$s</string>
@@ -838,7 +834,6 @@
     <string name="manual_history_more_pages">More activities are available. Load more replaces this page; your selection is retained.</string>
     <string name="manual_history_catalog_end">End of activity catalog.</string>
     <string name="manual_history_selected">Selected: %1$s</string>
-    <string name="manual_history_zone">Time zone · %1$s</string>
     <string name="manual_history_field_context">Field %1$d: %2$s</string>
     <string name="manual_history_option_context">%1$s. Option %2$d: %3$s</string>
     <string name="manual_history_present_value">Present value</string>
@@ -904,7 +899,6 @@
     <string name="sequence_timing_interval_id">Interval ID: %1$s</string>
     <string name="sequence_timing_ordinal">Timestamp number (1–%1$d)</string>
     <string name="sequence_timing_position">Timestamp %1$d of %2$d</string>
-    <string name="sequence_timing_recorded_zone">Child recorded historical zone: %1$s</string>
     <string name="sequence_timing_go_error">Focus the timestamp with an error</string>
     <string name="sequence_timing_before_after">%1$s. Before: %2$s. After: %3$s.</string>
     <string name="sequence_history_overlap_warning">Sequence timeline intervals overlap. Active duration is the union of active intervals; overlapping active time is counted once. Review these changes, then explicitly approve this warning to enable Save.</string>

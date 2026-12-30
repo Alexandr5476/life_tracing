@@ -36,7 +36,6 @@ import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.ActivityConfigSnapshot
 import com.alexandr5476.lifetracing.domain.ActivitySnapshotField
 import com.alexandr5476.lifetracing.domain.FocusedPlanAction
-import com.alexandr5476.lifetracing.domain.PlanActivityRowMetadata
 import com.alexandr5476.lifetracing.domain.PlanEntryStatus
 import com.alexandr5476.lifetracing.domain.PlanTarget
 import com.alexandr5476.lifetracing.launcher.LaunchTimeActions
@@ -50,6 +49,7 @@ import com.alexandr5476.lifetracing.launcher.StartOptionsIssue
 import com.alexandr5476.lifetracing.launcher.TimeAction
 import com.alexandr5476.lifetracing.launcher.messageAt
 import com.alexandr5476.lifetracing.ui.HistoricalRange
+import com.alexandr5476.lifetracing.ui.TimerTarget
 import com.alexandr5476.lifetracing.ui.components.CatalogTap
 import com.alexandr5476.lifetracing.ui.components.DisclosureHeading
 import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
@@ -170,7 +170,7 @@ private fun PreparedContent(
     session: PlanExecutionRouteSession,
 ) {
     val idle = command == PlanExecutionCommandState.Idle
-    FrozenPlanContext(prepared.action)
+    FrozenPlanContext(prepared.action, session.editingTime)
     when (val snapshot = prepared.action.snapshot) {
         is FocusedPlanAction.Snapshot.Activity -> {
             if (session.timeDraft != null) {
@@ -253,7 +253,10 @@ private val FocusedPlanAction.Snapshot.title: String
         }
 
 @Composable
-private fun FrozenPlanContext(action: FocusedPlanAction) {
+private fun FrozenPlanContext(
+    action: FocusedPlanAction,
+    editingTime: Boolean,
+) {
     var expanded by rememberSaveable(action.identity) { mutableStateOf(false) }
     val snapshot = action.snapshot
     val activity = (snapshot as? FocusedPlanAction.Snapshot.Activity)?.value
@@ -266,12 +269,8 @@ private fun FrozenPlanContext(action: FocusedPlanAction) {
         DisclosureHeading(snapshot.title, expanded) { expanded = !expanded }
         FrozenTargetContext(action.identity.target)
         if (expanded || action.identity.status != PlanEntryStatus.PLANNED) FrozenPlanStatus(action.identity.status)
-        PlanRecordDetails(
-            action.identity.kind,
-            activity?.let { PlanActivityRowMetadata(it.timeTrackingMode, it.timerTarget) },
-            action.sourceState,
-            expanded,
-        )
+        PlanSourceDetails(action.identity.kind, activity?.timeTrackingMode, action.sourceState, expanded)
+        if (!editingTime) TimerTarget(activity?.timerTarget)
         if (!comment.isNullOrBlank()) {
             Text(
                 comment,
@@ -376,7 +375,7 @@ private fun TimeEntryEditor(
         editable,
         start = MomentActions(session::editStarted, session::selectStartedOffset),
         end = MomentActions(session::editCompleted, session::selectCompletedOffset),
-        tagPrefix = "plan-time",
+        timerTarget = snapshot.timerTarget,
     )
     TimeEntryIssueMessage(draft, command, session, editable)
     session.quickDraft?.let { PlanValuesEditor(snapshot, it, session, editable) }

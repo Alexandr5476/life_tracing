@@ -328,8 +328,10 @@ class ManualActivityEntryScreenTest {
 
     @Test
     fun timerTargetIsHumanReadable() {
+        val zone = ZoneId.of("Europe/Berlin")
         show(
             ManualActivityEntryState(
+                entryZoneId = zone,
                 catalog = ManualEntryLoad.Content(emptyList()),
                 selected = ManualEntryLoad.Content(template(TimeTrackingMode.TIMER)),
                 startedText = "2026-09-16 09:00",
@@ -337,15 +339,20 @@ class ManualActivityEntryScreenTest {
             ),
         )
         val resources = ApplicationProvider.getApplicationContext<Context>().resources
+        compose
+            .onNodeWithText(
+                resources.getString(R.string.record_time_zone, zone.id),
+            ).revealInViewport()
+            .assertIsDisplayed()
         val target =
-            resources.getString(R.string.manual_history_timer_target, resources.durationLabel(Duration.ofSeconds(90)))
+            resources.getString(R.string.record_timer_target, resources.durationLabel(Duration.ofSeconds(90)))
         compose
             .onNodeWithText(target)
             .revealInViewport()
             .assertIsDisplayed()
             .assertContentDescriptionEquals(
                 resources.getString(
-                    R.string.manual_history_timer_target,
+                    R.string.record_timer_target,
                     resources.spokenDuration(Duration.ofSeconds(90)),
                 ),
             )
@@ -376,7 +383,7 @@ class ManualActivityEntryScreenTest {
                 R.string.manual_history_more_pages,
                 R.string.manual_history_catalog_end,
                 R.string.manual_history_selected,
-                R.string.manual_history_zone,
+                R.string.record_time_zone,
                 R.string.manual_history_field_context,
                 R.string.manual_history_option_context,
                 R.string.manual_history_present_value,

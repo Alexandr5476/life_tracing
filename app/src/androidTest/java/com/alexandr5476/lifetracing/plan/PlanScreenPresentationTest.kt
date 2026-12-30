@@ -339,7 +339,7 @@ class PlanScreenPresentationTest {
         compose
             .onNodeWithText(
                 context.getString(
-                    R.string.plan_timer_target,
+                    R.string.record_timer_target,
                     context.getString(
                         R.string.record_minutes,
                         1,
