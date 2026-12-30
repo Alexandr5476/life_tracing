@@ -840,9 +840,11 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
             )
         assertEquals(expected, activeController().state.value.timelineEdit)
         composeTestRule.activityRule.scenario.recreate()
+        // A visible Compose tree is not enough if the retired step window still owns native input.
+        val restoredHost = composeTestRule.activity
         composeTestRule.waitUntil(5_000) {
-            composeTestRule.onAllNodesWithTag("timeline-save").fetchSemanticsNodes().size ==
-                1
+            composeTestRule.runOnIdle { restoredHost.hasWindowFocus() } &&
+                composeTestRule.onAllNodesWithTag("timeline-save").fetchSemanticsNodes().size == 1
         }
         assertEquals(expected, activeController().state.value.timelineEdit)
         assertEquals(before, read())

@@ -1,5 +1,7 @@
 package com.alexandr5476.lifetracing.ui.components
 
+import android.app.Dialog
+import android.os.Build
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -22,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.semantics.contentDescription
@@ -30,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
 /** The control retains its name even when a scroll viewport clips the printed label. */
@@ -155,4 +159,19 @@ internal fun LifeTracingAlertDialog(
         confirmButton = { present { confirmButton() } },
         dismissButton = dismissButton?.let { cancel -> { present { cancel() } } },
     )
+}
+
+/**
+ * On Oreo a relaunch before the next frame can retain the closing window as the input target.
+ * Finish that window in the accepted click. Rejected input must keep the editor and its focus.
+ */
+@Composable
+internal fun closingDialogAction(tryClose: () -> Boolean): () -> Unit {
+    val dialog =
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.O_MR1) {
+            (LocalView.current.parent as? DialogWindowProvider)?.window?.callback as? Dialog
+        } else {
+            null
+        }
+    return { if (tryClose()) dialog?.dismiss() }
 }

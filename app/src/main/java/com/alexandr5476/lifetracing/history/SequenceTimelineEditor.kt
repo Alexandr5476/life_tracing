@@ -85,6 +85,7 @@ import com.alexandr5476.lifetracing.ui.components.RecordedResult
 import com.alexandr5476.lifetracing.ui.components.ScreenHeading
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
 import com.alexandr5476.lifetracing.ui.components.ValidationMessage
+import com.alexandr5476.lifetracing.ui.components.closingDialogAction
 import com.alexandr5476.lifetracing.ui.stepIndicators
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.Instant
@@ -670,19 +671,28 @@ private fun RootFieldInput(
 private fun TimelineDialog(
     title: String,
     close: () -> Unit,
-    done: () -> Unit,
+    tryApply: () -> Boolean,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     RecordDialog(
         title = title,
         onDismissRequest = close,
         confirmButton = {
-            LifeTracingTextButton(onClick = done, modifier = Modifier.testTag("timeline-apply")) {
+            LifeTracingTextButton(
+                onClick = closingDialogAction(tryApply),
+                modifier = Modifier.testTag("timeline-apply"),
+            ) {
                 Text(stringResource(R.string.activity_editor_done))
             }
         },
         dismissButton = {
-            LifeTracingTextButton(onClick = close) { Text(stringResource(R.string.launcher_cancel)) }
+            LifeTracingTextButton(
+                onClick =
+                    closingDialogAction {
+                        close()
+                        true
+                    },
+            ) { Text(stringResource(R.string.launcher_cancel)) }
         },
         content = content,
     )
@@ -848,15 +858,16 @@ private fun TimelineIntervalDialog(
         done@{
             if (!editable) {
                 close()
-                return@done
+                return@done true
             }
-            val first = start.value.resolve(zone) ?: return@done
-            val last = end.value.resolve(zone) ?: return@done
+            val first = start.value.resolve(zone) ?: return@done false
+            val last = end.value.resolve(zone) ?: return@done false
             if (last < first || interval == null && last == first) {
                 reversed = true
-            } else {
-                apply(TimelineSpan(first, last), comment)
+                return@done false
             }
+            apply(TimelineSpan(first, last), comment)
+            true
         },
     ) {
         val recorded = interval?.let { TimelineSpan(it.startedAt, requireNotNull(it.endedAt)) } ?: initial
@@ -967,17 +978,17 @@ private fun TimelineStepDialog(
         done@{
             if (!editable) {
                 close()
-                return@done
+                return@done true
             }
             val comments =
                 edit.stepComments.changed(id, comment.sequenceCommentValue(), originalComment.sequenceCommentValue())
             var next = edit.copy(stepComments = comments)
             if (timeChanged()) {
-                val first = start.value.resolve(zone) ?: return@done
-                val last = end.value.resolve(endZone) ?: return@done
+                val first = start.value.resolve(zone) ?: return@done false
+                val last = end.value.resolve(endZone) ?: return@done false
                 if (first > last) {
                     reversed = true
-                    return@done
+                    return@done false
                 }
                 next =
                     next.copy(
@@ -985,11 +996,12 @@ private fun TimelineStepDialog(
                     )
             }
             if (step.child != null) {
-                if (entries.any { it.invalid }) return@done
+                if (entries.any { it.invalid }) return@done false
                 val values = entries.mapNotNull { it.value }
                 next = next.copy(stepValues = next.stepValues.changed(id, values, originalValues))
             }
             commit(next)
+            true
         },
     ) {
         StepContext(step, detail.occurrences.size)
