@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -25,6 +26,7 @@ import com.alexandr5476.lifetracing.ui.KeyboardInputFixture
 import com.alexandr5476.lifetracing.ui.appearance.AppearancePreferences
 import com.alexandr5476.lifetracing.ui.appearance.LifeTracingAppearance
 import com.alexandr5476.lifetracing.ui.assertNamedIcon
+import com.alexandr5476.lifetracing.ui.assertTextFullyVisible
 import com.alexandr5476.lifetracing.ui.revealInViewport
 import com.alexandr5476.lifetracing.ui.setCalendarValue
 import kotlinx.coroutines.CoroutineScope
@@ -144,7 +146,10 @@ class StatisticsPeriodAccessibilityTest {
             periodNode("$prefix-custom-end").setCalendarValue("2028-03-01")
             periodNode("$prefix-custom-apply").performClick()
             assertEquals(before, reads)
+            val rangeError = compose.onNodeWithText(context.getString(R.string.statistics_invalid_range))
+            rangeError.assertTextFullyVisible()
             periodNode("$prefix-custom-end").setCalendarValue("2028-03-03")
+            rangeError.assertDoesNotExist()
             periodNode("$prefix-custom-apply").performClick()
             assertEquals(StatisticsPeriod.Custom(LocalDate.of(2028, 3, 2), LocalDate.of(2028, 3, 3)), reads.last())
             applyKind("all_time")

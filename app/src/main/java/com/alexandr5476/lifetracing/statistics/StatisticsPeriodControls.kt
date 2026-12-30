@@ -4,7 +4,6 @@ package com.alexandr5476.lifetracing.statistics
 
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -28,17 +27,17 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import com.alexandr5476.lifetracing.R
 import com.alexandr5476.lifetracing.domain.StatisticsPeriod
 import com.alexandr5476.lifetracing.domain.dateRangeOrNull
-import com.alexandr5476.lifetracing.ui.components.FeedbackLabel
 import com.alexandr5476.lifetracing.ui.components.FilterOption
 import com.alexandr5476.lifetracing.ui.components.PeriodButton
 import com.alexandr5476.lifetracing.ui.components.TemporalInput
 import com.alexandr5476.lifetracing.ui.components.TemporalPart
+import com.alexandr5476.lifetracing.ui.components.ValidationMessage
 import com.alexandr5476.lifetracing.ui.components.onFocusTargetAttachmentChanged
+import com.alexandr5476.lifetracing.ui.components.validationError
 import com.alexandr5476.lifetracing.ui.theme.spacing
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -256,27 +255,24 @@ internal fun StatisticsPeriodControls(
         if (kind.showsNavigation) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 PeriodNavigation(editor, focus, admission, tag, -1, currentEditor, onSelectPeriod)
-                Box(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f)) {
                     PeriodInput(
                         editor.draft.start,
-                        requireNotNull(
-                            kind.inputLabel,
-                        ),
-                        error,
+                        requireNotNull(kind.inputLabel),
                         Modifier.testTag("$tag-period-input"),
                         admission.isCurrent(),
-                        { value ->
-                            admission.run(currentEditor()) {
-                                editor.edit(value, end = false)
-                                editor.apply(onSelectPeriod)
-                            }
-                        },
-                    )
+                        validation = error,
+                    ) { value ->
+                        admission.run(currentEditor()) {
+                            editor.edit(value, end = false)
+                            editor.apply(onSelectPeriod)
+                        }
+                    }
                 }
                 PeriodNavigation(editor, focus, admission, tag, 1, currentEditor, onSelectPeriod)
             }
         } else if (kind == StatisticsPeriodKind.CUSTOM) {
-            PeriodDraftControls(editor, focus, admission, tag, error, onSelectPeriod)
+            CustomRangeControls(editor, focus, admission, tag, error, onSelectPeriod)
         }
     }
 }
@@ -321,7 +317,7 @@ private fun PeriodKindButtons(
 }
 
 @Composable
-private fun PeriodDraftControls(
+private fun CustomRangeControls(
     editor: StatisticsPeriodEditor,
     focus: StatisticsPeriodFocus,
     admission: StatisticsActionAdmission,
@@ -331,10 +327,11 @@ private fun PeriodDraftControls(
 ) {
     val kind = editor.kind
     val draft = editor.draft
-    val custom = kind == StatisticsPeriodKind.CUSTOM
     val applicable = { editor.kind == kind }
-    val startError = error?.takeIf { !custom || runCatching { LocalDate.parse(draft.start) }.isFailure }
-    val endError = error?.takeIf { startError == null || runCatching { LocalDate.parse(draft.end) }.isFailure }
+    // A range has one message. Allow the user to pick the second date before reporting a missing date.
+    val message = error?.takeIf { editor.attempted || draft.start.isNotEmpty() && draft.end.isNotEmpty() }
+    val startError = message?.takeIf { runCatching { LocalDate.parse(draft.start) }.isFailure }
+    val endError = message?.takeIf { startError == null || runCatching { LocalDate.parse(draft.end) }.isFailure }
     Column(
         focus.recoverOnRemoval(editorGroup = true).focusGroup(),
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
@@ -342,32 +339,25 @@ private fun PeriodDraftControls(
         PeriodInput(
             draft.start,
             requireNotNull(kind.inputLabel),
-            startError,
-            Modifier.testTag(if (custom) "$tag-custom-start" else "$tag-period-input"),
+            Modifier.testTag("$tag-custom-start").validationError(startError),
             admission.isCurrent(),
-            { value -> admission.run(applicable()) { editor.edit(value, end = false) } },
-        )
-        if (custom) {
-            PeriodInput(
-                draft.end,
-                R.string.statistics_custom_end,
-                endError,
-                Modifier.testTag("$tag-custom-end"),
-                admission.isCurrent(),
-                { value -> admission.run(applicable()) { editor.edit(value, end = true) } },
-            )
-        }
-        if (error != null) {
-            FeedbackLabel(error, error = true, announce = { editor.attempted })
-        } else if (!editor.matchesApplied()) {
+        ) { value -> admission.run(applicable()) { editor.edit(value, end = false) } }
+        PeriodInput(
+            draft.end,
+            R.string.statistics_custom_end,
+            Modifier.testTag("$tag-custom-end").validationError(endError),
+            admission.isCurrent(),
+        ) { value -> admission.run(applicable()) { editor.edit(value, end = true) } }
+        ValidationMessage(message)
+        if (error == null && !editor.matchesApplied()) {
             Text(stringResource(R.string.statistics_period_unapplied), Modifier.testTag("$tag-period-draft"))
         }
         StatisticsSecondaryButton(
             admission,
             onClick = { editor.apply(onSelectPeriod) },
             applicable = applicable,
-            modifier = Modifier.testTag(if (custom) "$tag-custom-apply" else "statistics-period-apply"),
-        ) { Text(stringResource(if (custom) R.string.statistics_apply_range else R.string.statistics_apply)) }
+            modifier = Modifier.testTag("$tag-custom-apply"),
+        ) { Text(stringResource(R.string.statistics_apply_range)) }
     }
 }
 
@@ -375,9 +365,9 @@ private fun PeriodDraftControls(
 private fun PeriodInput(
     value: String,
     label: Int,
-    validation: String?,
     modifier: Modifier,
     enabled: Boolean,
+    validation: String? = null,
     onValueChange: (String) -> Unit,
 ) {
     TemporalInput(

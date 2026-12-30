@@ -817,7 +817,13 @@ class StatisticsScreenPresentationTest {
         overviewNode("statistics-custom-end").setCalendarValue("2026-08-01")
         overviewNode("statistics-custom-apply").performClick()
         assertTrue(dispatched.isEmpty())
-        compose.onNodeWithText(compose.activity.getString(R.string.statistics_invalid_range)).assertIsDisplayed()
+        assertRangeError(start = true, end = false)
+        overviewNode("statistics-custom-start").setCalendarValue("2026-08-01")
+        compose.onNodeWithText(compose.activity.getString(R.string.statistics_invalid_range)).assertDoesNotExist()
+        assertTrue(dispatched.isEmpty())
+        overviewNode("statistics-custom-apply").performClick()
+        val day = LocalDate.parse("2026-08-01")
+        assertEquals(listOf(StatisticsPeriod.Custom(day, day)), dispatched)
     }
 
     @Test
@@ -830,13 +836,31 @@ class StatisticsScreenPresentationTest {
                 compose.activity.getString(R.string.statistics_period_custom),
             ).revealInViewport()
             .performClick()
+        compose.onNodeWithText(compose.activity.getString(R.string.statistics_invalid_range)).assertDoesNotExist()
         overviewNode("statistics-custom-apply").performClick()
         assertTrue(dispatched.isEmpty())
+        assertRangeError(start = true, end = true)
         overviewNode("statistics-custom-start").setCalendarValue("2026-08-10")
         overviewNode("statistics-custom-end").setCalendarValue("2026-08-01")
         overviewNode("statistics-custom-apply").performClick()
         assertTrue(dispatched.isEmpty())
-        compose.onNodeWithText(compose.activity.getString(R.string.statistics_invalid_range)).assertIsDisplayed()
+        assertRangeError(start = false, end = true)
+    }
+
+    private fun assertRangeError(
+        start: Boolean,
+        end: Boolean,
+    ) {
+        val message = compose.activity.getString(R.string.statistics_invalid_range)
+        compose
+            .onNodeWithText(message)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        for ((bound, invalid) in listOf("start" to start, "end" to end)) {
+            val properties = overviewNode("statistics-custom-$bound").fetchSemanticsNode().config
+            assertEquals(invalid, properties.contains(SemanticsProperties.Error))
+            if (invalid) assertEquals(message, properties[SemanticsProperties.Error])
+        }
     }
 
     @Test

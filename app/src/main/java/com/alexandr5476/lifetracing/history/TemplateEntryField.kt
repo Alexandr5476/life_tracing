@@ -20,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setText
 import androidx.compose.ui.semantics.stateDescription
@@ -39,6 +38,7 @@ import com.alexandr5476.lifetracing.ui.components.ValidationMessage
 import com.alexandr5476.lifetracing.ui.components.asCheckboxOptions
 import com.alexandr5476.lifetracing.ui.components.clearValueIcon
 import com.alexandr5476.lifetracing.ui.components.fieldKeyboard
+import com.alexandr5476.lifetracing.ui.components.validationError
 import com.alexandr5476.lifetracing.ui.describedByParent
 import com.alexandr5476.lifetracing.ui.theme.spacing
 
@@ -131,7 +131,7 @@ internal fun FactValueField(
     var clearedEmptyText by rememberSaveable(targets.root) { mutableStateOf(false) }
     val canRestore = canRestoreField(field.type, field.retained, clearedEmptyText)
     Column(
-        Modifier.testTag("${targets.root}-group").semantics { warning?.let { this.error(it) } },
+        Modifier.testTag("${targets.root}-group").validationError(warning),
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
     ) {
         if (field.type == CustomFieldType.CATEGORY) {

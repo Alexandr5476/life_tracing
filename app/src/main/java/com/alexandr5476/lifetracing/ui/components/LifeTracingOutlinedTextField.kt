@@ -43,7 +43,7 @@ fun LifeTracingOutlinedTextField(
         modifier =
             (if (label == null) modifier else modifier.reserveLabelSpace())
                 .controlName(spokenLabel)
-                .then(if (errorMessage == null) Modifier else Modifier.semantics { this.error(errorMessage) })
+                .validationError(errorMessage)
                 .revealNewError(invalid && enabled && !readOnly),
         label =
             label?.let {
@@ -59,6 +59,10 @@ fun LifeTracingOutlinedTextField(
         shape = MaterialTheme.shapes.small,
     )
 }
+
+/** Associate a message with each invalid control. Its field or group renders the message once. */
+internal fun Modifier.validationError(message: String?): Modifier =
+    if (message == null) this else semantics { this.error(message) }
 
 /** Put a validation error next to its input. Keep this call in the composition while the input is valid. */
 @Composable

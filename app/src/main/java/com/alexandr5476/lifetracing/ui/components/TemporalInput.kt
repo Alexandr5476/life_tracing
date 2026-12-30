@@ -21,7 +21,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setText
 import com.alexandr5476.lifetracing.R
@@ -64,7 +63,11 @@ internal fun TemporalInput(
     LifeTracingOutlinedButton(
         onClick = { selection = (parsed ?: LocalDateTime.now(zone)).withNano(0) },
         enabled = enabled,
-        modifier = modifier.fillMaxWidth().calendarTextAction(enabled, optional, part, validation, acceptText),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .validationError(validation)
+                .calendarTextAction(enabled, optional, part, acceptText),
     ) {
         TemporalContent(parsed, part, minutePrecision, label)
     }
@@ -219,10 +222,8 @@ private fun Modifier.calendarTextAction(
     enabled: Boolean,
     optional: Boolean,
     part: TemporalPart,
-    validation: String?,
     change: (String) -> Boolean,
 ) = semantics {
-    validation?.let { this.error(it) }
     setText { input ->
         val text = input.text.trim()
         val valid = (optional && text.isEmpty()) || parseTemporalValue(text, part) != null
