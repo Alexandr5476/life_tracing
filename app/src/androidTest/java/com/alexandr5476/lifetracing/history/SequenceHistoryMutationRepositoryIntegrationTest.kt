@@ -442,16 +442,23 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
         val execution = completedSequence(context, suffix, Instant.now().minusSeconds(100), listOf(10))
         val history = HistoryReadRepository.create(context)
         val original = requireNotNull(history.getSequenceDetail(execution))
-        val target =
-            original.occurrences
-                .single()
-                .occurrenceId.value
+        val occurrence = original.occurrences.single()
+        val target = occurrence.occurrenceId.value
         openSequence(execution)
         val root = composeTestRule.onNodeWithTag("timeline-root-comment")
         root.revealInViewport().performTextReplacement("Uncommitted")
         val before = activeController().state.value.timelineEdit
         scrollToHistoryOccurrence(target)
-        composeTestRule.onNodeWithTag("sequence-history-delete-child-$target").revealInViewport().performClick()
+        val action = composeTestRule.onNodeWithTag("sequence-history-delete-child-$target")
+        val entry = action.revealInViewport().fetchSemanticsNode()
+        val retained = requireNotNull(entry.config[SemanticsActions.OnClick].action)
+        val note = composeTestRule.onNodeWithTag("timeline-comment")
+        note.revealInViewport().performTextReplacement("Still editing")
+        composeTestRule.runOnIdle { retained() }
+        note.revealInViewport().assertTextContains("Still editing")
+        action.assertDoesNotExist()
+        note.performTextReplacement(occurrence.activity.shortComment.orEmpty())
+        action.revealInViewport().performClick()
         composeTestRule.waitUntil(5_000) {
             composeTestRule.onAllNodesWithTag("history-step-replace").fetchSemanticsNodes().isNotEmpty()
         }
@@ -489,6 +496,8 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
                 .onNodeWithTag(
                     "sequence-history-delete-child-${step.occurrenceId.value}",
                 ).revealInViewport()
+                .assertTextContains(context.getString(R.string.history_replace), substring = true, ignoreCase = true)
+                .assertTextContains(context.getString(R.string.history_delete), substring = true, ignoreCase = true)
                 .performClick()
             composeTestRule.onNodeWithTag("history-step-replace").performClick()
             composeTestRule.onNodeWithTag("history-replacement-search").performTextReplacement(title)
@@ -818,6 +827,7 @@ class SequenceHistoryMutationRepositoryIntegrationTest {
             composeTestRule.onAllNodesWithTag(input).fetchSemanticsNodes().size == 1
         }
         composeTestRule.onNodeWithTag(input).revealInViewport().assertTextContains("0")
+        composeTestRule.onNodeWithTag("sequence-history-delete-child-${target.occurrenceId.value}").assertDoesNotExist()
         assertEquals(SequenceTimelineEdit(), activeController().state.value.timelineEdit)
         assertEquals(before, read())
         composeTestRule.onNodeWithTag("timeline-apply").performClick()

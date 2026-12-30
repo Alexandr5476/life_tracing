@@ -100,7 +100,10 @@ internal data class TimelineActions(
     val stage: ((SequenceHistoryDetail, SequenceTimelineEdit) -> Unit)? = null,
     val replacements: HistoryReplacementSource? = null,
     val prepareStepChange: ((SequenceHistoryDetail) -> Unit)? = null,
-)
+) {
+    fun replacementsFor(step: SequenceHistoryOccurrence): HistoryReplacementSource? =
+        replacements?.takeIf { stage != null && step.canDeleteChild() }
+}
 
 internal val LocalTimelineActions = staticCompositionLocalOf<TimelineActions?> { null }
 
@@ -931,7 +934,8 @@ private fun TimelineStepDialog(
     val end = rememberMoment(span?.end ?: detail.root.completedAt, endZone)
     val id = step.occurrenceId
     val originalComment = step.activity.shortComment.orEmpty()
-    var comment by rememberSaveable { mutableStateOf(edit.stepComments[id] ?: originalComment) }
+    val initialComment = edit.stepComments[id] ?: originalComment
+    var comment by rememberSaveable { mutableStateOf(initialComment) }
     val fields = step.child?.fields.orEmpty()
     val originalValues = remember(step) { fields.mapNotNull { it.recordedValue() } }
     val currentValues = edit.stepValues[id] ?: originalValues
@@ -951,6 +955,12 @@ private fun TimelineStepDialog(
         }
     val canTime = editable && step.status == RuntimeOccurrenceStatus.COMPLETED && span != null
     val recorded = if (canTime) TimelineSpan(requireNotNull(step.enteredAt), requireNotNull(step.completedAt)) else span
+
+    fun timeChanged() = canTime && (start.value.changed(span.start, zone) || end.value.changed(span.end, endZone))
+    val pendingInput =
+        timeChanged() ||
+            comment.sequenceCommentValue() != initialComment.sequenceCommentValue() ||
+            entries.any { it.invalid || it.value != initialValues[it.field.id] }
     TimelineDialog(
         step.activity.title,
         close,
@@ -962,7 +972,7 @@ private fun TimelineStepDialog(
             val comments =
                 edit.stepComments.changed(id, comment.sequenceCommentValue(), originalComment.sequenceCommentValue())
             var next = edit.copy(stepComments = comments)
-            if (canTime && (start.value.changed(span.start, zone) || end.value.changed(span.end, endZone))) {
+            if (timeChanged()) {
                 val first = start.value.resolve(zone) ?: return@done
                 val last = end.value.resolve(endZone) ?: return@done
                 if (first > last) {
@@ -1015,21 +1025,34 @@ private fun TimelineStepDialog(
                 }
         }
         HistoryTrackingLabel(step.activity.timeTrackingMode, step.activity.timerTarget)
-        if (delete != null && step.canRemoveOccurrence()) {
-            LifeTracingTextButton(
-                onClick = delete,
-                modifier = Modifier.testTag("sequence-history-delete-child-${id.value}"),
-            ) {
-                Text(stringResource(R.string.history_delete))
-            }
+        // A structural command would leave this dialog and discard its uncommitted inputs.
+        if (!pendingInput) StepChangeActions(step, delete, remove)
+    }
+}
+
+@Composable
+private fun StepChangeActions(
+    step: SequenceHistoryOccurrence,
+    change: (() -> Unit)?,
+    remove: (() -> Unit)?,
+) {
+    val decide = rememberHistoryDialogDecision()
+    val id = step.occurrenceId
+    if (change != null && step.canRemoveOccurrence()) {
+        val canReplace = LocalTimelineActions.current?.replacementsFor(step) != null
+        LifeTracingTextButton(
+            onClick = { decide(change) },
+            modifier = Modifier.testTag("sequence-history-delete-child-${id.value}"),
+        ) {
+            Text(stringResource(if (canReplace) R.string.history_step_change else R.string.history_delete))
         }
-        if (remove != null) {
-            LifeTracingTextButton(
-                onClick = remove,
-                modifier = Modifier.testTag("sequence-history-remove-occurrence-${id.value}"),
-            ) {
-                Text(stringResource(R.string.sequence_history_remove_occurrence))
-            }
+    }
+    if (remove != null) {
+        LifeTracingTextButton(
+            onClick = { decide(remove) },
+            modifier = Modifier.testTag("sequence-history-remove-occurrence-${id.value}"),
+        ) {
+            Text(stringResource(R.string.sequence_history_remove_occurrence))
         }
     }
 }

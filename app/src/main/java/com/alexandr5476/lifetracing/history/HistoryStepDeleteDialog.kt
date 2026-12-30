@@ -56,13 +56,15 @@ internal fun HistoryStepDeleteDialog(
     close: () -> Unit,
     apply: (SequenceHistoryDraftOperation) -> Unit,
 ) {
-    var mode by rememberSaveable { mutableStateOf(StepChangeMode.CHOOSE) }
+    val source = actions.replacementsFor(step)
+    var selected by rememberSaveable { mutableStateOf(StepChangeMode.CHOOSE) }
+    val mode = if (selected == StepChangeMode.REPLACE && source == null) StepChangeMode.CHOOSE else selected
     var placements by remember(detail) { mutableStateOf(emptyMap<SequenceIntervalId, OwnerlessIntervalPlacement>()) }
     val proposal =
         remember(detail, step, mode, placements) {
             mode.removal?.let { SequenceHistoryProposalBuilder.structural(detail, step.occurrenceId, it, placements) }
         }
-    var candidate by remember { mutableStateOf<HistoryReplacementActivity?>(null) }
+    var candidate by remember(source) { mutableStateOf<HistoryReplacementActivity?>(null) }
     var approvedOverlap by remember(mode, placements) { mutableStateOf(false) }
     val needsApproval = proposal?.hasIntervalOverlap == true && !approvedOverlap
     val span = Duration.between(step.enteredAt, step.completedAt)
@@ -74,11 +76,8 @@ internal fun HistoryStepDeleteDialog(
             StepContext(step, detail.occurrences.size)
             when (mode) {
                 StepChangeMode.CHOOSE ->
-                    StepChangeChoices(step.canDeleteChild() && actions.replacements != null, span.isZero, enabled) {
-                        mode =
-                            it
-                    }
-                StepChangeMode.REPLACE -> ReplacementChoice(actions, candidate) { candidate = it }
+                    StepChangeChoices(source != null, span.isZero, enabled) { selected = it }
+                StepChangeMode.REPLACE -> ReplacementChoice(requireNotNull(source), candidate) { candidate = it }
                 StepChangeMode.PAUSE, StepChangeMode.CLOSE ->
                     RemovalPreview(mode, proposal, span, detail, enabled) { id, place ->
                         placements = placements + (id to place)
@@ -159,12 +158,12 @@ private fun StepChangeChoices(
 
 @Composable
 private fun ReplacementChoice(
-    actions: TimelineActions,
+    source: HistoryReplacementSource,
     candidate: HistoryReplacementActivity?,
     choose: (HistoryReplacementActivity) -> Unit,
 ) {
     if (candidate == null) {
-        ReplacementLibrary(actions, choose)
+        HistoryActivityPicker(source.choices, source.prepare, choose)
         return
     }
     ConfirmationReview(
@@ -249,12 +248,3 @@ private fun SequenceHistoryOccurrence.pauseFragments(retained: List<SequenceInte
             null,
         )
     }
-
-@Composable
-private fun ReplacementLibrary(
-    actions: TimelineActions,
-    choose: (HistoryReplacementActivity) -> Unit,
-) {
-    val source = requireNotNull(actions.replacements)
-    HistoryActivityPicker(source.choices, source.prepare, choose)
-}

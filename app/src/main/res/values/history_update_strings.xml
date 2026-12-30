@@ -16,4 +16,5 @@
     <string name="history_delete_group_effect">Group times will be recalculated. Groups with fewer than two activities will no longer appear.</string>
     <string name="history_step_number">Step %1$d</string>
     <string name="history_change">%1$s\n%2$s</string>
+    <string name="history_step_change">Replace or delete</string>
 </resources>

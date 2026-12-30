@@ -18,4 +18,5 @@
     <string name="history_delete_group_effect">Время групп пересчитается. Группы, в которых останется меньше двух дел, исчезнут.</string>
     <string name="history_step_number">Шаг %1$d</string>
     <string name="history_change">%1$s\n%2$s</string>
+    <string name="history_step_change">Заменить или удалить</string>
 </resources>
